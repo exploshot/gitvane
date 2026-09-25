@@ -117,7 +117,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitIndexProgress(_)
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
-            | ReadResult::Stashes(_) => panic!("unexpected operation"),
+            | ReadResult::Stashes(_)
+            | ReadResult::StatusSnapshot(_) => panic!("unexpected operation"),
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);
                 assert!(!config.patch);

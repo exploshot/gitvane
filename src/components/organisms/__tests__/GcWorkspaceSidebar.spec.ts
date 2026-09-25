@@ -56,8 +56,8 @@ const linkedStatus: RepositoryStatus = {
   ],
 }
 const worktrees: Worktree[] = [
-  { path: REPO_PATH, branchName: ROOT_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false },
-  { path: LINKED_PATH, branchName: LINKED_BRANCH, headOid: FEATURE_SHA, locked: false, prunable: false },
+  { path: REPO_PATH, branchName: ROOT_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
+  { path: LINKED_PATH, branchName: LINKED_BRANCH, headOid: FEATURE_SHA, locked: false, lockReason: null, prunable: false },
 ]
 const submodules: SubmoduleEntry[] = [
   {
@@ -76,7 +76,7 @@ const tag = makeBranch('v0.1.0', FEATURE_SHA, 'tag')
 
 const LOCKED_PATH = '/tmp/next-git-gui-locked'
 const LOCKED_BRANCH = 'agentq/locked'
-const lockedWorktree: Worktree = { path: LOCKED_PATH, branchName: LOCKED_BRANCH, headOid: FEATURE_SHA, locked: true, prunable: false }
+const lockedWorktree: Worktree = { path: LOCKED_PATH, branchName: LOCKED_BRANCH, headOid: FEATURE_SHA, locked: true, lockReason: null, prunable: false }
 const lockRefusal = { code: 'worktree_lock_refused', message: 'The worktree is already locked' }
 const branchSurvivesRefusal = { code: 'worktree_removal_partially_succeeded', message: `worktree '${LINKED_PATH}' was removed but branch '${LINKED_BRANCH}' survives` }
 const menuLabels = CONTEXT_MENU_COPY.labels

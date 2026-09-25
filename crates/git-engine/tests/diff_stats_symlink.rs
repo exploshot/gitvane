@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-mod common;
+pub mod common;
 
 use std::cell::Cell;
 use std::os::unix::ffi::OsStrExt;

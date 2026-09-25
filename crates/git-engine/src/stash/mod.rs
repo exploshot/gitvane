@@ -21,6 +21,7 @@ const STASH_SHOW_PATCH_OPERATION: &str = "stash_show_patch";
 const SHOW_STAT_KEY: &str = "stash.showStat";
 const SHOW_PATCH_KEY: &str = "stash.showPatch";
 const SHOW_UNTRACKED_KEY: &str = "stash.showIncludeUntracked";
+const PATCH_LINE_ORIGINS: [char; 3] = ['+', '-', ' '];
 const MISSING_BASE_FOR_UNTRACKED: &str = "untracked stash display requires a base commit";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +84,9 @@ pub fn stash_show_patch(
     };
     let mut bytes = Vec::new();
     diff.print(DiffFormat::Patch, |_, _, line| {
+        if PATCH_LINE_ORIGINS.contains(&line.origin()) {
+            bytes.push(line.origin() as u8);
+        }
         bytes.extend_from_slice(line.content());
         true
     })

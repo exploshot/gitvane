@@ -30,7 +30,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
 
-const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, prunable: false }
+const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, lockReason: null, prunable: false }
 const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'feature' }
 const locked: Worktree = { ...linked, path: '/repo/locked', locked: true }
 const prunable: Worktree = { ...linked, path: '/repo/prunable', prunable: true }

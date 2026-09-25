@@ -14,7 +14,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const status: RepositoryStatus = { head: 'main', headSha: null, detached: false, entries: [] }
-const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, prunable: false }
+const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, lockReason: null, prunable: false }
 const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'feature' }
 const stale: Worktree = { ...linked, path: '/repo/stale', prunable: true }
 const records = [current, linked, stale]

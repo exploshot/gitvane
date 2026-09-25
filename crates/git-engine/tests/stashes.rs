@@ -126,7 +126,7 @@ fn status_snapshot_hashes_selected_dirty_file_without_writing_blob() {
     fixture.overwrite_readme(WORKTREE_BODY);
     fixture.add_untracked_file();
     let oid =
-        git2::Oid::hash_file(git2::ObjectType::Blob, &fixture.directory.path().join(README_FILE))
+        git2::Oid::hash_file(git2::ObjectType::Blob, fixture.directory.path().join(README_FILE))
             .unwrap();
     let odb = fixture.repository.odb().unwrap();
     assert!(!odb.exists(oid));
@@ -153,7 +153,7 @@ fn status_snapshot_hashes_selected_clean_stash_path() {
     assert_eq!(snapshot.identities.len(), 1);
     assert_eq!(snapshot.identities[0].path, README_FILE);
     let expected =
-        git2::Oid::hash_file(git2::ObjectType::Blob, &fixture.directory.path().join(README_FILE))
+        git2::Oid::hash_file(git2::ObjectType::Blob, fixture.directory.path().join(README_FILE))
             .unwrap()
             .to_string();
     assert_eq!(snapshot.identities[0].workdir_oid.as_deref(), Some(expected.as_str()));

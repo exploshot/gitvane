@@ -18,7 +18,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const repoPath = '/repo'
-const current: Worktree = { path: repoPath, branchName: 'main', headOid: childCommit.sha, locked: false, prunable: false }
+const current: Worktree = { path: repoPath, branchName: 'main', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
 const linked: Worktree = { ...current, path: '/linked', branchName: 'feature' }
 const dirty: RepositoryStatus = { head: 'main', headSha: rootCommit.sha, detached: false, entries: [{ path: 'source.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] }
 const clean: RepositoryStatus = { ...dirty, headSha: childCommit.sha, entries: [] }

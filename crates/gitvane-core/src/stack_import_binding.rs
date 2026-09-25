@@ -292,6 +292,13 @@ pub fn bind_import_hints(
                     provider: observation.provider,
                     account_id: observation.account_id.clone(),
                     remote_repository_id: observation.remote_repository_id.clone(),
+                    source_repository_id: observation
+                        .request
+                        .source
+                        .repository_id
+                        .as_ref()
+                        .filter(|_| observation.request.from_fork)
+                        .map(|source| source.as_str().to_string()),
                     change_request_number: hint.change_request_number,
                     last_seen_head_oid: node.tip_oid.clone(),
                     target_branch: parent.to_string(),

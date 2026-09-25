@@ -280,10 +280,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     // see NGG-561
-    (
-        "../crates/workspace-runtime/src/indexed_history_contract.rs",
-        "ReadOperation::validate_indexed_history",
-    ),
+    ("../crates/workspace-runtime/src/indexed_history_contract.rs", "valid_seed_ref"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
     // see NGG-304
     ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request_mutation"),

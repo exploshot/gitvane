@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use git2::{Diff, DiffFile, FileMode, Odb, Oid, Patch, Repository};
+use git2::{Diff, DiffFile, FileMode, Odb, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -92,7 +92,7 @@ pub fn get_diff_file_stats_with_checkpoint(
 }
 
 fn object_bytes(odb: &Odb<'_>, file: DiffFile<'_>) -> Result<u64, Error> {
-    if file.id() == Oid::zero() || file.mode() == FileMode::Commit {
+    if file.id().is_zero() || file.mode() == FileMode::Commit {
         return Ok(0);
     }
     let (bytes, _) =

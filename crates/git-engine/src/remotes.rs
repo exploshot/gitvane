@@ -625,7 +625,7 @@ fn push_named_branch_with_checkpoint(
         &repo,
         &remote_name,
         &session.url,
-        Some(&branch_ref),
+        Some(&source_ref),
         Some(local_oid),
         &branch_ref,
         advertised_oid,

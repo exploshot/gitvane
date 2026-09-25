@@ -515,6 +515,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         },
         ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
+    checked.insert("PushWarning");
     check!(
         PushOutcome,
         PushOutcome {

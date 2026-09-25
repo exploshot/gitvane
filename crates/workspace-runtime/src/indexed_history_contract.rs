@@ -22,6 +22,11 @@ fn sha(value: &str) -> bool {
     SHA_LENGTHS.contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+fn valid_history_seed_ref(name: &str) -> bool {
+    name.len() <= REF_BYTES
+        && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
+        && !name.chars().any(char::is_control)
+}
 fn status(value: &HistoryIndexStatus) -> bool {
     snapshot(&value.snapshot)
         && value.total_count.is_none_or(|total| total >= value.indexed_count)
@@ -33,12 +38,11 @@ impl ReadOperation {
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
-                        && filter.hidden_refs.iter().chain(filter.solo_ref.iter()).all(|name| {
-                            name.len() <= REF_BYTES
-                                && (name.starts_with(REF_PREFIX)
-                                    || git_engine::is_canonical_oid(name))
-                                && !name.chars().any(char::is_control)
-                        })
+                        && filter
+                            .hidden_refs
+                            .iter()
+                            .chain(filter.solo_ref.iter())
+                            .all(|name| valid_history_seed_ref(name))
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),

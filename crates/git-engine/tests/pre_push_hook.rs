@@ -7,14 +7,16 @@ use common::{
     commit_all, install_pre_push_hook, write_file,
 };
 use git_engine::{
-    delete_remote_branch, push_branch, CredentialRequest, CredentialSource,
-    DeleteRemoteBranchRequest, GitCredential, PushRequest,
+    delete_remote_branch, push_branch, push_refspec_with_checkpoint, CredentialRequest,
+    CredentialSource, DeleteRemoteBranchRequest, GitCredential, PushRefspecRequest, PushRequest,
 };
 use shared_errors::{Error, Result};
 use shared_types::PushWarning;
 
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
+const PUBLISHED: &str = "published";
+const PUBLISHED_REF: &str = "refs/heads/published";
 const CODE_FILE: &str = "src/change.rs";
 const CONTENT: &str = "changed\n";
 const COMMIT_MESSAGE: &str = "change";
@@ -79,6 +81,28 @@ fn configured_hook_receives_git_stdin_and_remote_arguments() {
         format!("{ORIGIN}\n{}\n", fixture.local.find_remote(ORIGIN).unwrap().url().unwrap())
     );
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[test]
+fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
+    let fixture = fixture_with_topic(false, CODE_FILE);
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_owned(),
+        source_branch: TOPIC.to_owned(),
+        destination_branch: PUBLISHED.to_owned(),
+        expected_remote_oid: None,
+    };
+    let outcome =
+        push_refspec_with_checkpoint(repo_path(&fixture), &request, &NoCredentials, &|_| Ok(()))
+            .unwrap();
+    assert_eq!(outcome.branch_name, PUBLISHED);
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
+        format!("{TOPIC_REF} {local} {PUBLISHED_REF} {}\n", "0".repeat(local.to_string().len()))
+    );
+    assert_eq!(fixture.remote.refname_to_id(PUBLISHED_REF).unwrap(), local);
 }
 
 #[test]

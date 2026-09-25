@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use git2::{Diff, Patch, Repository};
+use git2::{Diff, Odb, Oid, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -14,6 +14,7 @@ const INVALID_STATS_BATCH: &str = "Diff count requests require 1 to 32 unique fi
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
+const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
@@ -42,14 +43,16 @@ pub fn get_diff_file_stats_with_checkpoint(
             return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
         };
         let diff = tree_diff(&repo, Some(old_sha), new_sha, None)?;
+        let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
         let total = diff.deltas().len();
         let mut stats = Vec::new();
         let mut bytes = 0u64;
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            let next_bytes = bytes
-                .checked_add(delta.old_file().size())
-                .and_then(|size| size.checked_add(delta.new_file().size()));
+            let old_size = diff_object_size(&odb, delta.old_file().id())?;
+            let new_size = diff_object_size(&odb, delta.new_file().id())?;
+            let next_bytes =
+                bytes.checked_add(old_size).and_then(|size| size.checked_add(new_size));
             let Some(next_bytes) = next_bytes.filter(|size| {
                 index < MAX_REVIEW_DIFF_FILES && *size <= MAX_REVIEW_DIFF_PATCH_BYTES as u64
             }) else {
@@ -88,6 +91,14 @@ pub fn get_diff_file_stats_with_checkpoint(
             Ok(stats)
         })
         .collect()
+}
+
+fn diff_object_size(odb: &Odb<'_>, oid: Oid) -> Result<u64, Error> {
+    if oid.is_zero() {
+        return Ok(0);
+    }
+    let (size, _) = odb.read_header(oid).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
+    u64::try_from(size).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_owned() })
 }
 
 fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<DiffFileStats, Error> {

@@ -158,6 +158,12 @@ pub(crate) enum CanonicalOidFailure {
 }
 
 pub(crate) fn parsed_canonical_oid(value: &str) -> Result<Oid, CanonicalOidFailure> {
+    if value.len() == CANONICAL_OID_HEX_LEN
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !is_canonical_oid_hex(value)
+    {
+        return Err(CanonicalOidFailure::NonCanonical);
+    }
     let oid = validated_oid(value).map_err(CanonicalOidFailure::Invalid)?;
     if oid.is_zero() || oid.to_string() != value {
         return Err(CanonicalOidFailure::NonCanonical);

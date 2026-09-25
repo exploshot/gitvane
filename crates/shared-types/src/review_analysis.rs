@@ -435,18 +435,19 @@ fn validate_tree(
     if roots.len() != 1 {
         return Err(invalid(format!("review analysis {field} has no single root")));
     }
+    let mut resolved = BTreeSet::new();
     for node_id in node_ids {
         let mut cursor = node_id.as_str();
         let mut seen = BTreeSet::new();
-        while let Some(parent_id) = parent_by_child.get(cursor) {
+        while cursor != roots[0].as_str() && !resolved.contains(cursor) {
             if !seen.insert(cursor) {
                 return Err(invalid(format!("review analysis {field} contains a cycle")));
             }
-            cursor = parent_id;
+            cursor = parent_by_child
+                .get(cursor)
+                .ok_or_else(|| invalid(format!("review analysis {field} is disconnected")))?;
         }
-        if cursor != roots[0].as_str() {
-            return Err(invalid(format!("review analysis {field} is disconnected")));
-        }
+        resolved.extend(seen);
     }
     Ok(())
 }

@@ -212,6 +212,7 @@ impl Script {
                     branch_name: request.destination_branch,
                     local_oid: ADVANCED_SHA.to_owned(),
                     advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                    warnings: vec![],
                 })
             }
             TransportOperation::Pull { request } => {

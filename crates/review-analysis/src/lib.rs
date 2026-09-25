@@ -1158,8 +1158,7 @@ fn validate_analysis_against_diff(
                         }
                     }
                 }
-                let expected_keys = expected.keys().copied().collect::<BTreeSet<_>>();
-                if actual != expected_keys {
+                if actual.len() != expected.len() {
                     return Err(invalid("review anchors do not partition every changed line"));
                 }
             }

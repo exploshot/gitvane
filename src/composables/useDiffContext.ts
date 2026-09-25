@@ -60,7 +60,7 @@ function contextLines(value: unknown, oldStart: number, newStart: number, count:
       || !Array.isArray(line.rawContent)) return false
     byteCount += line.rawContent.length
     if (byteCount > DIFF_CONTEXT.maximumResponseBytes || line.content.length > line.rawContent.length
-      || !bytes(line.rawContent) || decoder.decode(Uint8Array.from(line.rawContent)) !== line.content) return false
+      || !isByteArray(line.rawContent) || decoder.decode(Uint8Array.from(line.rawContent)) !== line.content) return false
     serializedBytes += Number(index > 0) + encoder.encode(JSON.stringify({ origin: line.origin,
       oldLineno: line.oldLineno, newLineno: line.newLineno, content: line.content, rawContent: line.rawContent })).length
     if (serializedBytes > DIFF_CONTEXT.maximumResponseBytes) return false

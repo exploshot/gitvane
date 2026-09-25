@@ -261,7 +261,8 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
     assert_eq!(sync_state.generation, 1);
     assert_eq!(sync_state.revision, 0);
 
-    let total_rows = 2001;
+    let total_rows = 4001;
+    let mut expected_rows = Vec::with_capacity(total_rows);
     use store::sql_schema::pull_request::dsl as pr_dsl;
     connection
         .transaction::<(), diesel::result::Error, _>(|conn| {
@@ -269,6 +270,14 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
                 let pr_id = RecordId::generate().expect("record id");
                 let remote_id = format!("pr-{i}");
                 let title = format!("Pull Request {i}");
+                let provider_updated_at = if i <= 2500 {
+                    Some(BASE_TIMESTAMP + 2)
+                } else if i <= 3500 {
+                    Some(BASE_TIMESTAMP + 1)
+                } else {
+                    None
+                };
+                expected_rows.push((provider_updated_at, pr_id.clone()));
                 diesel::insert_into(pr_dsl::pull_request)
                     .values((
                         pr_dsl::id.eq(pr_id),
@@ -279,12 +288,14 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
                         pr_dsl::state.eq(PullRequestState::Open),
                         pr_dsl::head_oid.eq(head.clone()),
                         pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                        pr_dsl::provider_updated_at.eq(provider_updated_at),
                     ))
                     .execute(conn)?;
             }
             Ok(())
         })
         .unwrap();
+    expected_rows.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
 
     let page1 = read_pull_request_cache(&mut connection, &valid_scope, None).unwrap();
     let expected_page1 = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit");
@@ -293,18 +304,29 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
     let cursor = page1.next_cursor.unwrap();
     assert_eq!(cursor.observed_generation(), Some(1));
     assert_eq!(cursor.observed_revision(), Some(0));
+    assert_eq!(cursor.last_provider_updated_at(), Some(BASE_TIMESTAMP + 2));
+    assert_eq!(cursor.last_id(), &page1.items.last().expect("first page item").id);
 
     let page2 = read_pull_request_cache(&mut connection, &valid_scope, Some(&cursor)).unwrap();
-    let expected_page2 = 1;
+    let expected_page2 = expected_page1;
     assert_eq!(page2.items.len(), expected_page2);
-    assert!(page2.next_cursor.is_none());
+    let cursor2 = page2.next_cursor.unwrap();
+    assert_eq!(cursor2.last_provider_updated_at(), None);
+    assert_eq!(cursor2.last_id(), &page2.items.last().expect("second page item").id);
+
+    let page3 = read_pull_request_cache(&mut connection, &valid_scope, Some(&cursor2)).unwrap();
+    let expected_page3 = 1;
+    assert_eq!(page3.items.len(), expected_page3);
+    assert!(page3.next_cursor.is_none());
 
     let mut seen_ids = HashSet::with_capacity(total_rows);
-    for item in page1.items {
-        assert!(seen_ids.insert(item.id));
-    }
-    for item in page2.items {
-        assert!(seen_ids.insert(item.id));
+    let actual_rows: Vec<_> =
+        page1.items.into_iter().chain(page2.items).chain(page3.items).collect();
+    assert_eq!(actual_rows.len(), total_rows);
+    for (actual, expected) in actual_rows.iter().zip(&expected_rows) {
+        assert_eq!(actual.provider_updated_at, expected.0);
+        assert_eq!(actual.id, expected.1);
+        assert!(seen_ids.insert(actual.id.clone()));
     }
     assert_eq!(seen_ids.len(), total_rows);
 
@@ -316,6 +338,129 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
     let changed_revision_err =
         read_pull_request_cache(&mut connection, &valid_scope, Some(&cursor));
     assert!(changed_revision_err.is_err());
+}
+
+#[test]
+fn test_snapshot_rejects_cursor_after_upsert_moves_item_across_page_boundary() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let expected_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit") + 1;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for index in 0..expected_rows {
+                let number = i32::try_from(index + 1).expect("fixture number");
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(RecordId::generate().expect("record id")),
+                        pr_dsl::provider_repository_id.eq(&scope.provider_repository_id),
+                        pr_dsl::remote_pull_request_id.eq(format!("pr-{number}")),
+                        pr_dsl::number.eq(number),
+                        pr_dsl::title.eq(format!("Pull Request {number}")),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                        pr_dsl::provider_updated_at.eq(Some(BASE_TIMESTAMP)),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let actual_rows: i64 = pr_dsl::pull_request.count().get_result(&mut connection).unwrap();
+    assert_eq!(actual_rows, i64::try_from(expected_rows).expect("fixture count"));
+    assert!(actual_rows > 0);
+
+    let unsynced_page1 = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert_eq!(unsynced_page1.items.len(), expected_rows - 1);
+    let unsynced_cursor = unsynced_page1.next_cursor.expect("next page cursor");
+    let mut unsynced_moved = unsynced_page1.items.first().expect("first page item").clone();
+    unsynced_moved.provider_updated_at = Some(BASE_TIMESTAMP - 1);
+    store::upsert_pull_request(&mut connection, &unsynced_moved).unwrap();
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&unsynced_cursor)),
+        "cursor revision changed",
+    );
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).unwrap();
+    assert_eq!(started.revision, 0);
+
+    let page1 = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert_eq!(page1.items.len(), expected_rows - 1);
+    let cursor = page1.next_cursor.expect("next page cursor");
+    let mut moved = page1.items.first().expect("first page item").clone();
+    moved.provider_updated_at = Some(BASE_TIMESTAMP - 2);
+    store::upsert_pull_request(&mut connection, &moved).unwrap();
+
+    let current =
+        store::find_pull_request_sync_state(&mut connection, &scope).unwrap().expect("sync state");
+    assert_eq!(current.revision, started.revision + 1);
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&cursor)),
+        "cursor revision changed",
+    );
+}
+
+#[test]
+fn test_snapshot_orders_provider_recency_with_id_ties_and_nulls() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let timestamps = [
+        Some(1),
+        Some(3),
+        Some(2),
+        Some(3),
+        None,
+        Some(2),
+        Some(1),
+        Some(3),
+        None,
+        Some(2),
+        Some(1),
+        None,
+    ];
+    let expected_rows = [2, 4, 8, 3, 6, 10, 1, 7, 11, 5, 9, 12];
+    let expected_seeded_rows = 12;
+    assert_eq!(timestamps.len(), expected_seeded_rows);
+    assert_eq!(expected_rows.len(), expected_seeded_rows);
+
+    for (index, timestamp) in timestamps.iter().enumerate() {
+        let number = i32::try_from(index + 1).expect("fixture number");
+        let mut record = pull_request(&head);
+        record.id = seeded_id(&format!("{:02x}", number));
+        record.remote_pull_request_id = format!("pr-{number}");
+        record.number = number;
+        record.provider_updated_at = *timestamp;
+        store::upsert_pull_request(&mut connection, &record).unwrap();
+    }
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let seeded_rows: i64 = pr_dsl::pull_request.count().get_result(&mut connection).unwrap();
+    assert_eq!(seeded_rows, i64::try_from(expected_seeded_rows).expect("fixture count"));
+
+    let snapshot = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert_eq!(snapshot.items.len(), usize::try_from(seeded_rows).expect("fixture count"));
+    assert!(snapshot.next_cursor.is_none());
+    let actual_rows: Vec<_> = snapshot.items.iter().map(|record| record.number).collect();
+    assert_eq!(actual_rows, expected_rows);
 }
 
 #[test]

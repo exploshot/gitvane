@@ -566,7 +566,7 @@ pub fn upsert_pull_request(
         UPSERT_PULL_REQUEST_OPERATION,
         PULL_REQUEST_TABLE,
         connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
-            let metadata_change = PullRequestRepository::upsert_metadata(connection, record)?;
+            let metadata_change = PullRequestRepository::upsert_metadata(connection, record, true)?;
             review_analysis::register_review_publication_for_pull_request(
                 connection,
                 &record.id,

@@ -28,6 +28,7 @@ pub const BEGIN_REFRESH_OPERATION: &str = "pull_request_sync_begin";
 pub const INGEST_PAGE_OPERATION: &str = "pull_request_sync_ingest_page";
 pub const FAIL_REFRESH_OPERATION: &str = "pull_request_sync_fail";
 pub const FIND_SYNC_STATE_OPERATION: &str = "pull_request_sync_find";
+const ADVANCE_CACHE_REVISION_OPERATION: &str = "pull_request_sync_advance_cache_revision";
 
 const NEGATIVE_TIMESTAMP: &str = "timestamp must not be negative";
 const NON_POSITIVE_GENERATION: &str = "generation must be positive";
@@ -43,6 +44,42 @@ const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const GENERATION_MISMATCH: &str = "generation fence mismatch";
 const REVISION_MISMATCH: &str = "revision fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
+
+pub(crate) fn advance_cache_revision(
+    conn: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+) -> Result<()> {
+    use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
+
+    let revision: Option<i64> = sync_dsl::pull_request_sync_state
+        .find(provider_repository_id)
+        .select(sync_dsl::revision)
+        .first(conn)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(
+                ADVANCE_CACHE_REVISION_OPERATION,
+                PULL_REQUEST_SYNC_STATE_TABLE,
+                error,
+            )
+        })?;
+    if let Some(revision) = revision {
+        let next_revision = revision
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_string() })?;
+        diesel::update(sync_dsl::pull_request_sync_state.find(provider_repository_id))
+            .set(sync_dsl::revision.eq(next_revision))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(
+                    ADVANCE_CACHE_REVISION_OPERATION,
+                    PULL_REQUEST_SYNC_STATE_TABLE,
+                    error,
+                )
+            })?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestObservation {
@@ -350,7 +387,7 @@ pub(crate) fn ingest_page(
             provider_updated_at: item.provider_updated_at,
         };
 
-        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record)?;
+        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;
         review_analysis::register_review_publication_for_pull_request(
             conn,
             &record.id,

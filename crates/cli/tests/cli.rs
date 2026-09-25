@@ -10,6 +10,7 @@ use std::ffi::OsString;
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {
+            interactive_credentials: false,
             repo: Some("repo with spaces".into()),
             json: true,
             remote: None,

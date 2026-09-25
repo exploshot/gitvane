@@ -27,6 +27,7 @@ const UNSUPPORTED_IPV6_HOST: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
 
+#[derive(Clone)]
 pub struct SecretBytes(Vec<u8>);
 
 impl From<Vec<u8>> for SecretBytes {
@@ -48,6 +49,7 @@ impl Drop for SecretBytes {
     }
 }
 
+#[derive(Clone)]
 pub enum GitCredential {
     DefaultHelper,
     Username {
@@ -141,23 +143,39 @@ pub struct AllowedCredentialKinds {
 
 pub struct CredentialRequest {
     remote: RemoteIdentity,
+    url: String,
     username_from_url: Option<String>,
     allowed: AllowedCredentialKinds,
     intent: RemoteIntent,
 }
 
 impl CredentialRequest {
+    pub fn for_remote_url(
+        url: &str,
+        username_from_url: Option<&str>,
+        allowed: AllowedCredentialKinds,
+        intent: RemoteIntent,
+    ) -> Result<Self> {
+        let remote = RemoteIdentity::parse(url)?;
+        Ok(Self::new(remote, url.to_owned(), username_from_url.map(str::to_owned), allowed, intent))
+    }
+
     pub(crate) fn new(
         remote: RemoteIdentity,
+        url: String,
         username_from_url: Option<String>,
         allowed: AllowedCredentialKinds,
         intent: RemoteIntent,
     ) -> Self {
-        Self { remote, username_from_url, allowed, intent }
+        Self { remote, url, username_from_url, allowed, intent }
     }
 
     pub fn remote(&self) -> &RemoteIdentity {
         &self.remote
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
     }
 
     pub fn username_from_url(&self) -> Option<&str> {
@@ -175,6 +193,8 @@ impl CredentialRequest {
 
 pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
+
+    fn authenticated(&self) {}
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {

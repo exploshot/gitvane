@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod advisory;
 pub mod contract;
 pub mod feedback;
+pub mod git_config_credentials;
 pub mod github;
 mod github_inbox;
 mod github_signal;

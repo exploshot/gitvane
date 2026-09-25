@@ -216,8 +216,14 @@ fn a_username_only_advertisement_is_representable() {
     assert!(!kinds.ssh_agent);
     assert!(!kinds.ssh_key);
     assert!(!kinds.user_pass_plaintext);
-    let request =
-        credential_request(&endpoint(), None, CredentialType::USERNAME, RemoteIntent::Fetch);
+    let request = credential_request(
+        &endpoint(),
+        ENDPOINT_URL,
+        None,
+        CredentialType::USERNAME,
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
     assert!(request.allowed().username);
     assert_eq!(request.username_from_url(), None);
     assert_eq!(request.remote().host(), ENDPOINT_HOST);

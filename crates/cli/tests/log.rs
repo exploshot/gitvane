@@ -150,8 +150,13 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     let expected_population = expected_shas.len();
     assert_eq!(expected_population, 3);
 
-    let global =
-        GlobalArgs { repo: Some(fixture.path.clone()), json: false, remote: None, grant: None };
+    let global = GlobalArgs {
+        repo: Some(fixture.path.clone()),
+        json: false,
+        remote: None,
+        grant: None,
+        interactive_credentials: false,
+    };
     let target = Target::open(&global).await.unwrap();
 
     let mut seen = BTreeSet::new();

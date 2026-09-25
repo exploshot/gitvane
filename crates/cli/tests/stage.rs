@@ -7,6 +7,7 @@ use std::path::Path;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
+const ROOT_README: &str = "README.md";
 
 fn assert_stage_success(reply: &Value, command: &str, expected_paths: &[&str]) {
     assert_eq!(reply["status"], "success", "{reply}");
@@ -58,6 +59,275 @@ fn stage_adds_new_and_modified_paths_to_index() {
     let staged = indexed_paths(&fixture.repo);
     assert!(staged.iter().any(|path| path == TRACKED), "{staged:?}");
     assert!(staged.iter().any(|path| path == NEW_FILE), "{staged:?}");
+}
+
+#[test]
+fn stage_resolves_paths_from_the_invocation_directory() {
+    let fixture = repository();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &["docs/new.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == "docs/new.txt"));
+    assert!(staged.iter().any(|path| path == TRACKED));
+}
+
+#[test]
+fn explicit_repository_resolves_paths_from_its_root_outside_the_repository() {
+    let fixture = repository();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(outside.path())
+        .args(["--repo", fixture.path.to_str().unwrap(), "stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[NEW_FILE]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == NEW_FILE));
+}
+
+#[test]
+fn explicit_nested_repository_directory_resolves_paths_from_that_directory() {
+    let fixture = repository();
+    let outside = tempfile::tempdir().unwrap();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(outside.path())
+        .arg("--repo")
+        .arg(&nested)
+        .args(["stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &["docs/new.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == "docs/new.txt"));
+}
+
+#[test]
+fn explicit_repository_uses_its_root_from_a_nested_invocation() {
+    let fixture = repository();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(fixture.path.join(ROOT_README), "root\n").unwrap();
+    fs::write(nested.join(ROOT_README), "nested\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["stage", ROOT_README, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[ROOT_README]);
+    let staged = indexed_paths(&fixture.repo);
+    let tracked_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(tracked_population > 0);
+    assert_eq!(staged.len(), tracked_population + 1);
+    assert!(staged.iter().any(|path| path == ROOT_README));
+    assert!(!staged.iter().any(|path| path == "docs/README.md"));
+}
+
+#[test]
+fn stage_rejects_a_pathspec_matching_nothing() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["stage", NEW_FILE]);
+    assert_ne!(exit, 0);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(expected_population > 0);
+    assert_eq!(staged.len(), expected_population);
+}
+
+#[cfg(unix)]
+#[test]
+fn absolute_stage_path_accepts_a_symlinked_repository_prefix() {
+    let fixture = repository();
+    let alias = fixture.temp.path().join("repository-alias");
+    std::os::unix::fs::symlink(&fixture.path, &alias).unwrap();
+    fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("stage")
+        .arg(alias.join(NEW_FILE))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[NEW_FILE]);
+    let staged = indexed_paths(&fixture.repo);
+    let tracked_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(tracked_population > 0);
+    assert_eq!(staged.len(), tracked_population + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_preserves_a_symlink_file_inside_the_repository() {
+    let fixture = repository();
+    let link = fixture.path.join("link");
+    std::os::unix::fs::symlink(TRACKED, &link).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["link"]);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(index.len(), expected_population);
+    let entry = index.get_path(Path::new("link"), 0).unwrap();
+    assert_eq!(entry.mode, 0o120000);
+    assert_eq!(fixture.repo.find_blob(entry.id).unwrap().content(), TRACKED.as_bytes());
+    drop(index);
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "unstage", &["link"]);
+    let staged = indexed_paths(&fixture.repo);
+    assert_eq!(staged.len(), expected_population - 1);
+    assert!(!staged.iter().any(|path| path == "link"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_preserves_a_symlink_file_pointing_outside_the_repository() {
+    let fixture = repository();
+    let outside = fixture.temp.path().join("outside.txt");
+    fs::write(&outside, "outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.path.join("outside-link")).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "outside-link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["outside-link"]);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(index.len(), expected_population);
+    let entry = index.get_path(Path::new("outside-link"), 0).unwrap();
+    assert_eq!(entry.mode, 0o120000);
+    assert_eq!(
+        fixture.repo.find_blob(entry.id).unwrap().content(),
+        outside.to_str().unwrap().as_bytes()
+    );
+}
+
+#[test]
+fn stage_deleted_tracked_directory_removes_its_index_entries() {
+    let fixture = repository();
+    let directory = fixture.path.join("gone");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("a.txt"), "a\n").unwrap();
+    fs::write(directory.join("b.txt"), "b\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("gone/a.txt")).unwrap();
+    index.add_path(Path::new("gone/b.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add directory", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+    fs::remove_dir_all(directory).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "gone"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["gone"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap().len();
+    assert!(expected_population > 0);
+    assert_eq!(staged.len(), expected_population);
+    assert!(!staged.iter().any(|path| path.starts_with("gone/")));
+}
+
+#[test]
+fn git_dir_stages_into_the_named_repository_from_a_foreign_worktree() {
+    let selected = repository();
+    let worktree = repository();
+    fs::write(worktree.path.join(TRACKED), "foreign worktree\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&worktree.path)
+        .env("GIT_DIR", selected.repo.path())
+        .env_remove("GIT_WORK_TREE")
+        .args(["stage", TRACKED, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    assert_eq!(index_blob(&selected.repo), b"foreign worktree\n");
+    assert_eq!(index_blob(&worktree.repo), b"one\n");
+}
+
+#[test]
+fn git_work_tree_overrides_a_directory_with_its_own_git_directory() {
+    let selected = repository();
+    let worktree = repository();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(worktree.path.join(TRACKED), "explicit worktree\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(outside.path())
+        .env("GIT_DIR", selected.repo.path())
+        .env("GIT_WORK_TREE", &worktree.path)
+        .args(["stage", TRACKED, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    assert_eq!(index_blob(&selected.repo), b"explicit worktree\n");
+    assert_eq!(index_blob(&worktree.repo), b"one\n");
+}
+
+#[test]
+fn git_index_file_receives_staged_changes_instead_of_the_default_index() {
+    let fixture = repository();
+    let alternate = fixture.temp.path().join("alternate-index");
+    fs::copy(fixture.repo.path().join("index"), &alternate).unwrap();
+    fs::write(fixture.path.join(TRACKED), "alternate index\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .env("GIT_INDEX_FILE", &alternate)
+        .args(["stage", TRACKED, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), b"one\n");
+    let mut index = git2::Index::open(&alternate).unwrap();
+    index.read(true).unwrap();
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(expected_population > 0);
+    assert_eq!(index.len(), expected_population);
+    let entry = index.get_path(Path::new(TRACKED), 0).unwrap();
+    assert_eq!(fixture.repo.find_blob(entry.id).unwrap().content(), b"alternate index\n");
 }
 
 #[test]

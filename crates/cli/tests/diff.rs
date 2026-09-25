@@ -111,6 +111,23 @@ fn single_path_diff_reports_only_that_file() {
 }
 
 #[test]
+fn single_path_diff_resolves_from_the_invocation_directory() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("docs");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("nested.txt"), "nested\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["diff", "nested.txt", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], "docs/nested.txt");
+}
+
+#[test]
 fn name_only_reports_the_changed_path_without_a_patch() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();

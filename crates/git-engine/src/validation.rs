@@ -62,6 +62,25 @@ pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathB
     Ok(target)
 }
 
+pub(crate) fn validated_index_entry_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
+    let relative_path = validated_path(path)?;
+    let root = canonical_repository_workdir(repo)?;
+    let target = root.join(relative_path);
+    let parent = target.parent().ok_or_else(|| Error::Validation {
+        reason: format!("path '{path}' has no parent directory"),
+    })?;
+    let ancestor = nearest_existing_ancestor(parent)?;
+    let canonical_ancestor = ancestor.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("path '{path}' ancestor cannot be canonicalized: {err}"),
+    })?;
+    if !canonical_ancestor.starts_with(&root) {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' resolves outside the repository root"),
+        });
+    }
+    Ok(target)
+}
+
 pub(crate) fn canonical_existing_repo_path(
     repo: &Repository,
     path: &str,

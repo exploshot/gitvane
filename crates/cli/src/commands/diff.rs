@@ -51,6 +51,8 @@ pub async fn run(
     name_only: bool,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -75,6 +77,8 @@ pub async fn hunks(
     range: Option<DiffRange>,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
     let (files, filtered) = match (requested.next(), requested.next()) {

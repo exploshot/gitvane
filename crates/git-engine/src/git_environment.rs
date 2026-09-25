@@ -18,4 +18,5 @@ pub(crate) fn scrub_repository_location(command: &mut Command) {
     for name in REPOSITORY_LOCATION_VARIABLES {
         command.env_remove(name);
     }
+    crate::repository::apply_subprocess_repository_selection(command);
 }

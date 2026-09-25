@@ -150,7 +150,9 @@ pub use remotes::{
     RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome, ReviewCommitFetch,
     TransportCheckpointPhase,
 };
-pub use repository::repository_identity;
+pub use repository::{
+    configure_repository_selection, discover_repository_root, repository_identity,
+};
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{revert_commit, revert_commit_consequence};
 pub use review_diff::{

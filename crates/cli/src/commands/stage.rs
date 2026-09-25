@@ -10,7 +10,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
-const PATH_HELP: &str = "Repository-relative file path";
+const PATH_HELP: &str = "File path relative to the current directory";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub async fn stage(args: PathsArgs, target: &Target) -> Result<Output, Failure> 
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
     }
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let paths = apply(paths, target, |path| MutationOperation::StageFile { path }).await?;
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
@@ -41,6 +43,8 @@ pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure
     if let Some(id) = hunk {
         return apply_hunk(id, target, true).await;
     }
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let paths = apply(paths, target, |path| MutationOperation::UnstageFile { path }).await?;
     let text = views::unstaged(&paths);
     Output::new(UNSTAGE_COMMAND, &StageOutcome { paths }, text)

@@ -429,8 +429,9 @@ pub fn remove_worktree_with_branch(
     }
 
     let removed = remove_worktree(repo_path, &state.worktree.path)?;
-    let delete_request = BranchDeleteRequest { branch_name: request.branch_name.clone() };
-    delete_branch(repo_path, &delete_request, false).map_err(|err| {
+    let delete_request =
+        BranchDeleteRequest { branch_name: request.branch_name.clone(), force: false };
+    delete_branch(repo_path, &delete_request).map_err(|err| {
         Error::WorktreeRemovalPartiallySucceeded {
             worktree_path: removed.worktree.path.clone(),
             branch_name: request.branch_name.clone(),

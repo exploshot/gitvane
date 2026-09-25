@@ -35,7 +35,7 @@ fn checkout(
 }
 
 fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Error> {
-    delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into() }, force)
+    delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into(), force })
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {

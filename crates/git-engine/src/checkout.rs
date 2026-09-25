@@ -109,11 +109,7 @@ pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(
     Ok(())
 }
 
-pub fn delete_branch(
-    repo_path: &str,
-    request: &BranchDeleteRequest,
-    allow_unmerged: bool,
-) -> Result<(), Error> {
+pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(), Error> {
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
@@ -123,7 +119,7 @@ pub fn delete_branch(
     if branch.is_head() {
         return Err(Error::Git { operation: DELETE, detail: CURRENT_BRANCH.into() });
     }
-    if !allow_unmerged && !branch_is_merged(&repo, &branch, DELETE)? {
+    if !request.force && !branch_is_merged(&repo, &branch, DELETE)? {
         return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
     }
     branch.delete().map_err(|err| git_err(DELETE, err))

@@ -135,7 +135,7 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     assert_eq!(checkout.branch_name.as_deref(), Some("renamed"));
     run!(MutationOperation::Checkout { request: CheckoutRequest { target: "main".into() } });
     run!(MutationOperation::DeleteBranch {
-        request: BranchDeleteRequest { branch_name: "renamed".into() }
+        request: BranchDeleteRequest { branch_name: "renamed".into(), force: false }
     });
     assert!(git2::Repository::open(&path)
         .unwrap()

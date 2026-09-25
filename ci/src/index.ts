@@ -7,6 +7,8 @@ import { verifyLanes } from './verify-lanes.js'
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
+const TOOLCHAIN_PATH = '/toolchain'
+const TOOLCHAIN_FILE = 'rust-toolchain.toml'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
 const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
 const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
@@ -143,9 +145,10 @@ export class Ci {
 
   private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs: number): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
-    const container = dag.container({ platform: this.muslPlatform(target) })
+    const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
+    const container = this.withInstalledToolchain(packaged, source)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
@@ -276,8 +279,15 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
+  private withInstalledToolchain(container: Container, source: Directory): Container {
+    return container
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['cargo', '--version'])
+  }
+
   private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME): Container {
-    const container = dag
+    const packaged = dag
       .container()
       .from(RUST_IMAGE)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
@@ -296,6 +306,7 @@ export class Ci {
         'pkg-config',
         'python3',
       ])
+    const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -811,8 +822,8 @@ export class Ci {
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
-      .withWorkdir('/toolchain')
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
       .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${CLI_MACOS_TARGET}'], check=True)`])
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
@@ -906,8 +917,8 @@ export class Ci {
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
-      .withWorkdir('/toolchain')
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
       .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${TAURI_MACOS_EXPERIMENTAL_TARGET}'], check=True)`])
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])

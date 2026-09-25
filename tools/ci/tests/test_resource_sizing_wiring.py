@@ -32,6 +32,19 @@ class ResourceSizingWiringTests(unittest.TestCase):
         for name in ['vitest', 'typecheck']:
             self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
 
+    def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
+        source = SOURCE.read_text()
+        helper = self.method(source, 'withInstalledToolchain')
+        self.assertIn('source.file(TOOLCHAIN_FILE)', helper)
+        self.assertIn(".withExec(['cargo', '--version'])", helper)
+        constructors = ['rustToolchainContainer', 'muslContainer']
+        for constructor in constructors:
+            body = self.method(source, constructor)
+            installed = body.index('this.withInstalledToolchain(packaged, source)')
+            self.assertLess(installed, body.index("'/src'"), constructor)
+            self.assertLess(installed, body.index('CARGO_REGISTRY_PATH'), constructor)
+        self.assertEqual(source.count('this.withInstalledToolchain('), len(constructors))
+
     def test_each_capacity_probe_has_a_unique_cache_key(self):
         source = SOURCE.read_text()
         probe = self.method(source, 'engineCapacity')

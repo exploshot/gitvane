@@ -7,11 +7,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 REPO_ROOT = SCRIPT.parents[2]
+INVALID_FUTURE_MTIME_OFFSET_NS = 24 * 60 * 60 * 1_000_000_000
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
@@ -109,6 +111,120 @@ class CargoSnapshotTests(unittest.TestCase):
 
     def clean_count(self):
         return sum(call[0] == 'clean' for call in self.calls())
+
+    def stabilizing_run(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [json.loads(line.removeprefix('cargo snapshot: '))
+                  for line in result.stderr.splitlines() if line.startswith('cargo snapshot: {')]
+        names = [event['event'] for event in events]
+        self.assertLess(names.index('mtimes_stabilized'), names.index('cargo_start'))
+        return events[names.index('mtimes_stabilized')]
+
+    def source_entries(self):
+        directories = [self.root / 'crates', self.source.parent, self.root / 'src-tauri',
+                       self.root / 'vendor', self.vendor.parent]
+        files = [self.root / 'Cargo.toml', self.source, self.source.parent / 'Cargo.toml',
+                 self.root / 'src-tauri' / 'Cargo.toml', self.vendor, self.vendor.parent / 'Cargo.toml']
+        return directories + files
+
+    def test_mtimes_follow_content_across_fresh_copies(self):
+        entries = self.source_entries()
+        first = self.stabilizing_run()
+        self.assertEqual(first['entries'], len(entries))
+        self.assertEqual(first['restamped'], len(entries))
+        stable = {path: path.stat().st_mtime_ns for path in entries}
+        fresh_copy_ns = max(stable.values()) + 10**9
+        for path in entries:
+            os.utime(path, ns=(fresh_copy_ns, fresh_copy_ns))
+        unchanged = self.stabilizing_run()
+        self.assertEqual((unchanged['entries'], unchanged['restamped']), (len(entries), 0))
+        self.assertEqual({path: path.stat().st_mtime_ns for path in entries}, stable)
+        self.source.write_text('version B')
+        added = self.vendor.parent / 'added.rs'
+        added.write_text('added input')
+        changed = self.stabilizing_run()
+        self.assertEqual(changed['entries'], len(entries) + 1)
+        self.assertEqual(changed['restamped'], 3)
+        for path in (self.source, self.vendor.parent, added):
+            self.assertGreater(path.stat().st_mtime_ns, stable.get(path, 0), path)
+        for path in set(entries) - {self.source, self.vendor.parent}:
+            self.assertEqual(path.stat().st_mtime_ns, stable[path], path)
+
+    def test_malformed_mtime_ledger_refuses_before_cargo(self):
+        self.run_cargo()
+        ledger = self.root / 'target' / '.gitvane-mtimes-v1'
+        self.assertTrue(ledger.is_file())
+        recorded = json.loads(ledger.read_text())
+        self.assertGreater(len(recorded['entries']), 0)
+        digest, mtime_ns = recorded['entries']['Cargo.toml']
+        calls = self.calls()
+        cases = {
+            'missing mtime': [digest],
+            'short digest': [digest[:-1], mtime_ns],
+            'long digest': [digest + '0', mtime_ns],
+            'uppercase digest': ['A' + digest[1:], mtime_ns],
+            'nonhex digest': ['g' + digest[1:], mtime_ns],
+            'negative mtime': [digest, -1],
+            'future mtime': [digest, time.time_ns() + INVALID_FUTURE_MTIME_OFFSET_NS],
+            'boolean mtime': [digest, True],
+            'fractional mtime': [digest, 1.5],
+        }
+        for name, entry in cases.items():
+            with self.subTest(name=name):
+                ledger.write_text(json.dumps({'version': 1, 'entries': {'Cargo.toml': entry}}))
+                result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('mtime ledger has a malformed entry', result.stderr)
+                self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_directory_content_change_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        linked_source = self.root / 'linked-source'
+        linked_source.mkdir()
+        content = linked_source / 'lib.rs'
+        content.write_text('version A')
+        link = self.source.parent / 'linked'
+        link.symlink_to(linked_source, target_is_directory=True)
+        for version in ('version A', 'version B'):
+            with self.subTest(version=version):
+                content.write_text(version)
+                result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Cargo source directory must not be a symlink:', result.stderr)
+                self.assertIn('crates/shared-types/linked', result.stderr)
+                self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_source_root_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        source_root = self.root / 'src-tauri'
+        relocated = self.root / 'relocated-src-tauri'
+        source_root.rename(relocated)
+        source_root.symlink_to(relocated, target_is_directory=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cargo source directory must not be a symlink: src-tauri', result.stderr)
+        self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_source_root_ancestor_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        linked_source = self.root / 'linked-tools'
+        contracts = linked_source / 'ci' / 'contracts'
+        contracts.mkdir(parents=True)
+        (contracts / 'lib.rs').write_text('version A')
+        (self.root / 'tools').symlink_to(linked_source, target_is_directory=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cargo source directory must not be a symlink: tools', result.stderr)
+        self.assertEqual(self.calls(), calls)
 
     def test_finder_metadata_does_not_clean_but_vendor_source_and_build_script_do(self):
         self.run_cargo()

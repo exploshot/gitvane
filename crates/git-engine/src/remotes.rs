@@ -46,6 +46,7 @@ const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
 const OP_FETCH: &str = "fetch";
 const OP_PUSH: &str = "push";
 const OP_FIND_LOCAL_BRANCH: &str = "find_local_branch";
+const OP_FIND_LOCAL_TAG: &str = "find_local_tag";
 const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
 const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
@@ -66,6 +67,8 @@ const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
 const NON_UTF8_REMOTE_NAME: &str = "remote name is not UTF-8";
 const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
 const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
+const PUSH_REF_WITHOUT_TARGET: &str = "local push reference does not resolve to an object";
+const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
 const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
@@ -82,6 +85,7 @@ struct PushTarget<'a> {
     destination_branch: &'a str,
     force: bool,
     expected_oid: Option<Oid>,
+    allow_tag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -542,6 +546,7 @@ pub fn push_branch_with_checkpoint(
             destination_branch: &request.branch_name,
             force: request.force,
             expected_oid: None,
+            allow_tag: true,
         },
         source,
         checkpoint,
@@ -576,6 +581,7 @@ pub fn push_refspec_with_checkpoint(
             destination_branch: &request.destination_branch,
             force: false,
             expected_oid: expected,
+            allow_tag: false,
         },
         source,
         checkpoint,
@@ -590,35 +596,61 @@ fn push_named_branch_with_checkpoint(
 ) -> Result<PushOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(target.remote_name)?;
-    let source_branch = validated_branch_name(target.source_branch)?;
+    let source_branch = target.source_branch;
     let branch_name = validated_branch_name(target.destination_branch)?;
-    let source_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{source_branch}");
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let local_oid = local_branch_oid(&repo, &source_ref)?;
+    let branch_source_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{source_branch}");
+    let (source_ref, local_oid, is_tag) = if git2::Reference::is_valid_name(&branch_source_ref)
+        && Branch::name_is_valid(source_branch)
+            .map_err(|err| git_err(OP_BRANCH_NAME_IS_VALID, err))?
+    {
+        match repo.find_reference(&branch_source_ref) {
+            Ok(reference) => (
+                branch_source_ref,
+                reference.target().ok_or_else(|| Error::Validation {
+                    reason: BRANCH_WITHOUT_TARGET.to_owned(),
+                })?,
+                false,
+            ),
+            Err(err) if err.code() == ErrorCode::NotFound && target.allow_tag => {
+                local_tag_target(&repo, source_branch)?
+            }
+            Err(err) => return Err(git_err(OP_FIND_LOCAL_BRANCH, err)),
+        }
+    } else if target.allow_tag {
+        local_tag_target(&repo, source_branch)?
+    } else {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
+    };
     let refspec_prefix = if target.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let refspec = validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{branch_ref}"))?;
+    let destination_ref =
+        if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
+    let refspec =
+        validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    let advertised_oid = advertised_branch_oid(&mut remote, &destination_ref, &session)?;
     source.authenticated();
     let expected_mismatch = || Error::PushRejected {
         remote_name: remote_name.clone(),
         rejections: vec![PushRejection {
-            ref_name: branch_ref.clone(),
+            ref_name: destination_ref.clone(),
             reason: PUSH_EXPECTED_OID_MISMATCH.to_owned(),
         }],
     };
     if target.expected_oid.is_some() && advertised_oid != target.expected_oid {
         return Err(expected_mismatch());
     }
-    if let Some(remote_oid) = advertised_oid {
-        if !target.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
-            return Err(Error::PushNonFastForward {
-                remote_name,
-                branch_name,
-                remote_oid: Some(remote_oid.to_string()),
-                local_oid: local_oid.to_string(),
-            });
+    if !is_tag {
+        if let Some(remote_oid) = advertised_oid {
+            if !target.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
+                return Err(Error::PushNonFastForward {
+                    remote_name,
+                    branch_name,
+                    remote_oid: Some(remote_oid.to_string()),
+                    local_oid: local_oid.to_string(),
+                });
+            }
         }
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
@@ -628,7 +660,7 @@ fn push_named_branch_with_checkpoint(
         &session.url,
         Some(&source_ref),
         Some(local_oid),
-        &branch_ref,
+        &destination_ref,
         advertised_oid,
     )?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
@@ -639,7 +671,7 @@ fn push_named_branch_with_checkpoint(
         callbacks.push_negotiation(|updates| {
             let observed = updates
                 .iter()
-                .find(|update| update.dst_refname_bytes() == branch_ref.as_bytes())
+                .find(|update| update.dst_refname_bytes() == destination_ref.as_bytes())
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
             let result = if target.expected_oid.is_some() && observed != target.expected_oid {
@@ -658,7 +690,7 @@ fn push_named_branch_with_checkpoint(
         });
         callbacks.push_update_reference(|ref_name, status| {
             if let Some(status) = status {
-                if ref_name == branch_ref
+                if ref_name == destination_ref
                     && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)
                 {
                     non_fast_forward.set(true);
@@ -679,7 +711,7 @@ fn push_named_branch_with_checkpoint(
     if let Err(err) = push_result {
         if !target.force && err.code() == ErrorCode::NotFastForward {
             let heads = remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-            let remote_oid = advertised_ref_oid(heads, &branch_ref);
+            let remote_oid = advertised_ref_oid(heads, &destination_ref);
             if let Some(remote_oid) = remote_oid {
                 return Err(Error::PushNonFastForward {
                     remote_name,
@@ -711,6 +743,18 @@ fn push_named_branch_with_checkpoint(
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
         warnings: warning.into_iter().collect(),
     })
+}
+
+fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, bool), Error> {
+    if !git2::Tag::is_valid_name(tag_name) {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
+    }
+    let tag_ref = format!("{LOCAL_TAG_REF_PREFIX}{tag_name}");
+    let reference = repo.find_reference(&tag_ref).map_err(|err| git_err(OP_FIND_LOCAL_TAG, err))?;
+    let oid = reference
+        .target()
+        .ok_or_else(|| Error::Validation { reason: PUSH_REF_WITHOUT_TARGET.to_owned() })?;
+    Ok((tag_ref, oid, true))
 }
 
 pub fn delete_remote_branch(

@@ -254,6 +254,48 @@ fn push_publishes_a_new_branch() {
 }
 
 #[test]
+fn push_publishes_lightweight_and_annotated_tags() {
+    const EXPECTED_TAGS: usize = 2;
+
+    let fixture = common::repository();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture
+        .repo
+        .tag_lightweight(
+            "light1",
+            fixture.repo.find_commit(fixture.head).unwrap().as_object(),
+            false,
+        )
+        .unwrap();
+    fixture
+        .repo
+        .tag(
+            "ann1",
+            fixture.repo.find_commit(fixture.head).unwrap().as_object(),
+            &signature,
+            "annotated tag",
+            false,
+        )
+        .unwrap();
+    let tag_count = fixture.repo.tag_names(None).unwrap().iter().flatten().count();
+    assert_eq!(tag_count, EXPECTED_TAGS);
+
+    let bare_path = init_bare_remote(fixture.temp.path(), "push-tags-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+
+    for tag_name in ["light1", "ann1"] {
+        let (exit, reply) = json_in(&fixture.path, ["push", "origin", tag_name]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "push", "push");
+
+        let local = fixture.repo.find_reference(&format!("refs/tags/{tag_name}")).unwrap();
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        let published = bare.find_reference(&format!("refs/tags/{tag_name}")).unwrap();
+        assert_eq!(published.target(), local.target());
+    }
+}
+
+#[test]
 fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

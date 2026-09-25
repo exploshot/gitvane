@@ -8,7 +8,7 @@ use shared_types::{
 use crate::{
     branch_hygiene::{classify_local_branch, BranchHygieneLimits},
     checkout::delete_branch,
-    remotes::LOCAL_BRANCH_REF_PREFIX,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
     worktrees::{get_worktree_state, list_worktrees, remove_worktree},

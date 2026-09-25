@@ -13,6 +13,7 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
     pre_push_hook,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
         into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
@@ -23,7 +24,6 @@ use crate::{
     validation::canonical_input_path,
 };
 
-pub(crate) use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";

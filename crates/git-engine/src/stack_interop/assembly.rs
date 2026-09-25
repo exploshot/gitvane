@@ -11,7 +11,7 @@ use shared_types::{
 };
 
 use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;

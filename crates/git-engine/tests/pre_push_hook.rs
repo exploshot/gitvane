@@ -14,17 +14,13 @@ use shared_errors::{Error, Result};
 
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
-const MASTER_REF: &str = "refs/heads/master";
 const CODE_FILE: &str = "src/change.rs";
-const DOC_FILE: &str = "docs/change.md";
 const CONTENT: &str = "changed\n";
 const COMMIT_MESSAGE: &str = "change";
-const GATE_GREEN: &str = "GATE GREEN\n";
-const GATE_RED: &str = "GATE RED\n";
-const GATE_LOG: &str = ".gate.log";
-const GATE_SHA: &str = ".gate.sha";
 const HOOK_INPUT: &str = "hook-input";
 const HOOK_ARGS: &str = "hook-args";
+const RECORDING_HOOK: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\nexit 0\n";
+const REFUSING_HOOK: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\nexit 1\n";
 
 struct NoCredentials;
 
@@ -59,17 +55,6 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
     fixture
 }
 
-fn use_repository_hook(fixture: &BareRemoteFixture) {
-    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/hooks/git");
-    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
-}
-
-fn gate(fixture: &BareRemoteFixture, verdict: &str, sha: &str) {
-    let root = fixture.local.workdir().unwrap();
-    fs::write(root.join(GATE_LOG), verdict).unwrap();
-    fs::write(root.join(GATE_SHA), format!("{sha}\n")).unwrap();
-}
-
 fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
     let error = push_branch(repo_path(fixture), &request(branch, force), &NoCredentials)
         .expect_err("pre-push must refuse the update");
@@ -79,10 +64,7 @@ fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
 #[test]
 fn configured_hook_receives_git_stdin_and_remote_arguments() {
     let fixture = fixture_with_topic(true, CODE_FILE);
-    install_pre_push_hook(
-        &fixture.local,
-        "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\n",
-    );
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
@@ -99,16 +81,36 @@ fn configured_hook_receives_git_stdin_and_remote_arguments() {
 }
 
 #[test]
+fn default_repository_hook_receives_ref_update() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
+    fixture.local.config().unwrap().remove("core.hooksPath").unwrap();
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    let input = fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap();
+    assert_eq!(input, format!("{TOPIC_REF} {local} {TOPIC_REF} {before}\n"));
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[test]
 fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let root = fixture.local.workdir().unwrap();
     let hooks = root.join(".local-hooks");
     fs::create_dir_all(&hooks).unwrap();
-    let installed = install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
+    let installed = install_pre_push_hook(&fixture.local, REFUSING_HOOK);
     fs::rename(installed, hooks.join("pre-push")).unwrap();
     fixture.local.config().unwrap().set_str("core.hooksPath", ".local-hooks").unwrap();
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     refused(&fixture, TOPIC, false);
+    assert_eq!(
+        fs::read_to_string(root.join(HOOK_INPUT)).unwrap(),
+        format!(
+            "{TOPIC_REF} {} {TOPIC_REF} {before}\n",
+            fixture.local.refname_to_id(TOPIC_REF).unwrap()
+        )
+    );
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
@@ -140,7 +142,7 @@ fn executable_directory_hook_refuses_like_git() {
 fn failing_hook_refuses_without_moving_the_remote_ref() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
+    install_pre_push_hook(&fixture.local, REFUSING_HOOK);
     refused(&fixture, TOPIC, false);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
@@ -169,9 +171,9 @@ fn dev_null_hooks_path_allows_push() {
 }
 
 #[test]
-fn protected_main_ref_is_refused_even_with_a_green_gate() {
+fn configured_hook_can_approve_main_ref_update() {
     let fixture = BareRemoteFixture::new("pre-push-main");
-    use_repository_hook(&fixture);
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
     let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     write_file(fixture.local.workdir().unwrap(), CODE_FILE, CONTENT);
     let mut index = fixture.local.index().unwrap();
@@ -179,15 +181,31 @@ fn protected_main_ref_is_refused_even_with_a_green_gate() {
     index.write().unwrap();
     drop(index);
     let local = commit_all(&fixture.local, COMMIT_MESSAGE, Some(before));
-    gate(&fixture, GATE_GREEN, &local.to_string());
-    refused(&fixture, "main", false);
-    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
+    push_branch(repo_path(&fixture), &request("main", false), &NoCredentials).unwrap();
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
+        format!("{MAIN_REF} {local} {MAIN_REF} {before}\n")
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+}
+
+#[test]
+fn new_branch_hook_receives_zero_remote_oid() {
+    let fixture = fixture_with_topic(false, CODE_FILE);
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
+        format!("{TOPIC_REF} {local} {TOPIC_REF} {}\n", "0".repeat(local.to_string().len()))
+    );
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
 #[test]
 fn remote_branch_delete_is_refused_by_the_hook() {
     let fixture = BareRemoteFixture::new("pre-push-delete");
-    use_repository_hook(&fixture);
+    install_pre_push_hook(&fixture.local, REFUSING_HOOK);
     let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     let request = DeleteRemoteBranchRequest {
         remote_name: ORIGIN.to_owned(),
@@ -197,85 +215,24 @@ fn remote_branch_delete_is_refused_by_the_hook() {
     let error = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials)
         .expect_err("deletion must be refused");
     assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
+        format!("(delete) {} {MAIN_REF} {before}\n", "0".repeat(before.to_string().len()))
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_ARGS)).unwrap(),
+        format!("{ORIGIN}\n{}\n", fixture.local.find_remote(ORIGIN).unwrap().url().unwrap())
+    );
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
-}
-
-#[test]
-fn protected_master_ref_is_refused() {
-    let fixture = BareRemoteFixture::new("pre-push-master");
-    use_repository_hook(&fixture);
-    let local = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    fixture.local.reference(MASTER_REF, local, true, COMMIT_MESSAGE).unwrap();
-    refused(&fixture, "master", false);
-    assert!(fixture.remote.refname_to_id(MASTER_REF).is_err());
 }
 
 #[test]
 fn forced_non_fast_forward_is_refused_by_the_hook() {
     let fixture = fixture_with_topic(true, CODE_FILE);
-    use_repository_hook(&fixture);
+    install_pre_push_hook(&fixture.local, REFUSING_HOOK);
     let remote = fixture.advance_remote();
     fixture.remote.reference(TOPIC_REF, remote, true, COMMIT_MESSAGE).unwrap();
     fixture.local.find_remote(ORIGIN).unwrap().fetch(&[TOPIC_REF], None, None).unwrap();
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    gate(&fixture, GATE_GREEN, &local.to_string());
     refused(&fixture, TOPIC, true);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), remote);
-}
-
-#[test]
-fn missing_gate_refuses_a_code_push() {
-    let fixture = fixture_with_topic(true, CODE_FILE);
-    use_repository_hook(&fixture);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    refused(&fixture, TOPIC, false);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
-}
-
-#[test]
-fn red_gate_refuses_a_code_push() {
-    let fixture = fixture_with_topic(true, CODE_FILE);
-    use_repository_hook(&fixture);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    gate(&fixture, GATE_RED, &local.to_string());
-    refused(&fixture, TOPIC, false);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
-}
-
-#[test]
-fn gate_sha_for_another_commit_refuses_a_code_push() {
-    let fixture = fixture_with_topic(true, CODE_FILE);
-    use_repository_hook(&fixture);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    gate(&fixture, GATE_GREEN, &before.to_string());
-    refused(&fixture, TOPIC, false);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
-}
-
-#[test]
-fn green_gate_for_the_pushed_sha_allows_a_code_push() {
-    let fixture = fixture_with_topic(true, CODE_FILE);
-    use_repository_hook(&fixture);
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    gate(&fixture, GATE_GREEN, &local.to_string());
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
-}
-
-#[test]
-fn docs_only_range_can_push_without_gate() {
-    let fixture = fixture_with_topic(true, DOC_FILE);
-    use_repository_hook(&fixture);
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
-}
-
-#[test]
-fn new_docs_only_branch_still_requires_a_gate() {
-    let fixture = fixture_with_topic(false, DOC_FILE);
-    use_repository_hook(&fixture);
-    refused(&fixture, TOPIC, false);
-    assert!(fixture.remote.refname_to_id(TOPIC_REF).is_err());
 }

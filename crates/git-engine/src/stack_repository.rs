@@ -10,7 +10,7 @@ use shared_types::{
     StackProviderBinding, StackReconciliation, STACK_SCHEMA_VERSION,
 };
 
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{
     reconcile_stack, rejected, validate_stack, validated_branch_name, BlockedJoin, CommitAncestry,

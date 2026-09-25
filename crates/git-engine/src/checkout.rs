@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
 
 use crate::{
-    remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,

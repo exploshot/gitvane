@@ -6,10 +6,10 @@ use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmis
 
 use crate::{
     credentials::{CredentialSource, RemoteIntent},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
         filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
         validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision, RemoteSession,
-        LOCAL_BRANCH_REF_PREFIX,
     },
     repository::{git_err, open_repository},
     stack_graph::{rejected, STACK_MAX_NODES},

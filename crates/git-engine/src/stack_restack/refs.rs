@@ -6,7 +6,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::validation::canonical_input_path;

@@ -15,7 +15,7 @@ use super::{
     ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
     FOREIGN_STACK_MAX_STACKS,
 };
-use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::validation::nearest_existing_ancestor;
 

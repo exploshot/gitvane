@@ -58,6 +58,10 @@ class SourceFilters(unittest.TestCase):
     def ci_array(self, name):
         return self.read_array(CI_SOURCE.read_text(), rf'const {name} = (\[[^\]]*\])')
 
+    def test_rust_source_excludes_repository_push_policy_hook(self):
+        includes = self.ci_array('RUST_SOURCE')
+        self.assertNotIn('.claude/hooks/git/pre-push', includes)
+
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')
         self.assertIn(CLAUDE_WORKTREES, ignores)

@@ -30,8 +30,7 @@ use shared_errors::{
 };
 
 use crate::{
-    remotes::{RemoteSession, LOCAL_BRANCH_REF_PREFIX},
-    CredentialSource, RemoteIntent,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX, remotes::RemoteSession, CredentialSource, RemoteIntent,
 };
 
 pub const MAX_HOST_BYTES: usize = 253;

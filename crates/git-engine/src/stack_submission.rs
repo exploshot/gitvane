@@ -8,7 +8,8 @@ use shared_types::{
 };
 
 use crate::{
-    remotes::{find_remote, local_branch_oid, validated_remote_name, LOCAL_BRANCH_REF_PREFIX},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::{find_remote, local_branch_oid, validated_remote_name},
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
     stack_graph::{rejected, ValidatedStack},

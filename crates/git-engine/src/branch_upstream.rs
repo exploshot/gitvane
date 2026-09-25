@@ -2,7 +2,7 @@ use git2::{BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
-use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 

@@ -7,7 +7,8 @@ use shared_types::{
 use crate::{
     credentials::CredentialSource,
     rebase::{build_rebase_plan, execute_pull_fast_forward, execute_pull_rebase},
-    remotes::{fetch_remote_cancellable, LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    remotes::fetch_remote_cancellable,
     repository::{git_err, open_repository},
 };
 

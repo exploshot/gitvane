@@ -997,6 +997,22 @@ fn identity_home_token_uses_account_home_instead_of_environment_home() {
 }
 
 #[test]
+fn identity_tilde_uses_account_home_instead_of_environment_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let repo = repository(temp.path());
+    let unique = temp.path().file_name().unwrap().to_str().unwrap();
+    std::fs::write(temp.path().join("home").join(unique), "fixture").unwrap();
+    let invoked = temp.path().join("invoked");
+    script(
+        &temp.path().join("ssh"),
+        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*) printf 'hostname example.test\\nuser git\\nport 22\\nidentityfile /default-key\\n'; exit 0 ;; *'-G'*) printf 'hostname example.test\\nuser git\\nport 22\\nidentityfile ~/{}\\n'; exit 0 ;; esac\nprintf invoked > '{}'\nexit 1\n", unique, invoked.display()),
+    );
+    assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
+    assert!(!invoked.exists());
+}
+
+#[test]
 fn multiple_push_urls_are_refused_before_any_upload() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
@@ -1037,6 +1053,117 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     );
     assert!(matches!(result, Err(Error::RemoteTransport { .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn multiple_remote_urls_are_refused_before_any_upload() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-multiple-urls");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let added = Command::new("git")
+        .arg("-C")
+        .arg(fixture_path(&fixture))
+        .arg("config")
+        .arg("--add")
+        .arg("remote.origin.url")
+        .arg("git@other.test:other.git")
+        .status()
+        .unwrap();
+    assert!(added.success());
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(
+        matches!(result, Err(Error::RemoteTransport { reason }) if reason == "SSH push has multiple configured push URLs")
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn single_push_url_overrides_multiple_fetch_urls() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-one-push-url");
+    local_transport(&fixture);
+    let mut config = fixture.local.config().unwrap();
+    config.set_multivar("remote.origin.url", "^$", "git@other.test:other.git").unwrap();
+    config.set_str("remote.origin.pushurl", REMOTE_URL).unwrap();
+    let new = advance_local(&fixture);
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(result.is_ok());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+#[test]
+fn ssh_fetch_waits_for_a_bounded_staging_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-staging-wait");
+    local_transport(&fixture);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(fixture.local.commondir().join("gitvane-staging.lock"))
+        .unwrap();
+    assert_eq!(
+        unsafe {
+            libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB)
+        },
+        0
+    );
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(lock);
+    });
+    assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
+    holder.join().unwrap();
+}
+
+#[test]
+fn stale_hook_gates_are_swept_before_the_next_push() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-stale-hook-gate");
+    local_transport(&fixture);
+    let stale = fixture.local.commondir().join("gitvane-hook-2147483647-stale");
+    let live = fixture.local.commondir().join(format!("gitvane-hook-{}-live", std::process::id()));
+    std::fs::create_dir(&stale).unwrap();
+    std::fs::create_dir(&live).unwrap();
+    let new = advance_local(&fixture);
+    let pushed = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(pushed.is_ok());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert!(!stale.exists());
+    assert!(live.exists());
 }
 
 #[test]

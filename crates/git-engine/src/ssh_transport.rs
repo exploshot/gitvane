@@ -144,10 +144,14 @@ const SSH_FETCH_BUSY: &str = "SSH fetch staging is busy";
 const SSH_COMMAND_STOPPED: &str = "SSH transport command stopped";
 const REMOTE_CONFIG_PREFIX: &str = "remote.";
 const PUSH_URL_CONFIG_SUFFIX: &str = ".pushurl";
+const URL_CONFIG_SUFFIX: &str = ".url";
 const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
 const PATH_SEPARATOR: char = '/';
+const SHELL_QUOTE: char = '\'';
+const SHELL_ESCAPED_QUOTE: &str = "'\\''";
+const STAGING_LOCK_WAIT: Duration = Duration::from_secs(2);
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(
@@ -181,7 +185,7 @@ pub(super) fn fetch(
     let before = references(repo)?;
     let mut nonce = [0_u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| Error::RemoteTransport { reason: STAGING_FAILED })?;
-    let stage = format!("{STAGING_PREFIX}/{:032x}", u128::from_ne_bytes(nonce));
+    let stage = format!("{STAGING_PREFIX}{PATH_SEPARATOR}{:032x}", u128::from_ne_bytes(nonce));
     if !staged_references(repo, &stage)?.is_empty() {
         return Err(Error::RemoteTransport { reason: STAGING_FAILED });
     }
@@ -197,7 +201,9 @@ pub(super) fn fetch(
     command.arg(ARGUMENT_END).arg(remote_name);
     command.args(mappings.iter().map(|mapping| &mapping.fetch_refspec));
     if request.download_tags {
-        command.arg(format!("{FORCE_PREFIX}{TAG_GLOB}:{stage}{STAGING_TAG_PREFIX}{GLOB}"));
+        command.arg(format!(
+            "{FORCE_PREFIX}{TAG_GLOB}{REFSPEC_SEPARATOR}{stage}{STAGING_TAG_PREFIX}{GLOB}"
+        ));
     }
     let progress = || {
         if let Some(checkpoint) = checkpoint {
@@ -274,12 +280,15 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
                 .ok_or_else(|| Error::RemoteTransport { reason: STAGING_FAILED })?;
             let wildcard = source.ends_with(GLOB);
             let prefix = format!("{stage}/{index}/");
-            let staged =
-                if wildcard { format!("{prefix}*") } else { format!("{prefix}{STAGING_VALUE}") };
+            let staged = if wildcard {
+                format!("{prefix}{GLOB}")
+            } else {
+                format!("{prefix}{STAGING_VALUE}")
+            };
             Ok(StagedMapping {
                 prefix,
                 destination: destination.to_owned(),
-                fetch_refspec: format!("{FORCE_PREFIX}{source}:{staged}"),
+                fetch_refspec: format!("{FORCE_PREFIX}{source}{REFSPEC_SEPARATOR}{staged}"),
                 forced,
                 wildcard,
             })
@@ -331,7 +340,16 @@ fn try_lock_staging(repo: &Repository) -> Result<Option<File>, Error> {
 }
 
 fn lock_staging(repo: &Repository) -> Result<File, Error> {
-    try_lock_staging(repo)?.ok_or(Error::RemoteTransport { reason: SSH_FETCH_BUSY })
+    let started = Instant::now();
+    loop {
+        if let Some(lock) = try_lock_staging(repo)? {
+            return Ok(lock);
+        }
+        if started.elapsed() >= STAGING_LOCK_WAIT {
+            return Err(Error::RemoteTransport { reason: SSH_FETCH_BUSY });
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
 }
 
 fn sweep_stale_staging_if_idle(repo: &Repository) -> Result<(), Error> {
@@ -417,8 +435,10 @@ struct HookGate {
 
 impl HookGate {
     fn new(repo: &Repository) -> Result<Self, Error> {
+        sweep_stale_hook_gates(repo)?;
+        let prefix = format!("{HOOK_GATE_PREFIX}{}-", std::process::id());
         let directory = tempfile::Builder::new()
-            .prefix(HOOK_GATE_PREFIX)
+            .prefix(&prefix)
             .tempdir_in(repo.commondir())
             .map_err(|_| hook_gate_failed())?;
         let hook = directory.path().join(PRE_PUSH_HOOK);
@@ -472,6 +492,30 @@ impl HookGate {
     fn running_user_hook(&self) -> bool {
         self.completed.get() && !self.directory.path().join(HOOK_DONE_FILE).exists()
     }
+}
+
+fn sweep_stale_hook_gates(repo: &Repository) -> Result<(), Error> {
+    for entry in std::fs::read_dir(repo.commondir()).map_err(|_| hook_gate_failed())? {
+        let entry = entry.map_err(|_| hook_gate_failed())?;
+        if !entry.file_type().map_err(|_| hook_gate_failed())?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|name| name.strip_prefix(HOOK_GATE_PREFIX)) else {
+            continue;
+        };
+        let Some((owner, _)) = name.split_once('-') else { continue };
+        let Ok(owner) = owner.parse::<libc::pid_t>() else { continue };
+        if owner <= 0 {
+            continue;
+        }
+        if unsafe { libc::kill(owner, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            std::fs::remove_dir_all(entry.path()).map_err(|_| hook_gate_failed())?;
+        }
+    }
+    Ok(())
 }
 
 fn hook_gate_failed() -> Error {
@@ -572,7 +616,10 @@ pub(super) fn push(
     if request.force {
         command.arg(FORCE_FLAG);
     }
-    command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{branch_ref}:{branch_ref}"));
+    command
+        .arg(ARGUMENT_END)
+        .arg(remote_name)
+        .arg(format!("{branch_ref}{REFSPEC_SEPARATOR}{branch_ref}"));
     run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
         .map_err(|error| {
             classify_push_error(
@@ -631,10 +678,10 @@ pub(super) fn delete(
         .arg(PUSH)
         .arg(NO_FOLLOW_TAGS_FLAG)
         .arg(PROGRESS_FLAG)
-        .arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}:{expected_oid}"))
+        .arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{expected_oid}"))
         .arg(ARGUMENT_END)
         .arg(remote_name)
-        .arg(format!(":{branch_ref}"));
+        .arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));
     run_push(&gate, &mut command, interactive, true, checkpoint).map_err(|error| {
         classify_push_error(
             error,
@@ -675,24 +722,28 @@ fn authorize(
 
 fn require_single_push_url(repo: &Repository, remote_name: &str) -> Result<(), Error> {
     let config = repo.config().map_err(|_| transport_failed())?;
-    let pattern = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{PUSH_URL_CONFIG_SUFFIX}");
+    let push_url_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{PUSH_URL_CONFIG_SUFFIX}");
+    let url_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{URL_CONFIG_SUFFIX}");
     let mut entries = config.entries(None).map_err(|_| transport_failed())?;
-    let mut count = 0;
+    let mut push_urls = 0;
+    let mut urls = 0;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|_| transport_failed())?;
-        if entry.name() != Some(pattern.as_str()) {
-            continue;
+        match entry.name() {
+            Some(name) if name == push_url_key => push_urls += 1,
+            Some(name) if name == url_key => urls += 1,
+            _ => {}
         }
-        count += 1;
-        if count > 1 {
-            return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
-        }
+    }
+    let effective_urls = if push_urls > 0 { push_urls } else { urls };
+    if effective_urls != 1 {
+        return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
     }
     Ok(())
 }
 
 fn shell_quoted(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    format!("{SHELL_QUOTE}{}{SHELL_QUOTE}", value.replace(SHELL_QUOTE, SHELL_ESCAPED_QUOTE))
 }
 
 fn git(repo_path: &str, interactive: bool, policy: &SshTransport) -> Command {
@@ -749,7 +800,7 @@ fn run(
     } else {
         None
     };
-    let result = drive(&mut child, cancelled, checkpoint, foreground.is_some(), gate);
+    let result = drive(&mut child, cancelled, checkpoint, interactive, foreground.as_ref(), gate);
     let cleanup = if result.as_ref().is_ok_and(|output| output.status.success()) {
         child.wait().map(|_| ()).map_err(|_| transport_failed())
     } else {
@@ -888,8 +939,21 @@ impl TerminalForeground {
         Ok(Some(foreground))
     }
 
-    fn restore(self) -> Result<(), Error> {
+    fn restore(&self) -> Result<(), Error> {
         set_terminal_group(&self.terminal, self.original_group)
+    }
+
+    fn suspend_child(&self, child: &Child) -> Result<(), Error> {
+        self.restore()?;
+        if unsafe { libc::kill(0, libc::SIGTSTP) } == -1 {
+            return Err(transport_failed());
+        }
+        let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
+        set_terminal_group(&self.terminal, group)?;
+        match kill_process_group(child_pid(child)?, Signal::CONT) {
+            Ok(()) | Err(Errno::SRCH) => Ok(()),
+            Err(_) => Err(transport_failed()),
+        }
     }
 }
 
@@ -942,6 +1006,7 @@ fn drive(
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     interactive: bool,
+    foreground: Option<&TerminalForeground>,
     gate: Option<&HookGate>,
 ) -> Result<Output, Error> {
     let mut stdout = child.stdout.take().ok_or_else(transport_failed)?;
@@ -965,6 +1030,11 @@ fn drive(
             return Ok(Output { status, stdout: out, stderr: err });
         }
         if child_stopped(child)? {
+            if let Some(foreground) = foreground {
+                foreground.suspend_child(child)?;
+                last_progress = Instant::now();
+                continue;
+            }
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
         }
         if cancelled() {
@@ -1236,15 +1306,7 @@ fn current_user_home() -> Result<PathBuf, Error> {
             &mut result,
         )
     };
-    if status != 0 || result.is_null() {
-        return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
-    }
-    let directory_pointer = unsafe { (*result).pw_dir };
-    if directory_pointer.is_null() {
-        return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
-    }
-    let directory = unsafe { CStr::from_ptr(directory_pointer) };
-    Ok(PathBuf::from(OsStr::from_bytes(directory.to_bytes())))
+    account_home(status, result)
 }
 
 fn user_home(user: &str) -> Result<PathBuf, Error> {
@@ -1262,10 +1324,14 @@ fn user_home(user: &str) -> Result<PathBuf, Error> {
             &mut result,
         )
     };
-    if status != 0 || result.is_null() {
+    account_home(status, result)
+}
+
+fn account_home(status: libc::c_int, account: *mut libc::passwd) -> Result<PathBuf, Error> {
+    if status != 0 || account.is_null() {
         return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
     }
-    let directory_pointer = unsafe { (*result).pw_dir };
+    let directory_pointer = unsafe { (*account).pw_dir };
     if directory_pointer.is_null() {
         return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE });
     }

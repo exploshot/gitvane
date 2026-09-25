@@ -58,7 +58,14 @@ where
     let before_tips =
         before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
     if before != after
-        || selected.tips().iter().any(|tip| !before_tips.contains(&(tip.name(), tip.target_oid())))
+        || selected.tips().iter().any(|tip| {
+            !before_tips.contains(&(tip.name(), tip.target_oid()))
+                && !filter.and_then(|value| value.solo_ref.as_deref()).is_some_and(|solo| {
+                    crate::validation::is_canonical_oid(solo)
+                        && tip.name() == solo
+                        && tip.target_oid() == solo
+                })
+        })
     {
         return Err(invalid(CHANGED_REFS));
     }

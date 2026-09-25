@@ -85,7 +85,7 @@ pub use diff::{
     get_worktree_wip_diff_with_checkpoint, list_diff_files,
 };
 pub use diff_context::get_diff_context;
-pub use diff_stats::get_diff_file_stats;
+pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
@@ -163,6 +163,7 @@ pub use submodules::{
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
 pub use tags::create_tag;
+pub use validation::is_canonical_oid;
 pub use watch_paths::{
     repository_recovery_ref_watch_root, repository_recovery_watch_roots, repository_watch_paths,
 };

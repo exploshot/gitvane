@@ -16,6 +16,7 @@ const STATS_HEADERS: [&str; 4] = ["PATH", "ADDED", "DELETED", "NOTE"];
 const TEXT_NOTE: &str = "-";
 const BINARY_NOTE: &str = "binary";
 const UNAVAILABLE_MARKER: &str = "?";
+const TRUNCATED_MARKER: &str = "(truncated)";
 const UNKNOWN_PATH: &str = "(unknown)";
 const HUNKS_TITLE: &str = "Hunks";
 const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
@@ -140,6 +141,12 @@ fn stat_row(entry: &DiffFileStats) -> [String; 4] {
             UNAVAILABLE_MARKER.to_owned(),
             UNAVAILABLE_MARKER.to_owned(),
             sanitize(reason),
+        ],
+        DiffFileStats::Truncated { shown, total } => [
+            TRUNCATED_MARKER.to_owned(),
+            UNAVAILABLE_MARKER.to_owned(),
+            UNAVAILABLE_MARKER.to_owned(),
+            format!("Showing {shown} of {total} changed files"),
         ],
     }
 }

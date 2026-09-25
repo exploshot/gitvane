@@ -35,7 +35,8 @@ impl ReadOperation {
                     filter.hidden_refs.len() <= FILTER_REFS
                         && filter.hidden_refs.iter().chain(filter.solo_ref.iter()).all(|name| {
                             name.len() <= REF_BYTES
-                                && name.starts_with(REF_PREFIX)
+                                && (name.starts_with(REF_PREFIX)
+                                    || git_engine::is_canonical_oid(name))
                                 && !name.chars().any(char::is_control)
                         })
                 })

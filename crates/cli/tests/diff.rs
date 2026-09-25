@@ -164,6 +164,22 @@ fn a_malformed_range_is_rejected_as_invalid_input() {
 }
 
 #[test]
+fn three_dot_range_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--range", "HEAD...HEAD"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn diff_help_describes_stat_path_requirements() {
+    let output = common::gv(["diff", "--help"]);
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("whole range or 1 to 32 explicit paths"));
+}
+
+#[test]
 fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
     let fixture = common::repository();
     let added_file_count = 33;

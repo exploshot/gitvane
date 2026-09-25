@@ -10,6 +10,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
 const RANGE_SEPARATOR: &str = "..";
+const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const NAME_ONLY_WITH_PATHS: &str = "--name-only does not accept an explicit path filter";
 const MULTIPLE_PATHS_UNSUPPORTED: &str =
@@ -32,6 +33,13 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     let (old, new) = value
         .split_once(RANGE_SEPARATOR)
         .ok_or_else(|| Error::Validation { reason: MALFORMED_RANGE.to_owned() })?;
+    if old.is_empty()
+        || new.is_empty()
+        || value.contains(THREE_DOT_SEPARATOR)
+        || new.contains(RANGE_SEPARATOR)
+    {
+        return Err(Error::Validation { reason: MALFORMED_RANGE.to_owned() });
+    }
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 

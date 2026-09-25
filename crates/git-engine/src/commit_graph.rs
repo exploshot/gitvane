@@ -394,7 +394,7 @@ fn validate_seed_filter(filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
         return Ok(());
     };
     if filter.hidden_refs.len() > MAX_GRAPH_SEED_TIPS
-        || filter.hidden_refs.iter().any(|name| !is_full_ref(name))
+        || filter.hidden_refs.iter().any(|name| !is_full_oid(name) && !is_full_ref(name))
         || filter.solo_ref.as_ref().is_some_and(|name| !is_full_oid(name) && !is_full_ref(name))
     {
         return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
@@ -409,7 +409,7 @@ fn is_full_ref(value: &str) -> bool {
 }
 
 fn is_full_oid(value: &str) -> bool {
-    value.len() == GRAPH_SHA1_HEX_BYTES && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    crate::validation::is_canonical_oid(value)
 }
 
 struct SeedSelection<'a> {
@@ -490,6 +490,16 @@ fn collect_seed_tips(
             WORKTREE_HEAD_OPERATION,
             &selection,
         )?;
+    }
+
+    if let Some(filter) = filter {
+        let hidden_oids: HashSet<&str> = filter
+            .hidden_refs
+            .iter()
+            .filter(|value| is_full_oid(value))
+            .map(String::as_str)
+            .collect();
+        seed_tips.retain(|tip| !hidden_oids.contains(tip.target_oid.to_string().as_str()));
     }
 
     if filter.is_some() && seed_tips.is_empty() {

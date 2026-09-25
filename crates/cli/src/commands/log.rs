@@ -11,11 +11,11 @@ const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
 const CURSOR_SEPARATOR: char = ':';
 const HIDDEN_REF_PREFIX: char = '^';
+const REF_PREFIX: &str = "refs/";
 const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
-const HIDDEN_REF_MUST_BE_QUALIFIED: &str = "hidden ref filter must be fully qualified";
 const MULTIPLE_POSITIVE_REFS: &str =
     "at most one positive ref filter is supported; prefix the rest with '^' to hide them";
 const MIXED_SOLO_AND_HIDDEN: &str =
@@ -72,14 +72,8 @@ async fn seed_filter(target: &Target, refs: &[String]) -> Result<Option<GraphSee
     for reference in refs {
         match reference.strip_prefix(HIDDEN_REF_PREFIX) {
             Some(rest) if !rest.is_empty() => {
-                resolve_revision(target, COMMAND, rest).await?;
-                if !rest.starts_with("refs/") {
-                    return Err(Error::Validation {
-                        reason: HIDDEN_REF_MUST_BE_QUALIFIED.to_owned(),
-                    }
-                    .into());
-                }
-                hidden.push(rest.to_owned());
+                let resolved = resolve_revision(target, COMMAND, rest).await?;
+                hidden.push(if rest.starts_with(REF_PREFIX) { rest.to_owned() } else { resolved });
             }
             Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
             None => positive.push(resolve_revision(target, COMMAND, reference).await?),

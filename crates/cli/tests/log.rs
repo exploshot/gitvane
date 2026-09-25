@@ -157,6 +157,20 @@ fn log_resolves_short_ids_and_parent_expressions() {
     assert_ne!(second, fixture.head);
 }
 
+#[test]
+fn hidden_short_id_and_parent_expression_are_accepted() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let short = &fixture.head.to_string()[..8];
+    for hidden in [format!("^{short}"), "^HEAD~1".to_owned()] {
+        let (exit, reply) = json_in(&fixture.path, ["log", &hidden]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     let fixture = common::repository();

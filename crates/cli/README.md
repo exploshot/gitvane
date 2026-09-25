@@ -61,12 +61,16 @@ For operations and errors requested with `--json`, standard output contains one
 JSON document and a newline. Success has
 `schemaVersion: 1`, `status: "success"`, and the shared runtime `result`
 (`operation: "worktrees"`, `data: Worktree[]`). Failure has `schemaVersion: 1`,
-`status: "failure"`, `code`, and diagnostic `message`. Codes are
-`invalidArguments` or `repositoryReadFailed`; messages are not stable codes.
-Exit status is zero for success/help/version, one for repository refusal, and
-two for invalid arguments. Argument errors without `--json` use conventional
-Clap diagnostics on stderr; help/version use plain text on stdout. Output-channel failures
-are propagated as typed errors on stderr because stdout cannot be relied on.
+`status: "failure"`, `code`, `class`, and diagnostic `message`. The `gv schema`
+command lists the current error codes and exit classes; messages are not stable
+codes. Exit status is 0 for success/help/version, 1 for internal errors, 2 for
+invalid input, 3 for not found, 4 for refusal, 5 for conflict, 6 for busy,
+7 for credentials, and 8 for transport errors. An unknown revision returns
+`revision_not_found` with exit 3; a malformed revision returns `invalid_input`
+with exit 2. The JSON envelope remains at schema version 1. Argument errors
+without `--json` use conventional Clap diagnostics on stderr; help/version use
+plain text on stdout. Output-channel failures are propagated as typed errors on
+stderr because stdout cannot be relied on.
 
 This is the initial read-only Tier-B slice, not completion of NGG-476. Tier-A
 stack/review/inbox commands, detailed refusal taxonomy, command schemas,

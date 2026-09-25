@@ -106,6 +106,34 @@ fn streaming_keeps_captured_tips_while_all_ref_changes_invalidate_new_identity()
 }
 
 #[test]
+fn indexed_history_accepts_a_canonical_commit_id_seed() {
+    let (directory, repo, merge) = fixture();
+    let parent = repo.find_commit(merge).unwrap().parent_id(0).unwrap();
+    let filter = GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: Some(parent.to_string()) };
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), Some(&filter), || {
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(snapshot.refs().tips().len(), 1);
+    assert_eq!(snapshot.refs().tips()[0].target_oid(), parent.to_string());
+    let mut nodes = Vec::new();
+    let count = stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |_, batch| {
+            nodes.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(nodes.len(), count as usize);
+    assert!(nodes.iter().any(|node| node.sha == parent.to_string()));
+}
+
+#[test]
 fn cancellation_stops_before_publishing_the_next_batch_and_during_prepass() {
     let (directory, _, _) = fixture();
     let snapshot =

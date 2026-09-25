@@ -15,10 +15,10 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
     }
     let repo = open_repository(repo_path)?;
     let object = repo.revparse_single(revision).map_err(|error| match error.code() {
-        ErrorCode::NotFound
-        | ErrorCode::UnbornBranch
-        | ErrorCode::InvalidSpec
-        | ErrorCode::Invalid => Error::RevisionNotFound { revision: revision.to_owned() },
+        ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
+        ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
+            Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") }
+        }
         ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: revision.to_owned() },
         _ => git_err(RESOLVE_REVISION, error),
     })?;

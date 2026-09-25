@@ -6,18 +6,30 @@ use shared_types::{DiffFileStats, DiffTarget};
 
 use crate::diff::{live_diff, tree_diff, validate_single_file, workdir_diff};
 use crate::repository::{git_err, open_repository};
+use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
 use crate::validation::validated_path;
 
 const MAX_STATS_PATHS: usize = 32;
 const INVALID_STATS_BATCH: &str = "Diff count requests require 1 to 32 unique file paths";
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
+const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
     target: &DiffTarget,
     paths: &[String],
 ) -> Result<Vec<DiffFileStats>, Error> {
+    get_diff_file_stats_with_checkpoint(repo_path, target, paths, &|| Ok(()))
+}
+
+pub fn get_diff_file_stats_with_checkpoint(
+    repo_path: &str,
+    target: &DiffTarget,
+    paths: &[String],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFileStats>, Error> {
+    checkpoint()?;
     if paths.len() > MAX_STATS_PATHS || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
         return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
     }
@@ -30,30 +42,52 @@ pub fn get_diff_file_stats(
             return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
         };
         let diff = tree_diff(&repo, Some(old_sha), new_sha, None)?;
-        return diff
-            .deltas()
-            .enumerate()
-            .map(|(index, delta)| {
-                let path = delta
-                    .new_file()
-                    .path()
-                    .or_else(|| delta.old_file().path())
-                    .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
-                    .to_string_lossy()
-                    .into_owned();
-                stat_for_delta(&diff, index, path)
-            })
-            .collect();
+        let total = diff.deltas().len();
+        let mut stats = Vec::new();
+        let mut bytes = 0u64;
+        for (index, delta) in diff.deltas().enumerate() {
+            checkpoint()?;
+            let next_bytes = bytes
+                .checked_add(delta.old_file().size())
+                .and_then(|size| size.checked_add(delta.new_file().size()));
+            let Some(next_bytes) = next_bytes.filter(|size| {
+                index < MAX_REVIEW_DIFF_FILES && *size <= MAX_REVIEW_DIFF_PATCH_BYTES as u64
+            }) else {
+                stats.push(DiffFileStats::Truncated {
+                    shown: u32::try_from(stats.len())
+                        .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
+                    total: u32::try_from(total)
+                        .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
+                });
+                break;
+            };
+            bytes = next_bytes;
+            let path = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path())
+                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
+                .to_string_lossy()
+                .into_owned();
+            stats.push(stat_for_delta(&diff, index, path)?);
+            checkpoint()?;
+        }
+        return Ok(stats);
     }
-    Ok(paths
+    paths
         .iter()
-        .map(|path| match file_stats(&repo, target, path) {
-            Ok(stats) => stats,
-            Err(error) => {
-                DiffFileStats::Unavailable { path: path.clone(), reason: error.to_string() }
-            }
+        .map(|path| {
+            checkpoint()?;
+            let stats = match file_stats(&repo, target, path) {
+                Ok(stats) => stats,
+                Err(error) => {
+                    DiffFileStats::Unavailable { path: path.clone(), reason: error.to_string() }
+                }
+            };
+            checkpoint()?;
+            Ok(stats)
         })
-        .collect())
+        .collect()
 }
 
 fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<DiffFileStats, Error> {

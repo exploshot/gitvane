@@ -129,7 +129,7 @@ fn stacked_fixture() -> StackedFixture {
 }
 
 #[test]
-fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
+fn a_data_directory_without_a_database_is_initialized_for_stack_list() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
     let database = store::sql_database_path(data_dir.path());
@@ -141,10 +141,10 @@ fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
         .output()
         .unwrap();
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["status"], "failure", "{reply}");
-    assert!(!database.exists());
+    assert_success(&reply, "stack.list", "list");
+    assert!(database.is_file());
 }
 
 #[test]

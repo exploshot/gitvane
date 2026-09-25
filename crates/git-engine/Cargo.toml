@@ -8,6 +8,10 @@ license.workspace = true
 name = "git_engine"
 path = "src/lib.rs"
 
+[[bin]]
+name = "gitvane-structural-helper"
+path = "src/bin/gitvane-structural-helper.rs"
+
 [dependencies]
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }

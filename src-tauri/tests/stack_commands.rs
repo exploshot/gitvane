@@ -1464,6 +1464,7 @@ async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_reposito
             provider: ProviderKind::GitHub,
             account_id: "account-1".to_string(),
             remote_repository_id: "remote-1".to_string(),
+            source_repository_id: None,
             change_request_number,
             last_seen_head_oid: entry.tip_oid.clone(),
             target_branch: TRUNK_BRANCH.to_string(),

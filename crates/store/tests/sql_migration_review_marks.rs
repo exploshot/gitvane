@@ -4,7 +4,9 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    created_table_names, open_before_stack_binding_source_repository, scratch, user_table_names,
+};
 
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
@@ -49,7 +51,7 @@ fn review_marks_migration_drops_only_its_own_tables() {
     assert_eq!(declared, expected);
 
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     let reverted_structural =
         connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
     assert_eq!(reverted_structural.to_string(), STRUCTURAL_RESOLUTION_VERSION);

@@ -180,6 +180,7 @@ function isSubmissionBinding(value: unknown): boolean {
   return isRecord(value) && typeof value.provider === 'string' &&
     (value.provider === 'gitHub' || value.provider === 'gitLab') &&
     typeof value.accountId === 'string' && typeof value.remoteRepositoryId === 'string' &&
+    (value.sourceRepositoryId === null || typeof value.sourceRepositoryId === 'string') &&
     typeof value.changeRequestNumber === 'number' && Number.isSafeInteger(value.changeRequestNumber) &&
     typeof value.lastSeenHeadOid === 'string' && typeof value.targetBranch === 'string' &&
     (value.state === 'open' || value.state === 'closed' || value.state === 'merged' || value.state === 'locked')

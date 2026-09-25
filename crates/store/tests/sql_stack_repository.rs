@@ -21,6 +21,7 @@ fn binding() -> StackProviderBindingDetails {
         provider: StoredProviderKind::GitHub,
         account_id: "acct-1".to_string(),
         remote_repository_id: "repo-1".to_string(),
+        source_repository_id: None,
         change_request_number: 42,
         last_seen_head_oid: seeded_oid("04"),
         target_branch: "main".to_string(),
@@ -88,7 +89,9 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
     let mut base = stack_node("base", "01");
     base.provider_binding = None;
     let mut left = stack_node("left", "02");
-    left.provider_binding = Some(binding());
+    let mut fork_binding = binding();
+    fork_binding.source_repository_id = Some("fork-1".to_string());
+    left.provider_binding = Some(fork_binding);
     let right = stack_node("right", "03");
 
     let mut record = stack(

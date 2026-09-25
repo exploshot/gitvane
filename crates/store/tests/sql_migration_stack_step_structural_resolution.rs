@@ -11,13 +11,14 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, seed_historical_stack,
-    stack_operation, stack_step, stack_step_resolved, STACK_REPOSITORY_IDENTITY,
+    applied_migration_versions, open_before_stack_binding_source_repository, open_in, revert_after,
+    scratch, seed_historical_stack, stack_operation, stack_step, stack_step_resolved,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
 };
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
-const MIGRATION_COUNT: usize = 35;
+const MIGRATION_COUNT: usize = 36;
 const STACK_ID: &str = "stack-structural-resolution";
 const EXPECTED_LEGACY_RESOLUTIONS: [Option<&str>; 3] =
     [None, Some("cherry_pick"), Some("synthetic_anchor")];
@@ -135,7 +136,7 @@ fn operation_count(connection: &mut SqliteConnection) -> i64 {
 }
 
 #[test]
-fn structural_resolution_is_the_latest_gap_free_migration_and_reverts_cleanly() {
+fn structural_resolution_precedes_the_latest_gap_free_migration_and_reverts_cleanly() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
         .expect("embedded migrations");
     assert_eq!(embedded.len(), MIGRATION_COUNT);
@@ -144,18 +145,20 @@ fn structural_resolution_is_the_latest_gap_free_migration_and_reverts_cleanly() 
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 1], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 1], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 2], STRUCTURAL_RESOLUTION_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, STRUCTURAL_RESOLUTION_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), MIGRATION_COUNT);
+    assert_eq!(applied.len(), MIGRATION_COUNT - 1);
     assert_eq!(applied.last().map(String::as_str), Some(STRUCTURAL_RESOLUTION_VERSION));
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
     assert_eq!(reverted.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 1);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 2);
     assert_eq!(after_revert.last().map(String::as_str), Some(FROZEN_BRANCHES_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply structural resolution");
@@ -315,7 +318,7 @@ fn structural_resolution_check_rejects_a_partial_or_mismatched_raw_row() {
 #[test]
 fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation =
         journal(vec![structural_step(0, 1, StoredStackResolutionProvenance::HumanApproved)]);
@@ -342,7 +345,7 @@ fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
 #[test]
 fn structural_resolution_downgrade_carries_legacy_rows_back_to_34() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");

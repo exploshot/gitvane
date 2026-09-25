@@ -27,6 +27,8 @@ const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
+const HEAD_REVISION: &str = "HEAD";
+const HEAD_REVISION_ALIAS: &str = "@";
 
 pub fn checkout_branch(
     repo_path: &str,
@@ -34,6 +36,21 @@ pub fn checkout_branch(
 ) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
+    if matches!(request.target.as_str(), HEAD_REVISION | HEAD_REVISION_ALIAS)
+        && !repo.head_detached().map_err(|err| git_err(CHECKOUT, err))?
+    {
+        let head = repo.head().map_err(|err| git_err(CHECKOUT, err))?;
+        let branch_name = head
+            .shorthand()
+            .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?
+            .to_owned();
+        let commit = head.peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
+        return Ok(CheckoutOutcome {
+            head_oid: Some(commit.id().to_string()),
+            branch_name: Some(branch_name),
+            refusal_reason: None,
+        });
+    }
     let Some((branch, remote)) = resolve_branch(&repo, &request.target)? else {
         let oid = crate::revision::resolve_revision(repo_path, &request.target)?;
         let commit =

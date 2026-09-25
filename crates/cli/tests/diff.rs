@@ -4,6 +4,7 @@ use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRAC
 use std::path::Path;
 
 const ABBREV_LEN: usize = 8;
+const RELEASE_TAG: &str = "v1.0";
 
 fn stage_tracked(repo: &git2::Repository) {
     let mut index = repo.index().unwrap();
@@ -253,6 +254,23 @@ fn commit_selector_resolves_parent_expression() {
     assert_success(&reply, "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), tree.len());
+    assert!(!files.is_empty());
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
+fn commit_selector_resolves_annotated_tag_commit_expression() {
+    let fixture = common::repository();
+    let object = fixture.repo.find_object(fixture.head, None).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    fixture.repo.tag(RELEASE_TAG, &object, &signature, "release", false).unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+
+    let revision = format!("{RELEASE_TAG}^{{commit}}");
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", &revision]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
     assert!(!files.is_empty());
     assert_eq!(files[0]["newPath"], TRACKED);
 }

@@ -58,6 +58,17 @@ fn checkout_topic(fixture: &Fixture) {
     assert_success(&reply, "checkout", "checkout");
 }
 
+fn assert_current_head_checkout_stays_on_branch(fixture: &Fixture, target: &str) {
+    let head_before = fixture.repo.head().unwrap().target();
+    let (exit, reply) = json_in(&fixture.path, ["checkout", target]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkout");
+    assert_eq!(reply["result"]["data"]["headOid"], head_before.unwrap().to_string());
+    assert_eq!(reply["result"]["data"]["branchName"], "topic");
+    assert!(!fixture.repo.head_detached().unwrap());
+    assert_eq!(fixture.repo.head().unwrap().shorthand().unwrap(), "topic");
+}
+
 #[test]
 fn checkout_resolves_full_and_short_commit_ids() {
     let fixture = common::repository();
@@ -89,6 +100,22 @@ fn checkout_resolves_annotated_tag() {
 }
 
 #[test]
+fn checkout_head_stays_on_current_branch() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_current_head_checkout_stays_on_branch(&fixture, "HEAD");
+}
+
+#[test]
+fn checkout_at_stays_on_current_branch() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_current_head_checkout_stays_on_branch(&fixture, "@");
+}
+
+#[test]
 fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
     let fixture = common::repository();
     create_topic_branch(&fixture);
@@ -99,6 +126,7 @@ fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
     let (exit, reply) = json_in(&fixture.path, ["checkout", &target]);
     assert_eq!(exit, 1);
     assert_failure(&reply, "git", "internal");
+    assert!(reply["message"].as_str().unwrap().contains(TRACKED));
     assert_eq!(fixture.repo.head().unwrap().target(), head_before);
     assert!(!fixture.repo.head_detached().unwrap());
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());

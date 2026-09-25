@@ -46,6 +46,10 @@ impl RepositoryLeaseHold {
         self.permit.handoff().map_err(|error| map_lease_error(&self.admission, error))
     }
 
+    pub fn in_process_handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {
+        self.permit.in_process_handoff().map_err(|error| map_lease_error(&self.admission, error))
+    }
+
     pub fn release(self) -> Result<(), Error> {
         let Self { admission, permit, .. } = self;
         permit.release().map_err(|error| map_lease_error(&admission, error))

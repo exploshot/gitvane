@@ -1,16 +1,17 @@
-use crate::reply::{Failure, Output, Reply};
+use crate::reply::{to_value, Failure, Output, Reply};
 use crate::target::Target;
 use crate::views;
 use crate::GlobalArgs;
-use clap::{CommandFactory, Subcommand};
+use clap::Subcommand;
 use serde::Serialize;
+use serde_json::Value;
 use shared_errors::Error;
 use std::ffi::OsString;
+use std::future::Future;
 use std::io::Write;
-use std::process::{Command, Stdio};
-use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{Child, Command as AsyncCommand};
+use std::process::Command;
+use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
     break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseHold,
     RepositoryLeaseState, RepositoryLeaseView,
@@ -32,26 +33,6 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
-const MCP_TAKE_REQUIRES_COMMAND: &str =
-    "gv mcp lease.take requires a trailing -- COMMAND; empty argv would block the MCP transport";
-const MCP_TAKE_COMMAND_WORD_MCP: &str = "mcp";
-const MCP_TAKE_COMMAND_WORD_LEASE: &str = "lease";
-const MCP_TAKE_COMMAND_FLAG_PREFIX: &str = "-";
-const MCP_TAKE_COMMAND_NOT_UTF8: &str = "gv mcp lease.take command must be valid UTF-8";
-const MCP_TAKE_COMMAND_REJECTED: &str =
-    "gv mcp lease.take command must name a known gv subcommand, not mcp, lease, a flag, or an unrecognized word";
-const MCP_CHILD_CURRENT_EXE_OPERATION: &str = "cli_mcp_lease_take_current_exe";
-const MCP_CHILD_SPAWN_OPERATION: &str = "cli_mcp_lease_take_child_spawn";
-const MCP_CHILD_PIPE_OPERATION: &str = "cli_mcp_lease_take_child_pipe";
-const MCP_CHILD_WAIT_OPERATION: &str = "cli_mcp_lease_take_child_wait";
-const MCP_CHILD_READ_OPERATION: &str = "cli_mcp_lease_take_child_read";
-const MCP_CHILD_KILL_OPERATION: &str = "cli_mcp_lease_take_child_kill";
-const MCP_CHILD_TIMEOUT_OPERATION: &str = "cli_mcp_lease_take_child_timeout";
-const MCP_CHILD_TIMED_OUT: &str =
-    "gv mcp lease.take command exceeded its runtime budget and was killed";
-const MCP_CHILD_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
-const MCP_CHILD_READ_CHUNK_BYTES: usize = 4096;
-const MCP_CHILD_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum LeaseCommand {
@@ -73,30 +54,20 @@ pub enum LeaseCommand {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct McpCommandOutput {
-    exit_code: Option<i32>,
-    stdout: String,
-    stdout_truncated: bool,
-    stderr: String,
-    stderr_truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ReleasedLease {
+struct LeaseRecord {
     #[serde(flatten)]
     lease: RepositoryLeaseView,
     #[serde(skip_serializing_if = "Option::is_none")]
-    command_output: Option<McpCommandOutput>,
+    command_reply: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum LeaseResult {
     Leases(Vec<RepositoryLeaseView>),
-    Lease(ReleasedLease),
+    Lease(LeaseRecord),
 }
 
 pub async fn run(
@@ -126,7 +97,7 @@ async fn break_lease(target: &Target, lease_id: &str) -> Result<Output, Failure>
     let local = target.local()?;
     let admission = local.admission()?;
     let view = break_repository_lease(local.scope(), admission, lease_id)?;
-    let result = LeaseResult::Lease(ReleasedLease { lease: view.clone(), command_output: None });
+    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
     Output::new(BREAK_COMMAND, &result, views::leases(std::slice::from_ref(&view)))
 }
 
@@ -137,84 +108,85 @@ async fn take(
     command: Vec<OsString>,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    if global.mcp_invocation {
-        validate_mcp_command(&command)?;
-    }
     let local = target.local()?;
     let admission = local.admission()?;
     let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
     let view = hold.view().clone();
-    let result = LeaseResult::Lease(ReleasedLease { lease: view.clone(), command_output: None });
+    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
     let output = Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
-    let outcome = announce_and_wait(&output, global, command, &hold).await;
-    let released = hold.release();
-    let (command_output, waited) = match outcome {
-        Ok(command_output) => (command_output, Ok(())),
-        Err(primary) => (None, Err(primary)),
+    let waited = announce_and_wait(&output, global.json, command, &hold).await;
+    settle(waited.map_err(Failure::from), hold.release())?;
+    released(view, None)
+}
+
+pub(crate) async fn take_in_process<F, Fut>(
+    target: &Target,
+    owner: &str,
+    task: &str,
+    nested: F,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(Arc<RepositoryLeaseHandoff>) -> Fut,
+    Fut: Future<Output = Result<Output, Failure>>,
+{
+    let local = target.local()?;
+    let admission = local.admission()?;
+    let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
+    let view = hold.view().clone();
+    let outcome = match hold.in_process_handoff() {
+        Ok(handoff) => nested(Arc::new(handoff)).await,
+        Err(error) => Err(error.into()),
     };
-    match (waited, released) {
-        (Ok(()), Ok(())) => {}
-        (Err(primary), Ok(())) => return Err(primary.into()),
-        (Ok(()), Err(cleanup)) => return Err(cleanup.into()),
-        (Err(primary), Err(cleanup)) => {
-            return Err(Error::LeaseSettlement {
-                operation: TAKE_OPERATION,
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            }
-            .into())
+    let output = settle(outcome, hold.release())?;
+    released(view, Some(to_value(&Reply::success(&output))?))
+}
+
+fn settle<T>(outcome: Result<T, Failure>, released: Result<(), Error>) -> Result<T, Failure> {
+    match (outcome, released) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(_), Err(cleanup)) => Err(cleanup.into()),
+        (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
+            operation: TAKE_OPERATION,
+            primary: Box::new(failure_error(primary)),
+            cleanup: Box::new(cleanup),
+        }
+        .into()),
+    }
+}
+
+fn failure_error(failure: Failure) -> Error {
+    match failure {
+        Failure::Local(error) => error,
+        Failure::LocalWithWarning { error, .. } => *error,
+        Failure::Remote { code, message, .. } => {
+            Error::Repo { operation: code, path: None, detail: message }
         }
     }
-    let released_view = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
-    let text = views::leases(std::slice::from_ref(&released_view));
-    let result = LeaseResult::Lease(ReleasedLease { lease: released_view, command_output });
-    Output::new(RELEASE_COMMAND, &result, text)
 }
 
-fn validate_mcp_command(command: &[OsString]) -> Result<(), Error> {
-    let Some(first) = command.first() else {
-        return Err(Error::Validation { reason: MCP_TAKE_REQUIRES_COMMAND.to_owned() });
-    };
-    let word = first
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: MCP_TAKE_COMMAND_NOT_UTF8.to_owned() })?;
-    let disallowed = word == MCP_TAKE_COMMAND_WORD_MCP
-        || word == MCP_TAKE_COMMAND_WORD_LEASE
-        || word.starts_with(MCP_TAKE_COMMAND_FLAG_PREFIX)
-        || !is_known_gv_subcommand(word);
-    if disallowed {
-        return Err(Error::Validation { reason: MCP_TAKE_COMMAND_REJECTED.to_owned() });
-    }
-    Ok(())
-}
-
-fn is_known_gv_subcommand(word: &str) -> bool {
-    <crate::Cli as CommandFactory>::command().get_subcommands().any(|sub| sub.get_name() == word)
+fn released(view: RepositoryLeaseView, command_reply: Option<Value>) -> Result<Output, Failure> {
+    let lease = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
+    let text = views::leases(std::slice::from_ref(&lease));
+    Output::new(RELEASE_COMMAND, &LeaseResult::Lease(LeaseRecord { lease, command_reply }), text)
 }
 
 async fn announce_and_wait(
     output: &Output,
-    global: &GlobalArgs,
+    json: bool,
     command: Vec<OsString>,
     hold: &RepositoryLeaseHold,
-) -> Result<Option<McpCommandOutput>, Error> {
-    if !global.mcp_invocation {
-        write_early(output, global.json)?;
-    }
+) -> Result<(), Error> {
+    write_early(output, json)?;
     if command.is_empty() {
-        wait_for_stdin_eof().await?;
-        return Ok(None);
-    }
-    let handoff = hold.handoff()?;
-    if global.mcp_invocation {
-        run_mcp_child(command, &handoff).await.map(Some)
+        wait_for_stdin_eof().await
     } else {
-        run_cli_child(command, &handoff)?;
-        Ok(None)
+        let handoff = hold.handoff()?;
+        run_child(command, &handoff)
     }
 }
 
-fn run_cli_child(command: Vec<OsString>, handoff: &RepositoryLeaseHandoff) -> Result<(), Error> {
+fn run_child(command: Vec<OsString>, handoff: &RepositoryLeaseHandoff) -> Result<(), Error> {
     let mut arguments = command.into_iter();
     let program =
         arguments.next().ok_or_else(|| Error::Validation { reason: CHILD_MISSING.to_owned() })?;
@@ -237,124 +209,6 @@ fn run_cli_child(command: Vec<OsString>, handoff: &RepositoryLeaseHandoff) -> Re
             path: None,
             detail: format!("{CHILD_FAILED}: {status}"),
         })
-    }
-}
-
-async fn run_mcp_child(
-    command: Vec<OsString>,
-    handoff: &RepositoryLeaseHandoff,
-) -> Result<McpCommandOutput, Error> {
-    let program = std::env::current_exe().map_err(|error| Error::Repo {
-        operation: MCP_CHILD_CURRENT_EXE_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    let mut child = AsyncCommand::new(program)
-        .args(command)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env(HANDOFF_FD_ENV, handoff.descriptor().to_string())
-        .env(HANDOFF_FENCE_ENV, handoff.fence().to_string())
-        .env(HANDOFF_COMMON_ENV, handoff.common())
-        .spawn()
-        .map_err(|error| Error::Repo {
-            operation: MCP_CHILD_SPAWN_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })?;
-    match tokio::time::timeout(MCP_CHILD_TIMEOUT, capture_mcp_child(&mut child)).await {
-        Ok(result) => result,
-        Err(_) => Err(kill_timed_out_child(&mut child).await),
-    }
-}
-
-async fn capture_mcp_child(child: &mut Child) -> Result<McpCommandOutput, Error> {
-    let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
-    let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
-    let stdout_task = tokio::spawn(read_bounded(
-        stdout,
-        MCP_CHILD_OUTPUT_LIMIT_BYTES,
-        MCP_CHILD_READ_CHUNK_BYTES,
-    ));
-    let stderr_task = tokio::spawn(read_bounded(
-        stderr,
-        MCP_CHILD_OUTPUT_LIMIT_BYTES,
-        MCP_CHILD_READ_CHUNK_BYTES,
-    ));
-    let status = child.wait().await.map_err(|error| Error::Repo {
-        operation: MCP_CHILD_WAIT_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    let (stdout_bytes, stdout_truncated) =
-        stdout_task.await.map_err(join_error)?.map_err(read_error)?;
-    let (stderr_bytes, stderr_truncated) =
-        stderr_task.await.map_err(join_error)?.map_err(read_error)?;
-    Ok(McpCommandOutput {
-        exit_code: status.code(),
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stdout_truncated,
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
-        stderr_truncated,
-    })
-}
-
-async fn kill_timed_out_child(child: &mut Child) -> Error {
-    match child.kill().await {
-        Ok(()) => match child.wait().await {
-            Ok(_) => Error::Repo {
-                operation: MCP_CHILD_TIMEOUT_OPERATION,
-                path: None,
-                detail: MCP_CHILD_TIMED_OUT.to_owned(),
-            },
-            Err(error) => Error::Repo {
-                operation: MCP_CHILD_WAIT_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            },
-        },
-        Err(error) => Error::Repo {
-            operation: MCP_CHILD_KILL_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        },
-    }
-}
-
-fn missing_pipe() -> Error {
-    Error::Repo {
-        operation: MCP_CHILD_PIPE_OPERATION,
-        path: None,
-        detail: "child stdio pipe was not available".to_owned(),
-    }
-}
-
-fn join_error(error: tokio::task::JoinError) -> Error {
-    Error::Repo { operation: MCP_CHILD_READ_OPERATION, path: None, detail: error.to_string() }
-}
-
-fn read_error(error: std::io::Error) -> Error {
-    Error::Repo { operation: MCP_CHILD_READ_OPERATION, path: None, detail: error.to_string() }
-}
-
-async fn read_bounded(
-    mut stream: impl AsyncRead + Unpin,
-    limit: usize,
-    chunk_size: usize,
-) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::new();
-    let mut chunk = vec![0u8; chunk_size];
-    loop {
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Ok((bytes, false));
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-        if bytes.len() >= limit {
-            bytes.truncate(limit);
-            return Ok((bytes, true));
-        }
     }
 }
 

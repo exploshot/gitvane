@@ -19,6 +19,7 @@ use workspace_runtime::{
     lease_gate::LeaseMutationAdmission,
     mutations::{execute_guarded_mutation, MutationAdmission, MutationOperation, MutationResult},
     reads::{execute_read, ReadOperation, ReadResult, ReadServices},
+    repository_leases::RepositoryLeaseHandoff,
     repository_operation::{RepositoryOperation, RepositoryResult},
     repository_scope::{
         repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
@@ -117,11 +118,21 @@ impl PathDisplay {
 
 impl Target {
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
-        match (&global.remote, &global.grant) {
-            (Some(runtime), Some(label)) => {
+        Self::open_leased(global, None).await
+    }
+
+    pub async fn open_leased(
+        global: &GlobalArgs,
+        lease: Option<Arc<RepositoryLeaseHandoff>>,
+    ) -> Result<Self, Failure> {
+        match (&global.remote, &global.grant, lease) {
+            (Some(_), Some(_), Some(_)) => {
+                Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
+            }
+            (Some(runtime), Some(label), None) => {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
-            _ => {
+            (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
                     repository_directory(global)?;
                 Ok(Self::Local(Local::open(
@@ -130,6 +141,7 @@ impl Target {
                     display_directory,
                     global.interactive_credentials,
                     global.repo.is_none(),
+                    lease,
                 )?))
             }
         }
@@ -261,6 +273,7 @@ impl Local {
         display_directory: PathBuf,
         interactive_credentials: bool,
         honor_repository_environment: bool,
+        lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
         let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
             reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
@@ -271,7 +284,11 @@ impl Local {
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
         let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let admission = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases));
+        let gate = Arc::new(match lease {
+            Some(handoff) => admission.with_handoff(handoff),
+            None => admission,
+        });
         let pages =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
         let graph_cache = GraphCacheService::new(Arc::new(store::open_in_memory()?))?;

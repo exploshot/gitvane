@@ -1,7 +1,7 @@
 use crate::mutations::{MutationAdmission, MutationGuard};
 use crate::repository_leases::{
-    RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit, HANDOFF_COMMON_ENV, HANDOFF_FD_ENV,
-    HANDOFF_FENCE_ENV,
+    RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV,
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
@@ -24,6 +24,7 @@ const ESTABLISHING_LEASE_TASK: &str = "establishing";
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
     leases: Arc<LeaseService>,
+    handoff: Option<Arc<RepositoryLeaseHandoff>>,
     #[cfg(feature = "lease-test-support")]
     hook: Option<Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>>,
 }
@@ -32,9 +33,14 @@ impl LeaseMutationAdmission {
         Self {
             scope,
             leases,
+            handoff: None,
             #[cfg(feature = "lease-test-support")]
             hook: None,
         }
+    }
+    pub fn with_handoff(mut self, handoff: Arc<RepositoryLeaseHandoff>) -> Self {
+        self.handoff = Some(handoff);
+        self
     }
     #[cfg(feature = "lease-test-support")]
     pub fn with_test_hook(
@@ -166,7 +172,13 @@ impl MutationAdmission for LeaseMutationAdmission {
             Some(hook) => backend.with_test_hook(Arc::clone(hook)),
             None => backend,
         };
-        let permit = match handoff_environment()? {
+        let inherited = match &self.handoff {
+            Some(handoff) => {
+                Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
+            }
+            None => handoff_environment()?,
+        };
+        let permit = match inherited {
             Some((descriptor, fence, common)) => backend
                 .inherit(descriptor, fence, &common)
                 .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,

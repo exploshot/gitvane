@@ -225,6 +225,22 @@ class LaneWiring(unittest.TestCase):
                 self.assertIsNotNone(signature)
                 self.assertIn("runId: string = ''", signature.group(1))
 
+    def test_git_credential_lane_uses_pinned_git_and_runs_populated_provider_tests(self):
+        builder = re.search(r'private gitCredentialBinary\(\): Directory \{(.*?)\n  \}', self.text, re.DOTALL)
+        lane = re.search(r'async gitCredentialAttributes\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(builder)
+        self.assertIsNotNone(lane)
+        self.assertIn('GIT_CREDENTIAL_SHA256', builder.group(1))
+        self.assertIn('sha256sum -c -', builder.group(1))
+        self.assertIn('this.rustToolchainContainer(source,', lane.group(1))
+        self.assertIn('this.gitCredentialBinary()', lane.group(1))
+        self.assertIn('git --version', lane.group(1))
+        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST", lane.group(1))
+        self.assertIn('gitCredentialAttributes', ts_source.lane_names(ROOT))
+        runners = ts_source.lane_runners(ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE))
+        self.assertEqual(runners.get('gitCredentialAttributes'),
+                         'this.gitCredentialAttributes(source, runId, sizing.cargoJobs)')
+
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
         lane = re.search(r'async muslClippy\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(lane)
@@ -327,12 +343,40 @@ class LaneWiring(unittest.TestCase):
             'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
             body,
         )
-        self.assertEqual(runners.get('rust'), 'rust.stdout()')
+        self.assertIn('mcpRust = rust', body)
+        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", body)
+        self.assertEqual(runners.get('rust'), 'runRust()')
+        self.assertIn('const output = await rust.stdout()', body)
+        self.assertIn('await mcpRust.stdout()', body)
         for name, expression in runners.items():
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
                 self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
+
+    def test_every_verify_lane_wraps_its_container_with_run_id(self):
+        names = ts_source.lane_names(ROOT)
+        self.assertGreater(len(names), 0)
+        body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
+        runners = ts_source.lane_runners(body)
+        self.assertEqual(set(runners), set(names))
+        self.assertIn(
+            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            body,
+        )
+        checked = 1
+        for name in names:
+            if name == 'rust':
+                continue
+            with self.subTest(lane=name):
+                method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
+                self.assertIsNotNone(method)
+                signature = re.search(rf'  async {re.escape(method.group(1))}\([^\n]*\): Promise<string> \{{', self.text)
+                self.assertIsNotNone(signature)
+                lane_body = ts_source.brace_body(self.text, signature.end())
+                self.assertRegex(lane_body, r'return this\.withLaneRunId\(\s*(?:this\.\w+\(|dag\.container\()')
+                checked += 1
+        self.assertEqual(checked, len(names))
 
     def test_the_hook_lane_runs_the_guard_suites_in_the_container_with_git(self):
         lane = re.search(r'async hookTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)

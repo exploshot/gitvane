@@ -11,9 +11,15 @@ import time
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
-    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor', 'tools/ci', 'ci/src/index.ts',
+    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
+    'tools/ci/contracts',
 )
+PACKAGE_EXTERNAL_SOURCES = {
+    'ngg': ('tools/ci/contracts',),
+    'shared-types': ('src-tauri/src/error/refusal.rs',),
+}
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
+GENERATED_SOURCE = 'src-tauri/gen'
 # NGG-204
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
@@ -23,6 +29,12 @@ RECOVERY_JOURNAL = '.gitvane-recovery-v1'
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
+# NGG-555
+MTIME_LEDGER = '.gitvane-mtimes-v1'
+MTIME_LEDGER_VERSION = 1
+SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
+LOWER_HEX_DIGITS = frozenset('0123456789abcdef')
+MTIME_FUTURE_TOLERANCE_NS = 5 * 60 * 1_000_000_000
 
 
 def atomic_write_json(path, data):
@@ -159,20 +171,88 @@ def scope_covers(covering_scope_key, covered_scope_key):
     return not c_targets
 
 
-def source_digest(root, names=SOURCE_ROOTS):
-    digest = hashlib.sha256()
+def is_source_child(root, directory, name):
+    return name not in EXCLUDED and (directory / name).relative_to(root).as_posix() != GENERATED_SOURCE
+
+
+def reject_source_directory_symlink(root, path):
+    candidate = root
+    for part in path.relative_to(root).parts:
+        candidate /= part
+        if candidate.is_symlink() and candidate.is_dir():
+            raise ValueError(f'Cargo source directory must not be a symlink: '
+                             f'{candidate.relative_to(root)}')
+
+
+def source_tree(root, names=SOURCE_ROOTS):
     files = []
+    directories = []
     for name in names:
         path = root / name
+        reject_source_directory_symlink(root, path)
         if path.is_file():
             files.append(path)
         elif path.is_dir():
-            for directory, children, names in os.walk(path):
-                children[:] = sorted(
-                    child for child in children if child not in EXCLUDED
-                    and (Path(directory) / child).relative_to(root).as_posix() != 'src-tauri/gen'
-                )
-                files.extend(Path(directory) / name for name in names if name != '.DS_Store')
+            for directory, children, entries in os.walk(path):
+                directories.append(Path(directory))
+                children[:] = sorted(child for child in children
+                                     if is_source_child(root, Path(directory), child))
+                for child in children:
+                    child_path = Path(directory) / child
+                    if child_path.is_symlink():
+                        raise ValueError(f'Cargo source directory must not be a symlink: '
+                                         f'{child_path.relative_to(root)}')
+                files.extend(Path(directory) / entry for entry in entries if entry != '.DS_Store')
+    return files, directories
+
+
+def entry_fingerprint(root, path):
+    if path.is_dir() and not path.is_symlink():
+        listing = sorted(name for name in os.listdir(path) if is_source_child(root, path, name))
+        content = '\0'.join(listing).encode()
+    else:
+        content = path.read_bytes()
+    return hashlib.sha256(content).hexdigest()
+
+
+def validate_mtime_ledger(data, now_ns):
+    entries = data.get('entries')
+    if data.get('version') != MTIME_LEDGER_VERSION or not isinstance(entries, dict):
+        raise ValueError('Cargo mtime ledger has an unsupported layout')
+    for entry in entries.values():
+        if not (isinstance(entry, list) and len(entry) == 2
+                and isinstance(entry[0], str) and len(entry[0]) == SHA256_HEX_LENGTH
+                and all(digit in LOWER_HEX_DIGITS for digit in entry[0])
+                and type(entry[1]) is int
+                and 0 <= entry[1] <= now_ns + MTIME_FUTURE_TOLERANCE_NS):
+            raise ValueError('Cargo mtime ledger has a malformed entry')
+    return entries
+
+
+def stabilize_mtimes(root, target, paths, now_ns, recorded):
+    ledger = target / MTIME_LEDGER
+    entries = {}
+    restamped = 0
+    for path in paths:
+        relative = path.relative_to(root).as_posix()
+        fingerprint = entry_fingerprint(root, path)
+        previous = recorded.get(relative)
+        if previous is not None and previous[0] == fingerprint:
+            mtime_ns = previous[1]
+        else:
+            mtime_ns = now_ns
+            restamped += 1
+        entries[relative] = [fingerprint, mtime_ns]
+    atomic_write_json(ledger, {'version': MTIME_LEDGER_VERSION, 'entries': entries})
+    for path in paths:
+        mtime_ns = entries[path.relative_to(root).as_posix()][1]
+        os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
+    return len(entries), restamped
+
+
+def source_digest(root, names=SOURCE_ROOTS):
+    digest = hashlib.sha256()
+    files, _ = source_tree(root, names)
     if not (root / 'Cargo.toml').is_file():
         raise ValueError('cargo snapshot requires a workspace Cargo.toml')
     for path in sorted(files):
@@ -296,6 +376,9 @@ def compile_snapshot(arguments):
         fcntl.flock(lock, fcntl.LOCK_EX)
         trace('lock_acquired')
         initialize_cache_tag(target)
+        now_ns = time.time_ns()
+        raw_mtimes = validate_and_read_json(target / MTIME_LEDGER, 'Cargo mtime ledger')
+        recorded_mtimes = {} if raw_mtimes is None else validate_mtime_ledger(raw_mtimes, now_ns)
         (target / LEGACY_MARKER).unlink(missing_ok=True)
         # NGG-265
         journal_file = target / RECOVERY_JOURNAL
@@ -369,7 +452,8 @@ def compile_snapshot(arguments):
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
             directory = Path(package['manifest_path']).parent
-            content = source_digest(root, [directory.relative_to(root).as_posix()])
+            content = source_digest(root, [directory.relative_to(root).as_posix(),
+                                           *PACKAGE_EXTERNAL_SOURCES.get(package['name'], ())])
             current_package_digests[spec] = content
 
         trace('package_hash_done', packages=len(current_package_digests))
@@ -434,9 +518,14 @@ def compile_snapshot(arguments):
             subprocess.run(clean, check=True)
             trace('cleanup_done')
 
+        source_files, source_directories = source_tree(root)
+        stabilized, restamped = stabilize_mtimes(
+            root, target, [*source_files, *source_directories], now_ns, recorded_mtimes)
+        trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
+        cargo_started = time.monotonic()
         trace('cargo_start', command=arguments[0])
         subprocess.run(['cargo', *arguments], check=True)
-        trace('cargo_done', command=arguments[0])
+        trace('cargo_done', command=arguments[0], build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 

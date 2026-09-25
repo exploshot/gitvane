@@ -394,15 +394,22 @@ fn validate_seed_filter(filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
         return Ok(());
     };
     if filter.hidden_refs.len() > MAX_GRAPH_SEED_TIPS
-        || filter.hidden_refs.iter().chain(filter.solo_ref.iter()).any(|name| {
-            name.len() > MAX_GRAPH_REFERENCE_BYTES
-                || !name.starts_with(REF_PREFIX)
-                || !git2::Reference::is_valid_name(name)
-        })
+        || filter.hidden_refs.iter().any(|name| !is_full_oid(name) && !is_full_ref(name))
+        || filter.solo_ref.as_ref().is_some_and(|name| !is_full_oid(name) && !is_full_ref(name))
     {
         return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
     }
     Ok(())
+}
+
+fn is_full_ref(value: &str) -> bool {
+    value.len() <= MAX_GRAPH_REFERENCE_BYTES
+        && value.starts_with(REF_PREFIX)
+        && git2::Reference::is_valid_name(value)
+}
+
+fn is_full_oid(value: &str) -> bool {
+    crate::validation::is_canonical_oid(value)
 }
 
 struct SeedSelection<'a> {
@@ -423,6 +430,19 @@ fn collect_seed_tips(
     repo: &Repository,
     filter: Option<&GraphSeedFilter>,
 ) -> Result<Vec<SeedTip>, Error> {
+    if let Some(revision) = filter.and_then(|filter| filter.solo_ref.as_deref()) {
+        if is_full_oid(revision) {
+            let target_oid = Oid::from_str(revision)
+                .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
+            repo.find_commit(target_oid).map_err(|error| match error.code() {
+                git2::ErrorCode::NotFound => {
+                    Error::RevisionNotFound { revision: revision.to_string() }
+                }
+                _ => git_err(FIND_COMMIT_OPERATION, error),
+            })?;
+            return Ok(vec![SeedTip { name: revision.to_string(), target_oid }]);
+        }
+    }
     let selection = SeedSelection {
         hidden: filter
             .into_iter()
@@ -470,6 +490,16 @@ fn collect_seed_tips(
             WORKTREE_HEAD_OPERATION,
             &selection,
         )?;
+    }
+
+    if let Some(filter) = filter {
+        let hidden_oids: HashSet<&str> = filter
+            .hidden_refs
+            .iter()
+            .filter(|value| is_full_oid(value))
+            .map(String::as_str)
+            .collect();
+        seed_tips.retain(|tip| !hidden_oids.contains(tip.target_oid.to_string().as_str()));
     }
 
     if filter.is_some() && seed_tips.is_empty() {

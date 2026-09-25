@@ -118,8 +118,8 @@ fn rebase_plan_refuses_an_unknown_upstream() {
     let fixture = build(false);
     let original_tip = topic_tip(&fixture.repo);
     let (exit, reply) = json_in(&fixture.path, ["rebase", "plan", UNKNOWN_REVISION]);
-    assert_eq!(exit, 2);
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 }
@@ -129,8 +129,8 @@ fn rebase_run_refuses_an_unknown_upstream_before_rewriting_commits() {
     let fixture = build(false);
     let original_tip = topic_tip(&fixture.repo);
     let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UNKNOWN_REVISION]);
-    assert_eq!(exit, 2);
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 }

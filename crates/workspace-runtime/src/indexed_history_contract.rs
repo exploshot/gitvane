@@ -27,17 +27,22 @@ fn status(value: &HistoryIndexStatus) -> bool {
         && value.total_count.is_none_or(|total| total >= value.indexed_count)
         && (!value.is_complete || value.total_count == Some(value.indexed_count))
 }
+fn valid_seed_ref(name: &str) -> bool {
+    name.len() <= REF_BYTES
+        && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
+        && !name.chars().any(char::is_control)
+}
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
-                        && filter.hidden_refs.iter().chain(filter.solo_ref.iter()).all(|name| {
-                            name.len() <= REF_BYTES
-                                && name.starts_with(REF_PREFIX)
-                                && !name.chars().any(char::is_control)
-                        })
+                        && filter
+                            .hidden_refs
+                            .iter()
+                            .chain(filter.solo_ref.iter())
+                            .all(|name| valid_seed_ref(name.as_str()))
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),

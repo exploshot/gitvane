@@ -73,6 +73,41 @@ fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery(
 }
 
 #[test]
+fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() {
+    let fixture = BareRemoteFixture::new("rebase-paused-start");
+    let (_, upstream) = fixture.diverge();
+    let paused = pull(&fixture, PullPolicy::Rebase);
+    assert_eq!(paused.status, PullStatus::Paused);
+    let repo = &fixture.local;
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    write_file(repo.workdir().unwrap(), TRACKED_FILE, "resolved conflict\n");
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    index.read(true).unwrap();
+    assert_eq!(index.len(), 1);
+    assert!(!index.has_conflicts());
+    let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+    let index_before = std::fs::read(repo.path().join("index")).unwrap();
+    let worktree_before = std::fs::read(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+
+    let result =
+        git_engine::run_native_rebase(path(&fixture), &upstream.to_string(), &head.to_string());
+
+    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    assert!(git_engine::native_rebase_in_progress(path(&fixture)).unwrap());
+    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
+    assert_eq!(std::fs::read(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap(), worktree_before);
+    let mut index_after = repo.index().unwrap();
+    index_after.read(true).unwrap();
+    assert_eq!(index_after.len(), 1);
+    assert!(!index_after.has_conflicts());
+    git_engine::abort_native_rebase(path(&fixture)).unwrap();
+}
+
+#[test]
 fn gui_pull_conflict_restores_original_checkout() {
     let fixture = BareRemoteFixture::new("pull-gui-conflict");
     let (before, _) = fixture.diverge();

@@ -4,14 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { useRepositoryStore } from '@/stores/repository'
-import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
+import { PULL_STATUS_COPY, REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 
 const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), cancelJob: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 enableAutoUnmount(afterEach)
 beforeEach(() => vi.resetAllMocks())
 
-it('requires an explicit policy and presents a paused pull as recoverable work', async () => {
+it('requires an explicit policy and presents a completed rebase pull', async () => {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
@@ -20,8 +20,8 @@ it('requires an explicit policy and presents a paused pull as recoverable work',
   vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
     branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
-    targetOid: 'b'.repeat(40), headOid: sha, status: 'paused', refusalReason: null,
-    rebase: { sequencerHeadOid: 'b'.repeat(40), appliedStepCount: 0, pause: null },
+    targetOid: 'b'.repeat(40), headOid: 'c'.repeat(40), status: 'rebased', refusalReason: null,
+    rebase: { sequencerHeadOid: 'c'.repeat(40), appliedStepCount: 1, pause: null },
   } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
   await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
@@ -33,8 +33,32 @@ it('requires an explicit policy and presents a paused pull as recoverable work',
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'rebase' }, expect.objectContaining({ sequence: 1 }))
-  expect(wrapper.text()).toContain(REPOSITORY_COMMAND_COPY.pullRecovery)
+  expect(wrapper.text()).toContain(REPOSITORY_COMMAND_COPY.rebaseHint)
+  expect(wrapper.text()).toContain(PULL_STATUS_COPY.rebased)
   expect(wrapper.text()).toContain('refs/remotes/origin/main')
   expect(wrapper.text()).toContain('b'.repeat(40))
   expect(wrapper.text()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
+})
+
+it('shows a rebase conflict error after the GUI pull aborts', async () => {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const sha = 'a'.repeat(40)
+  store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
+  const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+  const message = 'Rebase stopped at conflicts; original branch restored.'
+  mocks.pullBranch.mockResolvedValue({ status: 'error', error: { code: 'rebaseConflict', message } })
+  const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
+
+  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('rebase')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'rebase' }, expect.objectContaining({ sequence: 1 }))
+  expect(wrapper.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.text()).toContain(REPOSITORY_COMMAND_COPY.rebaseHint)
+  expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.paused)
+  expect(refresh).not.toHaveBeenCalled()
 })

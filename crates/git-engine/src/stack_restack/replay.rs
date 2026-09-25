@@ -12,6 +12,7 @@ use crate::structural_replay as structural;
 
 pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
 
+const TEXTUAL_RECOVERY: bool = false;
 const OPERATION: &str = "stack_restack_replay";
 pub(super) const SINGLE_PARENT: usize = 1;
 pub(super) const JOIN_PARENTS: usize = 2;
@@ -821,13 +822,7 @@ pub(super) fn recovered_halt(
     }
     let joined = secondary_tip.ok_or_else(missing_line)?;
     let secondary_commit = repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
-    match join(
-        repository,
-        &picked_commit,
-        &base_commit,
-        &secondary_commit,
-        structural::enabled(repository)?,
-    )? {
+    match join(repository, &picked_commit, &base_commit, &secondary_commit, TEXTUAL_RECOVERY)? {
         Join::Conflicted(index) => Ok(RecoveredHalt {
             cause: HaltCause::Conflict,
             conflicted_paths: conflicted_paths(&index)?,

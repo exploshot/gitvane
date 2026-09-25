@@ -11,7 +11,7 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_before_stack_binding_source_repository, open_in, revert_after,
+    applied_migration_versions, open_in, open_with_stack_step_structural_resolution, revert_after,
     scratch, seed_historical_stack, stack_operation, stack_step, stack_step_resolved,
     STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
 };
@@ -318,7 +318,7 @@ fn structural_resolution_check_rejects_a_partial_or_mismatched_raw_row() {
 #[test]
 fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
     let directory = scratch();
-    let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let mut connection = open_with_stack_step_structural_resolution(directory.path());
     seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation =
         journal(vec![structural_step(0, 1, StoredStackResolutionProvenance::HumanApproved)]);
@@ -345,7 +345,7 @@ fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
 #[test]
 fn structural_resolution_downgrade_carries_legacy_rows_back_to_34() {
     let directory = scratch();
-    let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let mut connection = open_with_stack_step_structural_resolution(directory.path());
     seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");

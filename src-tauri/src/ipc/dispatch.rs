@@ -11,6 +11,7 @@ use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, Rep
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use tauri::Emitter;
 use workspace_runtime::credential_settlement::{
     settle_credentials, settle_credentials_off_runtime,
 };
@@ -23,6 +24,17 @@ const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
     "custom mutation publication returned no result";
 const CUSTOM_MUTATION_OPERATION_REPEATED: &str = "custom mutation operation invoked more than once";
 const CREDENTIAL_HELPER_WARNING: &str = "git credential helper warning";
+const CREDENTIAL_WARNING_EVENT: &str = "git-credential-warning";
+const CREDENTIAL_WARNING_ALREADY_INITIALIZED: &str =
+    "git credential warning channel is already initialized";
+
+static CREDENTIAL_WARNING_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn initialize_credential_warnings(app: tauri::AppHandle) -> shared_errors::Result<()> {
+    CREDENTIAL_WARNING_APP.set(app).map_err(|_| shared_errors::Error::Validation {
+        reason: CREDENTIAL_WARNING_ALREADY_INITIALIZED.to_owned(),
+    })
+}
 
 fn shared_repository_scope() -> &'static Arc<RepositoryScope> {
     static SCOPE: OnceLock<Arc<RepositoryScope>> = OnceLock::new();
@@ -539,6 +551,12 @@ pub fn settle_repository_credentials<T>(
 
 fn report_credential_warning(warning: Option<String>) {
     if let Some(warning) = warning {
+        if let Some(app) = CREDENTIAL_WARNING_APP.get() {
+            if let Err(error) = app.emit(CREDENTIAL_WARNING_EVENT, &warning) {
+                eprintln!("{CREDENTIAL_HELPER_WARNING}: {error}");
+            }
+            return;
+        }
         eprintln!("{CREDENTIAL_HELPER_WARNING}: {warning}");
     }
 }

@@ -170,6 +170,33 @@ fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
 }
 
 #[test]
+fn noninteractive_fill_does_not_invoke_askpass() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = TestEnvironment::new(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let marker = temp.path().join("askpass-invoked");
+    let askpass = helper_script(
+        temp.path(),
+        &format!("#!/bin/sh\ntouch '{}'\nprintf 'secret\\n'\n", marker.display()),
+    );
+    std::env::set_var("GIT_ASKPASS", &askpass);
+    std::env::set_var("SSH_ASKPASS", &askpass);
+    let mut config =
+        std::fs::OpenOptions::new().append(true).open(repository.path().join("config")).unwrap();
+    use std::io::Write;
+    writeln!(config, "[core]\n\taskPass = {}", askpass.display()).unwrap();
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    assert!(matches!(
+        source.credential(&request()),
+        Err(shared_errors::Error::MissingCredential { .. })
+    ));
+    assert!(!marker.exists());
+}
+
+#[test]
 fn incomplete_fill_is_a_missing_credential() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = TestEnvironment::new(temp.path());

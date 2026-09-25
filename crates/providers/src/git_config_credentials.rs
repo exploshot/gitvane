@@ -20,8 +20,6 @@ use git_engine::{
 };
 use shared_errors::{Error, Result};
 
-use crate::{KeychainCredentialSource, OsKeychain};
-
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const CREDENTIAL_COMMAND: &str = "credential";
@@ -45,10 +43,9 @@ const HELPER_EXIT: &str = "git credential helper exited unsuccessfully";
 const HELPER_STATE: &str = "git credential helper state is unavailable";
 const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
+const GIT_ASKPASS_ENV: &str = "GIT_ASKPASS";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
-#[cfg(unix)]
-const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const SSH_USER_ENV: &str = "USER";
 const HOME_ENV: &str = "HOME";
 const SSH_DIRECTORY: &str = ".ssh";
@@ -260,14 +257,7 @@ impl CredentialSource for GitConfigCredentialSource {
             *pending = Some(request.url().to_owned());
             return Ok(credential.clone());
         }
-        let credential =
-            match KeychainCredentialSource::new(request, OsKeychain).credential(request) {
-                Ok(credential) => credential,
-                Err(Error::MissingCredential { .. } | Error::Authentication { .. }) => {
-                    self.fill(request)?
-                }
-                Err(error) => return Err(error),
-            };
+        let credential = self.fill(request)?;
         cached.insert(request.url().to_owned(), credential.clone());
         *pending = Some(request.url().to_owned());
         Ok(credential)
@@ -361,14 +351,15 @@ fn run_helper(
     if interactive {
         command.stderr(Stdio::inherit());
     } else {
-        command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
+        command
+            .stderr(Stdio::null())
+            .env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED)
+            .env(GIT_ASKPASS_ENV, "");
     }
     #[cfg(unix)]
-    let isolated_group = std::fs::File::open(CONTROLLING_TERMINAL).is_err();
+    command.process_group(0);
     #[cfg(unix)]
-    if isolated_group {
-        command.process_group(0);
-    }
+    let isolated_group = true;
     #[cfg(not(unix))]
     let isolated_group = false;
     let mut child = command.spawn().map_err(|error| Error::Repo {

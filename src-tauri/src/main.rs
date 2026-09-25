@@ -142,6 +142,7 @@ fn main() {
         .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
             as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
+            ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
             app.manage(ngg::desktop_workers::initialize()?);
             let app_data_dir = app
                 .path()

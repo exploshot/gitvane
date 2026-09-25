@@ -43,5 +43,13 @@ pub async fn settle_credentials_off_runtime<T>(
 }
 
 fn rejects<T>(result: &Result<T>) -> bool {
-    matches!(result, Err(Error::Authentication { .. }))
+    result.as_ref().err().is_some_and(is_authentication)
+}
+
+fn is_authentication(error: &Error) -> bool {
+    match error {
+        Error::Authentication { .. } => true,
+        Error::Dispatch { source, .. } => is_authentication(source),
+        _ => false,
+    }
 }

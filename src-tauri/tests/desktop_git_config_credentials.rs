@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIntent, RepositoryCredentials,
@@ -27,21 +27,52 @@ const FACTORY_TRAIT: &str = "RepositoryCredentials";
 const PER_OPERATION_SOURCE: &str = "CredentialSource";
 const TAURI_STATE: &str = "State";
 const EXPECTED_CREDENTIAL_COMMANDS: usize = 7;
+const TEST_ENV_KEYS: [&str; 7] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "HOME",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+];
+static TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
 
-fn isolate_git_configuration(directory: &Path) {
-    let home = directory.join("home");
-    std::fs::create_dir(&home).unwrap();
-    let global = directory.join("global.gitconfig");
-    let system = directory.join("system.gitconfig");
-    std::fs::write(&global, "").unwrap();
-    std::fs::write(&system, "").unwrap();
-    std::env::set_var("GIT_CONFIG_GLOBAL", global);
-    std::env::set_var("GIT_CONFIG_SYSTEM", system);
-    std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-    std::env::set_var("HOME", home);
-    std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-    std::env::remove_var("GIT_ASKPASS");
-    std::env::remove_var("SSH_ASKPASS");
+struct TestEnvironment {
+    _lock: MutexGuard<'static, ()>,
+    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl TestEnvironment {
+    fn new(directory: &Path) -> Self {
+        let lock = TEST_ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = TEST_ENV_KEYS.iter().map(|key| (*key, std::env::var_os(key))).collect();
+        let home = directory.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let global = directory.join("global.gitconfig");
+        let system = directory.join("system.gitconfig");
+        std::fs::write(&global, "").unwrap();
+        std::fs::write(&system, "").unwrap();
+        std::env::set_var("GIT_CONFIG_GLOBAL", global);
+        std::env::set_var("GIT_CONFIG_SYSTEM", system);
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        std::env::set_var("HOME", home);
+        std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        std::env::remove_var("GIT_ASKPASS");
+        std::env::remove_var("SSH_ASKPASS");
+        Self { _lock: lock, previous }
+    }
+}
+
+impl Drop for TestEnvironment {
+    fn drop(&mut self) {
+        for (key, value) in &self.previous {
+            match value {
+                Some(value) => std::env::set_var(*key, value),
+                None => std::env::remove_var(*key),
+            }
+        }
+    }
 }
 
 fn request() -> CredentialRequest {
@@ -91,7 +122,7 @@ fn configure_repository_helper(directory: &Path) -> (PathBuf, PathBuf) {
 #[test]
 fn desktop_credentials_fill_approve_and_reject_through_repository_git_config() {
     let temp = tempfile::tempdir().unwrap();
-    isolate_git_configuration(temp.path());
+    let _environment = TestEnvironment::new(temp.path());
     let (repository, log) = configure_repository_helper(temp.path());
     let factory: Arc<dyn RepositoryCredentials> = Arc::new(GitConfigCredentials);
     with_repository_credentials(factory.as_ref(), &repository, |source| {
@@ -112,13 +143,11 @@ fn desktop_credentials_fill_approve_and_reject_through_repository_git_config() {
     assert!(matches!(refused, Error::Authentication { .. }));
     let actions = std::fs::read_to_string(&log).unwrap();
     let actions = actions.lines().collect::<Vec<_>>();
-    assert!(!actions.is_empty());
     assert_eq!(actions, ["get", "store", "get", "erase"], "expected vs actual helper actions");
     let attributes_supported = installed_git_version() >= HELPER_ATTRIBUTES_GIT_VERSION;
     let settled = ["store", "erase"].map(|action| {
         std::fs::read_to_string(temp.path().join(format!("helper-{action}"))).unwrap()
     });
-    assert_eq!(settled.len(), 2);
     for data in settled {
         assert!(data.contains(&format!("host={REMOTE_HOST}")));
         assert!(data.contains(&format!("username={HELPER_USER}")));
@@ -126,6 +155,21 @@ fn desktop_credentials_fill_approve_and_reject_through_repository_git_config() {
         assert_eq!(data.contains(REFRESH_ATTRIBUTE), attributes_supported);
     }
     assert!(!std::fs::read_to_string(&log).unwrap().contains(SECRET));
+
+    let second = temp.path().join("second");
+    std::fs::create_dir(&second).unwrap();
+    let (other_repository, other_log) = configure_repository_helper(&second);
+    with_repository_credentials(factory.as_ref(), &other_repository, |source| {
+        source.credential(&request())?;
+        source.authenticated();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(other_log).unwrap().lines().collect::<Vec<_>>(),
+        ["get", "store"]
+    );
+    assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 4);
 }
 
 #[derive(Default)]

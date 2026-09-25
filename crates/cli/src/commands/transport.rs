@@ -154,7 +154,7 @@ async fn publish(
         }
         None => (branch.clone(), branch, false),
     };
-    let operation = if explicit_refspec || expected_remote_oid.is_some() {
+    let operation = if explicit_refspec || expected_remote_oid.is_some() || set_upstream {
         TransportOperation::PushRefspec {
             request: shared_types::PushRefspecRequest {
                 remote_name: remote.clone(),

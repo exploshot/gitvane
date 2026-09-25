@@ -69,6 +69,7 @@ const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
 const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
 const PUSH_REF_WITHOUT_TARGET: &str = "local push reference does not resolve to an object";
 const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
+const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
 const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
@@ -597,23 +598,54 @@ fn push_named_branch_with_checkpoint(
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
+    if source_branch.is_empty()
+        || source_branch.len() > MAX_BRANCH_NAME_LENGTH
+        || source_branch.as_bytes().contains(&0)
+        || source_branch.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
+    }
     let branch_name = validated_branch_name(target.destination_branch)?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let branch_source_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{source_branch}");
+    let tag_source_ref = format!("{LOCAL_TAG_REF_PREFIX}{source_branch}");
     let (source_ref, local_oid, is_tag) = if git2::Reference::is_valid_name(&branch_source_ref)
         && Branch::name_is_valid(source_branch)
             .map_err(|err| git_err(OP_BRANCH_NAME_IS_VALID, err))?
     {
         match repo.find_reference(&branch_source_ref) {
-            Ok(reference) => (
-                branch_source_ref,
-                reference.target().ok_or_else(|| Error::Validation {
-                    reason: BRANCH_WITHOUT_TARGET.to_owned(),
-                })?,
-                false,
-            ),
-            Err(err) if err.code() == ErrorCode::NotFound && target.allow_tag => {
-                local_tag_target(&repo, source_branch)?
+            Ok(reference) => {
+                if target.allow_tag && git2::Tag::is_valid_name(source_branch) {
+                    match repo.find_reference(&tag_source_ref) {
+                        Ok(_) => {
+                            return Err(Error::Validation {
+                                reason: AMBIGUOUS_PUSH_SOURCE.to_owned(),
+                            });
+                        }
+                        Err(err) if err.code() == ErrorCode::NotFound => {}
+                        Err(err) => return Err(git_err(OP_FIND_LOCAL_TAG, err)),
+                    }
+                }
+                (
+                    branch_source_ref,
+                    reference.target().ok_or_else(|| Error::Validation {
+                        reason: BRANCH_WITHOUT_TARGET.to_owned(),
+                    })?,
+                    false,
+                )
+            }
+            Err(err)
+                if err.code() == ErrorCode::NotFound
+                    && target.allow_tag
+                    && git2::Tag::is_valid_name(source_branch) =>
+            {
+                match repo.find_reference(&tag_source_ref) {
+                    Ok(_) => local_tag_target(&repo, source_branch)?,
+                    Err(tag_err) if tag_err.code() == ErrorCode::NotFound => {
+                        return Err(git_err(OP_FIND_LOCAL_BRANCH, err));
+                    }
+                    Err(tag_err) => return Err(git_err(OP_FIND_LOCAL_TAG, tag_err)),
+                }
             }
             Err(err) => return Err(git_err(OP_FIND_LOCAL_BRANCH, err)),
         }

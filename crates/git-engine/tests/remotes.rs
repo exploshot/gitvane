@@ -71,6 +71,10 @@ const PUSH_URL_REMOTE_COUNT: usize = 2;
 const PUSH_URL_CONFIG_KEY: &str = "remote.origin.pushurl";
 const PUSH_URL_WITH_USERINFO: &str = "https://push-user:push-token@example.test/org/push.git";
 const SANITIZED_PUSH_URL: &str = "https://example.test/org/push.git";
+const AMBIGUOUS_SOURCE_FIXTURE: &str = "remotes-ambiguous-source";
+const LONG_SOURCE_FIXTURE: &str = "remotes-long-source";
+const TOO_LONG_SOURCE_LENGTH: usize = 256;
+const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
 
 #[derive(Default)]
 struct CountingCredentialSource {
@@ -487,6 +491,31 @@ fn pushing_an_unknown_branch_fails_before_contacting_the_remote() {
         }
         other => panic!("expected a git lookup failure, got {other}"),
     }
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn pushing_a_name_shared_by_branch_and_tag_is_rejected_before_transport() {
+    let fixture = BareRemoteFixture::new(AMBIGUOUS_SOURCE_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let commit =
+        fixture.local.find_commit(fixture.local.head().unwrap().target().unwrap()).unwrap();
+    fixture.local.tag_lightweight(MAIN_BRANCH, commit.as_object(), false).unwrap();
+
+    let error = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap_err();
+    assert!(matches!(error, Error::Validation { reason } if reason == AMBIGUOUS_PUSH_SOURCE));
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn pushing_an_overlong_source_is_rejected_before_transport() {
+    let fixture = BareRemoteFixture::new(LONG_SOURCE_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let mut request = push_request(false);
+    request.branch_name = "a".repeat(TOO_LONG_SOURCE_LENGTH);
+
+    let error = push_branch(repo_path(&fixture), &request, &source).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 

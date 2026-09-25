@@ -256,13 +256,15 @@ fn push_publishes_a_new_branch() {
 #[test]
 fn push_publishes_lightweight_and_annotated_tags() {
     const EXPECTED_TAGS: usize = 2;
+    const LIGHTWEIGHT_TAG: &str = "light1";
+    const ANNOTATED_TAG: &str = "ann1";
 
     let fixture = common::repository();
     let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
     fixture
         .repo
         .tag_lightweight(
-            "light1",
+            LIGHTWEIGHT_TAG,
             fixture.repo.find_commit(fixture.head).unwrap().as_object(),
             false,
         )
@@ -270,7 +272,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
     fixture
         .repo
         .tag(
-            "ann1",
+            ANNOTATED_TAG,
             fixture.repo.find_commit(fixture.head).unwrap().as_object(),
             &signature,
             "annotated tag",
@@ -283,7 +285,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
     let bare_path = init_bare_remote(fixture.temp.path(), "push-tags-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
 
-    for tag_name in ["light1", "ann1"] {
+    for tag_name in [LIGHTWEIGHT_TAG, ANNOTATED_TAG] {
         let (exit, reply) = json_in(&fixture.path, ["push", "origin", tag_name]);
         assert_eq!(exit, 0, "{reply}");
         assert_success(&reply, "push", "push");
@@ -292,7 +294,33 @@ fn push_publishes_lightweight_and_annotated_tags() {
         let bare = git2::Repository::open_bare(&bare_path).unwrap();
         let published = bare.find_reference(&format!("refs/tags/{tag_name}")).unwrap();
         assert_eq!(published.target(), local.target());
+        let local_object = fixture.repo.find_object(local.target().unwrap(), None).unwrap();
+        let published_object = bare.find_object(published.target().unwrap(), None).unwrap();
+        assert_eq!(published_object.kind(), local_object.kind());
+        assert_eq!(published_object.id(), local_object.id());
+        if tag_name == ANNOTATED_TAG {
+            assert_eq!(published_object.kind(), Some(git2::ObjectType::Tag));
+        }
+        let local_commit = local.peel_to_commit().unwrap();
+        let published_commit = published.peel_to_commit().unwrap();
+        assert_eq!(published_commit.id(), local_commit.id());
     }
+}
+
+#[test]
+fn push_tag_with_set_upstream_refuses_before_publication() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "upstream-tag-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("tag-upstream", commit.as_object(), false).unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["push", "origin", "tag-upstream", "--set-upstream"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "git", "internal");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert!(bare.find_reference("refs/tags/tag-upstream").is_err());
 }
 
 #[test]

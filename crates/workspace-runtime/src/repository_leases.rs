@@ -576,7 +576,7 @@ fn recover_broken_header(
     {
         return Err(malformed());
     }
-    flock(control, FlockOperation::LockExclusive).map_err(io)?;
+    flock(&*control, FlockOperation::LockExclusive).map_err(io)?;
     put(
         control,
         0,

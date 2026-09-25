@@ -44,6 +44,7 @@ pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
 pub use stage::{staged, unstaged};
+pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
 pub use status::render as status;

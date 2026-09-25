@@ -71,6 +71,7 @@ impl ReadOperation {
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::Status { .. }
+            | Self::StatusSnapshot { .. }
             | Self::ChangeToken { .. }
             | Self::Diff { .. }
             | Self::WorktreeWipDiff { .. }
@@ -81,6 +82,8 @@ impl ReadOperation {
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }
             | Self::Stashes { .. }
+            | Self::StashShowConfig { .. }
+            | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. } => true,
             Self::ResolveRevision { revision } => {
@@ -165,6 +168,7 @@ impl ReadResult {
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::Status(_)
+                | Self::StatusSnapshot(_)
                 | Self::ChangeToken(_)
                 | Self::Diff(_)
                 | Self::DiffFiles(_)
@@ -174,6 +178,8 @@ impl ReadResult {
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
                 | Self::Stashes(_)
+                | Self::StashShowConfig(_)
+                | Self::StashShowPatch(_)
                 | Self::GraphPage(_),
                 _,
             ) => true,

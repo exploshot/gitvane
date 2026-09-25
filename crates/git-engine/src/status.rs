@@ -1,11 +1,79 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
-use git2::{Repository, Status, StatusOptions};
+use git2::{ObjectType, Oid, Repository, Status, StatusOptions};
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::repository::{git_err, open_repository};
 
 const STATUSES_OPERATION: &str = "statuses";
+const STATUS_INDEX_OPERATION: &str = "status_index";
+const STATUS_BLOB_OPERATION: &str = "status_blob";
+const STATUS_FILE_OPERATION: &str = "status_file";
+const INDEX_STAGE_NORMAL: i32 = 0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatusSnapshot {
+    pub status: RepositoryStatus,
+    pub identities: Vec<StatusIdentity>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatusIdentity {
+    pub path: String,
+    pub index_oid: Option<String>,
+    pub index_mode: Option<u32>,
+    pub workdir_oid: Option<String>,
+}
+
+pub fn get_status_snapshot(repo_path: &str, paths: &[String]) -> Result<StatusSnapshot, Error> {
+    let status = get_repository_status(repo_path)?;
+    let repo = open_repository(repo_path)?;
+    let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
+    let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut identities = Vec::with_capacity(selected.len());
+    for path in selected {
+        let indexed = index.get_path(Path::new(path), INDEX_STAGE_NORMAL);
+        let workdir_path = crate::validation::validated_index_entry_path(&repo, path)?;
+        let workdir_oid = match std::fs::symlink_metadata(&workdir_path) {
+            Ok(metadata) if metadata.is_file() => Some(
+                Oid::hash_file(ObjectType::Blob, &workdir_path)
+                    .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
+                    .to_string(),
+            ),
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let target = std::fs::read_link(&workdir_path).map_err(|error| Error::Repo {
+                    operation: STATUS_FILE_OPERATION,
+                    path: Some(workdir_path.clone()),
+                    detail: error.to_string(),
+                })?;
+                Some(
+                    Oid::hash_object(ObjectType::Blob, target.as_os_str().as_encoded_bytes())
+                        .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
+                        .to_string(),
+                )
+            }
+            Ok(_) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: STATUS_FILE_OPERATION,
+                    path: Some(workdir_path),
+                    detail: error.to_string(),
+                });
+            }
+        };
+        identities.push(StatusIdentity {
+            path: path.to_owned(),
+            index_oid: indexed.as_ref().map(|item| item.id.to_string()),
+            index_mode: indexed.as_ref().map(|item| item.mode),
+            workdir_oid,
+        });
+    }
+    Ok(StatusSnapshot { status, identities })
+}
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
     get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, || Ok(()))

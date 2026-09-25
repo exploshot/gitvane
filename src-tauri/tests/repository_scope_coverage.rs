@@ -103,10 +103,10 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 33;
+const READ_REGISTRY_COMMANDS: usize = 36;
 const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 4;
+const CLI_TYPED_READ_COMMANDS: usize = 7;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ResolveRevision",
@@ -122,6 +122,14 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "paused",
     ),
     ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "run"),
+    ("StashShowConfig", "stash_show_config", "../crates/cli/src/commands/stash.rs", "show"),
+    ("StashShowPatch", "stash_show_patch", "../crates/cli/src/commands/stash.rs", "show"),
+    (
+        "StatusSnapshot",
+        "get_status_snapshot",
+        "../crates/cli/src/commands/stash.rs",
+        "status_snapshot",
+    ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const CLI_DAEMON_ONLY_MUTATIONS: [&str; 4] =

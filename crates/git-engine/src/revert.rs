@@ -1,4 +1,6 @@
-use git2::{build::CheckoutBuilder, Commit, Index, Repository, Status, StatusOptions};
+use std::process::{Command, Output, Stdio};
+
+use git2::{Commit, Index, Repository, RepositoryState, ResetType, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -8,6 +10,7 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
+    git_environment::scrub_repository_location,
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -16,19 +19,26 @@ use crate::{
 
 const REVERT: &str = "revert_commit";
 const REVERT_CONSEQUENCE: &str = "revert_commit_consequence";
-const HEAD_REF: &str = "HEAD";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "revert requires a committed HEAD";
 const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
-const MISSING_IDENTITY: &str = "commit identity is not configured";
-const MISSING_SUMMARY: &str = "reverted commit has no summary";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
-const SUBJECT_PREFIX: &str = "Revert \"";
-const SUBJECT_SUFFIX: &str = "\"";
-const BODY_PREFIX: &str = "This reverts commit ";
-const BODY_SUFFIX: &str = ".";
-const MESSAGE_SEPARATOR: &str = "\n\n";
-const MESSAGE_TERMINATOR: &str = "\n";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const GIT_REVERT: &str = "revert";
+const GIT_NO_EDIT: &str = "--no-edit";
+const GIT_MAINLINE: &str = "--mainline";
+const GIT_CONTINUE: &str = "--continue";
+const GIT_ABORT: &str = "--abort";
+const GIT_VAR: &str = "var";
+const AUTHOR_IDENT: &str = "GIT_AUTHOR_IDENT";
+const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
+const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
+const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
+const GIT_FAILURE: &str = "git revert failed without diagnostic output";
+const MAX_ERROR_CHARS: usize = 4096;
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = "true";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 
@@ -39,26 +49,145 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
     let mainline = validated_mainline(&target, &request.commit_oid, request.mainline_parent_index)?;
     let head = head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
-    let signature = repo.signature().map_err(|_| refused(&request.commit_oid, MISSING_IDENTITY))?;
-    let message = revert_message(&target, &request.commit_oid)?;
-    let mut index =
-        repo.revert_commit(&target, &head, mainline, None).map_err(|err| git_err(REVERT, err))?;
-    if index.has_conflicts() {
-        return Err(Error::RevertConflict {
+    require_identity(repo_path, &request.commit_oid)?;
+    let mut command = git_command(repo_path);
+    command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
+    if mainline != NON_MERGE_MAINLINE {
+        command.arg(GIT_MAINLINE).arg(mainline.to_string());
+    }
+    let output = command
+        .arg(target.id().to_string())
+        .output()
+        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+    if !output.status.success() {
+        let mut index = match repo.index() {
+            Ok(index) => index,
+            Err(err) => {
+                restore_failed_revert(&repo, &head)?;
+                return Err(git_err(REVERT, err));
+            }
+        };
+        if let Err(err) = index.read(true) {
+            restore_failed_revert(&repo, &head)?;
+            return Err(git_err(REVERT, err));
+        }
+        if index.has_conflicts() {
+            return Err(Error::RevertConflict {
+                commit_oid: request.commit_oid.clone(),
+                paths: conflict_paths(&index)?,
+            });
+        }
+        let detail = bounded_stderr(&output);
+        restore_failed_revert(&repo, &head)?;
+        return Err(Error::RevertRefused {
             commit_oid: request.commit_oid.clone(),
-            paths: conflict_paths(&index)?,
+            detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
         });
     }
-    let tree_oid = index.write_tree_to(&repo).map_err(|err| git_err(REVERT, err))?;
-    let tree = repo.find_tree(tree_oid).map_err(|err| git_err(REVERT, err))?;
-    let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
-    repo.checkout_tree(tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(REVERT, err))?;
     let oid = repo
-        .commit(Some(HEAD_REF), &signature, &signature, &message, &tree, &[&head])
-        .map_err(|err| git_err(REVERT, err))?;
+        .head()
+        .map_err(|err| git_err(REVERT, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(REVERT, err))?
+        .id();
     Ok(CommitOutcome { commit_oid: oid.to_string() })
+}
+
+pub fn revert_commit_aborting_conflicts(
+    repo_path: &str,
+    request: &RevertRequest,
+) -> Result<CommitOutcome, Error> {
+    match revert_commit(repo_path, request) {
+        Err(conflict @ Error::RevertConflict { .. }) => {
+            abort_revert(repo_path)?;
+            Err(conflict)
+        }
+        result => result,
+    }
+}
+
+pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_revert(&repo)?;
+    run_revert_control(repo_path, GIT_CONTINUE)?;
+    let oid = repo
+        .head()
+        .map_err(|err| git_err(REVERT, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(REVERT, err))?
+        .id();
+    Ok(CommitOutcome { commit_oid: oid.to_string() })
+}
+
+pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_revert(&repo)?;
+    run_revert_control(repo_path, GIT_ABORT)?;
+    let oid = repo
+        .head()
+        .map_err(|err| git_err(REVERT, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(REVERT, err))?
+        .id();
+    Ok(CommitOutcome { commit_oid: oid.to_string() })
+}
+
+fn require_identity(repo_path: &str, commit_oid: &str) -> Result<(), Error> {
+    for identity in [AUTHOR_IDENT, COMMITTER_IDENT] {
+        let output = git_command(repo_path)
+            .arg(GIT_VAR)
+            .arg(identity)
+            .output()
+            .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+        if !output.status.success() {
+            return Err(refused(commit_oid, MISSING_IDENTITY));
+        }
+    }
+    Ok(())
+}
+
+fn restore_failed_revert(repo: &Repository, head: &Commit<'_>) -> Result<(), Error> {
+    repo.reset(head.as_object(), ResetType::Hard, None).map_err(|err| git_err(REVERT, err))?;
+    if repo.state() != RepositoryState::Clean {
+        repo.cleanup_state().map_err(|err| git_err(REVERT, err))?;
+    }
+    Ok(())
+}
+
+fn require_revert(repo: &Repository) -> Result<(), Error> {
+    if !matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence) {
+        return Err(Error::Validation { reason: NO_ACTIVE_REVERT.to_string() });
+    }
+    Ok(())
+}
+
+fn run_revert_control(repo_path: &str, action: &str) -> Result<(), Error> {
+    let output = git_command(repo_path)
+        .arg(GIT_REVERT)
+        .arg(action)
+        .output()
+        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = bounded_stderr(&output);
+    Err(Error::Git {
+        operation: REVERT,
+        detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
+    })
+}
+
+fn git_command(repo_path: &str) -> Command {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
+    scrub_repository_location(&mut command);
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
+    command.stdin(Stdio::null());
+    command
+}
+
+fn bounded_stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 pub fn revert_commit_consequence(
@@ -120,16 +249,6 @@ fn mainline_parent<'repo>(
     let position = usize::try_from(mainline_parent_index - FIRST_MAINLINE_INDEX)
         .map_err(|_| refused(&target.id().to_string(), PARENT_COUNT_OVERFLOW))?;
     target.parent(position).map_err(|err| git_err(REVERT_CONSEQUENCE, err))
-}
-
-fn revert_message(target: &Commit<'_>, commit_oid: &str) -> Result<String, Error> {
-    let summary = target
-        .summary()
-        .map_err(|err| git_err(REVERT, err))?
-        .ok_or_else(|| refused(commit_oid, MISSING_SUMMARY))?;
-    let subject = format!("{SUBJECT_PREFIX}{summary}{SUBJECT_SUFFIX}");
-    let body = format!("{BODY_PREFIX}{}{BODY_SUFFIX}", target.id());
-    Ok(format!("{subject}{MESSAGE_SEPARATOR}{body}{MESSAGE_TERMINATOR}"))
 }
 
 fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commit<'repo>, Error> {

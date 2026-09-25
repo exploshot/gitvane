@@ -4,6 +4,7 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, ValueEnum};
+use shared_errors::Error;
 use shared_types::{ResetMode, ResetRequest, RevertRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -15,6 +16,11 @@ const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
 const DEFAULT_MAINLINE: u32 = 1;
+const REVERT_REV_REQUIRED: &str = "a revision or revert control flag is required";
+const REVERT_CONTINUE_HELP: &str = "Continue a paused revert after resolving conflicts";
+const REVERT_ABORT_HELP: &str = "Abort a paused revert and restore the original state";
+const REVERT_CONTINUE_TEXT: &str = "Revert completed at";
+const REVERT_ABORT_TEXT: &str = "Revert aborted at";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ResetModeArg {
@@ -45,10 +51,14 @@ pub struct ResetArgs {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct RevertArgs {
-    #[arg(value_name = "REV", help = REVERT_REV_HELP, value_parser = parse_text)]
-    pub rev: String,
+    #[arg(value_name = "REV", help = REVERT_REV_HELP, value_parser = parse_text, conflicts_with_all = ["continue_revert", "abort_revert"])]
+    pub rev: Option<String>,
     #[arg(long, value_name = "INDEX", help = MAINLINE_HELP, default_value_t = DEFAULT_MAINLINE)]
     pub mainline: u32,
+    #[arg(long = "continue", help = REVERT_CONTINUE_HELP, conflicts_with = "abort_revert")]
+    pub continue_revert: bool,
+    #[arg(long = "abort", help = REVERT_ABORT_HELP)]
+    pub abort_revert: bool,
 }
 
 pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> {
@@ -64,10 +74,28 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
 }
 
 pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure> {
-    let commit_oid = resolve_revision(target, REVERT_COMMAND, &args.rev).await?;
+    if args.continue_revert || args.abort_revert {
+        if args.continue_revert {
+            let result = target.mutate(MutationOperation::ContinueRevert {}).await?;
+            let MutationResult::ContinueRevert(outcome) = &result else {
+                return Err(result_mismatch(REVERT_COMMAND));
+            };
+            let text = format!("{REVERT_CONTINUE_TEXT} {}\n", outcome.commit_oid);
+            return Output::new(REVERT_COMMAND, &result, text);
+        }
+        let result = target.mutate(MutationOperation::AbortRevert {}).await?;
+        let MutationResult::AbortRevert(outcome) = &result else {
+            return Err(result_mismatch(REVERT_COMMAND));
+        };
+        let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
+        return Output::new(REVERT_COMMAND, &result, text);
+    }
+    let rev =
+        args.rev.ok_or_else(|| Error::Validation { reason: REVERT_REV_REQUIRED.to_owned() })?;
+    let commit_oid = resolve_revision(target, REVERT_COMMAND, &rev).await?;
     let request = RevertRequest { commit_oid, mainline_parent_index: args.mainline };
-    let result = target.mutate(MutationOperation::RevertCommit { request }).await?;
-    let MutationResult::RevertCommit(outcome) = &result else {
+    let result = target.mutate(MutationOperation::RevertCommitRecoverable { request }).await?;
+    let MutationResult::RevertCommitRecoverable(outcome) = &result else {
         return Err(result_mismatch(REVERT_COMMAND));
     };
     let text = views::revert(outcome);

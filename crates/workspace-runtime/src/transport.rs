@@ -19,6 +19,7 @@ const PUBLICATION_MISSING_RESULT: &str = "repository transport publication retur
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
+    PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
@@ -41,7 +42,7 @@ impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
-            Self::Pull { .. } => "pull_branch",
+            Self::Pull { .. } | Self::PullAbortingConflicts { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
@@ -49,7 +50,9 @@ impl TransportOperation {
     }
     fn kind(&self) -> GitOperationKind {
         match self {
-            Self::Pull { .. } => GitOperationKind::TransportMutation,
+            Self::Pull { .. } | Self::PullAbortingConflicts { .. } => {
+                GitOperationKind::TransportMutation
+            }
             Self::Fetch { .. }
             | Self::Push { .. }
             | Self::PushRefspec { .. }
@@ -69,6 +72,7 @@ impl TransportResult {
             (self, operation),
             (Self::Fetch(_), TransportOperation::Fetch { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
+                | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
@@ -173,6 +177,7 @@ fn dispatch_transport(
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+    let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     match operation {
         TransportOperation::Fetch { request } => {
             git_engine::fetch_remote_with_checkpoint(path, &request, credentials, authority)
@@ -190,9 +195,10 @@ fn dispatch_transport(
             git_engine::push_refspec_with_checkpoint(path, &request, credentials, authority)
                 .map(TransportResult::PushRefspec)
         }
-        TransportOperation::Pull { request } => {
+        TransportOperation::Pull { request }
+        | TransportOperation::PullAbortingConflicts { request } => {
             let failure = std::cell::RefCell::new(None);
-            let result = git_engine::pull_branch(path, &request, credentials, &|| {
+            let cancelled = || {
                 if failure.borrow().is_some() {
                     return true;
                 }
@@ -205,7 +211,12 @@ fn dispatch_transport(
                         true
                     }
                 }
-            });
+            };
+            let result = if abort_conflicts {
+                git_engine::pull_branch_aborting_conflicts(path, &request, credentials, &cancelled)
+            } else {
+                git_engine::pull_branch(path, &request, credentials, &cancelled)
+            };
             if let Some(error) = failure.into_inner() {
                 return Err(error);
             }

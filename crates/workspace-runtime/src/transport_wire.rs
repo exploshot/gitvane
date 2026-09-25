@@ -14,6 +14,7 @@ const INVALID_REQUEST: &str = "repository transport request exceeds its text or 
 enum WireOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
+    PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
@@ -31,7 +32,7 @@ fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.refspecs.len() <= MAX_REFSPECS
                 && request.refspecs.iter().all(|value| text_valid(value, MAX_REFSPEC_BYTES))
         }
-        TransportOperation::Pull { .. } => true,
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => true,
         TransportOperation::DeleteRemoteBranch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)
@@ -62,6 +63,9 @@ impl From<&TransportOperation> for WireOperation {
         match value {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
+            TransportOperation::PullAbortingConflicts { request } => {
+                Self::PullAbortingConflicts { request: request.clone() }
+            }
             TransportOperation::Push { request } => Self::Push { request: request.clone() },
             TransportOperation::PushRefspec { request } => {
                 Self::PushRefspec { request: request.clone() }
@@ -85,6 +89,9 @@ impl<'de> Deserialize<'de> for TransportOperation {
         let operation = match WireOperation::deserialize(deserializer)? {
             WireOperation::Fetch { request } => Self::Fetch { request },
             WireOperation::Pull { request } => Self::Pull { request },
+            WireOperation::PullAbortingConflicts { request } => {
+                Self::PullAbortingConflicts { request }
+            }
             WireOperation::Push { request } => Self::Push { request },
             WireOperation::PushRefspec { request } => Self::PushRefspec { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },

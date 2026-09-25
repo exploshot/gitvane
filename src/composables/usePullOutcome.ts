@@ -16,7 +16,7 @@ export function isPullOutcome(value: unknown): value is PullOutcome {
   if (outcome.refusalReason !== null) return false
   if (outcome.status === 'paused' || outcome.status === 'rebased') {
     return isRebaseExecution(outcome.rebase) && outcome.previousOid !== null && outcome.targetOid !== null
-      && (outcome.status === 'paused' ? outcome.rebase.pause !== null : outcome.rebase.pause === null)
+      && (outcome.status === 'paused' || outcome.rebase.pause === null)
   }
   return outcome.rebase === null && (outcome.status === 'cancelled' || outcome.previousOid !== null && outcome.targetOid !== null)
 }

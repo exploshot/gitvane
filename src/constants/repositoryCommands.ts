@@ -31,15 +31,14 @@ export const REPOSITORY_COMMAND_COPY = {
   fastForwardOnly: 'Fast-forward only', rebase: 'Rebase local commits',
   pullDetached: 'Check out a local branch before pulling.',
   pullHint: 'Fetch and integrate the current branch’s configured upstream.',
-  rebaseHint: 'Replay local commits on the upstream. Conflicts pause in a retained recovery session.',
+  rebaseHint: 'Replay local commits on the upstream. A conflict restores your original branch.',
   pullCurrent: 'Current branch', pullUpstream: 'Upstream reference', pullPrevious: 'Previous commit', pullTarget: 'Fetched commit',
-  pullRecovery: 'Open Rebase to inspect the retained session and resolve conflicts, continue, or abort.',
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
 } as const
 
 export const PULL_STATUS_COPY = {
   upToDate: 'Already up to date.', fastForwarded: 'Pulled with a fast-forward.',
-  rebased: 'Pulled and rebased local commits.', paused: 'Pull paused for conflict resolution.',
+  rebased: 'Pulled and rebased local commits.', paused: 'Pull stopped at conflicts.',
   refused: 'Pull could not integrate the upstream.', cancelled: 'Pull cancelled. Your branch was not changed.',
 } as const satisfies Record<PullStatus, string>
 

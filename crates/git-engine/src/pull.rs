@@ -2,11 +2,13 @@ use git2::{ErrorCode, Repository, RepositoryState, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
+    RebaseExecution,
 };
 
 use crate::{
     credentials::CredentialSource,
-    rebase::{build_rebase_plan, execute_pull_fast_forward, execute_pull_rebase},
+    native_rebase::{abort_native_rebase, run_native_rebase},
+    rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::fetch_remote_cancellable,
     repository::{git_err, open_repository},
@@ -15,6 +17,7 @@ use crate::{
 const PULL: &str = "pull";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
+const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
 
 pub fn pull_remote_name(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
@@ -35,6 +38,25 @@ pub fn pull_branch(
     request: &PullRequest,
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, false)
+}
+
+pub fn pull_branch_aborting_conflicts(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, true)
+}
+
+fn pull_branch_with_conflict_policy(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    abort_conflicts: bool,
 ) -> Result<PullOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let mut outcome = PullOutcome {
@@ -161,17 +183,42 @@ pub fn pull_branch(
         }
         Err(err) => return Err(git_err(PULL, err)),
     }
-    let plan = build_rebase_plan(repo_path, &target.id().to_string(), &previous.to_string())?;
     if cancelled() {
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    let execution = execute_pull_rebase(repo_path, &branch_ref, plan)?;
-    outcome.status =
-        if execution.pause.is_some() { PullStatus::Paused } else { PullStatus::Rebased };
-    if execution.pause.is_none() {
-        outcome.head_oid = Some(execution.sequencer_head_oid.clone());
-    }
+    let execution =
+        match run_native_rebase(repo_path, &target.id().to_string(), &previous.to_string()) {
+            Ok(execution) => {
+                outcome.status = PullStatus::Rebased;
+                outcome.head_oid = Some(execution.sequencer_head_oid.clone());
+                execution
+            }
+            Err(conflict @ Error::RebaseConflict { .. }) => {
+                if abort_conflicts {
+                    abort_native_rebase(repo_path)?;
+                    return Err(conflict);
+                }
+                outcome.status = PullStatus::Paused;
+                let paused_head = repo
+                    .head()
+                    .map_err(|err| git_err(PULL, err))?
+                    .peel_to_commit()
+                    .map_err(|err| git_err(PULL, err))?
+                    .id();
+                let (applied, _) = repo
+                    .graph_ahead_behind(paused_head, target.id())
+                    .map_err(|err| git_err(PULL, err))?;
+                let applied_step_count =
+                    u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
+                RebaseExecution {
+                    sequencer_head_oid: paused_head.to_string(),
+                    applied_step_count,
+                    pause: None,
+                }
+            }
+            Err(error) => return Err(error),
+        };
     outcome.rebase = Some(execution);
     Ok(outcome)
 }

@@ -266,14 +266,6 @@ fn execute_plan(
     finish_session(result, &path, &source)
 }
 
-pub(crate) fn execute_pull_rebase(
-    repo_path: &str,
-    branch: &str,
-    plan: RebasePlan,
-) -> Result<RebaseExecution, Error> {
-    execute_rebase_with_reflog(repo_path, branch, plan, REBASE_REFLOG)
-}
-
 pub(crate) fn execute_rebase_with_reflog(
     repo_path: &str,
     branch: &str,

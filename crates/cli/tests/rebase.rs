@@ -4,6 +4,7 @@ mod common;
 use common::{gv_in, json_in, AUTHOR, EMAIL};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const SHARED_FILE: &str = "shared.txt";
 const TOPIC_FILE_1: &str = "topic1.txt";
@@ -19,6 +20,12 @@ const UPSTREAM_REF: &str = "refs/heads/upstream";
 const TOPIC_REF: &str = "refs/heads/topic";
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 const FILE_MODE: i32 = 0o100_644;
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const SIGNING_KEY: &str = "commit.gpgsign";
+const REBASE_BACKEND_KEY: &str = "rebase.backend";
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const FAILING_EDITOR: &str = "false";
 
 struct RebaseFixture {
     temp: tempfile::TempDir,
@@ -55,6 +62,12 @@ fn build(conflicting: bool) -> RebaseFixture {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str(USER_NAME_KEY, AUTHOR).unwrap();
+    config.set_str(USER_EMAIL_KEY, EMAIL).unwrap();
+    config.set_bool(SIGNING_KEY, false).unwrap();
+    config.set_str(REBASE_BACKEND_KEY, "merge").unwrap();
+    drop(config);
     fs::write(path.join(SHARED_FILE), "base\n").unwrap();
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(SHARED_FILE)).unwrap();
@@ -153,7 +166,7 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
     let fixture = build(false);
     let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
     assert_eq!(exit, 0);
-    common::assert_success(&reply, "rebase.run", "executeRebase");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
     assert!(reply["result"]["data"]["pause"].is_null());
     assert_eq!(reply["result"]["data"]["appliedStepCount"], 2);
 
@@ -172,6 +185,172 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
 }
 
 #[test]
+fn rebase_ignores_inherited_repository_location() {
+    let fixture = build(false);
+    let other = build(false);
+    let other_head = topic_tip(&other.repo);
+
+    let (exit, reply) = common::json_in_with_git_location(
+        &fixture.path,
+        &other.path,
+        ["rebase", "run", UPSTREAM_BRANCH],
+    );
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
+    assert_eq!(topic_tip(&other.repo), other_head);
+}
+
+#[test]
+fn rebase_reports_only_commits_actually_replayed() {
+    let fixture = build(false);
+    let upstream = fixture.repo.find_commit(fixture.upstream1).unwrap();
+    let upstream_tree = upstream.tree().unwrap();
+    let mut builder = fixture.repo.treebuilder(Some(&upstream_tree)).unwrap();
+    let duplicate = fixture.repo.blob(b"t1\n").unwrap();
+    builder.insert(TOPIC_FILE_1, duplicate, FILE_MODE).unwrap();
+    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = signature();
+    fixture
+        .repo
+        .commit(
+            Some(UPSTREAM_REF),
+            &signature,
+            &signature,
+            "duplicate topic patch",
+            &tree,
+            &[&upstream],
+        )
+        .unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], 1);
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
+}
+
+#[test]
+fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
+    let fixture = build(false);
+    let path = fixture.path.to_str().unwrap();
+    let mut plan = git_engine::build_rebase_plan(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    plan.steps[0].action = shared_types::RebaseAction::Edit;
+    let execution = git_engine::execute_rebase_plan(path, plan).unwrap();
+    assert!(execution.pause.is_some());
+
+    let (list_exit, list_reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
+    assert_eq!(list_exit, 0, "{list_reply}");
+    common::assert_success(&list_reply, "rebase.recoveries", "rebaseRecoveries");
+    let entries = list_reply["result"]["data"]["entries"].as_array().unwrap();
+    assert!(!entries.is_empty());
+    assert_eq!(entries.len(), 1);
+    let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(abort_exit, 0, "{abort_reply}");
+    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
+    let fixture = build(false);
+    let path = fixture.path.to_str().unwrap();
+    let mut plan = git_engine::build_rebase_plan(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    plan.steps[0].action = shared_types::RebaseAction::Edit;
+    let execution = git_engine::execute_rebase_plan(path, plan).unwrap();
+    let pause = execution.pause.unwrap();
+    let native = git_engine::run_native_rebase(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+    assert!(matches!(native, Err(shared_errors::Error::Validation { .. })), "{native:?}");
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(run_exit, 2, "{run_reply}");
+    common::assert_failure(&run_reply, "validation", "invalid_input");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.abort", "abortRebase");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    git_engine::cleanup_rebase_session(path, pause).unwrap();
+}
+
+#[test]
+fn unavailable_older_registration_does_not_block_native_abort() {
+    let fixture = build(true);
+    let path = fixture.path.to_str().unwrap();
+    let result = git_engine::run_native_rebase(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+    assert!(matches!(result, Err(shared_errors::Error::RebaseConflict { .. })), "{result:?}");
+    let registrations = fixture.repo.path().join("ngg-rebase-recoveries");
+    fs::create_dir_all(&registrations).unwrap();
+    fs::write(registrations.join("invalid.json"), b"invalid").unwrap();
+    let listing = git_engine::list_rebase_recoveries(path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(matches!(listing.entries[0], shared_types::RebaseRecoveryEntry::Unavailable(_)));
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.abort", "abortNativeRebase");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn signing_failure_restores_native_rebase_checkout() {
+    let fixture = build(false);
+    let mut config = fixture.repo.config().unwrap();
+    config.set_bool(SIGNING_KEY, true).unwrap();
+    config.set_str("gpg.program", FAILING_EDITOR).unwrap();
+    drop(config);
+    let original_tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id();
+
+    let result = git_engine::run_native_rebase(
+        fixture.path.to_str().unwrap(),
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+
+    assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    assert_eq!(fixture.repo.index().unwrap().write_tree().unwrap(), original_tree);
+    assert_eq!(fs::read_to_string(fixture.path.join(TOPIC_FILE_1)).unwrap(), "t1\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn rebase_bounds_hook_failure_diagnostic() {
+    let fixture = build(false);
+    common::install_noisy_failing_hook(&fixture.repo, "pre-rebase");
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+
+    assert_eq!(exit, 1, "{reply}");
+    common::assert_failure(&reply, "rebase", "internal");
+    assert!(reply["message"].as_str().unwrap().len() < 4300);
+}
+
+#[test]
 fn rebase_run_prints_human_readable_text() {
     let fixture = build(false);
     let output = gv_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
@@ -183,48 +362,89 @@ fn rebase_run_prints_human_readable_text() {
 #[test]
 fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
     let fixture = build(true);
+    let stock = build(true);
     let original_tip = fixture.topic2;
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["rebase", UPSTREAM_BRANCH])
+        .output()
+        .unwrap();
+    assert_eq!(stock_output.status.code(), Some(1));
 
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
     assert_eq!(run_exit, 5);
     common::assert_failure(&run_reply, "rebase_conflict", "conflict");
+    assert_eq!(fixture.repo.state(), stock.repo.state());
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::RebaseMerge);
+    let gv_conflicts =
+        fixture.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    let stock_conflicts =
+        stock.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!stock_conflicts.is_empty());
+    assert_eq!(gv_conflicts.len(), stock_conflicts.len());
+    assert_eq!(gv_conflicts.len(), 1);
+    for conflict in [&gv_conflicts[0], &stock_conflicts[0]] {
+        assert!(conflict.ancestor.is_some());
+        assert!(conflict.our.is_some());
+        assert!(conflict.their.is_some());
+    }
+    let gv_content = fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap();
+    let stock_content = fs::read_to_string(stock.path.join(SHARED_FILE)).unwrap();
+    for marker in ["<<<<<<<", "=======", ">>>>>>>"] {
+        assert!(gv_content.contains(marker));
+        assert!(stock_content.contains(marker));
+    }
+    assert!(!fixture.path.join(TOPIC_FILE_2).exists());
+    assert!(!stock.path.join(TOPIC_FILE_2).exists());
 
-    let (recoveries_exit, recoveries_reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
-    assert_eq!(recoveries_exit, 0);
-    common::assert_success(&recoveries_reply, "rebase.recoveries", "rebaseRecoveries");
-    let entries = recoveries_reply["result"]["data"]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 1);
-    let entry = &entries[0];
-    assert_eq!(entry["kind"], "available");
-    assert_eq!(entry["value"]["phase"], "conflict");
-    assert_eq!(entry["value"]["canContinue"], true);
-    assert_eq!(entry["value"]["canAbort"], true);
-    let sequencer_path = entry["value"]["execution"]["pause"]["sequencerPath"].as_str().unwrap();
-
-    let (conflicts_exit, conflicts_reply) =
-        json_in(Path::new(sequencer_path), ["conflicts", "list"]);
+    let (conflicts_exit, conflicts_reply) = json_in(&fixture.path, ["conflicts", "list"]);
     assert_eq!(conflicts_exit, 0);
     common::assert_success(&conflicts_reply, "conflicts.list", "mergeConflicts");
     let conflicts = conflicts_reply["result"]["data"].as_array().unwrap();
+    assert!(!conflicts.is_empty());
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0]["path"], SHARED_FILE);
 
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
     assert_eq!(abort_exit, 0);
-    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
-    assert_eq!(abort_reply["result"]["data"]["phase"], "aborted");
-    assert_eq!(abort_reply["result"]["data"]["canContinue"], false);
-    assert_eq!(abort_reply["result"]["data"]["canAbort"], false);
-
+    common::assert_success(&abort_reply, "rebase.abort", "abortNativeRebase");
+    assert_eq!(abort_reply["result"]["data"]["commitOid"], original_tip.to_string());
     assert_eq!(topic_tip(&fixture.repo), original_tip);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "topic-change\n");
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
+}
 
-    let (final_exit, final_reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
-    assert_eq!(final_exit, 0);
-    let final_entries = final_reply["result"]["data"]["entries"].as_array().unwrap();
-    assert_eq!(final_entries.len(), 1);
-    assert_eq!(final_entries[0]["value"]["phase"], "aborted");
-    assert_eq!(final_entries[0]["value"]["canContinue"], false);
-    assert_eq!(final_entries[0]["value"]["canAbort"], false);
+#[test]
+fn rebase_conflict_can_continue_and_replay_later_commits() {
+    let fixture = build(true);
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(run_exit, 5);
+    common::assert_failure(&run_reply, "rebase_conflict", "conflict");
+    assert!(!fixture.path.join(TOPIC_FILE_2).exists());
+
+    fs::write(fixture.path.join(SHARED_FILE), "resolved\n").unwrap();
+    let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", SHARED_FILE]);
+    assert_eq!(stage_exit, 0);
+    assert_eq!(stage_reply["status"], "success");
+    let continue_output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["rebase", "continue"])
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .env(GIT_EDITOR, FAILING_EDITOR)
+        .output()
+        .unwrap();
+    let continue_exit = continue_output.status.code().unwrap();
+    let continue_reply: serde_json::Value =
+        serde_json::from_slice(&continue_output.stdout).unwrap();
+    assert_eq!(continue_exit, 0, "{continue_reply}");
+    common::assert_success(&continue_reply, "rebase.continue", "continueNativeRebase");
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "resolved\n");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
 #[test]

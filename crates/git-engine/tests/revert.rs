@@ -10,7 +10,10 @@ use common::{
     commit_all, test_signature, write_file,
 };
 use git2::{build::CheckoutBuilder, Oid, Repository};
-use git_engine::{revert_commit, revert_commit_consequence};
+use git_engine::{
+    abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
+    revert_commit_consequence,
+};
 use shared_errors::Error;
 use shared_types::{ConsequenceBlocker, RevertRequest};
 
@@ -31,6 +34,8 @@ const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const USER_NAME: &str = "Revert Author";
 const USER_EMAIL: &str = "revert@example.test";
+const USER_USE_CONFIG_ONLY: &str = "user.useConfigOnly";
+const PREPARE_COMMIT_MSG_HOOK: &str = "prepare-commit-msg";
 const GIT_DIRECTORY: &str = ".git";
 const FIRST_MAINLINE: u32 = 1;
 const SECOND_MAINLINE: u32 = 2;
@@ -238,8 +243,137 @@ fn revert_reports_conflicting_paths_and_leaves_head_unchanged() {
     }
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), right);
+    assert_eq!(repo.state(), git2::RepositoryState::Revert);
+    let conflicts =
+        repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!conflicts.is_empty());
+    assert_eq!(conflicts.len(), 1);
+    let conflict = &conflicts[0];
+    assert!(conflict.ancestor.is_some());
+    assert!(conflict.our.is_some());
+    assert!(conflict.their.is_some());
+    let content = std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap();
+    for marker in ["<<<<<<<", "=======", ">>>>>>>"] {
+        assert!(content.contains(marker), "{content}");
+    }
+    abort_revert(&repo_path(&fixture)).unwrap();
+    let repo = reopen(&fixture);
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(repo.head().unwrap().target().unwrap(), right);
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), CONFLICTING_RIGHT);
+}
+
+#[test]
+fn gui_revert_conflict_aborts_and_reports_typed_conflict() {
+    let fixture = fixture("gui-revert-conflict");
+    let repo = &fixture.local;
+    let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
+    let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
+
+    let result =
+        revert_commit_aborting_conflicts(&repo_path(&fixture), &request(left, FIRST_MAINLINE));
+
+    match result {
+        Err(Error::RevertConflict { paths, .. }) => {
+            assert!(!paths.is_empty());
+            assert!(paths.contains(&TRACKED_FILE.to_owned()));
+        }
+        other => panic!("{other:?}"),
+    }
+    let repo = reopen(&fixture);
+    assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(repo.head().unwrap().target(), Some(right));
+    assert!(!repo.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        CONFLICTING_RIGHT
+    );
+}
+
+#[test]
+fn conflicted_revert_continues_after_staging_the_resolution() {
+    let fixture = fixture("revert-conflict-continue");
+    let repo = &fixture.local;
+    let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
+    let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
+
+    let error = revert_commit(&repo_path(&fixture), &request(left, FIRST_MAINLINE)).unwrap_err();
+    assert!(matches!(error, Error::RevertConflict { .. }));
+    stage(repo, TRACKED_FILE, CONTENT_A);
+    let outcome = continue_revert(&repo_path(&fixture)).unwrap();
+
+    let repo = reopen(&fixture);
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.id().to_string(), outcome.commit_oid);
+    assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), right);
+    assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert!(!repo.index().unwrap().has_conflicts());
+}
+
+#[test]
+fn missing_identity_refuses_revert_before_changing_checkout() {
+    let fixture = fixture("revert-missing-identity");
+    let (alpha, beta) = linear_history(&fixture);
+    let mut config = fixture.local.config().unwrap();
+    config.set_bool(USER_USE_CONFIG_ONLY, true).unwrap();
+    config.set_str(USER_NAME_KEY, "").unwrap();
+    config.set_str(USER_EMAIL_KEY, "").unwrap();
+    drop(config);
+    let workdir = fixture.local.workdir().unwrap();
+    let before = snapshot(workdir);
+    assert!(before.len() >= 2);
+
+    let result = revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE));
+
+    assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
+    let repo = reopen(&fixture);
+    assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(repo.head().unwrap().target(), Some(beta));
+    assert_eq!(
+        repo.index().unwrap().write_tree().unwrap(),
+        repo.find_commit(beta).unwrap().tree_id()
+    );
+    assert_eq!(snapshot(workdir), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn failing_prepare_commit_msg_hook_restores_checkout_for_cli_and_gui_revert() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (name, gui) in [("revert-hook-cli", false), ("revert-hook-gui", true)] {
+        let fixture = fixture(name);
+        let (alpha, beta) = linear_history(&fixture);
+        let hook = fixture.local.path().join("hooks").join(PREPARE_COMMIT_MSG_HOOK);
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let workdir = fixture.local.workdir().unwrap();
+        let before = snapshot(workdir);
+        assert!(before.len() >= 2);
+
+        let result = if gui {
+            revert_commit_aborting_conflicts(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE))
+        } else {
+            revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE))
+        };
+
+        assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
+        let repo = reopen(&fixture);
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+        assert_eq!(repo.head().unwrap().target(), Some(beta));
+        assert_eq!(
+            repo.index().unwrap().write_tree().unwrap(),
+            repo.find_commit(beta).unwrap().tree_id()
+        );
+        assert_eq!(snapshot(workdir), before);
+    }
+}
+
+#[test]
+fn revert_controls_without_an_active_revert_return_validation() {
+    let fixture = fixture("revert-no-active-operation");
+    assert!(matches!(continue_revert(&repo_path(&fixture)), Err(Error::Validation { .. })));
+    assert!(matches!(abort_revert(&repo_path(&fixture)), Err(Error::Validation { .. })));
 }
 
 #[test]

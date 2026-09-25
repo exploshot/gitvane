@@ -324,6 +324,81 @@ fn pull_fast_forwards_the_current_branch() {
 }
 
 #[test]
+fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "pull-conflict-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", common::AUTHOR).unwrap();
+    config.set_str("user.email", common::EMAIL).unwrap();
+    drop(config);
+
+    std::fs::write(fixture.path.join(common::TRACKED), "local change\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let local_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let local_tip = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "local change", &local_tree, &[&parent])
+        .unwrap();
+    drop(local_tree);
+    drop(parent);
+    drop(index);
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let remote_parent = bare.find_commit(fixture.head).unwrap();
+    let remote_tree = remote_parent.tree().unwrap();
+    let mut builder = bare.treebuilder(Some(&remote_tree)).unwrap();
+    let blob = bare.blob(b"remote change\n").unwrap();
+    builder.insert(common::TRACKED, blob, 0o100644).unwrap();
+    let tree = bare.find_tree(builder.write().unwrap()).unwrap();
+    bare.commit(
+        Some(&format!("refs/heads/{branch}")),
+        &signature,
+        &signature,
+        "remote change",
+        &tree,
+        &[&remote_parent],
+    )
+    .unwrap();
+
+    let (pull_exit, pull_reply) = json_in(&fixture.path, ["pull", "--policy", "rebase"]);
+    assert_eq!(pull_exit, 0, "{pull_reply}");
+    assert_success(&pull_reply, "pull", "pull");
+    assert_eq!(pull_reply["result"]["data"]["status"], "paused");
+    let paused_repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(paused_repo.state(), git2::RepositoryState::RebaseMerge);
+    let conflicts =
+        paused_repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!conflicts.is_empty());
+    assert_eq!(conflicts.len(), 1);
+    let (list_exit, list_reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(list_exit, 0, "{list_reply}");
+    assert_success(&list_reply, "conflicts.list", "mergeConflicts");
+    let listed = list_reply["result"]["data"].as_array().unwrap();
+    assert!(!listed.is_empty());
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["path"], common::TRACKED);
+
+    std::fs::write(fixture.path.join(common::TRACKED), "resolved\n").unwrap();
+    let stage = json_in(&fixture.path, ["stage", common::TRACKED]);
+    assert_eq!(stage.0, 0, "{}", stage.1);
+    let (continue_exit, continue_reply) = json_in(&fixture.path, ["rebase", "continue"]);
+    assert_eq!(continue_exit, 0, "{continue_reply}");
+    assert_success(&continue_reply, "rebase.continue", "continueNativeRebase");
+    let completed_repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(completed_repo.state(), git2::RepositoryState::Clean);
+    assert_ne!(completed_repo.head().unwrap().target(), Some(local_tip));
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "resolved\n");
+}
+
+#[test]
 fn push_delete_removes_the_remote_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

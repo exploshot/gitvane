@@ -1153,7 +1153,9 @@ impl ReadHandler for DaemonReadBinding {
         let method = request.params.method();
         let pull = matches!(
             &request.params,
-            RepositoryOperation::Transport(TransportOperation::Pull { .. })
+            RepositoryOperation::Transport(
+                TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. },
+            )
         );
         let gate =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&self.leases)));

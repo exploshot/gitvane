@@ -451,7 +451,11 @@ impl RemoteConnections {
         operation: TransportOperation,
     ) -> shared_errors::Result<TransportReply> {
         remote_only(endpoint)?;
-        if matches!(operation, TransportOperation::Pull { .. }) != job.is_some() {
+        if matches!(
+            operation,
+            TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. }
+        ) != job.is_some()
+        {
             return Err(Error::Validation { reason: TRANSPORT_JOB.to_owned() });
         }
         let operation = RepositoryOperation::Transport(operation);

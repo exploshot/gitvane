@@ -45,6 +45,7 @@ pub enum ReadOperation {
     ParseRebase { plan: RebasePlan },
     MergeConflicts {},
     RebaseRecoveries {},
+    NativeRebaseInProgress {},
 
     Worktrees {},
     WorktreeState { worktree_path: String },
@@ -84,6 +85,7 @@ pub enum ReadResult {
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
     RebaseRecoveries(RebaseRecoveryListing),
+    NativeRebaseInProgress(bool),
 
     Worktrees(Vec<Worktree>),
     WorktreeState(WorktreeState),
@@ -128,6 +130,7 @@ impl ReadOperation {
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
+            Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
             Self::Worktrees { .. } => "list_worktrees",
             Self::WorktreeState { .. } => "get_worktree_state",
             Self::Submodules { .. } => "list_submodules",
@@ -164,6 +167,7 @@ impl ReadOperation {
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
+            Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
             Self::Worktrees { .. } => GitOperationKind::Read,
             Self::WorktreeState { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
@@ -201,6 +205,7 @@ impl ReadResult {
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
+        into_native_rebase_in_progress => NativeRebaseInProgress: bool,
         into_list_worktrees => Worktrees: Vec<Worktree>,
         into_get_worktree_state => WorktreeState: WorktreeState,
         into_list_submodules => Submodules: SubmoduleListing,
@@ -235,6 +240,7 @@ impl ReadResult {
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
+                | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
                 | (Self::Worktrees(_), ReadOperation::Worktrees { .. })
                 | (Self::WorktreeState(_), ReadOperation::WorktreeState { .. })
                 | (Self::Submodules(_), ReadOperation::Submodules { .. })
@@ -458,6 +464,9 @@ fn dispatch_read(
         }
         ReadOperation::RebaseRecoveries {} => {
             git_engine::list_rebase_recoveries(path).map(ReadResult::RebaseRecoveries)
+        }
+        ReadOperation::NativeRebaseInProgress {} => {
+            git_engine::native_rebase_in_progress(path).map(ReadResult::NativeRebaseInProgress)
         }
 
         ReadOperation::Worktrees {} => git_engine::list_worktrees(path).map(ReadResult::Worktrees),

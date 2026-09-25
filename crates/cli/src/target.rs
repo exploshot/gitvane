@@ -354,7 +354,7 @@ impl Local {
             TransportOperation::Fetch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
             }
-            TransportOperation::Pull { .. } => {
+            TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
                 (git_engine::pull_remote_name(path)?, git_engine::RemoteIntent::Fetch)
             }
             TransportOperation::Push { request } => {

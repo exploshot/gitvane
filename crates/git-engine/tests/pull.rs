@@ -55,7 +55,7 @@ fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
 }
 
 #[test]
-fn divergent_pull_requires_explicit_rebase_and_retains_conflict_recovery() {
+fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery() {
     let fixture = BareRemoteFixture::new("pull-diverged");
     let (before, target) = fixture.diverge();
     let refused = pull(&fixture, PullPolicy::FastForwardOnly);
@@ -64,14 +64,73 @@ fn divergent_pull_requires_explicit_rebase_and_retains_conflict_recovery() {
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
     let paused = pull(&fixture, PullPolicy::Rebase);
     assert_eq!(paused.status, PullStatus::Paused);
-    let pause = paused.rebase.unwrap().pause.unwrap();
+    assert!(paused.rebase.unwrap().pause.is_none());
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
-    let listing = git_engine::list_rebase_recoveries(path(&fixture)).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    let conflicts = git_engine::get_merge_conflicts(&pause.sequencer_path).unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseMerge);
+    let conflicts = git_engine::get_merge_conflicts(path(&fixture)).unwrap();
     assert!(!conflicts.is_empty(), "actual conflict population");
-    git_engine::abort_rebase(path(&fixture), pause.clone()).unwrap();
-    git_engine::cleanup_rebase_session(path(&fixture), pause).unwrap();
+    git_engine::abort_native_rebase(path(&fixture)).unwrap();
+}
+
+#[test]
+fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() {
+    let fixture = BareRemoteFixture::new("rebase-paused-start");
+    let (_, upstream) = fixture.diverge();
+    let paused = pull(&fixture, PullPolicy::Rebase);
+    assert_eq!(paused.status, PullStatus::Paused);
+    let repo = &fixture.local;
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    write_file(repo.workdir().unwrap(), TRACKED_FILE, "resolved conflict\n");
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    index.read(true).unwrap();
+    assert_eq!(index.len(), 1);
+    assert!(!index.has_conflicts());
+    let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+    let index_before = std::fs::read(repo.path().join("index")).unwrap();
+    let worktree_before = std::fs::read(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+
+    let result =
+        git_engine::run_native_rebase(path(&fixture), &upstream.to_string(), &head.to_string());
+
+    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    assert!(git_engine::native_rebase_in_progress(path(&fixture)).unwrap());
+    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
+    assert_eq!(std::fs::read(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap(), worktree_before);
+    let mut index_after = repo.index().unwrap();
+    index_after.read(true).unwrap();
+    assert_eq!(index_after.len(), 1);
+    assert!(!index_after.has_conflicts());
+    git_engine::abort_native_rebase(path(&fixture)).unwrap();
+}
+
+#[test]
+fn gui_pull_conflict_restores_original_checkout() {
+    let fixture = BareRemoteFixture::new("pull-gui-conflict");
+    let (before, _) = fixture.diverge();
+    let original = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+
+    let result = git_engine::pull_branch_aborting_conflicts(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::Rebase },
+        &Credentials::default(),
+        &|| false,
+    );
+
+    assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        original
+    );
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.len() >= 1);
+    assert!(!index.has_conflicts());
 }
 
 #[test]

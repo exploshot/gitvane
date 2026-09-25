@@ -18,6 +18,21 @@ use workspace_runtime::transport::TransportOperation;
 const CONFIRMED_OID_HEX_BYTES: usize = 40;
 const OVERSIZED_OID_HEX_BYTES: usize = CONFIRMED_OID_HEX_BYTES + 1;
 
+#[test]
+fn gui_pull_conflict_policy_survives_transport_wire_round_trip() {
+    let operation = TransportOperation::PullAbortingConflicts {
+        request: PullRequest { policy: PullPolicy::Rebase },
+    };
+    let encoded = serde_json::to_string(&operation).unwrap();
+    let decoded: TransportOperation = serde_json::from_str(&encoded).unwrap();
+    assert!(matches!(
+        decoded,
+        TransportOperation::PullAbortingConflicts {
+            request: PullRequest { policy: PullPolicy::Rebase }
+        }
+    ));
+}
+
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl CredentialSource for Credentials {

@@ -537,6 +537,24 @@ fn unstructured_blobs_and_vue_templates_fall_back_to_line_ranges() {
 }
 
 #[test]
+fn vue_script_root_skips_leading_whitespace_without_losing_validated_offsets() {
+    let source = "<template>é</template>\n<script>\nconst count = 1;\n</script>\n";
+    let parsed = triplet("src/views/Counter.vue", source, source, source);
+    let blob = &parsed.base;
+    assert_eq!(blob.nodes[0].span.start, blob.parse_span.start + 1);
+    assert_eq!(blob.nodes[0].span.end, blob.parse_span.end);
+    let indexed = index_triplet("src/views/Counter.vue", &parsed).expect("indexed Vue script");
+    assert_eq!(indexed.base().entity_count(), 1);
+
+    let mut shifted = parsed.clone();
+    shifted.base.nodes[0].span.start += 1;
+    assert_eq!(
+        rejection(index_triplet("src/views/Counter.vue", &shifted)),
+        StructuralIdentityRejection::NodeSpanInvalid
+    );
+}
+
+#[test]
 fn typescript_json_and_trait_impl_scopes_nest() {
     let counter = single("src/counter.ts", TYPESCRIPT_COUNTER);
     let body = line_of(TYPESCRIPT_COUNTER, "    return");

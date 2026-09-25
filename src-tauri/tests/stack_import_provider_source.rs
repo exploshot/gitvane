@@ -39,14 +39,10 @@ fn profile(
     host: &str,
     api_origin: &str,
 ) -> ProviderProfile {
-    let web_origin = format!("https://{host}");
+    let api = InstanceOrigin::parse(api_origin).unwrap();
+    let web = InstanceOrigin::parse(&format!("https://{host}")).unwrap();
     let scope = AccountScope::new(
-        ProviderInstance::new(
-            contract_kind,
-            Deployment::SelfHosted,
-            InstanceOrigin::parse(api_origin).unwrap(),
-            InstanceOrigin::parse(&web_origin).unwrap(),
-        ),
+        ProviderInstance::new(contract_kind, Deployment::SelfHosted, api.clone(), web.clone()),
         AccountId::new(account_id).unwrap(),
     );
     ProviderProfile {
@@ -56,8 +52,8 @@ fn profile(
             deployment: ProviderDeployment::SelfHosted,
             account_id: account_id.to_string(),
             login: "fixture".to_string(),
-            api_origin: api_origin.to_string(),
-            web_origin,
+            api_origin: api.canonical(),
+            web_origin: web.canonical(),
             server_version: None,
         },
         token_kind: ProviderTokenKind::PersonalAccess,

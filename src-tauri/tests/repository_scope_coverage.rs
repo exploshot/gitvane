@@ -103,8 +103,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 30;
-const TYPED_READ_COMMANDS: usize = 25;
+const READ_REGISTRY_COMMANDS: usize = 31;
+const TYPED_READ_COMMANDS: usize = 26;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const CLI_TYPED_READ_COMMANDS: usize = 1;
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
@@ -4797,7 +4797,7 @@ fn managed_review_dispatch_requires_root_request_and_control_capabilities() {
     let startup = parse(BINARY_ROOT);
     let startup_functions = free_functions(&startup);
     let main = startup_functions.get("main").expect("startup must exist");
-    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[0] else {
+    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[1] else {
         panic!("network globals must be initialized before runtime startup")
     };
     let calls = history_call_names(&Block {

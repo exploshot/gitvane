@@ -32,7 +32,7 @@ const TOKEN_PART_LENGTH: usize = 16;
 const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
-const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v1";
+const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v2";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -205,7 +205,11 @@ impl GraphPageSession {
         }
         checkpoint()?;
         let snapshot = if log_exclusions {
-            capture_commit_graph_refs_for_log(repo_path, positive_refs)?
+            capture_commit_graph_refs_for_log(
+                repo_path,
+                positive_refs,
+                seed_filter.is_some_and(|filter| !filter.hidden_refs.is_empty()),
+            )?
         } else {
             capture_commit_graph_refs_filtered(repo_path, seed_filter)?
         };
@@ -471,14 +475,25 @@ impl GraphPageStore {
         let now = Instant::now();
         self.sessions.retain(|_, value| now.duration_since(value.inserted) < self.limits.max_age);
         if self.portable && !self.sessions.contains_key(&cursor.snapshot_id) {
-            let session = GraphPageSession::capture_for_page_pinned(
-                repo_path,
-                self.limits.clone(),
-                request.limit,
-                request.seed_filter.as_ref(),
-                request.pinned_sha.as_deref(),
-                || Ok(()),
-            )?;
+            let session = if log_exclusions {
+                GraphPageSession::capture_for_log(
+                    repo_path,
+                    self.limits.clone(),
+                    request.limit,
+                    request.seed_filter.as_ref(),
+                    positive_refs,
+                    || Ok(()),
+                )?
+            } else {
+                GraphPageSession::capture_for_page_pinned(
+                    repo_path,
+                    self.limits.clone(),
+                    request.limit,
+                    request.seed_filter.as_ref(),
+                    request.pinned_sha.as_deref(),
+                    || Ok(()),
+                )?
+            };
             if portable_snapshot_id(&session)? != cursor.snapshot_id {
                 return Err(rejected(cursor, "repository history changed; reload history"));
             }
@@ -604,6 +619,10 @@ fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
     let filter = serde_json::to_vec(session.snapshot.seed_filter())
         .map_err(|error| invalid(&format!("graph filter serialization failed: {error}")))?;
     hash_field(&mut hasher, &filter);
+    let selection =
+        serde_json::to_vec(&(&session.filter, &session.positive_refs, session.log_exclusions))
+            .map_err(|error| invalid(&format!("graph selection serialization failed: {error}")))?;
+    hash_field(&mut hasher, &selection);
     let pinned = serde_json::to_vec(&session.pinned_sha)
         .map_err(|error| invalid(&format!("graph pin serialization failed: {error}")))?;
     hash_field(&mut hasher, &pinned);

@@ -387,9 +387,13 @@ pub fn capture_commit_graph_refs_filtered(
 pub fn capture_commit_graph_refs_for_log(
     repo_path: &str,
     positive_refs: &[String],
+    has_hidden_refs: bool,
 ) -> Result<CommitGraphRefSnapshot, Error> {
     let mut snapshot = capture_commit_graph_refs_filtered(repo_path, None)?;
     if positive_refs.is_empty() {
+        if has_hidden_refs {
+            snapshot.tips.clear();
+        }
         return Ok(snapshot);
     }
     if positive_refs.len() > MAX_GRAPH_SEED_TIPS {

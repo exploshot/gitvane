@@ -107,9 +107,7 @@ fn hidden_ref_excludes_reachable_commits_with_or_without_a_positive_ref() {
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let full = format!("refs/heads/{branch}");
     let hidden = "^refs/heads/old";
-    for refs in
-        [vec![full.as_str(), hidden], vec![full.as_str(), "refs/heads/old", hidden], vec![hidden]]
-    {
+    for refs in [vec![full.as_str(), hidden], vec![full.as_str(), "refs/heads/old", hidden]] {
         let mut args = vec!["log"];
         args.extend(refs);
         let (exit, reply) = json_in(&fixture.path, args);
@@ -119,6 +117,14 @@ fn hidden_ref_excludes_reachable_commits_with_or_without_a_positive_ref() {
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0]["sha"], third.to_string());
     }
+    let (exit, reply) = json_in(&fixture.path, ["log", hidden]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    let mut walk = fixture.repo.revwalk().unwrap();
+    walk.push_head().unwrap();
+    assert!(walk.count() > 0);
+    assert_eq!(nodes.len(), 0);
     let (exit, reply) = json_in(&fixture.path, ["log", &full, &format!("^{full}")]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "log", "graphPage");
@@ -206,13 +212,16 @@ fn log_resolves_short_ids_and_parent_expressions() {
 fn hidden_short_id_and_parent_expression_are_accepted() {
     let fixture = common::repository();
     append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let mut walk = fixture.repo.revwalk().unwrap();
+    walk.push_head().unwrap();
+    assert!(walk.count() > 0);
     let short = &fixture.head.to_string()[..8];
     for hidden in [format!("^{short}"), "^HEAD~1".to_owned()] {
         let (exit, reply) = json_in(&fixture.path, ["log", &hidden]);
         assert_eq!(exit, 0, "{reply}");
         assert_success(&reply, "log", "graphPage");
         let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
-        assert!(!nodes.is_empty());
+        assert_eq!(nodes.len(), 0);
     }
 }
 
@@ -303,6 +312,60 @@ fn printed_cursor_resumes_across_cli_processes() {
     let first = expected_shas.difference(&seen).collect::<Vec<_>>();
     assert_eq!(first.len(), 1);
     assert!(text.contains(&first[0][..7]));
+}
+
+#[test]
+fn printed_cursor_resumes_across_cli_processes_with_exclusion() {
+    let fixture = common::repository();
+    let old = append_commit(&fixture.repo, &fixture.path, "two\n", "old");
+    fixture.repo.reference("refs/heads/old", old, true, "old tip").unwrap();
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let fourth = append_commit(&fixture.repo, &fixture.path, "four\n", "fourth");
+    let branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    assert_ne!(third, fourth);
+
+    let first = gv_in(&fixture.path, ["log", "--limit", "1", &branch, "^refs/heads/old"]);
+    assert!(first.status.success());
+    let text = String::from_utf8(first.stdout).unwrap();
+    assert!(text.contains(&fourth.to_string()[..7]));
+    let cursor = text.lines().find_map(|line| line.strip_prefix("next ")).unwrap();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["log", "--limit", "1", "--cursor", cursor, &branch, "^refs/heads/old"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let page = &reply["result"]["data"];
+    let nodes = page["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["sha"], third.to_string());
+    assert_eq!(page["hasMore"], false);
+}
+
+#[test]
+fn printed_cursor_rejects_a_different_exclusion_in_a_new_process() {
+    let fixture = common::repository();
+    let old = append_commit(&fixture.repo, &fixture.path, "two\n", "old");
+    fixture.repo.reference("refs/heads/old", old, true, "old tip").unwrap();
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    append_commit(&fixture.repo, &fixture.path, "four\n", "fourth");
+    fixture.repo.reference("refs/heads/third", third, true, "third tip").unwrap();
+    let branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1", &branch, "^refs/heads/old"]);
+    assert_eq!(exit, 0, "{reply}");
+    let value = &reply["result"]["data"]["nextCursor"];
+    assert!(value.is_object());
+    let cursor = format!(
+        "{}:{}",
+        value["snapshotId"].as_str().unwrap(),
+        value["position"].as_str().unwrap()
+    );
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["log", "--limit", "1", "--cursor", &cursor, &branch, "^refs/heads/third"],
+    );
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 }
 
 #[test]

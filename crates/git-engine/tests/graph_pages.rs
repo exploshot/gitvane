@@ -122,6 +122,81 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
 }
 
 #[test]
+fn log_with_only_hidden_refs_has_no_positive_seed() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(3);
+    let population = fixture.session(GraphPageLimits::default()).node_count();
+    assert!(population > 0);
+    let filter = GraphSeedFilter { hidden_refs: vec![commits[0].to_string()], solo_ref: None };
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        GraphPageLimits::default(),
+        1,
+        Some(&filter),
+        &[],
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), 0);
+    assert_eq!(session.snapshot().tips().len(), 0);
+}
+
+#[test]
+fn portable_log_cursor_binds_hidden_and_positive_selections() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(4);
+    let population = fixture.session(GraphPageLimits::default()).node_count();
+    assert!(population > 0);
+    fixture.tip("refs/heads/old", commits[1]);
+    fixture.tip("refs/heads/old-alias", commits[1]);
+    let positive = vec![commits[3].to_string()];
+    let filter =
+        GraphSeedFilter { hidden_refs: vec!["refs/heads/old".to_string()], solo_ref: None };
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        limits.clone(),
+        1,
+        Some(&filter),
+        &positive,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), 2);
+    let mut first_store = GraphPageStore::new_portable(limits.clone()).unwrap();
+    let cursor = first_store.insert(session, 1).unwrap().next_cursor.unwrap();
+    let request = GraphPageRequest {
+        seed_filter: Some(filter.clone()),
+        pinned_sha: None,
+        cursor: Some(cursor.clone()),
+        limit: 1,
+    };
+    let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
+    let resumed = fresh.log_page(fixture.path(), &request, &positive).unwrap();
+    assert_eq!(resumed.nodes.len(), 1);
+    assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
+
+    let alias_filter =
+        GraphSeedFilter { hidden_refs: vec!["refs/heads/old-alias".to_string()], solo_ref: None };
+    let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
+    assert!(matches!(
+        fresh.log_page(
+            fixture.path(),
+            &GraphPageRequest { seed_filter: Some(alias_filter), ..request.clone() },
+            &positive,
+        ),
+        Err(Error::GraphCursorRejected { .. })
+    ));
+
+    let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
+    let mut fresh = GraphPageStore::new_portable(limits).unwrap();
+    assert!(matches!(
+        fresh.log_page(fixture.path(), &request, &redundant_positive),
+        Err(Error::GraphCursorRejected { .. })
+    ));
+}
+
+#[test]
 fn pages_keep_global_retained_topology_across_clock_skew_and_ref_changes() {
     let fixture = Fixture::new();
     let root = fixture.commit(500, &[], "root");

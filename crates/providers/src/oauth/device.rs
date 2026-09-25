@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use reqwest::StatusCode;
 use shared_errors::{Error, Result};
 
 use super::config::{
@@ -103,7 +104,7 @@ pub async fn poll_device_token(
     client_id: &str,
     device_code: &OAuthSecret,
 ) -> Result<DevicePoll> {
-    let value = post_form(
+    let response = post_form(
         transport,
         endpoint(GITHUB_TOKEN_URL, ProviderKind::GitHub)?,
         &[
@@ -113,7 +114,16 @@ pub async fn poll_device_token(
         ],
         ProviderKind::GitHub.label(),
     )
-    .await?;
+    .await;
+    let value = match response {
+        Ok(value) => value,
+        Err(Error::ProviderResponse { status_code, .. })
+            if status_code == StatusCode::TOO_MANY_REQUESTS.as_u16() =>
+        {
+            return Ok(DevicePoll::SlowDown);
+        }
+        Err(error) => return Err(error),
+    };
     match provider_error_code(&value) {
         Some(AUTHORIZATION_PENDING) => Ok(DevicePoll::Pending),
         Some(SLOW_DOWN) => Ok(DevicePoll::SlowDown),

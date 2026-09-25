@@ -5,7 +5,7 @@ use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
 use crate::sql_support::{
-    open_before_stack_binding_source_repository, open_in, scratch,
+    open_before_stack_binding_source_repository, open_in, revert_after, scratch,
     STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
 };
 
@@ -80,6 +80,7 @@ fn old_binding_reads_as_same_repository_and_new_source_round_trips() {
     let saved_binding = saved.nodes[0].provider_binding.as_ref().expect("fork binding exists");
     assert_eq!(saved_binding.source_repository_id.as_deref(), Some(SOURCE_REPOSITORY_ID));
 
+    revert_after(&mut connection, STACK_BINDING_SOURCE_REPOSITORY_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert fork source");
     assert_eq!(reverted.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply fork source");

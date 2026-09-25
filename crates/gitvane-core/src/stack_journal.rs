@@ -2,6 +2,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use git_engine::{StackOperationJournal, StackResolutionKey};
 use shared_errors::{Error, Result};
 use shared_types::{
     StackOperation, StackOperationId, StackOperationState, StackOperationStep, StackStepState,
@@ -38,7 +39,26 @@ where
     handle.block_on(future)
 }
 
-impl git_engine::StackOperationJournal for SqlStackOperationJournal {
+impl StackOperationJournal for SqlStackOperationJournal {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>> {
+        block_on(self.store.load_stack_resolution(
+            self.repository_identity.clone(),
+            key.ancestor_tree.to_string(),
+            key.ours_tree.to_string(),
+            key.theirs_tree.to_string(),
+        ))
+    }
+
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<()> {
+        block_on(self.store.record_stack_resolution(
+            self.repository_identity.clone(),
+            key.ancestor_tree.to_string(),
+            key.ours_tree.to_string(),
+            key.theirs_tree.to_string(),
+            tree,
+        ))
+    }
+
     fn begin(&mut self, operation: &StackOperation) -> Result<()> {
         let record = stack_operation_to_stored(operation, self.repository_identity.clone())?;
         block_on(self.store.begin_stack_operation(record))

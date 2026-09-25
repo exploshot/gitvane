@@ -1,4 +1,4 @@
-import { privateToken, repositoryDirectory } from './runtime.mjs';
+import { rotatePrivateToken, repositoryDirectory } from './runtime.mjs';
 import {
   findPortHolder,
   isStaleOrphanOfThisTool,
@@ -103,7 +103,7 @@ async function spawnDevServer() {
     {
       cwd: repositoryDirectory,
       stdio: 'inherit',
-      env: { ...process.env, GITVANE_MCP_ENABLED: '1', GITVANE_MCP_TOKEN: privateToken() },
+      env: { ...process.env, GITVANE_MCP_ENABLED: '1', GITVANE_MCP_TOKEN: rotatePrivateToken() },
       killGraceMs: KILL_GRACE_MS,
     },
   );

@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
@@ -13,10 +13,35 @@ const privateFileMode = 0o600;
 const environmentAllowlist = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM']);
 
 export function privateToken() {
-  const tokenPath = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'gitvane-mcp.token'], {
+  return tokenAtPath(privateTokenPath());
+}
+
+function privateTokenPath() {
+  return execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'gitvane-mcp.token'], {
     cwd: repositoryDirectory,
     encoding: 'utf8',
   }).trim();
+}
+
+export function rotatePrivateToken() {
+  return rotateTokenAtPath(privateTokenPath());
+}
+
+export function rotateTokenAtPath(tokenPath) {
+  tokenAtPath(tokenPath);
+  const temporaryPath = `${tokenPath}.${process.pid}.${randomBytes(8).toString('hex')}`;
+  let descriptor;
+  try {
+    descriptor = openSync(temporaryPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, privateFileMode);
+    writeFileSync(descriptor, randomBytes(tokenBytes).toString('hex'));
+    closeSync(descriptor);
+    descriptor = undefined;
+    renameSync(temporaryPath, tokenPath);
+  } catch (error) {
+    if (descriptor !== undefined) closeSync(descriptor);
+    try { unlinkSync(temporaryPath); } catch (cleanupError) { if (cleanupError.code !== 'ENOENT') throw cleanupError; }
+    throw error;
+  }
   return tokenAtPath(tokenPath);
 }
 

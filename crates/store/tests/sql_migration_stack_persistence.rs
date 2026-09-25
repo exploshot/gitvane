@@ -4,6 +4,8 @@ mod sql_support;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 
+use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState};
+
 use crate::sql_support::{
     added_names, apply_next_migration, catalog, open_before_durable, open_in, revert_after,
     revert_through, scratch, seed_historical_stack, seeded_oid, stack, stack_edge,
@@ -90,6 +92,19 @@ fn seeded_oid_hex() -> String {
     "40".repeat(20)
 }
 
+fn cascade_binding() -> StackProviderBindingDetails {
+    StackProviderBindingDetails {
+        provider: StoredProviderKind::GitHub,
+        account_id: "acct-cascade".to_string(),
+        remote_repository_id: "repo-cascade".to_string(),
+        source_repository_id: None,
+        change_request_number: 7,
+        last_seen_head_oid: seeded_oid("06"),
+        target_branch: "main".to_string(),
+        state: StoredProviderRequestState::Open,
+    }
+}
+
 #[test]
 fn upgrading_adds_the_eight_stack_tables_and_supporting_indexes() {
     let directory = scratch();
@@ -171,7 +186,8 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
 ) {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let feature = stack_node("feature", "02");
+    let mut feature = stack_node("feature", "02");
+    feature.provider_binding = Some(cascade_binding());
     let mut record = stack(
         "stack-cascade",
         STACK_REPOSITORY_IDENTITY,
@@ -181,16 +197,6 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
     record.provenance = store::StackProvenanceRecord::Imported;
     store::import_stack(&mut connection, &record, &stack_import_record())
         .expect("stack and import written");
-    let binding_oid = seeded_oid("06");
-    diesel::sql_query(
-        "INSERT INTO stack_provider_binding (stack_id, branch_name, provider, account_id, \
-         remote_repository_id, change_request_number, last_seen_head_oid, target_branch, state) \
-         VALUES ('stack-cascade', 'feature', 'github', 'acct-cascade', 'repo-cascade', 7, ?, \
-         'main', 'open')",
-    )
-    .bind::<diesel::sql_types::Text, _>(binding_oid.as_str())
-    .execute(&mut connection)
-    .expect("historical binding written");
     let operation = stack_operation(
         "stack-cascade",
         STACK_REPOSITORY_IDENTITY,
@@ -282,6 +288,7 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
     let historical_directory = scratch();
     let mut historical = open_before_durable(historical_directory.path());
     seed_historical_stack(&mut historical, "stack-cascade", STACK_REPOSITORY_IDENTITY);
+    let binding_oid = seeded_oid("06");
     let historical_binding = diesel::sql_query(
         "INSERT INTO stack_provider_binding (stack_id, branch_name, provider, account_id, \
          remote_repository_id, change_request_number, last_seen_head_oid, target_branch, state) \

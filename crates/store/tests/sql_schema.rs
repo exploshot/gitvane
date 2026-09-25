@@ -15,7 +15,8 @@ use store::sql_schema::{
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
     review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
     stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
-    stack_operation, stack_operation_step, stack_provider_binding, worktree,
+    stack_operation, stack_operation_step, stack_provider_binding, stack_recorded_resolution,
+    worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -810,6 +811,19 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, String, Option<String>)>(&mut connection)
         .expect("review mark head projection");
     assert!(review_mark_heads.is_empty());
+    covered += 1;
+
+    let _resolutions = stack_recorded_resolution::table
+        .select((
+            stack_recorded_resolution::repository_identity,
+            stack_recorded_resolution::ancestor_tree_oid,
+            stack_recorded_resolution::ours_tree_oid,
+            stack_recorded_resolution::theirs_tree_oid,
+            stack_recorded_resolution::resolved_tree_oid,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String)>(&mut connection)
+        .expect("stack recorded resolution projection");
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

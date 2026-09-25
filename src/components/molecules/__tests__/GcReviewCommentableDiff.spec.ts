@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import type { Pinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -24,6 +25,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const TAB_ID = 'tab-session'
 const BASE_OID = 'a'.repeat(40)
 const HEAD_OID = 'b'.repeat(40)
+let pinia: Pinia
 const line: DiffLine = {
   origin: 'addition', oldLineno: null, newLineno: 7,
   content: 'const answer = 42\n', rawContent: [...new TextEncoder().encode('const answer = 42\n')],
@@ -73,6 +75,7 @@ function mountDiff() {
       baseOid: BASE_OID, headOid: HEAD_OID, localAnalysisMode: true,
     },
     global: {
+      plugins: [pinia],
       stubs: {
         GcDependencyDiffInsights: DependencyInsightsStub,
         GcVirtualDiff: VirtualDiffStub,
@@ -84,7 +87,8 @@ function mountDiff() {
 
 describe('GcReviewCommentableDiff session comments', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    pinia = createPinia()
+    setActivePinia(pinia)
     vi.clearAllMocks()
     seedUnavailableRecord()
   })
@@ -112,5 +116,27 @@ describe('GcReviewCommentableDiff session comments', () => {
     await remounted.get('textarea').setValue('Edited in the session')
     await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.saveDraft)!.trigger('click')
     expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments[0]?.body).toBe('Edited in the session')
+  })
+
+  it('restores unsaved anchored text after remount and clears it on submit or discard', async () => {
+    const wrapper = mountDiff()
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await wrapper.get('textarea').setValue('Unsaved finding')
+    expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('Unsaved finding')
+    wrapper.unmount()
+
+    const remounted = mountDiff()
+    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('Unsaved finding')
+    await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.addComment)!.trigger('click')
+    await flushPromises()
+    expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
+
+    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    await remounted.get('textarea').setValue('Discard this')
+    await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
+    await remounted.findAll('[role="alertdialog"] button')[1]?.trigger('click')
+    expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
   })
 })

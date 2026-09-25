@@ -81,6 +81,20 @@ async fn bounded_overflow_requires_resynchronization_and_replacement_epoch() -> 
 }
 
 #[tokio::test]
+async fn topology_resync_replaces_pending_changes_with_one_terminal_marker() -> TestResult {
+    let (_root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    queue.publish(&binding)?;
+    queue.publish(&binding)?;
+    queue.require_resync(&binding)?;
+    assert_eq!(queue.next(&binding).await?, RemoteInvalidation::ResyncRequired { sequence: 3 });
+    assert!(queue.next(&binding).await.is_err());
+    assert!(queue.publish(&binding).is_err());
+    assert!(queue.require_resync(&binding).is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn revoke_and_regrant_cannot_deliver_previously_queued_events() -> TestResult {
     let (root, scope, queue, identity) = fixture()?;
     let binding = queue.binding().clone();

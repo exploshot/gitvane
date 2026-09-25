@@ -209,7 +209,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     },
     applyEvent(event: RemoteRepositoryEvent): void {
       const record = this.connections[event.endpoint]
-      if (record === undefined) return
+      if (record === undefined || record.health.status === 'disconnected') return
       record.health = event.event.type === 'disconnected'
         ? { status: 'disconnected', reason: event.event.reason }
         : { status: 'invalidated', kind: event.event.kind }

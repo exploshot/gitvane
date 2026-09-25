@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+test -s /run/gitvane/authorized_key
+install -d -m 700 /root/.ssh
+install -m 600 /run/gitvane/authorized_key /root/.ssh/authorized_keys
+install -d -m 755 /run/sshd
+ssh-keygen -A >/dev/null
+exec /usr/sbin/sshd -D -e

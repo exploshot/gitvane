@@ -115,6 +115,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryLeaseHandoffRefused => Unknown,
     shared_errors::Error::RemoteTransport { .. } => Transport,
     shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol,
+    shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol,
     shared_errors::Error::RemoteClone { .. } => RemoteClone,
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,

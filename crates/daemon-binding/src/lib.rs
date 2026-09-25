@@ -73,6 +73,10 @@ const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
 const WATCH_FAILED: &str = "remote watcher failed";
+const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
+const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
+const WATCH_RETRY_HEALTHY_INTERVAL: Duration = Duration::from_secs(30);
 const WORKER_PROFILE_REFUSED: &str = "remote worker profile is not configured";
 const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
 const WORKER_FAILED: &str = "remote worker did not drain cleanly";
@@ -290,9 +294,53 @@ struct Lifecycle {
     watches: AtomicUsize,
     watches_drained: Notify,
     watch_failed: AtomicBool,
+    watch_retries_exhausted: AtomicBool,
     workers: AtomicUsize,
     workers_drained: Notify,
     worker_failed: AtomicBool,
+}
+
+enum WatchOutcome {
+    Restart,
+    Revoked,
+}
+
+async fn run_watch_with_retry<F, Fut>(repository: &BoundRepository, mut watch: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<WatchOutcome>>,
+{
+    let mut attempts = 0;
+    loop {
+        if repository.checkpoint().is_err() {
+            return Ok(());
+        }
+        let started = tokio::time::Instant::now();
+        let outcome = watch().await;
+        if matches!(&outcome, Ok(WatchOutcome::Restart))
+            && started.elapsed() >= WATCH_RETRY_HEALTHY_INTERVAL
+        {
+            attempts = 0;
+        }
+        match outcome {
+            Ok(WatchOutcome::Revoked) => return Ok(()),
+            Ok(WatchOutcome::Restart) | Err(_) => {}
+        }
+        if repository.checkpoint().is_err() {
+            return Ok(());
+        }
+        attempts += 1;
+        if attempts >= WATCH_RETRY_MAX_ATTEMPTS {
+            return Err(Error::RemoteWatchRetriesExhausted { attempts });
+        }
+        let multiplier = 1 << (attempts - 1);
+        let delay =
+            WATCH_RETRY_INITIAL_BACKOFF.saturating_mul(multiplier).min(WATCH_RETRY_MAX_BACKOFF);
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {},
+            _ = repository.revoked() => return Ok(()),
+        }
+    }
 }
 
 struct WatchRegistration {
@@ -424,13 +472,25 @@ impl DaemonReadBinding {
                 WatchRegistration { lifecycle: Arc::clone(&lifecycle), completed: false };
             runtime.spawn(async move {
                 let mut registration = registration;
-                let result = async {
-                    match hub.start(repository.clone(), owner).await? {
-                        Some(lease) => lease.wait_until_revoked(&repository).await,
-                        None => Ok(()),
+                let result = run_watch_with_retry(&repository, || {
+                    let repository = repository.clone();
+                    let hub = hub.clone();
+                    let owner = owner.clone();
+                    async move {
+                        let Some(lease) = hub.start(repository.clone(), owner).await? else {
+                            return Ok(WatchOutcome::Revoked);
+                        };
+                        lease.wait_until_revoked(&repository).await?;
+                        if repository.checkpoint().is_err() {
+                            return Ok(WatchOutcome::Revoked);
+                        }
+                        Ok(WatchOutcome::Restart)
                     }
-                }
+                })
                 .await;
+                if matches!(&result, Err(Error::RemoteWatchRetriesExhausted { .. })) {
+                    lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
+                }
                 if result.is_err() {
                     lifecycle.watch_failed.store(true, Ordering::Release);
                     repository.session.invalidations.discontinue();
@@ -498,6 +558,11 @@ impl DaemonReadBinding {
             notified.as_mut().enable();
             if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
+                    if self.lifecycle.watch_retries_exhausted.load(Ordering::Acquire) {
+                        return Err(Error::RemoteWatchRetriesExhausted {
+                            attempts: WATCH_RETRY_MAX_ATTEMPTS,
+                        });
+                    }
                     return Err(refusal(WATCH_FAILED));
                 }
                 if self.lifecycle.worker_failed.load(Ordering::Acquire) {

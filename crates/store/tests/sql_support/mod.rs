@@ -33,6 +33,7 @@ pub const SAVED_VIEW_ID_SEED: &str = "18";
 pub const PROVIDER_ACCOUNT_LOGIN: &str = "octocat";
 pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
 pub const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000036";
+pub const STACK_FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 
 pub fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
@@ -44,10 +45,10 @@ pub fn open_in(directory: &Path) -> SqliteConnection {
 
 pub fn open_before_stack_binding_source_repository(directory: &Path) -> SqliteConnection {
     let mut connection = open_in(directory);
-    let reverted = connection
-        .revert_last_migration(store::MIGRATIONS)
-        .expect("revert stack binding source repository");
-    assert_eq!(reverted.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    revert_after(&mut connection, STACK_FROZEN_BRANCHES_VERSION);
+    let applied = applied_migration_versions(&mut connection);
+    assert!(!applied.is_empty());
+    assert_eq!(applied.last().map(String::as_str), Some(STACK_FROZEN_BRANCHES_VERSION));
     connection
 }
 

@@ -81,6 +81,7 @@ define_error_codes! {
     Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
     Error::RemoteTransport { .. } => "remote_transport", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
+    Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,

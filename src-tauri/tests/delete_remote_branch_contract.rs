@@ -26,6 +26,16 @@ impl git_engine::CredentialSource for Credentials {
     }
 }
 
+struct Repositories;
+impl git_engine::RepositoryCredentials for Repositories {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        Arc::new(Credentials)
+    }
+}
+
 #[tokio::test]
 async fn delete_remote_branch_transport_preserves_typed_refusal_and_exact_request_wire_shape() {
     let root = tempfile::tempdir().expect("fixture directory");
@@ -72,7 +82,7 @@ async fn delete_remote_branch_transport_preserves_typed_refusal_and_exact_reques
         None,
         path.to_str().expect("repository path").to_owned(),
         operation,
-        Arc::new(Credentials),
+        Arc::new(Repositories),
         None,
     )
     .await

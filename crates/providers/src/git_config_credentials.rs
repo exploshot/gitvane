@@ -14,7 +14,10 @@ use rustix::io::Errno;
 #[cfg(unix)]
 use rustix::process::{kill_process_group, Pid, Signal};
 
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, RemoteScheme, SecretBytes};
+use git_engine::{
+    CredentialRequest, CredentialSource, GitCredential, RemoteScheme, RepositoryCredentials,
+    SecretBytes,
+};
 use shared_errors::{Error, Result};
 
 use crate::{KeychainCredentialSource, OsKeychain};
@@ -135,13 +138,6 @@ impl GitConfigCredentialSource {
         Ok(())
     }
 
-    pub fn take_warning(&self) -> Option<String> {
-        match self.warning.lock() {
-            Ok(mut warning) => warning.take(),
-            Err(poisoned) => poisoned.into_inner().take(),
-        }
-    }
-
     pub fn record_warning(&self, error: Error) {
         match self.warning.lock() {
             Ok(mut warning) => *warning = Some(error.to_string()),
@@ -200,6 +196,14 @@ impl GitConfigCredentialSource {
     }
 }
 
+pub struct GitConfigCredentials;
+
+impl RepositoryCredentials for GitConfigCredentials {
+    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource> {
+        Arc::new(GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false))
+    }
+}
+
 impl CredentialSource for GitConfigCredentialSource {
     fn authenticated(&self) {
         match self.pending.lock() {
@@ -208,6 +212,19 @@ impl CredentialSource for GitConfigCredentialSource {
         }
         if let Err(error) = self.finish(true) {
             self.record_warning(error);
+        }
+    }
+
+    fn rejected(&self) {
+        if let Err(error) = self.finish(false) {
+            self.record_warning(error);
+        }
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        match self.warning.lock() {
+            Ok(mut warning) => warning.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
         }
     }
 

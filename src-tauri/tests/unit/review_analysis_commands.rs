@@ -96,8 +96,16 @@ impl git_engine::CredentialSource for FixtureCredentials {
     }
 }
 
-fn credentials() -> Arc<dyn git_engine::CredentialSource> {
-    Arc::new(FixtureCredentials)
+struct FixtureRepositories;
+
+impl git_engine::RepositoryCredentials for FixtureRepositories {
+    fn for_repository(&self, _repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+        Arc::new(FixtureCredentials)
+    }
+}
+
+fn credentials() -> Arc<dyn git_engine::RepositoryCredentials> {
+    Arc::new(FixtureRepositories)
 }
 
 struct ScriptedTransport {

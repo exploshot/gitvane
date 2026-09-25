@@ -139,8 +139,8 @@ fn main() {
             }
         })
         .manage(runtime)
-        .manage(std::sync::Arc::new(providers::OsCredentialSource)
-            as std::sync::Arc<dyn git_engine::CredentialSource>)
+        .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
+            as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             app.manage(ngg::desktop_workers::initialize()?);
             let app_data_dir = app

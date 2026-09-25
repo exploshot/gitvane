@@ -74,7 +74,9 @@ async fn gui_revert_conflict_restores_clean_checkout() {
     assert!(matches!(result, Err(shared_errors::Error::RevertConflict { .. })));
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
     assert_eq!(repo.head().unwrap().target(), Some(previous));
-    assert!(!repo.index().unwrap().has_conflicts());
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(!index.has_conflicts());
     assert_eq!(std::fs::read_to_string(path.join("file.txt")).unwrap(), "third\n");
 }
 

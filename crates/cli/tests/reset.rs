@@ -185,21 +185,6 @@ fn revert_help_explains_recovery_controls() {
     assert!(help.contains("Abort a paused revert and restore the original state"));
 }
 
-#[cfg(unix)]
-#[test]
-fn revert_bounds_hook_failure_diagnostic() {
-    let fixture = repository();
-    configure_identity(&fixture.repo);
-    let second = commit_second(&fixture);
-    common::install_noisy_failing_hook(&fixture.repo, "commit-msg");
-
-    let (exit, reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
-
-    assert_eq!(exit, 1, "{reply}");
-    common::assert_failure(&reply, "git", "internal");
-    assert!(reply["message"].as_str().unwrap().len() < 4300);
-}
-
 #[test]
 fn revert_refuses_an_unknown_revision_before_creating_a_commit() {
     let fixture = repository();

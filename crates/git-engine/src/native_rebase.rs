@@ -27,6 +27,8 @@ const SOURCE_CHANGED: &str = "the source branch or tip changed before rebase";
 const NO_ACTIVE_REBASE: &str = "no paused rebase is recoverable in this repository";
 const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
 const MAX_ERROR_CHARS: usize = 4096;
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = "true";
 
 pub fn run_native_rebase(
     repo_path: &str,
@@ -129,6 +131,7 @@ fn git_command(repo_path: &str) -> Command {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(DIRECTORY_FLAG).arg(repo_path);
     scrub_repository_location(&mut command);
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     command
 }
@@ -148,5 +151,5 @@ fn head_oid(repo: &Repository) -> Result<String, Error> {
 }
 
 fn rebase_error(detail: String) -> Error {
-    Error::Rebase { step: OPERATION, detail }
+    Error::Rebase { step: OPERATION.to_owned(), detail }
 }

@@ -24,7 +24,8 @@ const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const SIGNING_KEY: &str = "commit.gpgsign";
 const REBASE_BACKEND_KEY: &str = "rebase.backend";
-const EDITOR_KEY: &str = "core.editor";
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const FAILING_EDITOR: &str = "false";
 
 struct RebaseFixture {
     temp: tempfile::TempDir,
@@ -66,7 +67,6 @@ fn build(conflicting: bool) -> RebaseFixture {
     config.set_str(USER_EMAIL_KEY, EMAIL).unwrap();
     config.set_bool(SIGNING_KEY, false).unwrap();
     config.set_str(REBASE_BACKEND_KEY, "merge").unwrap();
-    config.set_str(EDITOR_KEY, "true").unwrap();
     drop(config);
     fs::write(path.join(SHARED_FILE), "base\n").unwrap();
     let mut index = repo.index().unwrap();
@@ -350,7 +350,17 @@ fn rebase_conflict_can_continue_and_replay_later_commits() {
     let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", SHARED_FILE]);
     assert_eq!(stage_exit, 0);
     assert_eq!(stage_reply["status"], "success");
-    let (continue_exit, continue_reply) = json_in(&fixture.path, ["rebase", "continue"]);
+    let continue_output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["rebase", "continue"])
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .env(GIT_EDITOR, FAILING_EDITOR)
+        .output()
+        .unwrap();
+    let continue_exit = continue_output.status.code().unwrap();
+    let continue_reply: serde_json::Value =
+        serde_json::from_slice(&continue_output.stdout).unwrap();
     assert_eq!(continue_exit, 0, "{continue_reply}");
     common::assert_success(&continue_reply, "rebase.continue", "continueNativeRebase");
     assert!(fixture.path.join(TOPIC_FILE_2).exists());

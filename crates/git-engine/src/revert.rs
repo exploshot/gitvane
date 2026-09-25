@@ -32,6 +32,8 @@ const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_FAILURE: &str = "git revert failed without diagnostic output";
 const MAX_ERROR_CHARS: usize = 4096;
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = "true";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 
@@ -132,6 +134,7 @@ fn git_command(repo_path: &str) -> Command {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     scrub_repository_location(&mut command);
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     command
 }

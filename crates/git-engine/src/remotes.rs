@@ -22,6 +22,9 @@ use crate::{
     validation::canonical_input_path,
 };
 
+#[path = "ssh_transport.rs"]
+mod ssh_transport;
+
 pub(crate) const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
@@ -445,6 +448,17 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+    if ssh_transport::is_ssh(fetch_url(&remote)?)? {
+        return ssh_transport::fetch(
+            &repo,
+            repo_path,
+            &remote_name,
+            &refspecs,
+            request,
+            cancelled,
+            checkpoint,
+        );
+    }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
     let updates: Cell<Vec<RefUpdate>> = Cell::new(Vec::new());
     let interrupted = Cell::new(false);
@@ -533,6 +547,18 @@ pub fn push_branch_with_checkpoint(
     let refspec_prefix = if request.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec = validated_push_refspec(&format!("{refspec_prefix}{branch_ref}:{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
+    if ssh_transport::is_ssh(push_url(&remote)?)? {
+        return ssh_transport::push(
+            &repo,
+            repo_path,
+            &remote_name,
+            &branch_name,
+            &branch_ref,
+            local_oid,
+            request.force,
+            checkpoint,
+        );
+    }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
     source.authenticated();
@@ -646,6 +672,17 @@ pub fn delete_remote_branch_with_checkpoint(
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
+    if ssh_transport::is_ssh(push_url(&remote)?)? {
+        return ssh_transport::delete(
+            &repo,
+            repo_path,
+            &remote_name,
+            &branch_name,
+            &branch_ref,
+            expected_oid,
+            checkpoint,
+        );
+    }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let refused = |advertised_oid: Option<Oid>| Error::RemoteBranchDeleteRefused {
         remote_name: remote_name.clone(),

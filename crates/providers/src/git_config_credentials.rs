@@ -46,15 +46,13 @@ const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 #[cfg(unix)]
 const CONTROLLING_TERMINAL: &str = "/dev/tty";
-const SSH_USER_ENV: &str = "USER";
-const HOME_ENV: &str = "HOME";
-const SSH_DIRECTORY: &str = ".ssh";
+const SSH_REQUIRES_GIT_TRANSPORT: &str =
+    "SSH remotes require the Git CLI transport to honor user SSH configuration";
 const USERNAME_KEY: &str = "username";
 const PASSWORD_KEY: &str = "password";
 const HOST_KEY: &str = "host";
 const PROTOCOL_KEY: &str = "protocol";
 const URL_KEY: &str = "url";
-const SSH_KEY_NAMES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
 struct FilledCredential {
     username: String,
@@ -76,7 +74,6 @@ pub struct GitConfigCredentialSource {
     filled: Mutex<Option<FilledCredential>>,
     cached: Mutex<HashMap<String, GitCredential>>,
     pending: Mutex<Option<String>>,
-    ssh_attempts: Mutex<usize>,
     warning: Mutex<Option<String>>,
     interactive: bool,
     cancelled: Arc<AtomicBool>,
@@ -97,7 +94,6 @@ impl GitConfigCredentialSource {
             filled: Mutex::new(None),
             cached: Mutex::new(HashMap::new()),
             pending: Mutex::new(None),
-            ssh_attempts: Mutex::new(0),
             warning: Mutex::new(None),
             interactive,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -171,33 +167,6 @@ impl GitConfigCredentialSource {
         *self.filled.lock().map_err(|_| state_error())? = Some(filled);
         Ok(credential)
     }
-
-    fn ssh(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        let username = match request.username_from_url() {
-            Some(username) => username.to_owned(),
-            None => std::env::var(SSH_USER_ENV).map_err(|_| missing(request))?,
-        };
-        if request.allowed().username && !request.allowed().ssh_agent {
-            return Ok(GitCredential::Username { username });
-        }
-        if !request.allowed().ssh_agent {
-            return Err(missing(request));
-        }
-        let mut attempts = self.ssh_attempts.lock().map_err(|_| state_error())?;
-        let attempt = *attempts;
-        *attempts += 1;
-        if attempt == 0 {
-            return Ok(GitCredential::SshAgent { username });
-        }
-        let home = std::env::var_os(HOME_ENV).ok_or_else(|| missing(request))?;
-        let private_key = SSH_KEY_NAMES
-            .iter()
-            .map(|name| PathBuf::from(&home).join(SSH_DIRECTORY).join(name))
-            .filter(|path| path.is_file())
-            .nth(attempt - 1)
-            .ok_or_else(|| missing(request))?;
-        Ok(GitCredential::SshKey { username, public_key: None, private_key, passphrase: None })
-    }
 }
 
 impl CredentialSource for GitConfigCredentialSource {
@@ -213,7 +182,7 @@ impl CredentialSource for GitConfigCredentialSource {
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         if request.remote().scheme() == RemoteScheme::Ssh {
-            return self.ssh(request);
+            return Err(Error::RemoteTransport { reason: SSH_REQUIRES_GIT_TRANSPORT });
         }
         if !request.allowed().user_pass_plaintext {
             if request.allowed().username {

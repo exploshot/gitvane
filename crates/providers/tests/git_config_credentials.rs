@@ -529,7 +529,7 @@ fn fill_can_exceed_the_store_timeout() {
 }
 
 #[test]
-fn ssh_callback_refuses_without_the_git_transport() {
+fn ssh_callback_supplies_agent_for_libgit2_paths() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = TestEnvironment::new(temp.path());
     let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
@@ -545,9 +545,8 @@ fn ssh_callback_refuses_without_the_git_transport() {
         RemoteIntent::Fetch,
     )
     .unwrap();
-    let error = match source.credential(&request) {
-        Ok(_) => panic!("SSH callback bypassed the Git transport"),
-        Err(error) => error,
-    };
-    assert!(matches!(error, shared_errors::Error::RemoteTransport { .. }));
+    assert!(matches!(
+        source.credential(&request),
+        Ok(GitCredential::SshAgent { username }) if username == "git"
+    ));
 }

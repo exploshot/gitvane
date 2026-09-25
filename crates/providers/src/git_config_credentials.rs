@@ -47,8 +47,6 @@ const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 #[cfg(unix)]
 const CONTROLLING_TERMINAL: &str = "/dev/tty";
-const SSH_REQUIRES_GIT_TRANSPORT: &str =
-    "SSH remotes require the Git CLI transport to honor user SSH configuration";
 const USERNAME_KEY: &str = "username";
 const PASSWORD_KEY: &str = "password";
 const HOST_KEY: &str = "host";
@@ -205,7 +203,19 @@ impl CredentialSource for GitConfigCredentialSource {
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         if request.remote().scheme() == RemoteScheme::Ssh {
-            return Err(Error::RemoteTransport { reason: SSH_REQUIRES_GIT_TRANSPORT });
+            if request.allowed().ssh_agent {
+                return match request.username_from_url() {
+                    Some(username) => Ok(GitCredential::SshAgent { username: username.to_owned() }),
+                    None => Err(missing(request)),
+                };
+            }
+            if request.allowed().username {
+                return match request.username_from_url() {
+                    Some(username) => Ok(GitCredential::Username { username: username.to_owned() }),
+                    None => Err(missing(request)),
+                };
+            }
+            return Err(missing(request));
         }
         if !request.allowed().user_pass_plaintext {
             if request.allowed().username {

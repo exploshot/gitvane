@@ -457,8 +457,8 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
-    let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
-    if ssh_transport::is_ssh(&effective_url)? {
+    if ssh_transport::is_ssh(fetch_url(&remote)?)? {
+        let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
         return ssh_transport::fetch(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
@@ -613,8 +613,8 @@ fn push_named_branch_with_checkpoint(
     let refspec_prefix = if target.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec = validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
-    let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
-    if ssh_transport::is_ssh(&effective_url)? {
+    if ssh_transport::is_ssh(push_url(&remote)?)? {
+        let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
         return ssh_transport::push(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
@@ -768,8 +768,8 @@ pub fn delete_remote_branch_with_checkpoint(
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
-    let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
-    if ssh_transport::is_ssh(&effective_url)? {
+    if ssh_transport::is_ssh(push_url(&remote)?)? {
+        let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
         return ssh_transport::delete(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url },

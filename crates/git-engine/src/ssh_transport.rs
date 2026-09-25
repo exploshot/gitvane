@@ -62,11 +62,13 @@ const HOOK_READY_ENV: &str = "GITVANE_HOOK_READY";
 const HOOK_ALLOW_ENV: &str = "GITVANE_HOOK_ALLOW";
 const HOOK_DENY_ENV: &str = "GITVANE_HOOK_DENY";
 const HOOK_DONE_ENV: &str = "GITVANE_HOOK_DONE";
+const HOOK_FAILED_ENV: &str = "GITVANE_HOOK_FAILED";
 const USER_HOOK_ENV: &str = "GITVANE_USER_PRE_PUSH";
 const HOOK_READY_FILE: &str = "ready";
 const HOOK_ALLOW_FILE: &str = "allow";
 const HOOK_DENY_FILE: &str = "deny";
 const HOOK_DONE_FILE: &str = "done";
+const HOOK_FAILED_FILE: &str = "failed";
 const HOOK_EXECUTABLE_MODE: u32 = 0o700;
 const HOOK_EXECUTABLE_BITS: u32 = 0o111;
 const NO_PRUNE_FLAG: &str = "--no-prune";
@@ -74,7 +76,7 @@ const NO_TAGS_FLAG: &str = "--no-tags";
 const EMPTY_REFMAP_FLAG: &str = "--refmap=";
 const NO_FETCH_HEAD_FLAG: &str = "--no-write-fetch-head";
 const IDENTITY_NONE: &str = "none";
-const REPOSITORY_ENVIRONMENT: [&str; 7] = [
+const REPOSITORY_ENVIRONMENT: [&str; 10] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -82,6 +84,9 @@ const REPOSITORY_ENVIRONMENT: [&str; 7] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_PREFIX",
 ];
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_LIMIT: usize = 8192;
@@ -502,7 +507,7 @@ impl HookGate {
         }
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
-        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" || exit $?; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
+        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" 2>{SSH_EMPTY_CONFIG} || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
             .map_err(|_| hook_gate_failed())?;
@@ -524,6 +529,7 @@ impl HookGate {
         command.env(HOOK_ALLOW_ENV, self.directory.path().join(HOOK_ALLOW_FILE));
         command.env(HOOK_DENY_ENV, self.directory.path().join(HOOK_DENY_FILE));
         command.env(HOOK_DONE_ENV, self.directory.path().join(HOOK_DONE_FILE));
+        command.env(HOOK_FAILED_ENV, self.directory.path().join(HOOK_FAILED_FILE));
         if let Some(user_hook) = user_hook {
             command.env(USER_HOOK_ENV, user_hook);
         } else {
@@ -554,6 +560,10 @@ impl HookGate {
 
     fn running_user_hook(&self) -> bool {
         self.completed.get() && !self.directory.path().join(HOOK_DONE_FILE).exists()
+    }
+
+    fn user_hook_failed(&self) -> bool {
+        self.directory.path().join(HOOK_FAILED_FILE).exists()
     }
 }
 
@@ -672,6 +682,9 @@ fn run_push(
     if result.is_err() {
         gate.deny()?;
     }
+    if gate.user_hook_failed() {
+        return Err(Error::Validation { reason: crate::pre_push_hook::FAILED.to_owned() });
+    }
     result?;
     if expect_hook && !gate.completed.get() {
         return Err(hook_gate_failed());
@@ -728,7 +741,7 @@ pub(super) fn push(
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
-    if push_target.force {
+    if push_target.force && push_target.expected_oid.is_none() {
         command.arg(FORCE_FLAG);
     }
     if let Some(expected_oid) = push_target.expected_oid {
@@ -1290,7 +1303,7 @@ fn prepare(repo: &Repository, url: &str) -> Result<(), Error> {
         else {
             continue;
         };
-        if !path.is_file() || std::fs::File::open(path).is_err() {
+        if path.exists() && (!path.is_file() || std::fs::File::open(path).is_err()) {
             return Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE });
         }
     }

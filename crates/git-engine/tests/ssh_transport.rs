@@ -29,7 +29,7 @@ use git_engine::{
 use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
-const ENV_KEYS: [&str; 20] = [
+const ENV_KEYS: [&str; 25] = [
     "PATH",
     "HOME",
     "GIT_CONFIG_GLOBAL",
@@ -50,6 +50,11 @@ const ENV_KEYS: [&str; 20] = [
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GITVANE_GIT_SERVER_TIMEOUT_MS",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_PREFIX",
 ];
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -275,6 +280,32 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
 }
 
 #[test]
+fn ssh_child_does_not_inherit_repository_config_environment() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-config-env-scrub");
+    local_transport(&fixture);
+    let leaked = temp.path().join("leaked");
+    let wrapper = script(
+        &temp.path().join("inspect-ssh-env"),
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{GIT_CONFIG_PARAMETERS+x}}${{GIT_CONFIG_COUNT+x}}${{GIT_PREFIX+x}}\" ]; then printf leaked > '{}'; exit 1; fi\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\nexit 1\n",
+            leaked.display(),
+            fixture.remote.path().display(),
+        ),
+    );
+    std::env::set_var("GIT_SSH_COMMAND", wrapper);
+    std::env::set_var("GIT_CONFIG_PARAMETERS", "'user.name=leak'");
+    std::env::set_var("GIT_CONFIG_COUNT", "1");
+    std::env::set_var("GIT_CONFIG_KEY_0", "user.email");
+    std::env::set_var("GIT_CONFIG_VALUE_0", "leak@example.test");
+    std::env::set_var("GIT_PREFIX", "wrong-prefix");
+    fixture.advance_remote();
+    assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
+    assert!(!leaked.exists());
+}
+
+#[test]
 fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
@@ -385,6 +416,40 @@ fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
 }
 
 #[test]
+fn expected_oid_lease_refuses_a_remote_move_before_upload() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-lease-race");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let local = advance_local(&fixture);
+    let moved = std::sync::Mutex::new(None);
+    let result = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRefspecRequest {
+            remote_name: "origin".to_owned(),
+            source_branch: "main".to_owned(),
+            destination_branch: "main".to_owned(),
+            expected_remote_oid: Some(old.to_string()),
+        },
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                let mut moved = moved.lock().unwrap();
+                if moved.is_none() {
+                    *moved = Some(fixture.advance_remote());
+                }
+            }
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    let moved = moved.lock().unwrap().expect("checkpoint did not run");
+    assert_ne!(moved, local);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
+}
+
+#[test]
 fn ssh_push_and_delete_report_ignored_hook_warnings() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
@@ -479,6 +544,32 @@ fn ssh_push_checkpoint_runs_before_the_user_pre_push_hook() {
     ))
     .is_err());
     assert!(invoked.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn user_hook_stderr_cannot_report_an_authentication_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-hook-stderr");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let hooks = temp.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    script(&hooks.join("pre-push"), "#!/bin/sh\nprintf 'permission denied\\n' >&2\nexit 1\n");
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason.contains("pre-push")));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 
@@ -833,7 +924,7 @@ fn configured_identity_is_checked_before_the_ssh_transfer() {
 }
 
 #[test]
-fn missing_configured_identity_is_a_typed_refusal_without_fallback() {
+fn missing_configured_identity_does_not_block_ssh_fallback() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -847,8 +938,8 @@ fn missing_configured_identity_is_a_typed_refusal_without_fallback() {
             invoked.display(),
         ),
     );
-    assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
-    assert!(!invoked.exists());
+    assert!(fetch(&repo).is_err());
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
 }
 
 #[test]
@@ -1136,6 +1227,42 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     );
     assert!(matches!(result, Err(Error::RemoteTransport { .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn https_remote_with_multiple_push_urls_never_spawns_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("https-multiple-pushurls");
+    let mut config = fixture.local.config().unwrap();
+    config.set_str("remote.origin.url", "https://127.0.0.1:1/repository.git").unwrap();
+    config.set_str("remote.origin.pushurl", "https://127.0.0.1:1/repository.git").unwrap();
+    config
+        .set_multivar("remote.origin.pushurl", "^$", "https://127.0.0.1:2/repository.git")
+        .unwrap();
+    let count = config.get_multivar("remote.origin.pushurl", None).unwrap().count();
+    assert_eq!(count, 2);
+    drop(config);
+    advance_local(&fixture);
+    let invoked = temp.path().join("git-invoked");
+    script(
+        &temp.path().join("git"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+    );
+    let fetched = fetch_remote(fixture_path(&fixture), &request(), &RefusingCredential);
+    assert!(fetched.is_err());
+    let pushed = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &RefusingCredential,
+        &|_| Ok(()),
+    );
+    assert!(pushed.is_err());
+    assert!(!invoked.exists());
 }
 
 #[test]

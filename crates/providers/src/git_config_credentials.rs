@@ -170,6 +170,10 @@ impl GitConfigCredentialSource {
 }
 
 impl CredentialSource for GitConfigCredentialSource {
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
+        Ok(git_engine::SshTransport::UserConfig)
+    }
+
     fn interactive_credentials(&self) -> bool {
         self.interactive
     }

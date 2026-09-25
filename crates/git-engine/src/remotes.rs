@@ -450,13 +450,7 @@ fn fetch_remote_inner(
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
     if ssh_transport::is_ssh(fetch_url(&remote)?)? {
         return ssh_transport::fetch(
-            &repo,
-            repo_path,
-            &refspecs,
-            request,
-            cancelled,
-            checkpoint,
-            source.interactive_credentials(),
+            &repo, repo_path, &refspecs, request, cancelled, checkpoint, source,
         );
     }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
@@ -555,7 +549,7 @@ pub fn push_branch_with_checkpoint(
             local_oid,
             request,
             checkpoint,
-            source.interactive_credentials(),
+            source,
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
@@ -679,7 +673,7 @@ pub fn delete_remote_branch_with_checkpoint(
             &branch_ref,
             expected_oid,
             checkpoint,
-            source.interactive_credentials(),
+            source,
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;

@@ -1,10 +1,11 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, OsStr, OsString};
+use std::fs::File;
 use std::io::Read;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -19,7 +20,10 @@ use shared_errors::{Error, PushRejection};
 use super::{
     classify_remote_url, is_fast_forward, push_url, RemoteEndpoint, TransportCheckpointPhase,
 };
-use crate::credentials::{RemoteIdentity, RemoteScheme};
+use crate::credentials::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
+    RemoteScheme, SshTransport,
+};
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 use shared_types::{DeleteRemoteBranchOutcome, FetchOutcome, FetchRequest, PushOutcome, RefUpdate};
 
@@ -52,13 +56,14 @@ const DEFAULT_HOOKS_DIRECTORY: &str = "hooks";
 const HOOK_READY_ENV: &str = "GITVANE_HOOK_READY";
 const HOOK_ALLOW_ENV: &str = "GITVANE_HOOK_ALLOW";
 const HOOK_DENY_ENV: &str = "GITVANE_HOOK_DENY";
+const HOOK_DONE_ENV: &str = "GITVANE_HOOK_DONE";
 const USER_HOOK_ENV: &str = "GITVANE_USER_PRE_PUSH";
 const HOOK_READY_FILE: &str = "ready";
 const HOOK_ALLOW_FILE: &str = "allow";
 const HOOK_DENY_FILE: &str = "deny";
+const HOOK_DONE_FILE: &str = "done";
 const HOOK_EXECUTABLE_MODE: u32 = 0o700;
 const HOOK_EXECUTABLE_BITS: u32 = 0o111;
-const HOOK_SCRIPT: &str = "#!/bin/sh\n: > \"$GITVANE_HOOK_READY\"\nwhile [ ! -e \"$GITVANE_HOOK_ALLOW\" ]; do\n  if [ -e \"$GITVANE_HOOK_DENY\" ]; then exit 1; fi\n  sleep 0.02\ndone\nif [ -n \"$GITVANE_USER_PRE_PUSH\" ]; then exec \"$GITVANE_USER_PRE_PUSH\" \"$@\"; fi\nexit 0\n";
 const NO_PRUNE_FLAG: &str = "--no-prune";
 const NO_TAGS_FLAG: &str = "--no-tags";
 const EMPTY_REFMAP_FLAG: &str = "--refmap=";
@@ -79,9 +84,12 @@ const STDOUT_LIMIT: usize = 65536;
 const READ_CHUNK: usize = 4096;
 const READS_PER_POLL: usize = 8;
 const STAGING_PREFIX: &str = "refs/gitvane/staging";
+const STAGING_LOCK_FILE: &str = "gitvane-staging.lock";
+const STAGING_LOCK_MODE: u32 = 0o600;
 const STAGING_VALUE: &str = "value";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const TAG_GLOB: &str = "refs/tags/*";
+const STAGING_TAG_PREFIX: &str = "/tags/";
 const GLOB: char = '*';
 const REFSPEC_SEPARATOR: char = ':';
 const FORCE_PREFIX: char = '+';
@@ -109,6 +117,31 @@ const REMOTE_REJECTED: &str = "remote rejected";
 const SSH_IDENTITY_KEY: &str = "identityfile ";
 const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
+const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
+const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -F /dev/null -o IdentityFile=none -o IdentityAgent=";
+const SSH_AGENT_COMMAND_SUFFIX: &str = " -o IdentitiesOnly=no -o BatchMode=yes";
+const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
+const OPENSSH_VARIANT: &str = "ssh";
+const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
+const PROGRESS_FLAG: &str = "--progress";
+const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
+const REMOTE_STDERR_PREFIX: &str = "remote:";
+const SSH_HOSTNAME_KEY: &str = "hostname ";
+const SSH_USER_KEY: &str = "user ";
+const SSH_PORT_KEY: &str = "port ";
+const SSH_IDENTITY_EXPANSION_PREFIX: &str = "${";
+const SSH_IDENTITY_EXPANSION_UNSUPPORTED: &str = "unsupported SSH identity expansion";
+const SSH_IDENTITY_TOKEN_UNSUPPORTED: &str = "unsupported SSH identity token";
+const SSH_TOKEN_MARKER: char = '%';
+const SSH_TOKEN_HOST: char = 'h';
+const SSH_TOKEN_ORIGINAL_HOST: char = 'n';
+const SSH_TOKEN_REMOTE_USER: char = 'r';
+const SSH_TOKEN_PORT: char = 'p';
+const SSH_TOKEN_HOME: char = 'd';
+const SSH_HOME_PREFIX: &str = "~/";
+const SSH_USER_HOME_PREFIX: char = '~';
+const CONFIG_ASSIGNMENT: &str = "=";
+const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(
@@ -123,7 +156,7 @@ pub(super) fn fetch(
     request: &FetchRequest,
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
-    interactive: bool,
+    source: &dyn CredentialSource,
 ) -> Result<(FetchOutcome, bool), Error> {
     let remote_name = &request.remote_name;
     let outcome = || FetchOutcome { remote_name: remote_name.to_owned(), updates: Vec::new() };
@@ -132,7 +165,13 @@ pub(super) fn fetch(
     }
     let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(FETCH, error))?;
     let url = super::fetch_url(&remote)?;
-    prepare(repo, url)?;
+    let policy = authorize(source, url, RemoteIntent::Fetch)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, url)?;
+    }
+    let _staging_lock = lock_staging(repo)?;
+    remove_stale_staging(repo)?;
+    let interactive = source.interactive_credentials();
     let before = references(repo)?;
     let mut nonce = [0_u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| Error::RemoteTransport { reason: STAGING_FAILED })?;
@@ -141,17 +180,18 @@ pub(super) fn fetch(
         return Err(Error::RemoteTransport { reason: STAGING_FAILED });
     }
     let mappings = staged_refspecs(&stage, refspecs)?;
-    let mut command = git(repo_path, interactive);
+    let mut command = git(repo_path, interactive, &policy);
     command
         .arg(FETCH)
+        .arg(PROGRESS_FLAG)
         .arg(NO_PRUNE_FLAG)
         .arg(NO_TAGS_FLAG)
         .arg(NO_FETCH_HEAD_FLAG)
         .arg(EMPTY_REFMAP_FLAG);
-    command.arg(ARGUMENT_END).arg(remote_name);
+    command.arg(ARGUMENT_END).arg(url);
     command.args(mappings.iter().map(|mapping| &mapping.fetch_refspec));
     if request.download_tags {
-        command.arg(format!("+{TAG_GLOB}:{stage}/tags/*"));
+        command.arg(format!("{FORCE_PREFIX}{TAG_GLOB}:{stage}{STAGING_TAG_PREFIX}{GLOB}"));
     }
     let progress = || {
         if let Some(checkpoint) = checkpoint {
@@ -159,7 +199,7 @@ pub(super) fn fetch(
         }
         Ok(())
     };
-    let transfer = run(&mut command, FETCH, cancelled, Some(&progress), interactive)
+    let transfer = run(&mut command, FETCH, cancelled, Some(&progress), interactive, None)
         .map_err(|error| classify_network_error(error, url));
     if let Err(error) = transfer {
         remove_staging(repo, &stage)?;
@@ -168,6 +208,7 @@ pub(super) fn fetch(
         }
         return Err(error);
     }
+    source.authenticated();
     if cancelled() {
         remove_staging(repo, &stage)?;
         return Ok((outcome(), false));
@@ -185,12 +226,12 @@ pub(super) fn fetch(
     let mut updates: Vec<RefUpdate> = after
         .iter()
         .filter_map(|(ref_name, new_oid)| {
-            let old_oid = before.get(ref_name).copied().map_or(Oid::zero(), std::convert::identity);
-            (old_oid != *new_oid).then(|| RefUpdate {
-                ref_name: ref_name.clone(),
-                old_oid: old_oid.to_string(),
-                new_oid: new_oid.to_string(),
-            })
+            let old_oid = match before.get(ref_name) {
+                Some(old_oid) if old_oid == new_oid => return None,
+                Some(old_oid) => old_oid.to_string(),
+                None => Oid::zero().to_string(),
+            };
+            Some(RefUpdate { ref_name: ref_name.clone(), old_oid, new_oid: new_oid.to_string() })
         })
         .collect();
     for (ref_name, old_oid) in before {
@@ -232,7 +273,7 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
             Ok(StagedMapping {
                 prefix,
                 destination: destination.to_owned(),
-                fetch_refspec: format!("+{source}:{staged}"),
+                fetch_refspec: format!("{FORCE_PREFIX}{source}:{staged}"),
                 forced,
                 wildcard,
             })
@@ -252,6 +293,31 @@ fn remove_staging(repo: &Repository, stage: &str) -> Result<(), Error> {
         reference.delete().map_err(|_| transport_failed())?;
     }
     Ok(())
+}
+
+fn remove_stale_staging(repo: &Repository) -> Result<(), Error> {
+    let prefix = format!("{STAGING_PREFIX}/");
+    for (name, _) in references(repo)?.into_iter().filter(|(name, _)| name.starts_with(&prefix)) {
+        let mut reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
+        reference.delete().map_err(|_| transport_failed())?;
+    }
+    Ok(())
+}
+
+fn lock_staging(repo: &Repository) -> Result<File, Error> {
+    let path = repo.commondir().join(STAGING_LOCK_FILE);
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(STAGING_LOCK_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| Error::RemoteTransport { reason: STAGING_FAILED })?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
+        return Err(Error::RemoteTransport { reason: STAGING_FAILED });
+    }
+    Ok(lock)
 }
 
 fn publish_staging(
@@ -292,7 +358,7 @@ fn publish_staging(
         }
     }
     if download_tags {
-        let tag_prefix = format!("{stage}/tags/");
+        let tag_prefix = format!("{stage}{STAGING_TAG_PREFIX}");
         for (name, oid) in &staged {
             if let Some(suffix) = name.strip_prefix(&tag_prefix) {
                 let target = format!("{TAG_REF_PREFIX}{suffix}");
@@ -329,10 +395,11 @@ struct HookGate {
 }
 
 impl HookGate {
-    fn new(repo: &Repository) -> Result<Self, Error> {
+    fn new() -> Result<Self, Error> {
         let directory = tempfile::tempdir().map_err(|_| hook_gate_failed())?;
         let hook = directory.path().join(PRE_PUSH_HOOK);
-        std::fs::write(&hook, HOOK_SCRIPT).map_err(|_| hook_gate_failed())?;
+        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep 0.02\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" || exit $?; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
+        std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
             .map_err(|_| hook_gate_failed())?;
         let gate = Self { directory, completed: Cell::new(false) };
@@ -342,12 +409,13 @@ impl HookGate {
     fn configure(&self, repo: &Repository, command: &mut Command) -> Result<(), Error> {
         let user_hook = user_pre_push_hook(repo)?;
         let mut hooks_path = OsString::from(HOOKS_PATH_CONFIG);
-        hooks_path.push("=");
+        hooks_path.push(CONFIG_ASSIGNMENT);
         hooks_path.push(self.directory.path().as_os_str());
         command.arg(CONFIG_FLAG).arg(hooks_path);
         command.env(HOOK_READY_ENV, self.directory.path().join(HOOK_READY_FILE));
         command.env(HOOK_ALLOW_ENV, self.directory.path().join(HOOK_ALLOW_FILE));
         command.env(HOOK_DENY_ENV, self.directory.path().join(HOOK_DENY_FILE));
+        command.env(HOOK_DONE_ENV, self.directory.path().join(HOOK_DONE_FILE));
         if let Some(user_hook) = user_hook {
             command.env(USER_HOOK_ENV, user_hook);
         } else {
@@ -374,6 +442,10 @@ impl HookGate {
     fn deny(&self) -> Result<(), Error> {
         std::fs::write(self.directory.path().join(HOOK_DENY_FILE), b"")
             .map_err(|_| hook_gate_failed())
+    }
+
+    fn running_user_hook(&self) -> bool {
+        self.completed.get() && !self.directory.path().join(HOOK_DONE_FILE).exists()
     }
 }
 
@@ -419,7 +491,7 @@ fn run_push(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let fence = || gate.poll(checkpoint);
-    let result = run(command, PUSH, &|| false, Some(&fence), interactive);
+    let result = run(command, PUSH, &|| false, Some(&fence), interactive, Some(gate));
     if result.is_err() {
         gate.deny()?;
     }
@@ -437,14 +509,24 @@ pub(super) fn push(
     local_oid: Oid,
     request: &shared_types::PushRequest,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
-    interactive: bool,
+    source: &dyn CredentialSource,
 ) -> Result<PushOutcome, Error> {
     let branch_name = &request.branch_name;
     let branch_ref = format!("{}{branch_name}", super::LOCAL_BRANCH_PREFIX);
     let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(PUSH, error))?;
+    require_single_push_url(repo, remote_name)?;
     let url = push_url(&remote)?;
-    prepare(repo, url)?;
-    let advertised_oid = advertised(repo_path, remote_name, &branch_ref, url, interactive)?;
+    let policy = authorize(source, url, RemoteIntent::Push)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, url)?;
+    }
+    {
+        let _staging_lock = lock_staging(repo)?;
+        remove_stale_staging(repo)?;
+    }
+    let interactive = source.interactive_credentials();
+    let advertised_oid = advertised(repo_path, url, &branch_ref, interactive, &policy)?;
+    source.authenticated();
     if let Some(remote_oid) = advertised_oid {
         if !request.force && !is_fast_forward(repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
@@ -455,14 +537,14 @@ pub(super) fn push(
             });
         }
     }
-    let mut command = git(repo_path, interactive);
-    let gate = HookGate::new(repo)?;
+    let mut command = git(repo_path, interactive, &policy);
+    let gate = HookGate::new()?;
     gate.configure(repo, &mut command)?;
-    command.arg(PUSH);
+    command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     if request.force {
         command.arg(FORCE_FLAG);
     }
-    command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{branch_ref}:{branch_ref}"));
+    command.arg(ARGUMENT_END).arg(url).arg(format!("{branch_ref}:{branch_ref}"));
     run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
         .map_err(|error| {
             classify_push_error(
@@ -490,15 +572,25 @@ pub(super) fn delete(
     branch_ref: &str,
     expected_oid: Oid,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
-    interactive: bool,
+    source: &dyn CredentialSource,
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
     let branch_name = branch_ref
         .strip_prefix(super::LOCAL_BRANCH_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
     let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(PUSH, error))?;
+    require_single_push_url(repo, remote_name)?;
     let url = push_url(&remote)?;
-    prepare(repo, url)?;
-    let observed = advertised(repo_path, remote_name, branch_ref, url, interactive)?;
+    let policy = authorize(source, url, RemoteIntent::Push)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, url)?;
+    }
+    {
+        let _staging_lock = lock_staging(repo)?;
+        remove_stale_staging(repo)?;
+    }
+    let interactive = source.interactive_credentials();
+    let observed = advertised(repo_path, url, branch_ref, interactive, &policy)?;
+    source.authenticated();
     if observed != Some(expected_oid) {
         return Err(Error::RemoteBranchDeleteRefused {
             remote_name: remote_name.to_owned(),
@@ -507,14 +599,16 @@ pub(super) fn delete(
             advertised_remote_oid: observed.map(|oid| oid.to_string()),
         });
     }
-    let mut command = git(repo_path, interactive);
-    let gate = HookGate::new(repo)?;
+    let mut command = git(repo_path, interactive, &policy);
+    let gate = HookGate::new()?;
     gate.configure(repo, &mut command)?;
     command
         .arg(PUSH)
+        .arg(NO_FOLLOW_TAGS_FLAG)
+        .arg(PROGRESS_FLAG)
         .arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}:{expected_oid}"))
         .arg(ARGUMENT_END)
-        .arg(remote_name)
+        .arg(url)
         .arg(format!(":{branch_ref}"));
     run_push(&gate, &mut command, interactive, true, checkpoint).map_err(|error| {
         classify_push_error(
@@ -534,7 +628,50 @@ pub(super) fn delete(
     })
 }
 
-fn git(repo_path: &str, interactive: bool) -> Command {
+fn authorize(
+    source: &dyn CredentialSource,
+    url: &str,
+    intent: RemoteIntent,
+) -> Result<SshTransport, Error> {
+    let (user, _) = RemoteIdentity::ssh_url_options(url);
+    let request = CredentialRequest::for_remote_url(
+        url,
+        user,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: true,
+            ssh_agent: true,
+            ssh_key: false,
+            user_pass_plaintext: false,
+        },
+        intent,
+    )?;
+    source.ssh_transport(&request)
+}
+
+fn require_single_push_url(repo: &Repository, remote_name: &str) -> Result<(), Error> {
+    let config = repo.config().map_err(|_| transport_failed())?;
+    let pattern = format!("remote.{remote_name}.pushurl");
+    let mut entries = config.entries(None).map_err(|_| transport_failed())?;
+    let mut count = 0;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|_| transport_failed())?;
+        if entry.name() != Some(pattern.as_str()) {
+            continue;
+        }
+        count += 1;
+        if count > 1 {
+            return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
+        }
+    }
+    Ok(())
+}
+
+fn shell_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn git(repo_path: &str, interactive: bool, policy: &SshTransport) -> Command {
     let mut command = Command::new(GIT);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     for variable in REPOSITORY_ENVIRONMENT {
@@ -542,6 +679,15 @@ fn git(repo_path: &str, interactive: bool) -> Command {
     }
     if !interactive {
         command.env(GIT_TERMINAL_PROMPT, PROMPT_DISABLED);
+    }
+    if let SshTransport::Agent { socket } = policy {
+        command.env(SSH_AGENT_VARIABLE, socket);
+        command.env_remove(GIT_SSH);
+        command.env(GIT_SSH_VARIANT, OPENSSH_VARIANT);
+        command.env(
+            GIT_SSH_COMMAND,
+            format!("{SSH_AGENT_COMMAND_PREFIX}{}{SSH_AGENT_COMMAND_SUFFIX}", shell_quoted(socket)),
+        );
     }
     command
 }
@@ -552,8 +698,8 @@ fn run(
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     interactive: bool,
+    gate: Option<&HookGate>,
 ) -> Result<Output, Error> {
-    let grouped = !interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if !interactive {
         unsafe {
@@ -564,17 +710,37 @@ fn run(
                 Ok(())
             });
         }
-    } else if grouped {
+    } else {
         command.process_group(0);
     }
     let mut child = command.spawn().map_err(|_| transport_failed())?;
-    let result = drive(&mut child, cancelled, checkpoint);
-    let cleanup = terminate(&mut child, grouped);
-    match (result, cleanup) {
-        (Ok(output), Ok(())) if output.status.success() => Ok(output),
-        (Ok(output), Ok(())) => Err(classify_failure(operation, &output.stderr)),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+    let foreground = if interactive {
+        match TerminalForeground::new(&mut child) {
+            Ok(foreground) => foreground,
+            Err(error) => {
+                terminate(&mut child)?;
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+    let result = drive(&mut child, cancelled, checkpoint, interactive, gate);
+    let cleanup = if result.as_ref().is_ok_and(|output| output.status.success()) {
+        child.wait().map(|_| ()).map_err(|_| transport_failed())
+    } else {
+        terminate(&mut child)
+    };
+    let restored = match foreground {
+        Some(foreground) => foreground.restore(),
+        None => Ok(()),
+    };
+    cleanup?;
+    restored?;
+    match result {
+        Ok(output) if output.status.success() => Ok(output),
+        Ok(output) => Err(classify_failure(operation, &output.stderr)),
+        Err(error) => Err(error),
     }
 }
 
@@ -584,6 +750,11 @@ fn transport_failed() -> Error {
 
 fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
     let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let local = lower
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(REMOTE_STDERR_PREFIX))
+        .collect::<Vec<_>>()
+        .join("\n");
     let markers = [
         NON_FAST_FORWARD,
         FETCH_FIRST,
@@ -594,8 +765,9 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         COULD_NOT_RESOLVE_HOST,
         CONNECTION_REFUSED,
         CONNECTION_TIMED_OUT,
+        HOST_KEY_VERIFICATION_FAILED,
     ];
-    let Some(detail) = markers.iter().find(|marker| lower.contains(**marker)).copied() else {
+    let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
         return transport_failed();
     };
     Error::Git { operation, detail: detail.to_owned() }
@@ -608,12 +780,13 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         Err(_) => return error,
     };
     let host = identity.host().to_owned();
-    let username = url_user(url).map(str::to_owned);
+    let username = RemoteIdentity::ssh_url_options(url).0.map(str::to_owned);
     match detail.as_str() {
         AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => Error::Authentication { host, username },
-        COULD_NOT_RESOLVE_HOST | CONNECTION_REFUSED | CONNECTION_TIMED_OUT => {
-            Error::Transport { host, username }
-        }
+        COULD_NOT_RESOLVE_HOST
+        | CONNECTION_REFUSED
+        | CONNECTION_TIMED_OUT
+        | HOST_KEY_VERIFICATION_FAILED => Error::Transport { host, username },
         _ => error,
     }
 }
@@ -652,15 +825,76 @@ fn child_pid(child: &Child) -> Result<Pid, Error> {
     i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(transport_failed)
 }
 
-fn terminate(child: &mut Child, grouped: bool) -> Result<(), Error> {
-    let pid = child_pid(child)?;
-    if grouped {
-        match kill_process_group(pid, Signal::KILL) {
-            Ok(()) | Err(Errno::SRCH) => {}
-            Err(_) => child.kill().map_err(|_| transport_failed())?,
+struct TerminalForeground {
+    terminal: File,
+    original_group: libc::pid_t,
+    active: bool,
+}
+
+impl TerminalForeground {
+    fn new(child: &mut Child) -> Result<Option<Self>, Error> {
+        let terminal = match File::open(CONTROLLING_TERMINAL) {
+            Ok(terminal) => terminal,
+            Err(_) => return Ok(None),
+        };
+        let original_group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+        if original_group == -1 {
+            return Err(transport_failed());
         }
-    } else if child.try_wait().map_err(|_| transport_failed())?.is_none() {
-        child.kill().map_err(|_| transport_failed())?;
+        let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
+        if unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), group) } == -1 {
+            if child.try_wait().map_err(|_| transport_failed())?.is_some() {
+                return Ok(None);
+            }
+            return Err(transport_failed());
+        }
+        let foreground = Self { terminal, original_group, active: true };
+        let pid = child_pid(child)?;
+        match kill_process_group(pid, Signal::CONT) {
+            Ok(()) | Err(Errno::SRCH) => {}
+            Err(_) => return Err(transport_failed()),
+        }
+        Ok(Some(foreground))
+    }
+
+    fn restore(mut self) -> Result<(), Error> {
+        let result = self.restore_terminal();
+        self.active = result.is_err();
+        result
+    }
+
+    fn restore_terminal(&self) -> Result<(), Error> {
+        let mut blocked = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+        let mut previous = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+        if unsafe { libc::sigemptyset(&mut blocked) } == -1
+            || unsafe { libc::sigaddset(&mut blocked, libc::SIGTTOU) } == -1
+            || unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous) } != 0
+        {
+            return Err(transport_failed());
+        }
+        let restored = unsafe { libc::tcsetpgrp(self.terminal.as_raw_fd(), self.original_group) };
+        let unblocked =
+            unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) };
+        if restored == -1 || unblocked != 0 {
+            return Err(transport_failed());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TerminalForeground {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.restore_terminal();
+        }
+    }
+}
+
+fn terminate(child: &mut Child) -> Result<(), Error> {
+    let pid = child_pid(child)?;
+    match kill_process_group(pid, Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH) => {}
+        Err(_) => child.kill().map_err(|_| transport_failed())?,
     }
     child.wait().map_err(|_| transport_failed())?;
     Ok(())
@@ -670,30 +904,42 @@ fn drive(
     child: &mut Child,
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+    interactive: bool,
+    gate: Option<&HookGate>,
 ) -> Result<Output, Error> {
     let mut stdout = child.stdout.take().ok_or_else(transport_failed)?;
     let mut stderr = child.stderr.take().ok_or_else(transport_failed)?;
     nonblocking(&stdout)?;
     nonblocking(&stderr)?;
-    let deadline = Instant::now() + command_timeout()?;
+    let idle_timeout = command_timeout()?;
+    let mut last_progress = Instant::now();
+    let mut waiting_for_hook = false;
     let mut out = Vec::new();
     let mut err = Vec::new();
     loop {
-        if cancelled() {
-            return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });
+        let progress = drain(&mut stdout, &mut out, STDOUT_LIMIT, true)?
+            + drain(&mut stderr, &mut err, STDERR_LIMIT, false)?;
+        if progress != 0 {
+            last_progress = Instant::now();
         }
-        if Instant::now() >= deadline {
-            return Err(Error::RemoteTransport { reason: SSH_COMMAND_TIMEOUT });
-        }
-        if let Some(checkpoint) = checkpoint {
-            checkpoint()?;
-        }
-        drain(&mut stdout, &mut out, STDOUT_LIMIT, true)?;
-        drain(&mut stderr, &mut err, STDERR_LIMIT, false)?;
         if let Some(status) = child.try_wait().map_err(|_| transport_failed())? {
             drain(&mut stdout, &mut out, STDOUT_LIMIT, true)?;
             drain(&mut stderr, &mut err, STDERR_LIMIT, false)?;
             return Ok(Output { status, stdout: out, stderr: err });
+        }
+        if cancelled() {
+            return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });
+        }
+        if let Some(checkpoint) = checkpoint {
+            checkpoint()?;
+        }
+        let was_waiting_for_hook = waiting_for_hook;
+        waiting_for_hook = gate.is_some_and(HookGate::running_user_hook);
+        if was_waiting_for_hook && !waiting_for_hook {
+            last_progress = Instant::now();
+        }
+        if !interactive && !waiting_for_hook && last_progress.elapsed() >= idle_timeout {
+            return Err(Error::RemoteTransport { reason: SSH_COMMAND_TIMEOUT });
         }
         std::thread::sleep(POLL_INTERVAL);
     }
@@ -724,36 +970,38 @@ fn drain(
     collected: &mut Vec<u8>,
     limit: usize,
     enforce_limit: bool,
-) -> Result<(), Error> {
+) -> Result<usize, Error> {
     let mut chunk = [0; READ_CHUNK];
+    let mut progress = 0;
     for _ in 0..READS_PER_POLL {
         match reader.read(&mut chunk) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(progress),
             Ok(count) => {
+                progress += count;
                 if enforce_limit && collected.len().saturating_add(count) > limit {
                     return Err(Error::RemoteTransport { reason: SSH_OUTPUT_LIMIT });
                 }
                 let retained = count.min(limit.saturating_sub(collected.len()));
                 collected.extend_from_slice(&chunk[..retained]);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(progress),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return Err(transport_failed()),
         }
     }
-    Ok(())
+    Ok(progress)
 }
 
 fn advertised(
     repo_path: &str,
-    remote_name: &str,
-    branch_ref: &str,
     url: &str,
+    branch_ref: &str,
     interactive: bool,
+    policy: &SshTransport,
 ) -> Result<Option<Oid>, Error> {
-    let mut command = git(repo_path, interactive);
-    command.arg(LS_REMOTE).arg(HEADS_FLAG).arg(ARGUMENT_END).arg(remote_name).arg(branch_ref);
-    let output = run(&mut command, LS_REMOTE, &|| false, None, interactive)
+    let mut command = git(repo_path, interactive, policy);
+    command.arg(LS_REMOTE).arg(HEADS_FLAG).arg(ARGUMENT_END).arg(url).arg(branch_ref);
+    let output = run(&mut command, LS_REMOTE, &|| false, None, interactive, None)
         .map_err(|error| classify_network_error(error, url))?;
     if output.stdout.len() as u64 > MAX_ADVERTISEMENT_BYTES {
         return Err(Error::RemoteTransport { reason: SSH_OUTPUT_LIMIT });
@@ -805,8 +1053,7 @@ fn prepare(repo: &Repository, url: &str) -> Result<(), Error> {
         return Ok(());
     }
     let identity = RemoteIdentity::parse(url)?;
-    let user = url_user(url);
-    let port = url_port(url);
+    let (user, port) = RemoteIdentity::ssh_url_options(url);
     let configured = ssh_config(identity.host(), user, port, None)?;
     let defaults = ssh_config(identity.host(), user, port, Some(Path::new(SSH_EMPTY_CONFIG)))?;
     if configured.identities == defaults.identities {
@@ -832,17 +1079,6 @@ struct SshConfig {
     port: String,
 }
 
-fn url_user(url: &str) -> Option<&str> {
-    let authority = url.split_once("://").map_or(url, |(_, remainder)| remainder);
-    let authority = authority.split_once('/').map_or(authority, |(host, _)| host);
-    authority.split_once('@').map(|(user, _)| user)
-}
-
-fn url_port(url: &str) -> Option<&str> {
-    let authority = url.strip_prefix("ssh://")?.split('/').next()?;
-    authority.rsplit_once(':').map(|(_, port)| port)
-}
-
 fn ssh_config(
     host: &str,
     user: Option<&str>,
@@ -860,7 +1096,7 @@ fn ssh_config(
         command.arg(SSH_CONFIG_PORT_FLAG).arg(port);
     }
     command.arg(SSH_CONFIG_QUERY).arg(host);
-    let output = run(&mut command, SSH, &|| false, None, false)?;
+    let output = run(&mut command, SSH, &|| false, None, false, None)?;
     if output.stdout.len() as u64 > MAX_SSH_CONFIG_BYTES {
         return Err(Error::RemoteTransport { reason: SSH_OUTPUT_LIMIT });
     }
@@ -880,9 +1116,9 @@ fn ssh_config(
     };
     Ok(SshConfig {
         identities,
-        hostname: value("hostname ")?,
-        user: value("user ")?,
-        port: value("port ")?,
+        hostname: value(SSH_HOSTNAME_KEY)?,
+        user: value(SSH_USER_KEY)?,
+        port: value(SSH_PORT_KEY)?,
     })
 }
 
@@ -892,32 +1128,47 @@ fn expand_identity(
     original_host: &str,
     repository_directory: &Path,
 ) -> Result<PathBuf, Error> {
+    if let Some((_, expansion)) = path.split_once(SSH_IDENTITY_EXPANSION_PREFIX) {
+        let token =
+            expansion.split_once('}').map(|(token, _)| token).ok_or_else(|| Error::Validation {
+                reason: format!("{SSH_IDENTITY_EXPANSION_UNSUPPORTED} ${{{expansion}"),
+            })?;
+        return Err(Error::Validation {
+            reason: format!("{SSH_IDENTITY_EXPANSION_UNSUPPORTED} ${{{token}}}"),
+        });
+    }
     let home =
         std::env::var_os(HOME).ok_or(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
     let home = PathBuf::from(home);
     let mut expanded = String::new();
     let mut chars = path.chars();
     while let Some(character) = chars.next() {
-        if character != '%' {
+        if character != SSH_TOKEN_MARKER {
             expanded.push(character);
             continue;
         }
         let token =
             chars.next().ok_or(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
         match token {
-            '%' => expanded.push('%'),
-            'h' => expanded.push_str(&config.hostname),
-            'n' => expanded.push_str(original_host),
-            'r' => expanded.push_str(&config.user),
-            'p' => expanded.push_str(&config.port),
-            'd' => expanded.push_str(&home.to_string_lossy()),
-            _ => return Err(Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE }),
+            SSH_TOKEN_MARKER => expanded.push(SSH_TOKEN_MARKER),
+            SSH_TOKEN_HOST => expanded.push_str(&config.hostname),
+            SSH_TOKEN_ORIGINAL_HOST => expanded.push_str(original_host),
+            SSH_TOKEN_REMOTE_USER => expanded.push_str(&config.user),
+            SSH_TOKEN_PORT => expanded.push_str(&config.port),
+            SSH_TOKEN_HOME => expanded.push_str(&home.to_string_lossy()),
+            _ => {
+                return Err(Error::Validation {
+                    reason: format!("{SSH_IDENTITY_TOKEN_UNSUPPORTED} %{token}"),
+                })
+            }
         }
     }
-    if let Some(rest) = expanded.strip_prefix("~/") {
+    if let Some(rest) = expanded.strip_prefix(SSH_HOME_PREFIX) {
         return Ok(home.join(rest));
     }
-    if let Some((user, rest)) = expanded.strip_prefix('~').and_then(|value| value.split_once('/')) {
+    if let Some((user, rest)) =
+        expanded.strip_prefix(SSH_USER_HOME_PREFIX).and_then(|value| value.split_once('/'))
+    {
         return Ok(user_home(user)?.join(rest));
     }
     let expanded = PathBuf::from(expanded);

@@ -1,6 +1,9 @@
 use std::{collections::HashMap, sync::Mutex};
 
-use git_engine::{GitCredential, SecretBytes};
+use git_engine::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
+    SecretBytes,
+};
 use providers::{KeychainAccount, KeychainBackend, KeychainCredentialSource};
 use shared_errors::{Error, Result};
 
@@ -73,6 +76,28 @@ fn host_port_and_username_isolate_keychain_entries() {
     assert!(matches!(other_user.credential(&backend), Err(Error::MissingCredential { .. })));
     assert_eq!(backend.reads.lock().unwrap().len(), 3);
     assert!(account.credential(&backend).is_ok());
+}
+
+#[test]
+fn keychain_ssh_policy_requires_the_url_username() {
+    let request = CredentialRequest::for_remote_url(
+        "ssh://git.example.com/repository.git",
+        None,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: true,
+            ssh_agent: true,
+            ssh_key: false,
+            user_pass_plaintext: false,
+        },
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
+    let source = KeychainCredentialSource::new(&request, MemoryKeychain::default());
+    assert!(matches!(
+        source.ssh_transport(&request),
+        Err(Error::MissingCredential { username: None, .. })
+    ));
 }
 
 #[test]

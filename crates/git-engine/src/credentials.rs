@@ -24,6 +24,9 @@ const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
 const UNSUPPORTED_IPV6_HOST: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
+const SSH_AGENT_UNAVAILABLE: &str = "SSH agent socket is unavailable";
+const SSH_CREDENTIAL_UNSUPPORTED: &str = "credential source did not authorize SSH transport";
+const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 
 #[derive(Clone)]
 pub struct SecretBytes(Vec<u8>);
@@ -53,6 +56,11 @@ pub enum GitCredential {
     Username { username: String },
     SshAgent { username: String },
     UserPassPlaintext { username: String, secret: SecretBytes },
+}
+
+pub enum SshTransport {
+    UserConfig,
+    Agent { socket: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +116,18 @@ impl RemoteIdentity {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub(crate) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
+        if let Some(authority) = url.strip_prefix("ssh://") {
+            let authority = up_to(authority, PATH_SEPARATOR);
+            let (user, host_port) = match authority.rsplit_once(USERINFO_SEPARATOR) {
+                Some((user, host_port)) => (Some(user), host_port),
+                None => (None, authority),
+            };
+            return (user, host_port.rsplit_once(PORT_SEPARATOR).map(|(_, port)| port));
+        }
+        (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
     }
 }
 
@@ -182,7 +202,22 @@ pub trait CredentialSource: Send + Sync {
     fn authenticated(&self) {}
 
     fn interactive_credentials(&self) -> bool {
-        true
+        false
+    }
+
+    fn ssh_transport(&self, request: &CredentialRequest) -> Result<SshTransport> {
+        match self.credential(request)? {
+            GitCredential::SshAgent { username }
+                if request.username_from_url() == Some(username.as_str()) =>
+            {
+                let socket = std::env::var_os(SSH_AGENT_VARIABLE)
+                    .and_then(|path| path.into_string().ok())
+                    .filter(|path| std::path::Path::new(path).is_absolute())
+                    .ok_or(Error::RemoteTransport { reason: SSH_AGENT_UNAVAILABLE })?;
+                Ok(SshTransport::Agent { socket })
+            }
+            _ => Err(Error::RemoteTransport { reason: SSH_CREDENTIAL_UNSUPPORTED }),
+        }
     }
 }
 

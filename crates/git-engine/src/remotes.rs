@@ -23,8 +23,7 @@ use crate::{
     validation::canonical_input_path,
 };
 
-pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-pub(crate) const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
+pub(crate) use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";

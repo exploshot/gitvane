@@ -100,10 +100,12 @@ pub struct RepositoryWatchEvent {
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
+type WatchWorker = JoinHandle<Result<(), Error>>;
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Result<(), Error>>>,
+    worker: Option<WatchWorker>,
     directories: usize,
 }
 
@@ -524,7 +526,7 @@ impl RepositoryWatchService {
         paths: &[PathBuf],
         watched_paths: HashSet<PathBuf>,
         coverage: WatchCoverage,
-    ) -> Result<(Arc<AtomicBool>, JoinHandle<Result<(), Error>>), Error> {
+    ) -> Result<SpawnedWatchWorker, Error> {
         let remote = matches!(self.profile, WatchProfile::Remote);
         let WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery } =
             coverage;

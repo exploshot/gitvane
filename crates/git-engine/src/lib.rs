@@ -29,6 +29,7 @@ mod patch;
 mod pre_push_hook;
 mod pull;
 mod rebase;
+mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;

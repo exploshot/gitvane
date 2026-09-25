@@ -25,7 +25,7 @@ impl<'ast> Visit<'ast> for Constants {
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         let name = item.ident.to_string();
         if name == "REGULAR_FILE_MODE" || name == "EXECUTABLE_FILE_MODE" {
-            self.mode_aliases.push(name);
+            self.mode_aliases.push(name.clone());
         }
         let branch_prefix = matches!(
             &*item.expr,
@@ -130,8 +130,8 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
     assert_eq!(
         prefixes,
         vec![
-            (PathBuf::from("remotes.rs"), "LOCAL_BRANCH_REF_PREFIX".to_string()),
-            (PathBuf::from("remotes.rs"), "REMOTE_BRANCH_REF_PREFIX".to_string()),
+            (PathBuf::from("ref_prefixes.rs"), "LOCAL_BRANCH_REF_PREFIX".to_string()),
+            (PathBuf::from("ref_prefixes.rs"), "REMOTE_BRANCH_REF_PREFIX".to_string()),
         ]
     );
 }

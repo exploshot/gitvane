@@ -406,10 +406,12 @@ async fn cloud_repository_rename_keeps_remote_identity_across_adapter_resolution
     assert!(github_before.is_same_repository(&github_after));
     assert_ne!(github_before.locator(), github_after.locator());
     github_transport.assert_exhausted(2);
-    let github_requests = github_transport.requests.lock().unwrap();
-    assert_eq!(github_requests.len(), 2);
-    assert!(github_requests[0].url().path().ends_with("/repos/group/project"));
-    assert!(github_requests[1].url().path().ends_with("/repos/renamed/project"));
+    {
+        let github_requests = github_transport.requests.lock().unwrap();
+        assert_eq!(github_requests.len(), 2);
+        assert!(github_requests[0].url().path().ends_with("/repos/group/project"));
+        assert!(github_requests[1].url().path().ends_with("/repos/renamed/project"));
+    }
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let gitlab_transport = ScriptedTransport::new(vec![

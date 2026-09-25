@@ -53,8 +53,9 @@ pub async fn run(
     stat: bool,
     name_only: bool,
     mut paths: Vec<String>,
+    literal_first_path: bool,
 ) -> Result<Output, Failure> {
-    let range = if range.is_none() && !staged && commit.is_none() {
+    let range = if range.is_none() && !staged && commit.is_none() && !literal_first_path {
         match paths.first() {
             Some(first) if first.contains(RANGE_SEPARATOR) => {
                 let parsed = parse_range(first)?;
@@ -164,7 +165,8 @@ async fn files(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::DiffFiles { target: diff_target }).await?;
+    let result =
+        target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
     let ReadResult::DiffFiles(files) = result else {
         return Err(result_mismatch(COMMAND));
     };
@@ -191,7 +193,9 @@ async fn stats(
         let text = views::diff_stats(&stats);
         return Output::new(COMMAND, &ReadResult::DiffStats(stats), text);
     }
-    let listed = target.read(ReadOperation::DiffFiles { target: diff_target.clone() }).await?;
+    let listed = target
+        .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only: true })
+        .await?;
     let ReadResult::DiffFiles(files) = listed else {
         return Err(result_mismatch(COMMAND));
     };

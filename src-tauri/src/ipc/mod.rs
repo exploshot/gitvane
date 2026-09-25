@@ -244,7 +244,7 @@ pub async fn list_diff_files(
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::DiffFiles { target },
+        ReadOperation::DiffFiles { target, tracked_only: false },
         ReadServices::default(),
         None,
     )

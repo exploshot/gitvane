@@ -61,7 +61,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::Status {},
         ReadOperation::ChangeToken {},
         ReadOperation::Diff { target: target.clone() },
-        ReadOperation::DiffFiles { target: target.clone() },
+        ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
         ReadOperation::DiffStats { target: target.clone(), paths: vec!["sample.txt".into()] },
         ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
         ReadOperation::DiffPath { target, path: "absent.txt".into() },

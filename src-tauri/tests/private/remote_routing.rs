@@ -674,7 +674,8 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     let operation = ReadOperation::WorktreeState { worktree_path: WORKTREE_PATH.to_owned() };
     let state = dispatched(route, endpoint, operation).await.unwrap();
     assert!(state.into_get_worktree_state().unwrap().is_current);
-    let operation = ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex };
+    let operation =
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false };
     let files = dispatched(route, endpoint, operation).await.unwrap().into_diff_files().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, DiffFileStatus::Modified);

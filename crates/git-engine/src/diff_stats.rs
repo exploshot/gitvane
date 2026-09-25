@@ -4,7 +4,9 @@ use git2::{Diff, DiffFile, FileMode, Odb, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
-use crate::diff::{live_diff, tree_diff, validate_single_file, workdir_diff};
+use crate::diff::{
+    live_diff, live_diff_with_untracked, tree_diff, validate_single_file, workdir_diff,
+};
 use crate::repository::{git_err, open_repository};
 use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
 use crate::validation::validated_path;
@@ -43,7 +45,9 @@ pub fn get_diff_file_stats_with_checkpoint(
     let repo = open_repository(repo_path)?;
     if paths.is_empty() {
         let diff = match target {
-            DiffTarget::WorkdirToIndex => live_diff(&repo, false, false, None)?,
+            DiffTarget::WorkdirToIndex => {
+                live_diff_with_untracked(&repo, false, false, None, false)?
+            }
             DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
             DiffTarget::TreeToTree { old_sha, new_sha } => {
                 tree_diff(&repo, Some(old_sha), new_sha, None)?

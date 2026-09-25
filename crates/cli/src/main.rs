@@ -18,6 +18,7 @@ async fn main() -> Result<ExitCode, Error> {
         Ok(cli) => cli,
         Err(error) => return usage(&arguments, &error),
     };
+    cli.preserve_diff_path_separator(&arguments);
     if matches!(&cli.command, commands::Command::Mcp) {
         gitvane_cli::mcp::serve(&cli.global).await?;
         return Ok(ExitCode::SUCCESS);

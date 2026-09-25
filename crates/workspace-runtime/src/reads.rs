@@ -36,40 +36,91 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
-    CommitIndexStatus { seed_filter: Option<GraphSeedFilter>, retry_failed: bool },
-    CommitIndexProgress { snapshot: String },
-    CommitRange { snapshot: String, start: u64, count: u32, pinned_sha: Option<String> },
-    CommitPosition { snapshot: String, sha: String },
+    CommitIndexStatus {
+        seed_filter: Option<GraphSeedFilter>,
+        retry_failed: bool,
+    },
+    CommitIndexProgress {
+        snapshot: String,
+    },
+    CommitRange {
+        snapshot: String,
+        start: u64,
+        count: u32,
+        pinned_sha: Option<String>,
+    },
+    CommitPosition {
+        snapshot: String,
+        sha: String,
+    },
     Remotes {},
-    BuildRebase { upstream_oid: String, head_oid: String },
-    ParseRebase { plan: RebasePlan },
+    BuildRebase {
+        upstream_oid: String,
+        head_oid: String,
+    },
+    ParseRebase {
+        plan: RebasePlan,
+    },
     MergeConflicts {},
     RebaseRecoveries {},
 
     Worktrees {},
-    WorktreeState { worktree_path: String },
+    WorktreeState {
+        worktree_path: String,
+    },
     Submodules {},
-    SubmoduleInspection { submodule_path: String },
+    SubmoduleInspection {
+        submodule_path: String,
+    },
     Subtrees {},
     Stashes {},
 
     CommitIdentity {},
-    DestructivePreview { operation: DestructiveOperation },
+    DestructivePreview {
+        operation: DestructiveOperation,
+    },
 
-    CommitGraph { seed_filter: Option<GraphSeedFilter> },
+    CommitGraph {
+        seed_filter: Option<GraphSeedFilter>,
+    },
     Branches {},
-    ResolveRevision { revision: String },
+    ResolveRevision {
+        revision: String,
+    },
     Status {},
     ChangeToken {},
-    Diff { target: DiffTarget },
-    WorktreeWipDiff { target_ref: String },
-    DiffFiles { target: DiffTarget },
-    DiffStats { target: DiffTarget, paths: Vec<String> },
-    DiffFile { target: DiffTarget, path: String },
-    DiffPath { target: DiffTarget, path: String },
-    DiffContext { request: DiffContextRequest },
-    WorkingFile { path: String },
-    GraphPage { request: GraphPageRequest },
+    Diff {
+        target: DiffTarget,
+    },
+    WorktreeWipDiff {
+        target_ref: String,
+    },
+    DiffFiles {
+        target: DiffTarget,
+        #[serde(default)]
+        tracked_only: bool,
+    },
+    DiffStats {
+        target: DiffTarget,
+        paths: Vec<String>,
+    },
+    DiffFile {
+        target: DiffTarget,
+        path: String,
+    },
+    DiffPath {
+        target: DiffTarget,
+        path: String,
+    },
+    DiffContext {
+        request: DiffContextRequest,
+    },
+    WorkingFile {
+        path: String,
+    },
+    GraphPage {
+        request: GraphPageRequest,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -518,9 +569,9 @@ fn dispatch_read(
         ReadOperation::WorktreeWipDiff { target_ref } => Ok(ReadResult::Diff(
             git_engine::get_worktree_wip_diff_with_checkpoint(path, &target_ref, checkpoint)?,
         )),
-        ReadOperation::DiffFiles { target } => {
-            Ok(ReadResult::DiffFiles(git_engine::list_diff_files(path, &target)?))
-        }
+        ReadOperation::DiffFiles { target, tracked_only } => Ok(ReadResult::DiffFiles(
+            git_engine::list_diff_files_filtered(path, &target, tracked_only)?,
+        )),
         ReadOperation::DiffStats { target, paths } => Ok(ReadResult::DiffStats(
             git_engine::get_diff_file_stats_with_checkpoint(path, &target, &paths, checkpoint)?,
         )),

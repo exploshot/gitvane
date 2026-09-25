@@ -48,6 +48,7 @@ fn assert_stat_parity(repository: &Path, selector: &[&str]) {
     let human = gv_in(repository, &gv_args);
     assert_eq!(human.status.code(), stock.status.code());
     let human_text = String::from_utf8(human.stdout).unwrap();
+    assert_eq!(human_text, stock_text);
     let (exit, reply) = json_in(repository, &gv_args);
     assert_eq!(exit, 0);
     assert_success(&reply, "diff", "diffStats");
@@ -87,6 +88,23 @@ fn assert_name_parity(repository: &Path, selector: &[&str], path: &str) {
     }
 }
 
+fn assert_unfiltered_name_parity(repository: &Path, selector: &[&str]) {
+    let paths = expected_paths(repository, selector);
+    let mut stock_args = selector.to_vec();
+    stock_args.push("--name-only");
+    let stock = stock_diff(repository, &stock_args);
+    assert_eq!(stock.status.code(), Some(0));
+    let mut gv_args = vec!["diff", "--name-only"];
+    gv_args.extend_from_slice(selector);
+    let human = gv_in(repository, &gv_args);
+    assert_eq!(human.status.code(), stock.status.code());
+    assert_eq!(human.stdout, stock.stdout);
+    let (exit, reply) = json_in(repository, &gv_args);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFiles");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), paths.len());
+}
+
 #[test]
 fn working_tree_cached_and_range_diff_modes_match_stock_git() {
     let fixture = common::repository();
@@ -108,11 +126,14 @@ fn working_tree_cached_and_range_diff_modes_match_stock_git() {
     index.write().unwrap();
 
     assert_stat_parity(&fixture.path, &[]);
+    assert_unfiltered_name_parity(&fixture.path, &[]);
     assert_name_parity(&fixture.path, &[], TRACKED);
     assert_stat_parity(&fixture.path, &["--cached"]);
+    assert_unfiltered_name_parity(&fixture.path, &["--cached"]);
     assert_name_parity(&fixture.path, &["--cached"], OTHER);
     let range = format!("{}..{second}", fixture.head);
     assert_stat_parity(&fixture.path, &[&range]);
+    assert_unfiltered_name_parity(&fixture.path, &[&range]);
     assert_name_parity(&fixture.path, &[&range], OTHER);
     assert_name_parity(&fixture.path, &[&range], DIRECTORY);
     let (exit, reply) = json_in(&fixture.path, ["diff", "--stat", &range, "--", DIRECTORY]);
@@ -121,4 +142,60 @@ fn working_tree_cached_and_range_diff_modes_match_stock_git() {
     let stats = reply["result"]["data"].as_array().unwrap();
     assert_eq!(stats.len(), 1);
     assert_eq!(stats[0]["path"], OTHER);
+}
+
+#[test]
+fn untracked_files_are_omitted_from_stat_and_name_only() {
+    let fixture = common::repository();
+    assert_eq!(fixture.repo.index().unwrap().len(), 1);
+    std::fs::write(fixture.path.join("untracked.txt"), "new\n").unwrap();
+    for mode in ["--stat", "--name-only"] {
+        let stock = stock_diff(&fixture.path, &[mode]);
+        assert_eq!(stock.status.code(), Some(0));
+        assert!(stock.stdout.is_empty());
+        let human = gv_in(&fixture.path, ["diff", mode]);
+        assert_eq!(human.status.code(), stock.status.code());
+        assert_eq!(human.stdout, stock.stdout);
+        let (exit, reply) = json_in(&fixture.path, ["diff", mode]);
+        assert_eq!(exit, 0);
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+        let stock_path = stock_diff(&fixture.path, &[mode, "--", "untracked.txt"]);
+        assert_eq!(stock_path.status.code(), Some(0));
+        let human_path = gv_in(&fixture.path, ["diff", mode, "--", "untracked.txt"]);
+        assert_eq!(human_path.status.code(), stock_path.status.code());
+        assert_eq!(human_path.stdout, stock_path.stdout);
+        let (path_exit, path_reply) = json_in(&fixture.path, ["diff", mode, "--", "untracked.txt"]);
+        assert_eq!(path_exit, 0);
+        assert_eq!(path_reply["result"]["data"].as_array().unwrap().len(), 0);
+    }
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    assert_stat_parity(&fixture.path, &[]);
+    assert_unfiltered_name_parity(&fixture.path, &[]);
+}
+
+#[test]
+fn double_dot_path_after_separator_is_a_literal_path() {
+    const DOUBLE_DOT_PATH: &str = "a..b.txt";
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(DOUBLE_DOT_PATH), "base\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(DOUBLE_DOT_PATH)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "double dot", &tree, &[&parent])
+        .unwrap();
+    std::fs::write(fixture.path.join(DOUBLE_DOT_PATH), "changed\n").unwrap();
+    assert_name_parity(&fixture.path, &[], DOUBLE_DOT_PATH);
+    let stock = stock_diff(&fixture.path, &["--stat", "--", DOUBLE_DOT_PATH]);
+    assert_eq!(stock.status.code(), Some(0));
+    let human = gv_in(&fixture.path, ["diff", "--stat", "--", DOUBLE_DOT_PATH]);
+    assert_eq!(human.status.code(), stock.status.code());
+    assert_eq!(human.stdout, stock.stdout);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--stat", "--", DOUBLE_DOT_PATH]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 1);
 }

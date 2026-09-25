@@ -87,7 +87,7 @@ fn stat_reports_added_and_deleted_line_counts() {
     let human = gv_in(&fixture.path, ["diff", "--stat", TRACKED]);
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.starts_with("Diff stats\n"), "{text}");
+    assert!(text.starts_with(" tracked.txt | 3 ++-\n"), "{text}");
     assert!(text.contains(TRACKED), "{text}");
 }
 
@@ -239,7 +239,7 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
     let human = gv_in(&fixture.path, ["diff", "--range", &range, "--stat"]);
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.starts_with("Diff stats\n"), "{text}");
+    assert!(text.starts_with(" added-0.txt  | 1 +\n"), "{text}");
     for number in 0..added_file_count {
         assert!(text.contains(&format!("added-{number}.txt")), "{text}");
     }

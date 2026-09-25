@@ -9,12 +9,7 @@ const DEV_NULL: &str = "/dev/null";
 const OLD_PREFIX: &str = "a/";
 const NEW_PREFIX: &str = "b/";
 const BINARY_NOTICE: &str = "Binary files differ\n";
-const STATS_TITLE: &str = "Diff stats";
-const STATS_HEADERS: [&str; 4] = ["PATH", "ADDED", "DELETED", "NOTE"];
-const TEXT_NOTE: &str = "-";
-const BINARY_NOTE: &str = "binary";
-const UNAVAILABLE_MARKER: &str = "?";
-const TRUNCATED_MARKER: &str = "(truncated)";
+const STAT_BAR_LIMIT: usize = 70;
 const UNKNOWN_PATH: &str = "(unknown)";
 const HUNKS_TITLE: &str = "Hunks";
 const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
@@ -105,29 +100,68 @@ fn path_label(old_path: &Option<String>, new_path: &Option<String>) -> String {
 
 pub fn stats(entries: &[DiffFileStats]) -> String {
     if entries.is_empty() {
-        return NO_DIFFERENCES.to_owned();
+        return String::new();
     }
-    let rows = entries.iter().map(stat_row).collect();
-    render_table(STATS_TITLE, STATS_HEADERS, rows)
-}
-
-fn stat_row(entry: &DiffFileStats) -> [String; 4] {
-    match entry {
-        DiffFileStats::Ready { path, additions, deletions, binary } => {
-            let note = if *binary { BINARY_NOTE } else { TEXT_NOTE };
-            [sanitize(path), additions.to_string(), deletions.to_string(), note.to_owned()]
+    let ready: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            DiffFileStats::Ready { path, additions, deletions, binary } => {
+                Some((sanitize(path), *additions, *deletions, *binary))
+            }
+            DiffFileStats::Unavailable { .. } | DiffFileStats::Truncated { .. } => None,
+        })
+        .collect();
+    let path_width = ready.iter().fold(0, |width, (path, ..)| width.max(path.len()));
+    let count_width = ready.iter().fold(1, |width, (_, added, deleted, _)| {
+        width.max((u64::from(*added) + u64::from(*deleted)).to_string().len())
+    });
+    let mut output = String::new();
+    let mut insertions = 0u64;
+    let mut deletions = 0u64;
+    for (path, added, deleted, binary) in &ready {
+        insertions += u64::from(*added);
+        deletions += u64::from(*deleted);
+        let changes = u64::from(*added) + u64::from(*deleted);
+        let bars = if *binary {
+            String::from("Bin")
+        } else {
+            let total = changes as usize;
+            let plus = if total > STAT_BAR_LIMIT {
+                (*added as usize * STAT_BAR_LIMIT) / total
+            } else {
+                *added as usize
+            };
+            let minus =
+                if total > STAT_BAR_LIMIT { STAT_BAR_LIMIT - plus } else { *deleted as usize };
+            format!("{}{}", "+".repeat(plus), "-".repeat(minus))
+        };
+        output.push_str(&format!(" {path:path_width$} | {changes:>count_width$} {bars}\n"));
+    }
+    let files = ready.len();
+    output.push_str(&format!(" {files} file{} changed", if files == 1 { "" } else { "s" }));
+    if insertions > 0 {
+        output.push_str(&format!(
+            ", {insertions} insertion{}(+)",
+            if insertions == 1 { "" } else { "s" }
+        ));
+    }
+    if deletions > 0 {
+        output.push_str(&format!(
+            ", {deletions} deletion{}(-)",
+            if deletions == 1 { "" } else { "s" }
+        ));
+    }
+    output.push('\n');
+    for entry in entries {
+        match entry {
+            DiffFileStats::Unavailable { path, reason } => {
+                output.push_str(&format!(" {} | ? {}\n", sanitize(path), sanitize(reason)));
+            }
+            DiffFileStats::Truncated { shown, total } => {
+                output.push_str(&format!(" Showing {shown} of {total} changed files\n"));
+            }
+            DiffFileStats::Ready { .. } => {}
         }
-        DiffFileStats::Unavailable { path, reason } => [
-            sanitize(path),
-            UNAVAILABLE_MARKER.to_owned(),
-            UNAVAILABLE_MARKER.to_owned(),
-            sanitize(reason),
-        ],
-        DiffFileStats::Truncated { shown, total } => [
-            TRUNCATED_MARKER.to_owned(),
-            UNAVAILABLE_MARKER.to_owned(),
-            UNAVAILABLE_MARKER.to_owned(),
-            format!("Showing {shown} of {total} changed files"),
-        ],
     }
+    output
 }

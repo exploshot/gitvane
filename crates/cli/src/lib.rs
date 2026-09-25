@@ -11,6 +11,7 @@ pub use target::Target;
 
 use clap::{Args, Parser};
 use shared_errors::Error;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 const ABOUT: &str = "Standalone GitVane repository operations";
@@ -27,6 +28,18 @@ pub struct Cli {
     pub global: GlobalArgs,
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Cli {
+    pub fn preserve_diff_path_separator(&mut self, arguments: &[OsString]) {
+        let Some(separator) = arguments.iter().position(|argument| argument == "--") else {
+            return;
+        };
+        if let Command::Diff { paths, literal_first_path, .. } = &mut self.command {
+            *literal_first_path =
+                !paths.is_empty() && paths.len() == arguments.len() - separator - 1;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]

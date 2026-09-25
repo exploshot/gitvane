@@ -69,6 +69,16 @@ pub(crate) fn live_diff<'repo>(
     reverse: bool,
     path: Option<&str>,
 ) -> Result<Diff<'repo>, Error> {
+    live_diff_with_untracked(repo, staged, reverse, path, true)
+}
+
+pub(crate) fn live_diff_with_untracked<'repo>(
+    repo: &'repo Repository,
+    staged: bool,
+    reverse: bool,
+    path: Option<&str>,
+    include_untracked: bool,
+) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
     if let Some(path) = path {
@@ -79,7 +89,12 @@ pub(crate) fn live_diff<'repo>(
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
             .map_err(|err| git_err("diff_tree_to_index", err))
     } else {
-        options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+        if include_untracked {
+            options
+                .include_untracked(true)
+                .recurse_untracked_dirs(true)
+                .show_untracked_content(true);
+        }
         repo.diff_index_to_workdir(None, Some(&mut options))
             .map_err(|err| git_err("diff_index_to_workdir", err))
     }
@@ -324,9 +339,19 @@ pub fn list_diff_files(
     repo_path: &str,
     target: &DiffTarget,
 ) -> Result<Vec<DiffFileSummary>, Error> {
+    list_diff_files_filtered(repo_path, target, false)
+}
+
+pub fn list_diff_files_filtered(
+    repo_path: &str,
+    target: &DiffTarget,
+    tracked_only: bool,
+) -> Result<Vec<DiffFileSummary>, Error> {
     let repo = open_repository(repo_path)?;
     let diff = match target {
-        DiffTarget::WorkdirToIndex => live_diff(&repo, false, false, None)?,
+        DiffTarget::WorkdirToIndex => {
+            live_diff_with_untracked(&repo, false, false, None, !tracked_only)?
+        }
         DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
         DiffTarget::TreeToTree { old_sha, new_sha } => {
             tree_diff(&repo, Some(old_sha), new_sha, None)?

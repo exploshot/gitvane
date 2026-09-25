@@ -122,6 +122,8 @@ pub enum Command {
     Graph,
     #[command(about = DIFF_ABOUT)]
     Diff {
+        #[arg(skip)]
+        literal_first_path: bool,
         #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
         staged: bool,
         #[arg(
@@ -302,8 +304,18 @@ async fn dispatch(
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
             diff::hunks(target, staged, commit, range, paths).await
         }
-        Command::Diff { staged, commit, range, stat, name_only, hunks: false, paths } => {
-            diff::run(target, staged, commit, range, stat, name_only, paths).await
+        Command::Diff {
+            staged,
+            commit,
+            range,
+            stat,
+            name_only,
+            hunks: false,
+            paths,
+            literal_first_path,
+        } => {
+            diff::run(target, staged, commit, range, stat, name_only, paths, literal_first_path)
+                .await
         }
         Command::Remote { command } => remote::run(command, target).await,
         Command::Branch { command } => branch::run(command, target).await,

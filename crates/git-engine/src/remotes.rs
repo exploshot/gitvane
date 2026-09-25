@@ -574,7 +574,7 @@ pub fn push_refspec_with_checkpoint(
             remote_name: &request.remote_name,
             source_branch: &request.source_branch,
             destination_branch: &request.destination_branch,
-            force: false,
+            force: expected.is_some(),
             expected_oid: expected,
         },
         source,

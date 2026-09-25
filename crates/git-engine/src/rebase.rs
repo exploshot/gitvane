@@ -651,6 +651,7 @@ fn reclaim_recovery_journal(source: &Repository) -> Result<(), Error> {
         } else if is_completed_registration(&path) {
             let registration = read_completed_registration(source, &path)?;
             let sequencer = sequencer_location(source, &registration.sequencer_path)?;
+            remove_recovery_refs(source, &sequencer)?;
             finish_completed_session(source, &sequencer)?;
         }
     }

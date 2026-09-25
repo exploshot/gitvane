@@ -382,6 +382,22 @@ fn expected_refs(point: CrashPoint) -> usize {
     }
 }
 
+fn refs_after_start(point: CrashPoint) -> usize {
+    if point == CrashPoint::RegistrationWithoutSequencer {
+        RECOVERY_REF_SUFFIXES.len()
+    } else {
+        0
+    }
+}
+
+fn stale_recovery_refs(repository: &Repository, stale: &RebasePause) -> Vec<String> {
+    let name = Path::new(&stale.sequencer_path).file_name().unwrap().to_str().unwrap().to_owned();
+    recovery_refs(repository)
+        .into_iter()
+        .filter(|reference| reference.starts_with(&format!("{RECOVERY_REF_PREFIX}{name}/")))
+        .collect()
+}
+
 #[test]
 fn every_completion_crash_point_is_retryable_and_does_not_block_start() {
     assert_eq!(CRASH_POINTS.len(), 5);
@@ -417,10 +433,18 @@ fn rebase_start_finishes_every_completion_crash_point() {
     for point in CRASH_POINTS {
         let fixture = Fixture::new();
         let stale = simulate_crash(&fixture, point);
+        let stale_refs = stale_recovery_refs(&fixture.repository, &stale);
+        assert_eq!(stale_refs.len(), expected_refs(point), "{point:?}");
+        assert_eq!(recovery_refs(&fixture.repository), stale_refs, "{point:?}");
         let resumed = fixture.pause();
         assert!(!Path::new(&stale.sequencer_path).exists(), "{point:?}");
         assert!(Path::new(&resumed.sequencer_path).is_dir(), "{point:?}");
-        assert_eq!(recovery_refs(&fixture.repository).len(), expected_refs(point), "{point:?}");
+        assert_eq!(
+            stale_recovery_refs(&fixture.repository, &stale).len(),
+            refs_after_start(point),
+            "{point:?}"
+        );
+        assert_eq!(recovery_refs(&fixture.repository).len(), refs_after_start(point), "{point:?}");
         let files = journal_files(&fixture);
         let expected = if point == CrashPoint::RegistrationWithoutSequencer { 2 } else { 1 };
         assert_eq!(files.len(), expected, "{point:?}");
@@ -434,6 +458,22 @@ fn rebase_start_finishes_every_completion_crash_point() {
             resumed.sequencer_path
         );
     }
+}
+
+#[test]
+fn rebase_start_removes_the_recovery_refs_of_a_tombstoned_session() {
+    let fixture = Fixture::new();
+    let stale = simulate_crash(&fixture, CrashPoint::Tombstoned);
+    let files = journal_files(&fixture);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].extension(), Some(std::ffi::OsStr::new(COMPLETED_EXTENSION)));
+    let stale_refs = stale_recovery_refs(&fixture.repository, &stale);
+    assert_eq!(stale_refs.len(), RECOVERY_REF_SUFFIXES.len());
+    fixture.pause();
+    assert!(stale_recovery_refs(&fixture.repository, &stale).is_empty());
+    assert!(!files[0].exists());
+    assert!(!Path::new(&stale.sequencer_path).exists());
+    assert!(git_engine::cleanup_rebase_session(fixture.path(), stale).is_err());
 }
 
 #[test]

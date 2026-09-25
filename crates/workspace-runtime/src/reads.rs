@@ -71,6 +71,7 @@ pub enum ReadOperation {
     DiffContext { request: DiffContextRequest },
     WorkingFile { path: String },
     GraphPage { request: GraphPageRequest },
+    LogPage { request: GraphPageRequest, positive_refs: Vec<String> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +264,7 @@ impl ReadResult {
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
+                | (Self::GraphPage(_), ReadOperation::LogPage { .. })
         )
     }
 }
@@ -552,6 +554,13 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             graph_page(path, &request, pages, checkpoint).map(ReadResult::GraphPage)
         }
+        ReadOperation::LogPage { request, positive_refs } => {
+            let pages = services
+                .graph_pages
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            log_page(path, &request, &positive_refs, pages, checkpoint).map(ReadResult::GraphPage)
+        }
     }
 }
 
@@ -577,6 +586,32 @@ fn graph_page(
         let mut pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
         pages.page(path, request)
+    }
+}
+
+fn log_page(
+    path: &str,
+    request: &GraphPageRequest,
+    positive_refs: &[String],
+    pages: &Mutex<git_engine::GraphPageStore>,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<GraphPage, Error> {
+    if request.cursor.is_none() {
+        let session = git_engine::GraphPageSession::capture_for_log(
+            path,
+            git_engine::GraphPageLimits::default(),
+            request.limit,
+            request.seed_filter.as_ref(),
+            positive_refs,
+            checkpoint,
+        )?;
+        let mut pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.insert(session, request.limit)
+    } else {
+        let mut pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.log_page(path, request, positive_refs)
     }
 }
 

@@ -69,11 +69,15 @@ pub enum WorktreeCommand {
     },
 }
 
-pub async fn run(command: WorktreeCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(
+    command: WorktreeCommand,
+    target: &Target,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
     match command {
         WorktreeCommand::List => list(target).await,
         WorktreeCommand::Add { path, branch, new_branch, start, name } => {
-            add(target, path, branch, new_branch, start, name).await
+            add(target, path, branch, new_branch, start, name, placement).await
         }
         WorktreeCommand::Remove { path, with_branch } => remove(target, path, with_branch).await,
         WorktreeCommand::Prune => prune(target).await,
@@ -97,6 +101,7 @@ async fn add(
     new_branch: Option<String>,
     start: String,
     name: Option<String>,
+    placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     let name = match name {
         Some(name) => name,
@@ -116,7 +121,6 @@ async fn add(
                     let repo_path = canonical.to_str().ok_or_else(|| Error::Validation {
                         reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
-                    let placement = git_engine::WorktreePlacement::UserChosenPath;
                     if new_branch.is_some() {
                         git_engine::add_worktree_from_start_with_placement(
                             repo_path,

@@ -4,7 +4,9 @@ use crate::views;
 use clap::Subcommand;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
-const COMMAND: &str = "merge";
+const START_COMMAND: &str = "merge.start";
+const CONTINUE_COMMAND: &str = "merge.continue";
+const ABORT_COMMAND: &str = "merge.abort";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum MergeCommand {
@@ -21,19 +23,19 @@ pub enum MergeCommand {
 }
 
 pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failure> {
-    let operation = match command {
+    let (operation, command_name) = match command {
         MergeCommand::Start { revision, no_ff, message } => {
-            MutationOperation::StartMerge { revision, no_ff, message }
+            (MutationOperation::StartMerge { revision, no_ff, message }, START_COMMAND)
         }
-        MergeCommand::Continue => MutationOperation::ContinueMerge {},
-        MergeCommand::Abort => MutationOperation::AbortMerge {},
+        MergeCommand::Continue => (MutationOperation::ContinueMerge {}, CONTINUE_COMMAND),
+        MergeCommand::Abort => (MutationOperation::AbortMerge {}, ABORT_COMMAND),
     };
     let result = target.mutate(operation).await?;
     let outcome = match &result {
         MutationResult::StartMerge(outcome)
         | MutationResult::ContinueMerge(outcome)
         | MutationResult::AbortMerge(outcome) => outcome,
-        _ => return Err(result_mismatch(COMMAND)),
+        _ => return Err(result_mismatch(command_name)),
     };
-    Output::new(COMMAND, &result, views::merge(outcome))
+    Output::new(command_name, &result, views::merge(outcome))
 }

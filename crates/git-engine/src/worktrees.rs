@@ -48,6 +48,7 @@ const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference o
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
+const ROLLBACK_FAILED: &str = "rollback failed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreePlacement {
@@ -127,19 +128,39 @@ pub fn add_worktree_with_placement(
     let repo = open_repository(repo_path)?;
     let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
+    let admin_root_existed =
+        !directory_missing(&repo.commondir().join(WORKTREE_ADMIN_DIR), ADD_OPERATION)?;
+    let created_parents = missing_directories(&target_path)?;
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
+    if let Err(error) = std::fs::create_dir_all(parent) {
+        let original = worktree_err(ADD_OPERATION, &error.to_string());
+        return Err(with_rollback(original, rollback_directories(&created_parents)));
+    }
     let existed = target_path.is_dir();
     if target_path.is_dir() {
-        std::fs::remove_dir(&target_path)
-            .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+        if let Err(error) = std::fs::remove_dir(&target_path) {
+            let original = worktree_err(ADD_OPERATION, &error.to_string());
+            return Err(with_rollback(original, rollback_directories(&created_parents)));
+        }
     }
     let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
         Ok(branch) => branch,
         Err(err) => {
-            if existed {
-                std::fs::create_dir(&target_path)
-                    .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
-            }
-            return Err(err);
+            return Err(with_rollback(
+                err,
+                rollback_add(
+                    &repo,
+                    name,
+                    branch_name,
+                    false,
+                    &target_path,
+                    existed,
+                    &created_parents,
+                    admin_root_existed,
+                ),
+            ));
         }
     };
     let mut options = WorktreeAddOptions::new();
@@ -147,20 +168,38 @@ pub fn add_worktree_with_placement(
     let worktree = match repo.worktree(name, &target_path, Some(&options)) {
         Ok(worktree) => worktree,
         Err(err) => {
-            if created_branch {
-                repo.find_branch(branch_name, BranchType::Local)
-                    .map_err(|error| git_err(ADD_OPERATION, error))?
-                    .delete()
-                    .map_err(|error| git_err(ADD_OPERATION, error))?;
-            }
-            if existed && !target_path.exists() {
-                std::fs::create_dir(&target_path)
-                    .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
-            }
-            return Err(git_err(ADD_OPERATION, err));
+            let original = git_err(ADD_OPERATION, err);
+            return Err(with_rollback(
+                original,
+                rollback_add(
+                    &repo,
+                    name,
+                    branch_name,
+                    created_branch,
+                    &target_path,
+                    existed,
+                    &created_parents,
+                    admin_root_existed,
+                ),
+            ));
         }
     };
-    worktree_state(&repo, &worktree)
+    match worktree_state(&repo, &worktree) {
+        Ok(state) => Ok(state),
+        Err(original) => Err(with_rollback(
+            original,
+            rollback_add(
+                &repo,
+                name,
+                branch_name,
+                created_branch,
+                &target_path,
+                existed,
+                &created_parents,
+                admin_root_existed,
+            ),
+        )),
+    }
 }
 
 pub fn add_worktree_from_start(
@@ -200,13 +239,125 @@ pub fn add_worktree_from_start_with_placement(
     crate::checkout::create_branch(repo_path, &request)?;
     match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
         Ok(state) => Ok(state),
-        Err(err) => {
-            repo.find_branch(branch_name, BranchType::Local)
-                .map_err(|error| git_err(ADD_OPERATION, error))?
-                .delete()
-                .map_err(|error| git_err(ADD_OPERATION, error))?;
-            Err(err)
+        Err(err) => Err(with_rollback(err, delete_created_branch(&repo, branch_name))),
+    }
+}
+
+fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
+    match rollback {
+        Ok(()) => original,
+        Err(error) => {
+            worktree_err(ADD_OPERATION, &format!("{original}; {ROLLBACK_FAILED}: {error}"))
         }
+    }
+}
+
+fn rollback_add(
+    repo: &Repository,
+    name: &str,
+    branch_name: &str,
+    created_branch: bool,
+    target: &Path,
+    existed: bool,
+    created_parents: &[PathBuf],
+    admin_root_existed: bool,
+) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    match directory_missing(&admin, ADD_OPERATION) {
+        Ok(false) => {
+            if let Err(error) = std::fs::remove_dir_all(&admin) {
+                failures.push(error.to_string());
+            }
+        }
+        Ok(true) => {}
+        Err(error) => failures.push(error.to_string()),
+    }
+    if !admin_root_existed {
+        let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+        match directory_missing(&admin_root, ADD_OPERATION) {
+            Ok(false) => {
+                if let Err(error) = std::fs::remove_dir(&admin_root) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(true) => {}
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    match directory_missing(target, ADD_OPERATION) {
+        Ok(false) => {
+            if let Err(error) = std::fs::remove_dir_all(target) {
+                failures.push(error.to_string());
+            }
+        }
+        Ok(true) => {}
+        Err(error) => failures.push(error.to_string()),
+    }
+    if existed {
+        if let Err(error) = std::fs::create_dir(target) {
+            failures.push(error.to_string());
+        }
+    }
+    if created_branch {
+        if let Err(error) = delete_created_branch(repo, branch_name) {
+            failures.push(error.to_string());
+        }
+    }
+    if let Err(error) = rollback_directories(created_parents) {
+        failures.push(error.to_string());
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
+    }
+}
+
+fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    repo.find_branch(branch_name, BranchType::Local)
+        .map_err(|error| git_err(ADD_OPERATION, error))?
+        .delete()
+        .map_err(|error| git_err(ADD_OPERATION, error))
+}
+
+fn missing_directories(target: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut missing = Vec::new();
+    let mut current = target
+        .parent()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
+    loop {
+        match std::fs::symlink_metadata(current) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(current.to_path_buf());
+                current = current.parent().ok_or_else(|| {
+                    invalid_worktree(ADD_OPERATION, "worktree path has no existing ancestor")
+                })?;
+            }
+            Err(error) => return Err(worktree_err(ADD_OPERATION, &error.to_string())),
+        }
+    }
+    Ok(missing)
+}
+
+fn rollback_directories(created_parents: &[PathBuf]) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    for directory in created_parents {
+        match directory_missing(directory, ADD_OPERATION) {
+            Ok(false) => {
+                if let Err(error) = std::fs::remove_dir(directory) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(true) => {}
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
     }
 }
 
@@ -438,6 +589,12 @@ fn find_or_create_branch<'repo>(
 }
 
 fn ensure_worktree_name_available(repo: &Repository, name: &str) -> Result<(), Error> {
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    match std::fs::symlink_metadata(&admin) {
+        Ok(_) => return Err(invalid_worktree(ADD_OPERATION, "worktree name already exists")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(worktree_err(ADD_OPERATION, &error.to_string())),
+    }
     match repo.find_worktree(name) {
         Ok(_) => Err(invalid_worktree(ADD_OPERATION, "worktree name already exists")),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
@@ -654,13 +811,7 @@ fn resolve_add_worktree_path(
         WorktreePlacement::ContainedInRepository => {
             let target = validated_repo_path(repo, input)
                 .map_err(|err| invalid_worktree(ADD_OPERATION, &err.to_string()))?;
-            let name = target.file_name().ok_or_else(|| {
-                invalid_worktree(ADD_OPERATION, "worktree path must name a directory")
-            })?;
-            let parent = target
-                .parent()
-                .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
-            canonicalize_path(parent, ADD_OPERATION)?.join(name)
+            canonicalize_missing_target(&target, ADD_OPERATION)?
         }
         WorktreePlacement::UserChosenPath => resolve_user_chosen_path(repo, input, ADD_OPERATION)?,
     };
@@ -706,13 +857,45 @@ fn resolve_user_chosen_path(
     let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
     let candidate =
         if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
-    let name = candidate
-        .file_name()
-        .ok_or_else(|| invalid_worktree(operation, "worktree path must name a directory"))?;
-    let parent = candidate
-        .parent()
-        .ok_or_else(|| invalid_worktree(operation, "worktree path has no parent"))?;
-    Ok(canonicalize_path(parent, operation)?.join(name))
+    let mut normalized = PathBuf::new();
+    for component in candidate.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    canonicalize_missing_target(&normalized, operation)
+}
+
+fn canonicalize_missing_target(
+    candidate: &Path,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let mut missing = Vec::new();
+    let mut ancestor = candidate;
+    loop {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = ancestor.file_name().ok_or_else(|| {
+                    invalid_worktree(operation, "worktree path must name a directory")
+                })?;
+                missing.push(name.to_os_string());
+                ancestor = ancestor
+                    .parent()
+                    .ok_or_else(|| invalid_worktree(operation, "worktree path has no parent"))?;
+            }
+            Err(error) => return Err(worktree_err(operation, &error.to_string())),
+        }
+    }
+    let mut resolved = canonicalize_path(ancestor, operation)?;
+    for name in missing.iter().rev() {
+        resolved.push(name);
+    }
+    Ok(resolved)
 }
 
 fn main_repository(repo: &Repository) -> Result<Repository, Error> {

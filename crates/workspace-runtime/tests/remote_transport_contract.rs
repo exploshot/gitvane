@@ -146,7 +146,7 @@ fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
 }
 
 #[test]
-fn transport_crosses_version_six_framing_with_bound_grant_and_response() {
+fn transport_crosses_version_seven_framing_with_bound_grant_and_response() {
     use shared_types::remote_codec::ProtocolBinding;
     use shared_types::remote_protocol::{
         ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteGrantId,

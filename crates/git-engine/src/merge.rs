@@ -8,19 +8,21 @@ use crate::repository::{git_err, open_repository};
 
 const GIT: &str = "git";
 const MERGE: &str = "merge";
-const COMMIT: &str = "commit";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
 const ABORT: &str = "--abort";
+const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
 const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
-const TARGET_CHANGED: &str = "merge target changed after resolution";
 const HEAD: &str = "HEAD";
 const MAX_ERROR_CHARS: usize = 4096;
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const INVALID_STATE: &str = "repository is not in a merge";
+const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = ":";
 
 pub fn start_merge(
     repo_path: &str,
@@ -31,8 +33,11 @@ pub fn start_merge(
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
-    let resolved = crate::revision::resolve_revision(repo_path, revision)?;
     let repo = open_repository(repo_path)?;
+    if repo.state() != RepositoryState::Clean {
+        return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
+    }
+    crate::revision::resolve_revision(repo_path, revision)?;
     let before = head_oid(&repo)?;
     let mut command = command(&repo)?;
     command.arg(MERGE).arg(NO_EDIT);
@@ -52,18 +57,6 @@ pub fn start_merge(
         return paused_merge_or_error(&after, &output);
     }
     let oid = head_oid(&after)?;
-    if after.state() != RepositoryState::Merge && oid != before && oid != resolved {
-        let commit = after
-            .head()
-            .map_err(|error| git_err(MERGE, error))?
-            .peel_to_commit()
-            .map_err(|error| git_err(MERGE, error))?;
-        if commit.parent_count() != 2
-            || commit.parent_id(1).map_err(|error| git_err(MERGE, error))?.to_string() != resolved
-        {
-            return Err(Error::Validation { reason: TARGET_CHANGED.to_owned() });
-        }
-    }
     let status = if after.state() == RepositoryState::Merge {
         MergeStatus::Paused
     } else if oid == before {
@@ -80,14 +73,15 @@ pub fn continue_merge(repo_path: &str) -> Result<MergeOutcome, Error> {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
     let output = command(&repo)?
-        .arg(COMMIT)
-        .arg(NO_EDIT)
+        .env(GIT_EDITOR, NONINTERACTIVE_EDITOR)
+        .arg(MERGE)
+        .arg(CONTINUE)
         .output()
         .map_err(|error| process_error(error.to_string()))?;
-    let after = open_repository(repo_path)?;
     if !output.status.success() {
-        return paused_merge_or_error(&after, &output);
+        return Err(output_error(&output));
     }
+    let after = open_repository(repo_path)?;
     Ok(MergeOutcome { status: MergeStatus::Merged, head_oid: head_oid(&after)? })
 }
 
@@ -124,8 +118,10 @@ fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutc
         return Err(output_error(output));
     }
     let index = repo.index().map_err(|error| git_err(MERGE, error))?;
-    let status = if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
-    Ok(MergeOutcome { status, head_oid: head_oid(repo)? })
+    if !index.has_conflicts() {
+        return Err(output_error(output));
+    }
+    Ok(MergeOutcome { status: MergeStatus::Conflicted, head_oid: head_oid(repo)? })
 }
 
 fn head_oid(repo: &Repository) -> Result<String, Error> {

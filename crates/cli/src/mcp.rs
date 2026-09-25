@@ -194,7 +194,13 @@ async fn call(
             let failure = Failure::Local(Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() });
             (Reply::failure(&failure), true)
         }
-        Ok(cli) => match commands::run(cli.command, &cli.global).await {
+        Ok(cli) => match commands::run_with_placement(
+            cli.command,
+            &cli.global,
+            git_engine::WorktreePlacement::ContainedInRepository,
+        )
+        .await
+        {
             Ok(output) => (Reply::success(&output), false),
             Err(failure) => (Reply::failure(&failure), true),
         },

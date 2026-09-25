@@ -174,3 +174,19 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     let released = close_and_wait(held);
     assert_eq!(released["result"]["data"]["state"], "released");
 }
+
+#[test]
+fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
+    let fixture = common::repository();
+    let outside = fixture.temp.path().join("mcp-outside");
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+        "params": {"name": "worktree.add", "arguments": {"argv": [outside.to_str().unwrap()]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true);
+    assert_failure(&reply["result"]["structuredContent"], "worktree", "internal");
+    assert!(!outside.exists());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("mcp-outside").is_err());
+}

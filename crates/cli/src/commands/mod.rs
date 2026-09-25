@@ -250,6 +250,14 @@ pub enum Command {
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath).await
+}
+
+pub(crate) async fn run_with_placement(
+    command: Command,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
@@ -259,7 +267,7 @@ pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failur
         return schema::run();
     }
     let target = Target::open(global).await?;
-    let output = dispatch(command, &target, global).await;
+    let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
     let output = output?;
     closed?;
@@ -270,6 +278,7 @@ async fn dispatch(
     command: Command,
     target: &Target,
     global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
         Command::Mcp => {
@@ -279,7 +288,7 @@ async fn dispatch(
         Command::Review { command } => review::run(command, target).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
-        Command::Worktree { command } => worktree::run(command, target).await,
+        Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
         Command::Graph => graph::run(target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {

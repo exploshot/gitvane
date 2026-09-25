@@ -7,7 +7,7 @@ use syn::{BinOp, Expr, ExprBinary, Lit, Macro, Token};
 
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
-const EXPECTED_VERSION: u16 = 7;
+const EXPECTED_VERSION: u16 = 9;
 const EXPECTED_PIN_COUNT: usize = 3;
 
 #[derive(Default)]

@@ -1,6 +1,7 @@
 pub mod common;
 
 use std::{
+    fs,
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -596,6 +597,33 @@ fn delete_remote_branch_without_lease_deletes_advanced_branch() {
     let outcome = delete_remote_branch(repo_path(&fixture), &request, &source).unwrap();
     assert_eq!(outcome.deleted_remote_oid, advanced.to_string());
     assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+}
+
+#[test]
+fn delete_remote_branch_without_lease_refuses_move_after_pre_push_hook() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let moved = fixture.advance_remote();
+    fixture.remote.reference(MAIN_REF, before, true, FIXTURE_REFLOG).unwrap();
+    let hook = format!(
+        "#!/bin/sh\ncat > \"$PWD/hook-input\"\nenv -u GIT_DIR -u GIT_WORK_TREE git --git-dir=\"$2\" update-ref {MAIN_REF} {moved} {before}\n"
+    );
+    install_pre_push_hook(&fixture.local, &hook);
+    let mut request = delete_request(&fixture);
+    request.expected_remote_oid = None;
+    let source = CountingCredentialSource::default();
+
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("a move after the hook sees the old OID must refuse deletion");
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        expected_remote_oid, advertised_remote_oid: Some(observed), ..
+    } if expected_remote_oid == before.to_string() && observed == moved.to_string()));
+    assert_eq!(
+        fs::read_to_string(fixture.local.workdir().unwrap().join("hook-input")).unwrap(),
+        format!("(delete) {} {MAIN_REF} {before}\n", "0".repeat(before.to_string().len()))
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
 #[test]

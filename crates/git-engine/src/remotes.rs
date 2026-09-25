@@ -790,22 +790,23 @@ pub fn delete_remote_branch_with_checkpoint(
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let refused = |advertised_oid: Option<Oid>| match &request.expected_remote_oid {
-        Some(expected_remote_oid) => Error::RemoteBranchDeleteRefused {
+    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    source.authenticated();
+    let refused = |observed_oid: Option<Oid>| match expected_oid.or(advertised_oid) {
+        Some(expected_oid) => Error::RemoteBranchDeleteRefused {
             remote_name: remote_name.clone(),
             branch_name: branch_name.clone(),
-            expected_remote_oid: expected_remote_oid.clone(),
-            advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+            expected_remote_oid: expected_oid.to_string(),
+            advertised_remote_oid: observed_oid.map(|oid| oid.to_string()),
         },
         None => Error::GitRefNotFound { operation: OP_PUSH, git_ref: branch_ref.clone() },
     };
-    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
-    source.authenticated();
     if advertised_oid.is_none()
         || expected_oid.is_some_and(|expected| advertised_oid != Some(expected))
     {
         return Err(refused(advertised_oid));
     }
+    let expected_delete_oid = advertised_oid.ok_or_else(|| refused(None))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,
@@ -827,9 +828,7 @@ pub fn delete_remote_branch_with_checkpoint(
                 .find(|update| update.dst_refname_bytes() == branch_ref.as_bytes())
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
-            let result = if observed.is_none()
-                || expected_oid.is_some_and(|expected| observed != Some(expected))
-            {
+            let result = if observed != Some(expected_delete_oid) {
                 Err(refused(observed))
             } else {
                 deleted_oid.set(observed);

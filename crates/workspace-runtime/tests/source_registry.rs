@@ -149,6 +149,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
         .unwrap()
         .into_parse_rebase_plan()
         .unwrap();
+        let repeat_plan = plan.clone();
         let pause = execute_mutation(
             scope.clone(),
             &scheduler,
@@ -162,6 +163,15 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
         .unwrap()
         .pause
         .unwrap();
+        let repeat = execute_mutation(
+            scope.clone(),
+            &scheduler,
+            path.clone(),
+            MutationOperation::ExecuteRebase { plan: repeat_plan },
+            None,
+        )
+        .await;
+        assert!(matches!(repeat, Err(Error::RebaseInProgress)));
         let listing = execute_read(
             scope.clone(),
             &scheduler,

@@ -155,6 +155,7 @@ pub fn build_rebase_plan(
     upstream_oid: &str,
     head_oid: &str,
 ) -> Result<RebasePlan, Error> {
+    ensure_no_active_rebase(repo_path)?;
     let repository = open_repository(repo_path)?;
     let upstream = parse_oid(upstream_oid)?;
     let head = parse_oid(head_oid)?;
@@ -215,6 +216,7 @@ fn execute_plan(
     publication_only: bool,
     reflog_message: &str,
 ) -> Result<RebaseExecution, Error> {
+    ensure_no_active_rebase(repo_path)?;
     let source = open_repository(repo_path)?;
     let upstream = if publication_only {
         validate_publication_plan(&source, &plan)?
@@ -244,7 +246,6 @@ fn execute_plan(
         next_step_index: 0,
         applied_step_count: INITIAL_APPLIED_STEP_COUNT,
     };
-    // Reserve room for phase fields and counters before creating a sequencer.
     let encoded = encode_rebase_session(&session)?;
     if encoded.len() as u64 > MAX_SESSION_BYTES - SESSION_PROGRESS_RESERVE_BYTES {
         return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_SIZE_DETAIL));
@@ -496,6 +497,17 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
         entries.push(entry);
     }
     Ok(RebaseRecoveryListing { entries })
+}
+
+fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
+    let listing = list_rebase_recoveries(repo_path)?;
+    if listing.entries.iter().any(|entry| match entry {
+        RebaseRecoveryEntry::Available(recovery) => recovery.can_continue || recovery.can_abort,
+        RebaseRecoveryEntry::Unavailable(_) => true,
+    }) {
+        return Err(Error::RebaseInProgress);
+    }
+    Ok(())
 }
 
 // NGG-194: non-UTF-8 identities are display-only, lossless hex bytes.

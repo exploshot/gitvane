@@ -123,6 +123,48 @@ fn unavailable_recoveries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryUn
 }
 
 #[test]
+fn new_rebase_is_refused_while_a_recovery_is_active() {
+    let fixture = Fixture::new();
+    let original_plan = fixture.plan.clone();
+    let pause = fixture.pause();
+    let before = fixture.snapshot();
+    let first_recoveries = recovery_entries(fixture.path());
+    assert_eq!(first_recoveries.len(), 1);
+    assert!(matches!(
+        git_engine::build_rebase_plan(
+            fixture.path(),
+            &original_plan.upstream_oid,
+            &original_plan.head_oid
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert!(matches!(
+        git_engine::execute_rebase_plan(fixture.path(), original_plan.clone()),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert_eq!(fixture.snapshot(), before);
+    assert_eq!(recovery_entries(fixture.path()).len(), first_recoveries.len());
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+    assert!(git_engine::build_rebase_plan(
+        fixture.path(),
+        &original_plan.upstream_oid,
+        &original_plan.head_oid
+    )
+    .is_ok());
+    let second = fixture.pause();
+    let recoveries = recovery_entries(fixture.path());
+    assert_eq!(recoveries.len(), 2);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 2);
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), second).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[test]
 fn discovers_paused_rebase_after_reopening_and_continues_it() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
@@ -516,6 +558,10 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
     let before = fs::read(&registration).unwrap();
     fs::rename(path, &hidden).unwrap();
     assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+    assert!(matches!(
+        git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
     assert_eq!(fs::read(&registration).unwrap(), before);
     fs::rename(hidden, path).unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
@@ -525,6 +571,7 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
 fn explicit_cleanup_removes_only_the_bound_session_and_its_registration() {
     let fixture = Fixture::new();
     let selected = fixture.pause();
+    git_engine::abort_rebase(fixture.path(), selected.clone()).unwrap();
     let other = fixture.pause();
     fs::write(fixture.directory.path().join(FILE), b"source edits must remain\xff").unwrap();
     let before = fixture.snapshot();

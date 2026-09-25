@@ -228,6 +228,33 @@ fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
 }
 
 #[test]
+fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
+    let fixture = build(true);
+    let original_tip = topic_tip(&fixture.repo);
+    let (first_exit, first_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(first_exit, 5);
+    common::assert_failure(&first_reply, "rebase_conflict", "conflict");
+
+    for command in ["plan", "run"] {
+        let (exit, reply) = json_in(&fixture.path, ["rebase", command, UPSTREAM_BRANCH]);
+        assert_eq!(exit, 4);
+        common::assert_failure(&reply, "rebase_in_progress", "refused");
+    }
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
+    assert_eq!(exit, 0);
+    let entries = reply["result"]["data"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+
+    let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(abort_exit, 0);
+    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(plan_exit, 0);
+    common::assert_success(&plan_reply, "rebase.plan", "buildRebase");
+}
+
+#[test]
 fn rebase_continue_and_abort_without_a_paused_rebase_are_refused() {
     let fixture = build(false);
     let (continue_exit, continue_reply) = json_in(&fixture.path, ["rebase", "continue"]);

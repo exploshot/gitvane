@@ -10,8 +10,9 @@ import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPi
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { shortOid } from '@/constants/destructiveConfirmation'
+import { REMOTE_DELETE_COPY, shortOid } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
+import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type {
   BranchRef, CommitNode, ConsequenceBlocker, DestructiveOperation, OperationConsequence,
   RebaseExecution, RepositoryStatus, Signature,
@@ -654,6 +655,20 @@ describe('Remote branch actions', () => {
       remoteName: 'origin', branchName: 'feature/x', expectedRemoteOid: remoteBranch.targetSha,
     })
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a hook warning after deleting a remote branch', async () => {
+    const hookPath = '/repo/hooks/pre-push'
+    commands.deleteRemoteBranch.mockResolvedValueOnce({ status: 'ok', data: {
+      remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha,
+      warnings: [{ ignoredHook: { path: hookPath } }],
+    } })
+    const wrapper = await chooseFromMenu(remoteBranch, labels.deleteRef(remoteBranch.fullName))
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="branch-action.warning"]').text()).toBe(PUSH_WARNING_COPY.ignoredHook(hookPath))
+    expect(wrapper.get('[data-ui="branch-action.notice"]').text()).toBe(REMOTE_DELETE_COPY.deleted('origin', 'topic'))
   })
 
   it('surfaces a typed remote deletion refusal without refreshing', async () => {

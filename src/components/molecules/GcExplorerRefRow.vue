@@ -60,7 +60,7 @@ const actions = useBranchActions(toRef(props, 'branch'))
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
+  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -298,6 +298,7 @@ async function chooseContextAction(action: string): Promise<void> {
       <div class="flex flex-col gap-gc-8">
         <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
         <p v-if="notice !== null" role="status" data-ui="branch-action.notice" class="text-gc-13 text-tx">{{ notice }}</p>
+        <p v-for="warning in warnings" :key="warning" role="status" data-ui="branch-action.warning" class="text-gc-13 text-tx">{{ warning }}</p>
         <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
       </div>
     </GcModal>

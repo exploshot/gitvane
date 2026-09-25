@@ -217,7 +217,8 @@ it('rejects malformed remote outcomes rather than presenting unverified referenc
   expect(actions.pushOutcome.value).toBeNull()
   mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [{ ignoredHook: { path: 1 } }] } })
   expect(await actions.push('upstream')).toBe(false)
-  expect(actions.pushWarnings.value).toEqual([])
+  expect(actions.pushOutcome.value).toBeNull()
+  expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.invalid)
 })
 
 it('drops a fetch outcome that belongs to the previous repository scope', async () => {

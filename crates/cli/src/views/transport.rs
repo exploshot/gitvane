@@ -10,6 +10,7 @@ const PUSH_TITLE: &str = "Pushed";
 const PUSH_HEADERS: [&str; 4] = ["REMOTE", "BRANCH", "LOCAL", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
 const DELETE_TITLE: &str = "Deleted remote branch";
+const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = format!("Fetched {}", sanitize(&outcome.remote_name));
@@ -97,11 +98,9 @@ fn warnings(items: &[PushWarning]) -> String {
     items
         .iter()
         .map(|warning| match warning {
-            PushWarning::IgnoredHook { path } => format!(
-                "warning: hook '{}' was ignored because it's not set as executable\n",
-                sanitize(path)
-            ),
+            PushWarning::IgnoredHook { path } => {
+                format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
+            }
         })
-        .collect::<Vec<_>>()
-        .join("")
+        .collect::<String>()
 }

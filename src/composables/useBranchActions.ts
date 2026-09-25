@@ -6,6 +6,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { deleteRemoteBranch } from '@/api/remoteBranches'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
+import { pushWarningMessages } from '@/composables/pushWarnings'
 import { REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
 import type { RemoteDeleteOperation } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
@@ -55,6 +56,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const pending = ref(false)
   const error = ref<string | null>(null)
   const notice = ref<string | null>(null)
+  const warnings = ref<string[]>([])
   const prompt = ref<BranchActionPrompt | null>(null)
   const remoteDelete = ref<RemoteDeleteOperation | null>(null)
   let epoch = 0
@@ -98,6 +100,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     pending.value = false
     error.value = null
     notice.value = null
+    warnings.value = []
     prompt.value = null
     confirmation.cancel()
     remoteDelete.value = null
@@ -107,6 +110,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   async function run<T>(
     action: (path: string) => Promise<Result<T, IpcError>>,
     describe: (data: T) => string,
+    warningMessages?: (data: T) => string[] | null,
   ): Promise<void> {
     const path = repoPath.value
     if (path === null) { error.value = history.refusals.noRepository; return }
@@ -115,11 +119,17 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     pending.value = true
     error.value = null
     notice.value = null
+    warnings.value = []
     try {
       const result = await action(path)
       if (attempt !== epoch) return
       if (result.status === 'error') { error.value = result.error.message; return }
-      notice.value = describe(result.data)
+      const messages = warningMessages?.(result.data)
+      if (messages === null) error.value = copy.failed
+      else {
+        notice.value = describe(result.data)
+        if (messages !== undefined) warnings.value = messages
+      }
       const refreshed = await repository.refreshRepository()
       if (attempt === epoch && !refreshed) error.value = copy.refreshFailed
     } catch (reason: unknown) {
@@ -184,7 +194,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     if (opened === null || pending.value) return
     await run(path => deleteRemoteBranch(path, {
       remoteName: opened.remoteName, branchName: opened.branchName, expectedRemoteOid: opened.expectedRemoteOid,
-    }), () => REMOTE_DELETE_COPY.deleted(opened.remoteName, opened.branchName))
+    }), () => REMOTE_DELETE_COPY.deleted(opened.remoteName, opened.branchName), pushWarningMessages)
     if (remoteDelete.value === opened) remoteDelete.value = null
   }
 
@@ -247,6 +257,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   function dismissOutcome(): void {
     error.value = null
     notice.value = null
+    warnings.value = []
   }
 
   async function submitPrompt(): Promise<void> {
@@ -284,7 +295,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   return {
-    pending, error, notice, prompt, remoteDelete, remoteDeleteReason,
+    pending, error, notice, warnings, prompt, remoteDelete, remoteDeleteReason,
     requestRemoteDelete, cancelRemoteDelete, confirmRemoteDelete,
     confirmation,
     resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,

@@ -158,6 +158,7 @@ fn non_executable_hook_allows_push() {
     let hook = fixture.local.path().join("hooks/pre-push");
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
     let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(outcome.warnings.len(), 1);
     assert_eq!(
         outcome.warnings,
         vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]
@@ -167,28 +168,17 @@ fn non_executable_hook_allows_push() {
 
 #[cfg(unix)]
 #[test]
-fn inaccessible_hook_directory_allows_push_with_warning() {
-    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
+fn symlink_loop_hook_allows_push_without_warning() {
+    use std::os::unix::fs::symlink;
 
     let fixture = fixture_with_topic(true, CODE_FILE);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    let directory = fixture.local.workdir().unwrap().join("blocked-hooks");
-    fs::create_dir(&directory).unwrap();
-    let hook = directory.join("pre-push");
-    fs::rename(install_pre_push_hook(&fixture.local, REFUSING_HOOK), &hook).unwrap();
-    fixture.local.config().unwrap().set_str("core.hooksPath", "blocked-hooks").unwrap();
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
-    if !matches!(fs::metadata(&hook), Err(error) if error.kind() == ErrorKind::PermissionDenied) {
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
-        return;
-    }
-    let result = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials);
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
-    let outcome = result.unwrap();
-    assert_eq!(
-        outcome.warnings,
-        vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]
-    );
+    let hook = fixture.local.path().join("hooks/pre-push");
+    fs::remove_file(&hook).unwrap();
+    symlink(&hook, &hook).unwrap();
+    assert_eq!(fs::read_link(&hook).unwrap(), hook);
+    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert!(outcome.warnings.is_empty());
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 

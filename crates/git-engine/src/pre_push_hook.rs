@@ -1,13 +1,17 @@
 use std::{
-    fs,
     io::{ErrorKind, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 use git2::{ErrorCode, Oid, Repository};
+#[cfg(unix)]
+use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::PushWarning;
+
+#[cfg(not(unix))]
+use std::fs;
 
 use crate::repository::git_err;
 
@@ -34,13 +38,25 @@ pub(crate) fn run(
     remote_oid: Option<Oid>,
 ) -> Result<Option<PushWarning>, Error> {
     let hook = hook_path(repo)?;
-    let metadata = match fs::metadata(&hook) {
-        Ok(metadata) => metadata,
-        Err(error) if absent_hook(&error) => return Ok(None),
-        Err(_) => return ignored_hook(repo, &hook),
-    };
-    if !executable(&hook, &metadata)? {
-        return ignored_hook(repo, &hook);
+    #[cfg(unix)]
+    match rustix::fs::access(&hook, Access::EXEC_OK) {
+        Ok(()) => {}
+        Err(error) => {
+            if error == Errno::ACCESS {
+                return ignored_hook(repo, &hook);
+            }
+            return Ok(None);
+        }
+    }
+    #[cfg(not(unix))]
+    match fs::metadata(&hook) {
+        Ok(_) => {}
+        Err(error) => {
+            if error.kind() == ErrorKind::PermissionDenied {
+                return ignored_hook(repo, &hook);
+            }
+            return Ok(None);
+        }
     }
     let directory = match repo.workdir() {
         Some(path) => path,
@@ -99,7 +115,7 @@ pub(crate) fn run(
     Ok(None)
 }
 
-fn ignored_hook(repo: &Repository, hook: &PathBuf) -> Result<Option<PushWarning>, Error> {
+fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
     let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
     let enabled = match config.get_bool(ADVICE_KEY) {
         Ok(enabled) => enabled,
@@ -135,22 +151,4 @@ fn unread_input(error: std::io::Error) -> Result<(), Error> {
         ErrorKind::BrokenPipe => Ok(()),
         _ => Err(Error::Validation { reason: FAILED.to_owned() }),
     }
-}
-
-fn absent_hook(error: &std::io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-}
-
-#[cfg(unix)]
-fn executable(hook: &PathBuf, _metadata: &fs::Metadata) -> Result<bool, Error> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let path = CString::new(hook.as_os_str().as_bytes())
-        .map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
-    Ok(unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 })
-}
-
-#[cfg(not(unix))]
-fn executable(_hook: &PathBuf, _metadata: &fs::Metadata) -> Result<bool, Error> {
-    Ok(true)
 }

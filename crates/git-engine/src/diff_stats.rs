@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use git2::{Diff, Odb, Oid, Patch, Repository};
+use git2::{Diff, DiffFile, FileMode, Odb, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -49,19 +49,18 @@ pub fn get_diff_file_stats_with_checkpoint(
         let mut bytes = 0u64;
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            let old_size = diff_object_size(&odb, delta.old_file().id())?;
-            let new_size = diff_object_size(&odb, delta.new_file().id())?;
+            if index >= MAX_REVIEW_DIFF_FILES {
+                stats.push(truncated_stats(stats.len(), total)?);
+                break;
+            }
+            let old_bytes = object_bytes(&odb, delta.old_file())?;
+            let new_bytes = object_bytes(&odb, delta.new_file())?;
             let next_bytes =
-                bytes.checked_add(old_size).and_then(|size| size.checked_add(new_size));
-            let Some(next_bytes) = next_bytes.filter(|size| {
-                index < MAX_REVIEW_DIFF_FILES && *size <= MAX_REVIEW_DIFF_PATCH_BYTES as u64
-            }) else {
-                stats.push(DiffFileStats::Truncated {
-                    shown: u32::try_from(stats.len())
-                        .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
-                    total: u32::try_from(total)
-                        .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
-                });
+                bytes.checked_add(old_bytes).and_then(|size| size.checked_add(new_bytes));
+            let Some(next_bytes) =
+                next_bytes.filter(|size| *size <= MAX_REVIEW_DIFF_PATCH_BYTES as u64)
+            else {
+                stats.push(truncated_stats(stats.len(), total)?);
                 break;
             };
             bytes = next_bytes;
@@ -93,12 +92,22 @@ pub fn get_diff_file_stats_with_checkpoint(
         .collect()
 }
 
-fn diff_object_size(odb: &Odb<'_>, oid: Oid) -> Result<u64, Error> {
-    if oid.is_zero() {
+fn object_bytes(odb: &Odb<'_>, file: DiffFile<'_>) -> Result<u64, Error> {
+    if file.id().is_zero() || file.mode() == FileMode::Commit {
         return Ok(0);
     }
-    let (size, _) = odb.read_header(oid).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
-    u64::try_from(size).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_owned() })
+    let (bytes, _) =
+        odb.read_header(file.id()).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
+    u64::try_from(bytes).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })
+}
+
+fn truncated_stats(shown: usize, total: usize) -> Result<DiffFileStats, Error> {
+    Ok(DiffFileStats::Truncated {
+        shown: u32::try_from(shown)
+            .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
+        total: u32::try_from(total)
+            .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
+    })
 }
 
 fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<DiffFileStats, Error> {

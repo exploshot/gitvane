@@ -7,11 +7,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 REPO_ROOT = SCRIPT.parents[2]
+INVALID_FUTURE_MTIME_OFFSET_NS = 24 * 60 * 60 * 1_000_000_000
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
@@ -37,9 +39,9 @@ with (root / 'calls.jsonl').open('a') as log:
 if args[0] == 'metadata':
     if os.environ.get('FAIL_METADATA'):
         sys.exit(2)
-    workspace_members = ['app', 'shared-types']
+    workspace_members = ['ngg', 'shared-types']
     packages = [
-        {'id': 'app', 'name': 'app', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'src-tauri' / 'Cargo.toml')},
+        {'id': 'ngg', 'name': 'ngg', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'src-tauri' / 'Cargo.toml')},
         {'id': 'shared-types', 'name': 'shared-types', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'crates' / 'shared-types' / 'Cargo.toml')} ,
         {'id': 'vendor', 'name': 'vendor', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'vendor' / 'fixture' / 'Cargo.toml')},
         {'name': 'registry-dependency', 'version': '1.0.0', 'source': 'registry+fixture'},
@@ -110,6 +112,120 @@ class CargoSnapshotTests(unittest.TestCase):
     def clean_count(self):
         return sum(call[0] == 'clean' for call in self.calls())
 
+    def stabilizing_run(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [json.loads(line.removeprefix('cargo snapshot: '))
+                  for line in result.stderr.splitlines() if line.startswith('cargo snapshot: {')]
+        names = [event['event'] for event in events]
+        self.assertLess(names.index('mtimes_stabilized'), names.index('cargo_start'))
+        return events[names.index('mtimes_stabilized')]
+
+    def source_entries(self):
+        directories = [self.root / 'crates', self.source.parent, self.root / 'src-tauri',
+                       self.root / 'vendor', self.vendor.parent]
+        files = [self.root / 'Cargo.toml', self.source, self.source.parent / 'Cargo.toml',
+                 self.root / 'src-tauri' / 'Cargo.toml', self.vendor, self.vendor.parent / 'Cargo.toml']
+        return directories + files
+
+    def test_mtimes_follow_content_across_fresh_copies(self):
+        entries = self.source_entries()
+        first = self.stabilizing_run()
+        self.assertEqual(first['entries'], len(entries))
+        self.assertEqual(first['restamped'], len(entries))
+        stable = {path: path.stat().st_mtime_ns for path in entries}
+        fresh_copy_ns = max(stable.values()) + 10**9
+        for path in entries:
+            os.utime(path, ns=(fresh_copy_ns, fresh_copy_ns))
+        unchanged = self.stabilizing_run()
+        self.assertEqual((unchanged['entries'], unchanged['restamped']), (len(entries), 0))
+        self.assertEqual({path: path.stat().st_mtime_ns for path in entries}, stable)
+        self.source.write_text('version B')
+        added = self.vendor.parent / 'added.rs'
+        added.write_text('added input')
+        changed = self.stabilizing_run()
+        self.assertEqual(changed['entries'], len(entries) + 1)
+        self.assertEqual(changed['restamped'], 3)
+        for path in (self.source, self.vendor.parent, added):
+            self.assertGreater(path.stat().st_mtime_ns, stable.get(path, 0), path)
+        for path in set(entries) - {self.source, self.vendor.parent}:
+            self.assertEqual(path.stat().st_mtime_ns, stable[path], path)
+
+    def test_malformed_mtime_ledger_refuses_before_cargo(self):
+        self.run_cargo()
+        ledger = self.root / 'target' / '.gitvane-mtimes-v1'
+        self.assertTrue(ledger.is_file())
+        recorded = json.loads(ledger.read_text())
+        self.assertGreater(len(recorded['entries']), 0)
+        digest, mtime_ns = recorded['entries']['Cargo.toml']
+        calls = self.calls()
+        cases = {
+            'missing mtime': [digest],
+            'short digest': [digest[:-1], mtime_ns],
+            'long digest': [digest + '0', mtime_ns],
+            'uppercase digest': ['A' + digest[1:], mtime_ns],
+            'nonhex digest': ['g' + digest[1:], mtime_ns],
+            'negative mtime': [digest, -1],
+            'future mtime': [digest, time.time_ns() + INVALID_FUTURE_MTIME_OFFSET_NS],
+            'boolean mtime': [digest, True],
+            'fractional mtime': [digest, 1.5],
+        }
+        for name, entry in cases.items():
+            with self.subTest(name=name):
+                ledger.write_text(json.dumps({'version': 1, 'entries': {'Cargo.toml': entry}}))
+                result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('mtime ledger has a malformed entry', result.stderr)
+                self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_directory_content_change_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        linked_source = self.root / 'linked-source'
+        linked_source.mkdir()
+        content = linked_source / 'lib.rs'
+        content.write_text('version A')
+        link = self.source.parent / 'linked'
+        link.symlink_to(linked_source, target_is_directory=True)
+        for version in ('version A', 'version B'):
+            with self.subTest(version=version):
+                content.write_text(version)
+                result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Cargo source directory must not be a symlink:', result.stderr)
+                self.assertIn('crates/shared-types/linked', result.stderr)
+                self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_source_root_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        source_root = self.root / 'src-tauri'
+        relocated = self.root / 'relocated-src-tauri'
+        source_root.rename(relocated)
+        source_root.symlink_to(relocated, target_is_directory=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cargo source directory must not be a symlink: src-tauri', result.stderr)
+        self.assertEqual(self.calls(), calls)
+
+    def test_symlinked_source_root_ancestor_is_refused_before_cargo(self):
+        self.run_cargo()
+        calls = self.calls()
+        linked_source = self.root / 'linked-tools'
+        contracts = linked_source / 'ci' / 'contracts'
+        contracts.mkdir(parents=True)
+        (contracts / 'lib.rs').write_text('version A')
+        (self.root / 'tools').symlink_to(linked_source, target_is_directory=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cargo source directory must not be a symlink: tools', result.stderr)
+        self.assertEqual(self.calls(), calls)
+
     def test_finder_metadata_does_not_clean_but_vendor_source_and_build_script_do(self):
         self.run_cargo()
         initial_cleans = self.clean_count()
@@ -154,6 +270,7 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(initial['clean_selection']['packages']['vendor@1.0.0'], ['missing'])
         self.assertIn('cleanup_done', initial)
         self.assertIn('cargo_done', initial)
+        self.assertGreaterEqual(initial['cargo_done']['build_elapsed_s'], 0)
         unchanged = observed_run()
         self.assertFalse(unchanged['clean_selection']['needed'])
         self.assertNotIn('cleanup_start', unchanged)
@@ -163,6 +280,66 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(changed['clean_selection']['packages'], {'shared-types@1.0.0': ['changed']})
         self.assertEqual(self.clean_count(), 2)
         self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'changed source without vendor edits')
+
+    def test_ci_harness_change_does_not_clean_workspace_artifacts(self):
+        self.run_cargo()
+        initial_cleans = self.clean_count()
+        self.assertGreater(initial_cleans, 0)
+        ci = self.root / 'tools' / 'ci'
+        ci.mkdir(parents=True)
+        (ci / 'probe.py').write_text('changed CI harness')
+        self.run_cargo()
+        self.assertEqual(self.clean_count(), initial_cleans)
+
+    def test_older_mtime_ipc_contract_change_cleans_workspace_artifacts(self):
+        contract = self.root / 'tools' / 'ci' / 'contracts' / 'ipc-bindings-v1.json'
+        contract.parent.mkdir(parents=True)
+        contract.write_text('{"commands": ["before"]}')
+        self.run_cargo()
+        initial_cleans = self.clean_count()
+        self.assertGreater(initial_cleans, 0)
+        contract.write_text('{"commands": ["after"]}')
+        os.utime(contract, (1, 1))
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), initial_cleans + 1)
+        cleans = [call for call in calls if call[0] == 'clean']
+        self.assertGreater(len(cleans), 0)
+        self.assertIn('ngg@1.0.0', cleans[-1])
+        self.assertNotIn('shared-types@1.0.0', cleans[-1])
+
+    def test_ipc_contract_and_unrelated_package_change_clean_ngg(self):
+        contract = self.root / 'tools' / 'ci' / 'contracts' / 'ipc-bindings-v1.json'
+        contract.parent.mkdir(parents=True)
+        contract.write_text('{"commands": ["before"]}')
+        self.run_cargo()
+        initial_cleans = self.clean_count()
+        self.assertGreater(initial_cleans, 0)
+        contract.write_text('{"commands": ["after"]}')
+        os.utime(contract, (1, 1))
+        self.vendor.write_text('unrelated package change')
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), initial_cleans + 1)
+        cleans = [call for call in calls if call[0] == 'clean']
+        self.assertGreater(len(cleans), 0)
+        packages = [argument for index, argument in enumerate(cleans[-1])
+                    if index > 0 and cleans[-1][index - 1] == '-p']
+        self.assertEqual(len(packages), 2)
+        self.assertEqual(set(packages), {'ngg@1.0.0', 'vendor@1.0.0'})
+
+    def test_older_mtime_refusal_change_cleans_shared_types_test(self):
+        refusal = self.root / 'src-tauri' / 'src' / 'error' / 'refusal.rs'
+        refusal.parent.mkdir(parents=True)
+        refusal.write_text('before')
+        self.run_cargo()
+        initial_cleans = self.clean_count()
+        self.assertGreater(initial_cleans, 0)
+        refusal.write_text('after')
+        os.utime(refusal, (1, 1))
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), initial_cleans + 1)
+        cleans = [call for call in calls if call[0] == 'clean']
+        self.assertGreater(len(cleans), 0)
+        self.assertIn('shared-types@1.0.0', cleans[-1])
 
     def test_older_mtime_source_changes_and_reverts_invalidate_shared_contracts(self):
         self.run_cargo()
@@ -182,7 +359,7 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         self.assertEqual(self.clean_count(), 1)
         clean = next(call for call in calls if call[0] == 'clean')
-        self.assertIn('app@1.0.0', clean)
+        self.assertIn('ngg@1.0.0', clean)
         self.assertIn('shared-types@1.0.0', clean)
         self.assertNotIn('registry-dependency@1.0.0', clean)
 
@@ -210,7 +387,7 @@ class CargoSnapshotTests(unittest.TestCase):
         toolchain.write_text('[toolchain]\nchannel = "1.99.0"\n')
         calls = self.run_cargo()
         clean = [call for call in calls if call[0] == 'clean'][-1]
-        self.assertIn('app@1.0.0', clean)
+        self.assertIn('ngg@1.0.0', clean)
         self.assertIn('shared-types@1.0.0', clean)
         self.assertNotIn('vendor@1.0.0', clean)
         self.assertNotIn('registry-dependency@1.0.0', clean)
@@ -253,22 +430,22 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertGreaterEqual(len(clean_calls), 1)
         clean = clean_calls[-1]
         self.assertIn('shared-types@1.0.0', clean)
-        self.assertNotIn('app@1.0.0', clean)
+        self.assertNotIn('ngg@1.0.0', clean)
 
     def test_package_removed_from_the_workspace_drops_its_recorded_digest(self):
         self.run_cargo()
         marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
         scope = next(iter(marker['scopes']))
-        self.assertIn('app@1.0.0', marker['scopes'][scope]['packages'])
+        self.assertIn('ngg@1.0.0', marker['scopes'][scope]['packages'])
         self.source.write_text('version B')
-        calls = self.run_cargo(DROP_PACKAGE='app')
+        calls = self.run_cargo(DROP_PACKAGE='ngg')
         clean_calls = [call for call in calls if call[0] == 'clean']
         self.assertGreaterEqual(len(clean_calls), 1)
         clean = clean_calls[-1]
-        self.assertNotIn('app@1.0.0', clean)
+        self.assertNotIn('ngg@1.0.0', clean)
         self.assertIn('shared-types@1.0.0', clean)
         marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
-        self.assertNotIn('app@1.0.0', marker['scopes'][scope]['packages'])
+        self.assertNotIn('ngg@1.0.0', marker['scopes'][scope]['packages'])
         self.assertIn('shared-types@1.0.0', marker['scopes'][scope]['packages'])
 
     def test_missing_tag_is_initialized_only_for_the_owned_workspace_mount(self):
@@ -511,14 +688,14 @@ class CargoSnapshotTests(unittest.TestCase):
         journal_data = json.loads(journal.read_text())
         all_dirty = [spec for d in journal_data['dirty_by_scope'].values() for spec in d]
         self.assertIn('shared-types@1.0.0', all_dirty)
-        self.assertIn('app@1.0.0', all_dirty)
+        self.assertIn('ngg@1.0.0', all_dirty)
         self.assertNotIn('vendor@1.0.0', all_dirty)
         calls = self.run_cargo()
         self.assertEqual(self.clean_count(), 2)
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
         self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertIn('app@1.0.0', last_clean)
+        self.assertIn('ngg@1.0.0', last_clean)
         self.assertNotIn('vendor@1.0.0', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
@@ -645,7 +822,7 @@ class CargoSnapshotTests(unittest.TestCase):
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
         self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertIn('app@1.0.0', last_clean)
+        self.assertIn('ngg@1.0.0', last_clean)
         self.assertIn('vendor@1.0.0', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertTrue(journal.is_file(), 'Config B dirty must be retained in journal until covered')

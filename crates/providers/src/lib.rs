@@ -161,11 +161,3 @@ impl<B: KeychainBackend> CredentialSource for KeychainCredentialSource<B> {
         }
     }
 }
-
-pub struct OsCredentialSource;
-
-impl CredentialSource for OsCredentialSource {
-    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        KeychainCredentialSource::new(request, OsKeychain).credential(request)
-    }
-}

@@ -1,6 +1,7 @@
 export const VERIFY_LANE_NAMES = [
   'rust',
   'muslClippy',
+  'repositoryLeaseTests',
   'gitCredentialAttributes',
   'typecheck',
   'eslint',
@@ -11,5 +12,12 @@ export const VERIFY_LANE_NAMES = [
   'agentqWeb',
   'tauriMcp',
   'ciTests',
-  'repositoryLeaseTests',
 ] as const
+
+export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number]>([
+  'rust',
+  'muslClippy',
+  'repositoryLeaseTests',
+  'gitCredentialAttributes',
+  'typecheck',
+])

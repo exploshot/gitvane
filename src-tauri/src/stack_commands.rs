@@ -13,7 +13,7 @@ use shared_types::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::CredentialSource;
+use crate::ipc::dispatch::RepositoryCredentials;
 use crate::ipc::dispatch::{self, GitOperationKind};
 use crate::local_command_support::store_with_reason;
 use crate::provider_commands::ProviderService;
@@ -637,7 +637,7 @@ pub async fn preview_stack_submission(
     request: StackSubmissionPreviewRequest,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-    credentials: State<'_, Arc<dyn CredentialSource>>,
+    credentials: State<'_, Arc<dyn RepositoryCredentials>>,
 ) -> Result<StackSubmissionPreview, IpcError> {
     crate::stack_submission::preview_stack_submission_impl(
         store.inner(),
@@ -657,7 +657,7 @@ pub async fn confirm_stack_submission(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
     provider: State<'_, Arc<ProviderService>>,
-    credentials: State<'_, Arc<dyn CredentialSource>>,
+    credentials: State<'_, Arc<dyn RepositoryCredentials>>,
 ) -> Result<StackSubmissionReceipt, IpcError> {
     let store = stack_store(&window)?;
     crate::stack_submission::confirm_stack_submission_impl(

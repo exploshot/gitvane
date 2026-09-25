@@ -33,9 +33,11 @@ use crate::error::IpcError;
 use crate::ipc::blocking_store;
 use crate::ipc::dispatch::managed_review::{
     checked_review_file_diff, fetch_missing_review_commits, list_remotes, managed_request,
-    missing_review_commits, CredentialSource, RemoteEntry, ReviewCommitFetch,
+    missing_review_commits, RemoteEntry, ReviewCommitFetch,
 };
-use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
+use crate::ipc::dispatch::{
+    run_repository_operation, with_repository_credentials, GitOperationKind, RepositoryCredentials,
+};
 use crate::provider_commands::{ProviderService, PROVIDER_ACCOUNT_NOT_CONNECTED};
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
@@ -777,7 +779,7 @@ async fn require_review_commits_present(
     connection: &crate::provider_commands::Connection,
     number: u64,
     captured: &CapturedReview,
-    credentials: &Arc<dyn CredentialSource>,
+    credentials: &Arc<dyn RepositoryCredentials>,
 ) -> Result<(), IpcError> {
     let commit_oids = vec![
         store::CommitOid::parse(&captured.comparison_candidate.oid)
@@ -817,7 +819,13 @@ async fn require_review_commits_present(
     let outstanding = run_repository_operation(
         repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::TransportMutation,
-        move || fetch_missing_review_commits(&fetch_path, &request, credentials.as_ref()),
+        move || {
+            with_repository_credentials(
+                credentials.as_ref(),
+                std::path::Path::new(&fetch_path),
+                |source| fetch_missing_review_commits(&fetch_path, &request, source),
+            )
+        },
     )
     .await?;
     if outstanding.is_empty() {
@@ -830,7 +838,7 @@ pub(crate) async fn analyze_pull_request_impl(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-    credentials: &Arc<dyn CredentialSource>,
+    credentials: &Arc<dyn RepositoryCredentials>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysis, IpcError> {
@@ -962,7 +970,7 @@ pub async fn analyze_pull_request(
     progress: Channel<ReviewRepositoryProgress>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-    credentials: State<'_, Arc<dyn CredentialSource>>,
+    credentials: State<'_, Arc<dyn RepositoryCredentials>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<ReviewAnalysis, IpcError> {
     analyze_pull_request_impl(review, store.inner(), &provider, &credentials, &service, &progress)

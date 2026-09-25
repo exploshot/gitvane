@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 
@@ -195,6 +196,16 @@ pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
 
     fn authenticated(&self) {}
+
+    fn rejected(&self) {}
+
+    fn take_warning(&self) -> Option<String> {
+        None
+    }
+}
+
+pub trait RepositoryCredentials: Send + Sync {
+    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource>;
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {

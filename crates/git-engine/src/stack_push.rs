@@ -72,6 +72,7 @@ pub fn observe_remote_branch_tips(
         )
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+    source.authenticated();
     Ok(branch_names
         .iter()
         .zip(&branch_refs)
@@ -165,9 +166,12 @@ fn lease_push_over_network(
     expected_oid: Option<Oid>,
     source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
-    match force_push_ref_under_lease(remote, source, branch_ref, local_oid, |observed_oid| {
-        Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
-    })? {
+    let outcome =
+        force_push_ref_under_lease(remote, source, branch_ref, local_oid, |observed_oid| {
+            Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
+        })?;
+    source.authenticated();
+    match outcome {
         AdvertisedPush::Applied => Ok(SubmissionLeasePushOutcome::Pushed),
         AdvertisedPush::AlreadyApplied => Ok(SubmissionLeasePushOutcome::AlreadyApplied),
         AdvertisedPush::LeaseMismatch { observed_oid } => {

@@ -285,6 +285,7 @@ pub fn fetch_missing_review_commits(
         remote
             .download(&[source_ref.as_str()], Some(&mut options))
             .map_err(|err| session.error(OP_FETCH, err))?;
+        source.authenticated();
     }
     absent_review_commits(&open_repository(repo_path)?, &oids)
 }

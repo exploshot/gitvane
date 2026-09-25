@@ -1,7 +1,7 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
-import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
@@ -13,6 +13,8 @@ const GIT_CREDENTIAL_SHA256 = 'c4a6a3dd1827895a80cbd824e14d94811796ae54037549e0d
 const GIT_CREDENTIAL_ARCHIVE = `/tmp/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
 const GIT_CREDENTIAL_PREFIX = `/opt/git-${GIT_CREDENTIAL_VERSION}`
 const GIT_CREDENTIAL_TEST = 'git_config_credentials'
+const TOOLCHAIN_PATH = '/toolchain'
+const TOOLCHAIN_FILE = 'rust-toolchain.toml'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
 const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
 const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
@@ -49,9 +51,18 @@ const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
 const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
-const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
+const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
+const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
+const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
+const CARGO_REPOSITORY_LEASE_VOLUME = `${CARGO_CACHE_PREFIX}-lease-test-support`
+const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
+const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
+const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
+const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
+const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
+const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
-const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
@@ -104,7 +115,12 @@ const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
 const CAPACITY_PROBE_RUN_ID_VARIABLE = 'NGG_CAPACITY_PROBE_RUN_ID'
 const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
 const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
-const RUST_LANE_NAMES = ['rust', 'muslClippy', 'gitCredentialAttributes', 'repositoryLeaseTests'] as const
+const MILLISECONDS_PER_SECOND = 1000
+const LANE_TIMING_DECIMAL_PLACES = 3
+
+function laneTiming(name: string, started: number): string {
+  return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
+}
 
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
@@ -150,9 +166,10 @@ export class Ci {
 
   private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs: number): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
-    const container = dag.container({ platform: this.muslPlatform(target) })
+    const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
+    const container = this.withInstalledToolchain(packaged, source)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
@@ -241,7 +258,7 @@ export class Ci {
   @func()
   async tauriMcpRust(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
       .withEnvVariable('TAURI_CONFIG', overlay)
@@ -283,8 +300,15 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
-  private rustToolchainContainer(source: Directory, cargoJobs: number): Container {
-    const container = dag
+  private withInstalledToolchain(container: Container, source: Directory): Container {
+    return container
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['cargo', '--version'])
+  }
+
+  private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME): Container {
+    const packaged = dag
       .container()
       .from(RUST_IMAGE)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
@@ -303,11 +327,12 @@ export class Ci {
         'pkg-config',
         'python3',
       ])
+    const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
     return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
@@ -339,7 +364,7 @@ export class Ci {
   }
 
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
-    return this.rustToolchainContainer(source, cargoJobs)
+    return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
   }
 
@@ -508,7 +533,7 @@ export class Ci {
   @func()
   async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
@@ -701,35 +726,34 @@ export class Ci {
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const laneCount = tests ? VERIFY_LANE_NAMES.length : 1
-    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneCount, Math.min(laneCount, RUST_LANE_NAMES.length))
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
+      ? VERIFY_LANE_NAMES
+      : VERIFY_LANE_NAMES.slice(0, 1)
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+    let mcpRust: Container | undefined
 
     if (tests) {
-      try {
-        await this.generatedTypes(source, sizing.cargoJobs).sync()
-      } catch (error) {
-        if (error instanceof Error) {
-          error.message = `${sizingReport}\n${error.message}`
-          throw error
-        }
-        throw new Error(sizingReport, { cause: error })
-      }
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
+      mcpRust = rust
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+    }
+    const runRust = async (): Promise<string> => {
+      const output = await rust.stdout()
+      return mcpRust === undefined ? output : `${output}\n${await mcpRust.stdout()}`
     }
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
-      rust: () => rust.stdout(),
+      rust: () => runRust(),
       muslClippy: () => this.muslClippy(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributes(source, runId, sizing.cargoJobs),
       typecheck: () => this.typecheck(source, runId, sizing.cargoJobs),
@@ -743,10 +767,20 @@ export class Ci {
       ciTests: () => this.ciTests(source, runId),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
-      ? VERIFY_LANE_NAMES
-      : VERIFY_LANE_NAMES.slice(0, 1)
-    const lanes = laneNames.map(name => ({ name, run: laneRunners[name] }))
+    const lanes = laneNames.map(name => ({ name, run: async () => {
+      const started = Date.now()
+      try {
+        const output = await laneRunners[name]()
+        return `${laneTiming(name, started)}\n${output}`
+      } catch (error) {
+        const timing = laneTiming(name, started)
+        if (error instanceof Error) {
+          error.message = `${timing}\n${error.message}`
+          throw error
+        }
+        throw new Error(`${timing}\n${String(error)}`, { cause: error })
+      }
+    } }))
 
     try {
       return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency })}`
@@ -837,8 +871,8 @@ export class Ci {
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
-      .withWorkdir('/toolchain')
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
       .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${CLI_MACOS_TARGET}'], check=True)`])
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
@@ -863,7 +897,7 @@ export class Ci {
   async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<File> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
-    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
@@ -936,7 +970,9 @@ export class Ci {
     const bundling = bundles.length === 0 ? ['--no-bundle'] : ['--bundles', ...bundles]
     const args = ['node', TAURI_CLI, 'build', ...bundling, '--target', target, ...flags,
       '--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml']
-    return this.rustToolchainContainer(source, cargoJobs)
+    const cacheProfile = profile === 'debug' ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE
+    const cacheVolume = `${CARGO_NATIVE_BUILD_VOLUME_PREFIX}-${target}-${cacheProfile}`
+    return this.rustToolchainContainer(source, cargoJobs, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils'])
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
@@ -981,8 +1017,8 @@ export class Ci {
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
-      .withWorkdir('/toolchain')
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
       .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${target}'], check=True)`])
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
@@ -997,7 +1033,7 @@ export class Ci {
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(`${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`))
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))

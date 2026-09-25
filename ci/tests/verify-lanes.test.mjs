@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { verifyLanes } from '../src/verify-lanes.ts'
-import { VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
 const stuck = () => new Promise(() => {})
 
-test('the production lane list runs the two longest lanes first', () => {
+test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
   assert.equal(VERIFY_LANE_NAMES.length, 13)
+  assert.equal(CARGO_LANE_NAMES.size, 5)
+  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
-  assert.ok(VERIFY_LANE_NAMES.includes('gitCredentialAttributes'))
+  assert.equal(VERIFY_LANE_NAMES[2], 'repositoryLeaseTests')
+  assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
 })
 
 test('explicit scheduling caps at two concurrent lanes and fills released slots', async () => {

@@ -486,8 +486,18 @@ async fn transported(
     credentials: &Arc<CountingCredentials>,
     job: Option<JobId>,
 ) -> Result<TransportResult, IpcError> {
-    let credentials: Arc<dyn git_engine::CredentialSource> = credentials.clone();
+    let credentials: Arc<dyn git_engine::RepositoryCredentials> =
+        Arc::new(CountingRepositories(Arc::clone(credentials)));
     run_repository_transport(route, endpoint.to_owned(), operation, credentials, job).await
+}
+struct CountingRepositories(Arc<CountingCredentials>);
+impl git_engine::RepositoryCredentials for CountingRepositories {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        self.0.clone()
+    }
 }
 fn unknown_outcome() -> IpcError {
     IpcError {

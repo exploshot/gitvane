@@ -16,6 +16,7 @@ import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { useLocalCloneWindow } from '@/composables/useLocalCloneWindow'
+import { useCredentialWarnings } from '@/composables/useCredentialWarnings'
 import { useProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
@@ -27,6 +28,7 @@ import { useShellStore } from '@/stores/shell'
 useRepositoryAutoRefresh()
 useRemoteConnectionsWindow()
 useLocalCloneWindow()
+useCredentialWarnings()
 useSessionPersistence()
 useProviderAccountsBootstrap()
 const shell = useShellStore()
@@ -90,4 +92,3 @@ onBeforeUnmount(() => {
   <GcToastHost />
   <GcKeyboardShortcutsModal :open="shortcutsModalOpen" @close="closeShortcutsModal" />
 </template>
-

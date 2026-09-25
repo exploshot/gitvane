@@ -195,7 +195,7 @@ impl Script {
                 TransportResult::DeleteRemoteBranch(DeleteRemoteBranchOutcome {
                     remote_name: request.remote_name,
                     branch_name: request.branch_name,
-                    deleted_remote_oid: request.expected_remote_oid,
+                    deleted_remote_oid: request.expected_remote_oid.unwrap(),
                     warnings: vec![],
                 })
             }
@@ -449,7 +449,7 @@ fn delete_remote() -> TransportOperation {
         request: DeleteRemoteBranchRequest {
             remote_name: REMOTE_NAME.to_owned(),
             branch_name: BRANCH.to_owned(),
-            expected_remote_oid: ADVANCED_SHA.to_owned(),
+            expected_remote_oid: Some(ADVANCED_SHA.to_owned()),
         },
     }
 }

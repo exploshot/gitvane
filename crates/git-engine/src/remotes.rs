@@ -759,13 +759,20 @@ pub fn delete_remote_branch_with_checkpoint(
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let branch_name = validated_branch_name(&request.branch_name)?;
-    if request.expected_remote_oid.len() != REMOTE_BRANCH_OID_LENGTH
-        || !request.expected_remote_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() });
-    }
-    let expected_oid = Oid::from_str(&request.expected_remote_oid)
-        .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() })?;
+    let expected_oid = match &request.expected_remote_oid {
+        Some(value)
+            if value.len() == REMOTE_BRANCH_OID_LENGTH
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            Some(
+                Oid::from_str(value).map_err(|_| Error::Validation {
+                    reason: INVALID_REMOTE_BRANCH_OID.to_owned(),
+                })?,
+            )
+        }
+        Some(_) => return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() }),
+        None => None,
+    };
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
@@ -783,17 +790,23 @@ pub fn delete_remote_branch_with_checkpoint(
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let refused = |advertised_oid: Option<Oid>| Error::RemoteBranchDeleteRefused {
-        remote_name: remote_name.clone(),
-        branch_name: branch_name.clone(),
-        expected_remote_oid: request.expected_remote_oid.clone(),
-        advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
-    };
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
     source.authenticated();
-    if advertised_oid != Some(expected_oid) {
+    let refused = |observed_oid: Option<Oid>| match expected_oid.or(advertised_oid) {
+        Some(expected_oid) => Error::RemoteBranchDeleteRefused {
+            remote_name: remote_name.clone(),
+            branch_name: branch_name.clone(),
+            expected_remote_oid: expected_oid.to_string(),
+            advertised_remote_oid: observed_oid.map(|oid| oid.to_string()),
+        },
+        None => Error::GitRefNotFound { operation: OP_PUSH, git_ref: branch_ref.clone() },
+    };
+    if advertised_oid.is_none()
+        || expected_oid.is_some_and(|expected| advertised_oid != Some(expected))
+    {
         return Err(refused(advertised_oid));
     }
+    let expected_delete_oid = advertised_oid.ok_or_else(|| refused(None))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,
@@ -806,6 +819,7 @@ pub fn delete_remote_branch_with_checkpoint(
     )?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);
+    let deleted_oid = Cell::new(None);
     let push_result = {
         let mut callbacks = session.callbacks(RemoteIntent::Push);
         callbacks.push_negotiation(|updates| {
@@ -814,9 +828,10 @@ pub fn delete_remote_branch_with_checkpoint(
                 .find(|update| update.dst_refname_bytes() == branch_ref.as_bytes())
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
-            let result = if observed != Some(expected_oid) {
+            let result = if observed != Some(expected_delete_oid) {
                 Err(refused(observed))
             } else {
+                deleted_oid.set(observed);
                 checkpoint(TransportCheckpointPhase::PushBeforeUpload)
                     .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
             };
@@ -851,7 +866,10 @@ pub fn delete_remote_branch_with_checkpoint(
     Ok(DeleteRemoteBranchOutcome {
         remote_name,
         branch_name,
-        deleted_remote_oid: expected_oid.to_string(),
+        deleted_remote_oid: deleted_oid
+            .get()
+            .ok_or(Error::GitRefNotFound { operation: OP_PUSH, git_ref: branch_ref })?
+            .to_string(),
         warnings: warning.into_iter().collect(),
     })
 }

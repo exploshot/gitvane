@@ -471,17 +471,47 @@ fn push_delete_removes_the_remote_branch() {
     add_remote(&fixture.repo, "origin", &bare_path);
     let seed = json_in(&fixture.path, ["push", "origin", &branch]);
     assert_eq!(seed.0, 0, "{}", seed.1);
+    let stock = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["push", "--delete", "origin", &branch])
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(0), "{}", String::from_utf8_lossy(&stock.stderr));
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert!(bare.find_reference(&format!("refs/heads/{branch}")).is_err());
+    let seed = json_in(&fixture.path, ["push", "origin", &branch]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch, "--delete"]);
+    assert_eq!(exit, stock.status.code().unwrap(), "{reply}");
+    assert_success(&reply, "push.delete", "deleteRemoteBranch");
+    assert_eq!(reply["result"]["data"]["deletedRemoteOid"], fixture.head.to_string());
+
+    assert!(bare.find_reference(&format!("refs/heads/{branch}")).is_err());
+}
+
+#[test]
+fn push_delete_refuses_stale_expected_remote_oid() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "delete-lease-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &branch]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let advanced = commit_in_bare(&bare, &branch, fixture.head);
 
     let (exit, reply) = json_in(
         &fixture.path,
         ["push", "origin", &branch, "--delete", "--expected-remote-oid", &fixture.head.to_string()],
     );
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "push.delete", "deleteRemoteBranch");
-    assert_eq!(reply["result"]["data"]["deletedRemoteOid"], fixture.head.to_string());
-
-    let bare = git2::Repository::open_bare(&bare_path).unwrap();
-    assert!(bare.find_reference(&format!("refs/heads/{branch}")).is_err());
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "remote_branch_delete_refused", "refused");
+    assert_eq!(
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
+        Some(advanced)
+    );
 }
 
 #[test]

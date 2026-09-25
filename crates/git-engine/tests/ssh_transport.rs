@@ -20,7 +20,7 @@ use common::bare_remote::{
     BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_REF, TRACKED_FILE,
     TRACKING_REF,
 };
-use common::{commit_all, write_file};
+use common::{commit_all, install_pre_push_hook, write_file};
 use git_engine::{
     delete_remote_branch_with_checkpoint, fetch_remote_with_checkpoint,
     push_branch_with_checkpoint, push_refspec_with_checkpoint, DeleteRemoteBranchRequest,
@@ -381,7 +381,7 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
         &DeleteRemoteBranchRequest {
             remote_name: "origin".to_owned(),
             branch_name: "main".to_owned(),
-            expected_remote_oid: new.to_string(),
+            expected_remote_oid: None,
         },
         &NoCredential,
         &|phase| {
@@ -399,6 +399,70 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let observed_delete = delete_phases.lock().unwrap();
     assert!(!observed_delete.is_empty());
     assert!(observed_delete.contains(&TransportCheckpointPhase::PushBeforeUpload));
+}
+
+#[test]
+fn ssh_delete_refuses_stale_expected_remote_oid() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    let request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+    };
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), advanced);
+}
+
+#[test]
+fn ssh_delete_without_lease_refuses_move_after_pre_push_hook() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-unleased-hook-race");
+    local_transport(&fixture);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let moved = fixture.advance_remote();
+    fixture.remote.reference(MAIN_REF, before, true, "fixture").unwrap();
+    let hook_input = temp.path().join("hook-input");
+    let hook = format!(
+        "#!/bin/sh\nset -e\ncat > '{}'\nenv -u GIT_DIR -u GIT_WORK_TREE git --git-dir='{}' update-ref {MAIN_REF} {moved} {before}\n",
+        hook_input.display(),
+        fixture.remote.path().display(),
+    );
+    install_pre_push_hook(&fixture.local, &hook);
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: None,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        expected_remote_oid, advertised_remote_oid: Some(advertised_remote_oid), ..
+    } if expected_remote_oid == before.to_string()
+        && advertised_remote_oid == moved.to_string()));
+    assert_eq!(
+        std::fs::read_to_string(hook_input).unwrap(),
+        format!("(delete) {} {MAIN_REF} {before}\n", "0".repeat(before.to_string().len()))
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
 }
 
 #[test]
@@ -492,7 +556,7 @@ fn ssh_push_and_delete_report_ignored_hook_warnings() {
         &DeleteRemoteBranchRequest {
             remote_name: "origin".to_owned(),
             branch_name: "main".to_owned(),
-            expected_remote_oid: new.to_string(),
+            expected_remote_oid: Some(new.to_string()),
         },
         &NoCredential,
         &|_| Ok(()),

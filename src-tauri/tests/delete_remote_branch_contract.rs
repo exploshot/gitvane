@@ -62,7 +62,7 @@ async fn delete_remote_branch_transport_preserves_typed_refusal_and_exact_reques
         request: DeleteRemoteBranchRequest {
             remote_name: REMOTE_NAME.to_owned(),
             branch_name: BRANCH_NAME.to_owned(),
-            expected_remote_oid: STALE_OID.to_owned(),
+            expected_remote_oid: Some(STALE_OID.to_owned()),
         },
     };
     let wire = serde_json::to_value(&operation).expect("wire serialization");

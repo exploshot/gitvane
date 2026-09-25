@@ -232,7 +232,7 @@ pub enum Command {
         branch: String,
         #[arg(long, conflicts_with = "delete")]
         set_upstream: bool,
-        #[arg(long, requires = "expected_remote_oid")]
+        #[arg(long)]
         delete: bool,
         #[arg(long, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,

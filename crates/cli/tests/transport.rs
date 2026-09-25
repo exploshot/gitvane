@@ -10,6 +10,7 @@ use shared_types::remote_protocol::{
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Command as ProcessCommand;
 use workspace_runtime::transport::TransportResult;
 
 #[cfg(unix)]
@@ -296,6 +297,70 @@ fn fetch_updates_remote_tracking_refs() {
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let tracking = repo.find_reference(&format!("refs/remotes/origin/{branch}")).unwrap();
     assert_eq!(tracking.target(), Some(advanced));
+}
+
+#[cfg(unix)]
+#[test]
+fn fetch_token_flags_match_git_for_local_path_and_file_url_remotes() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let scenarios = [(false, false), (false, true), (true, false), (true, true)];
+    for (file_url, file_token) in scenarios {
+        let fixture = common::repository();
+        let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(fixture.temp.path(), "fetch-token-remote.git");
+        let remote_url = if file_url {
+            format!("file://{}", bare_path.display())
+        } else {
+            bare_path.display().to_string()
+        };
+        fixture.repo.remote("origin", &remote_url).unwrap();
+        let seeded = json_in(&fixture.path, ["push", "origin", &branch]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        let comparison_path = fixture.temp.path().join("stock-git");
+        let comparison = git2::Repository::clone(&bare_path, &comparison_path).unwrap();
+        comparison.remote_set_url("origin", &remote_url).unwrap();
+        let advanced = commit_in_bare(&bare, &branch, fixture.head);
+
+        let stock = ProcessCommand::new("git")
+            .arg("-C")
+            .arg(&comparison_path)
+            .args(["fetch", "origin"])
+            .output()
+            .unwrap();
+        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+
+        let mut gv = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+        gv.args(["fetch", "origin", "--repo"]).arg(&fixture.path).arg("--json");
+        if file_token {
+            let token_path = fixture.temp.path().join("token");
+            let mut token = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&token_path)
+                .unwrap();
+            token.write_all(b"local-transport-token").unwrap();
+            gv.arg("--token-file").arg(token_path);
+        } else {
+            gv.args(["--token-env", "GV_LOCAL_FETCH_TOKEN"])
+                .env("GV_LOCAL_FETCH_TOKEN", "local-transport-token");
+        }
+        let output = gv.output().unwrap();
+        assert_eq!(output.status.code(), stock.status.code());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_success(&reply, "fetch", "fetch");
+
+        let tracking_ref = format!("refs/remotes/origin/{branch}");
+        let stock_oid = comparison.find_reference(&tracking_ref).unwrap().target();
+        let gv_oid = fixture.repo.find_reference(&tracking_ref).unwrap().target();
+        assert_eq!(stock_oid, Some(advanced));
+        assert_eq!(gv_oid, stock_oid);
+    }
 }
 
 #[test]

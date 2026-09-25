@@ -82,7 +82,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp", "lease.take"];
+    let exclusions = ["mcp"];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
@@ -228,4 +228,55 @@ fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     assert!(!outside.exists());
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("mcp-outside").is_err());
+}
+
+// NGG-598
+#[test]
+fn tools_list_includes_lease_take() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 20, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "expected at least 1 tool, got {}", tools.len());
+    assert!(tools.iter().any(|tool| tool["name"] == "lease.take"), "{tools:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_hands_off_the_lease_to_the_trailing_command_then_releases_it() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let marker = fixture.temp.path().join("mcp-lease-marker");
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "touch", marker.to_str().unwrap()
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let envelope = &reply["result"]["structuredContent"];
+    assert_success(envelope, "lease.release", "lease");
+    assert_eq!(envelope["result"]["data"]["owner"], "marc");
+    assert_eq!(envelope["result"]["data"]["state"], "released");
+    assert!(marker.exists(), "trailing command did not run under the handed-off lease");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_without_a_trailing_command_is_refused_not_hung() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
 }

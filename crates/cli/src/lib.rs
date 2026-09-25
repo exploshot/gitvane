@@ -46,6 +46,8 @@ impl Cli {
 pub struct GlobalArgs {
     #[arg(skip)]
     pub interactive_credentials: bool,
+    #[arg(skip)]
+    pub mcp_invocation: bool,
     #[arg(
         long,
         global = true,

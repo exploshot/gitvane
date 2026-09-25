@@ -30,6 +30,8 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
+const MCP_TAKE_REQUIRES_COMMAND: &str =
+    "gv mcp lease.take requires a trailing -- COMMAND; empty argv would block the MCP transport";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum LeaseCommand {
@@ -96,13 +98,16 @@ async fn take(
     command: Vec<OsString>,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
+    if global.mcp_invocation && command.is_empty() {
+        return Err(Error::Validation { reason: MCP_TAKE_REQUIRES_COMMAND.to_owned() }.into());
+    }
     let local = target.local()?;
     let admission = local.admission()?;
     let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
     let view = hold.view().clone();
     let result = LeaseResult::Lease(view.clone());
     let output = Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
-    let waited = announce_and_wait(&output, global.json, command, &hold).await;
+    let waited = announce_and_wait(&output, global, command, &hold).await;
     let released = hold.release();
     match (waited, released) {
         (Ok(()), Ok(())) => {}
@@ -124,11 +129,13 @@ async fn take(
 
 async fn announce_and_wait(
     output: &Output,
-    json: bool,
+    global: &GlobalArgs,
     command: Vec<OsString>,
     hold: &workspace_runtime::repository_lease_admin::RepositoryLeaseHold,
 ) -> Result<(), Error> {
-    write_early(output, json)?;
+    if !global.mcp_invocation {
+        write_early(output, global.json)?;
+    }
     if command.is_empty() {
         wait_for_stdin_eof().await
     } else {

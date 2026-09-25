@@ -93,8 +93,7 @@ fn tools() -> Vec<Tool> {
 fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
-        let excluded = (path.len() == 1 && path[0] == "mcp")
-            || (path.len() == 2 && path[0] == "lease" && path[1] == "take");
+        let excluded = path.len() == 1 && path[0] == "mcp";
         if !excluded {
             if child.get_subcommands().next().is_some() {
                 collect_tools(child, path, result);
@@ -196,6 +195,7 @@ async fn call(
         }
         Ok(mut cli) => {
             cli.preserve_diff_path_separator(&argv);
+            cli.global.mcp_invocation = true;
             match commands::run_with_placement(
                 cli.command,
                 &cli.global,

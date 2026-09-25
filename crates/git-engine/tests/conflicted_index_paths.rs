@@ -1,0 +1,60 @@
+pub mod common;
+
+use std::path::Path;
+
+use common::{bare_remote::BareRemoteFixture, commit_all, write_file};
+use git2::{Oid, Repository};
+use shared_errors::Error;
+use shared_types::RevertRequest;
+
+const CONFLICT_PATHS: [&str; 2] = ["a.txt", "z.txt"];
+const BASE_CONTENT: &str = "base\n";
+const LEFT_CONTENT: &str = "left\n";
+const RIGHT_CONTENT: &str = "right\n";
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const USER_NAME: &str = "Conflict Path Tester";
+const USER_EMAIL: &str = "conflict-paths@example.test";
+const MAINLINE_PARENT: u32 = 1;
+
+fn commit_paths(repo: &Repository, content: &str, parent: Oid) -> Oid {
+    let workdir = repo.workdir().expect("workdir");
+    let mut index = repo.index().expect("index");
+    for path in CONFLICT_PATHS {
+        write_file(workdir, path, content);
+        index.add_path(Path::new(path)).expect("stage path");
+    }
+    index.write().expect("write index");
+    commit_all(repo, content, Some(parent))
+}
+
+#[test]
+fn revert_reports_each_conflicted_path_in_sorted_order() {
+    let fixture = BareRemoteFixture::new("conflicted-index-paths");
+    let repo = &fixture.local;
+    let mut config = repo.config().expect("config");
+    config.set_str(USER_NAME_KEY, USER_NAME).expect("set user name");
+    config.set_str(USER_EMAIL_KEY, USER_EMAIL).expect("set user email");
+
+    let initial = repo.head().expect("head").target().expect("head target");
+    let base = commit_paths(repo, BASE_CONTENT, initial);
+    let left = commit_paths(repo, LEFT_CONTENT, base);
+    let right = commit_paths(repo, RIGHT_CONTENT, left);
+
+    let left_commit = repo.find_commit(left).expect("left commit");
+    let right_commit = repo.find_commit(right).expect("right commit");
+    let index = repo.revert_commit(&left_commit, &right_commit, 0, None).expect("revert index");
+    let population = index.conflicts().expect("index conflicts").count();
+    assert!(population > 0);
+    assert_eq!(population, CONFLICT_PATHS.len());
+
+    let path = repo.workdir().expect("workdir").to_str().expect("UTF-8 workdir");
+    let request =
+        RevertRequest { commit_oid: left.to_string(), mainline_parent_index: MAINLINE_PARENT };
+    let result = git_engine::revert_commit(path, &request);
+    let Error::RevertConflict { paths, .. } = result.expect_err("revert must conflict") else {
+        panic!("expected revert conflict");
+    };
+    assert_eq!(paths.len(), population);
+    assert_eq!(paths.iter().map(String::as_str).collect::<Vec<_>>(), CONFLICT_PATHS);
+}

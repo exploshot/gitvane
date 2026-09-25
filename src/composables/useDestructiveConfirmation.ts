@@ -1,6 +1,8 @@
 import { shallowRef } from 'vue'
 import type { Ref } from 'vue'
 
+import { toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { DESTRUCTIVE_CONFIRMATION_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
 import type { DestructiveConfirmationState, MainlineCandidate } from '@/constants/destructiveConfirmation'
@@ -9,15 +11,11 @@ import type { DestructiveOperation, IpcError } from '@/types/generated/bindings'
 
 const NO_MAINLINE_CANDIDATES: readonly MainlineCandidate[] = []
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
 function destructiveError(reason: unknown, fallback: string): IpcError {
   if (isRecord(reason) && typeof reason.code === 'string' && typeof reason.message === 'string') {
     return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : fallback }
+  return toIpcError(reason, fallback)
 }
 
 function withMainline(operation: DestructiveOperation, index: number | null): DestructiveOperation {

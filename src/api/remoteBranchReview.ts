@@ -1,30 +1,17 @@
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
-  IpcError,
   RemoteBranchReviewUnavailableReason,
   ResolveRemoteBranchReviewRequest,
   ResolveRemoteBranchReviewResolution,
-  Result,
 } from '@/types/generated/bindings'
 
-export class RemoteBranchReviewApiError extends Error {
-  readonly ipcError: IpcError
-
-  constructor(ipcError: IpcError) {
-    super(ipcError.message)
-    this.ipcError = ipcError
-  }
-}
-
-function unwrap<T>(result: Result<T, IpcError>): T {
-  if (result.status === 'error') throw new RemoteBranchReviewApiError(result.error)
-  return result.data
-}
+export class RemoteBranchReviewApiError extends IpcApiError {}
 
 export async function resolveRemoteBranchReview(
   request: ResolveRemoteBranchReviewRequest,
 ): Promise<ResolveRemoteBranchReviewResolution> {
-  return unwrap(await commands.resolveRemoteBranchReview(request))
+  return unwrapIpc(await commands.resolveRemoteBranchReview(request), RemoteBranchReviewApiError)
 }
 
 export function remoteBranchReviewUnavailableCopy(reason: RemoteBranchReviewUnavailableReason): string {
@@ -47,6 +34,5 @@ export function remoteBranchReviewUnavailableCopy(reason: RemoteBranchReviewUnav
 }
 
 export async function openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number): Promise<void> {
-  const result = await commands.openChangeRequestInBrowser(connectionId, remoteId, number)
-  if (result.status === 'error') throw new RemoteBranchReviewApiError(result.error)
+  unwrapIpc(await commands.openChangeRequestInBrowser(connectionId, remoteId, number), RemoteBranchReviewApiError)
 }

@@ -22,11 +22,11 @@ use crate::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::validated_oid,
 };
 
-const LOCAL_PREFIX: &str = "refs/heads/";
 const OPERATION: &str = "branch_integration";
 const REFLOG_MESSAGE: &str = "GitVane branch integration [NGG-366]";
 const MAX_TARGETS: usize = 1024;
@@ -157,7 +157,7 @@ fn read_session(repo: &Repository) -> Result<Option<SessionMarker>, Error> {
 
 fn branch_name(value: &str) -> Result<&str, Error> {
     let name = value
-        .strip_prefix(LOCAL_PREFIX)
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| Error::Validation { reason: LOCAL_BRANCH_REQUIRED.to_owned() })?;
     if name.is_empty() || value.len() > MAX_BRANCH_REF_BYTES || !Reference::is_valid_name(value) {
         return Err(Error::Validation { reason: INVALID_LOCAL_BRANCH.to_owned() });
@@ -637,11 +637,7 @@ fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {
             return Err(Error::Validation { reason: CONFLICT_COUNT_EXCEEDS_BOUND.to_owned() });
         }
         let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
-        let entry = conflict
-            .our
-            .as_ref()
-            .or(conflict.their.as_ref())
-            .or(conflict.ancestor.as_ref())
+        let entry = crate::conflicts::first_conflict_side_entry(&conflict)
             .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_owned() })?;
         paths.push(
             String::from_utf8(entry.path.clone())

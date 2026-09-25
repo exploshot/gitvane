@@ -187,111 +187,36 @@ impl ReadOperation {
 }
 
 impl ReadResult {
-    pub fn into_commit_index_status(self) -> Result<HistoryIndexStatus, Error> {
-        match self {
-            Self::CommitIndexStatus(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_commit_index_progress(self) -> Result<HistoryIndexStatus, Error> {
-        match self {
-            Self::CommitIndexProgress(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_commit_range(self) -> Result<CommitRange, Error> {
-        match self {
-            Self::CommitRange(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_commit_position(self) -> Result<Option<u64>, Error> {
-        match self {
-            Self::CommitPosition(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_list_remotes(self) -> Result<Vec<RemoteEntry>, Error> {
-        match self {
-            Self::Remotes(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_build_rebase_plan(self) -> Result<RebasePlan, Error> {
-        match self {
-            Self::BuildRebase(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_parse_rebase_plan(self) -> Result<RebasePlan, Error> {
-        match self {
-            Self::ParseRebase(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_get_merge_conflicts(self) -> Result<Vec<MergeConflict>, Error> {
-        match self {
-            Self::MergeConflicts(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_list_rebase_recoveries(self) -> Result<RebaseRecoveryListing, Error> {
-        match self {
-            Self::RebaseRecoveries(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_list_worktrees(self) -> Result<Vec<Worktree>, Error> {
-        match self {
-            Self::Worktrees(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_get_worktree_state(self) -> Result<WorktreeState, Error> {
-        match self {
-            Self::WorktreeState(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_list_submodules(self) -> Result<SubmoduleListing, Error> {
-        match self {
-            Self::Submodules(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_inspect_submodule(self) -> Result<SubmoduleInspection, Error> {
-        match self {
-            Self::SubmoduleInspection(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_list_subtrees(self) -> Result<SubtreeListing, Error> {
-        match self {
-            Self::Subtrees(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_list_stashes(self) -> Result<StashListing, Error> {
-        match self {
-            Self::Stashes(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_get_commit_identity(self) -> Result<Option<CommitIdentity>, Error> {
-        match self {
-            Self::CommitIdentity(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_preview_destructive_operation(self) -> Result<OperationConsequence, Error> {
-        match self {
-            Self::DestructivePreview(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
+        into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
+        into_commit_range => CommitRange: CommitRange,
+        into_commit_position => CommitPosition: Option<u64>,
+        into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_build_rebase_plan => BuildRebase: RebasePlan,
+        into_parse_rebase_plan => ParseRebase: RebasePlan,
+        into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
+        into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
+        into_list_worktrees => Worktrees: Vec<Worktree>,
+        into_get_worktree_state => WorktreeState: WorktreeState,
+        into_list_submodules => Submodules: SubmoduleListing,
+        into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
+        into_list_subtrees => Subtrees: SubtreeListing,
+        into_list_stashes => Stashes: StashListing,
+        into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
+        into_preview_destructive_operation => DestructivePreview: OperationConsequence,
+        into_commit_graph => CommitGraph: Vec<CommitNode>,
+        into_branches => Branches: Vec<BranchRef>,
+        into_status => Status: RepositoryStatus,
+        into_change_token => ChangeToken: String,
+        into_diff => Diff: Vec<DiffFile>,
+        into_diff_files => DiffFiles: Vec<DiffFileSummary>,
+        into_diff_stats => DiffStats: Vec<DiffFileStats>,
+        into_diff_file => DiffFile: DiffFile,
+        into_diff_context => DiffContext: Vec<DiffLine>,
+        into_working_file => WorkingFile: WorkingFileRead,
+        into_graph_page => GraphPage: GraphPage,
+    );
 
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
@@ -327,83 +252,6 @@ impl ReadResult {
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
         )
-    }
-
-    pub fn into_commit_graph(self) -> Result<Vec<CommitNode>, Error> {
-        match self {
-            Self::CommitGraph(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_branches(self) -> Result<Vec<BranchRef>, Error> {
-        match self {
-            Self::Branches(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_status(self) -> Result<RepositoryStatus, Error> {
-        match self {
-            Self::Status(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_change_token(self) -> Result<String, Error> {
-        match self {
-            Self::ChangeToken(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_diff(self) -> Result<Vec<DiffFile>, Error> {
-        match self {
-            Self::Diff(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_diff_files(self) -> Result<Vec<DiffFileSummary>, Error> {
-        match self {
-            Self::DiffFiles(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_diff_stats(self) -> Result<Vec<DiffFileStats>, Error> {
-        match self {
-            Self::DiffStats(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_diff_file(self) -> Result<DiffFile, Error> {
-        match self {
-            Self::DiffFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_diff_context(self) -> Result<Vec<DiffLine>, Error> {
-        match self {
-            Self::DiffContext(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_working_file(self) -> Result<WorkingFileRead, Error> {
-        match self {
-            Self::WorkingFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_graph_page(self) -> Result<GraphPage, Error> {
-        match self {
-            Self::GraphPage(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
     }
 }
 

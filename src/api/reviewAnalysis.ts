@@ -1,11 +1,10 @@
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,
   DiffFile,
-  IpcError,
-  Result,
   ReviewAnalysis,
   ReviewAnalysisScope,
   ReviewRepositoryProgress,
@@ -86,19 +85,7 @@ function exactDiff(value: unknown): value is DiffFile {
     && (value.context === null ? text(value.contextUnavailableReason) : exactDiffContext(value.context))
 }
 
-export class ReviewAnalysisApiError extends Error {
-  readonly ipcError: IpcError
-
-  constructor(ipcError: IpcError) {
-    super(ipcError.message)
-    this.ipcError = ipcError
-  }
-}
-
-function unwrap<T>(result: Result<T, IpcError>): T {
-  if (result.status === 'error') throw new ReviewAnalysisApiError(result.error)
-  return result.data
-}
+export class ReviewAnalysisApiError extends IpcApiError {}
 
 function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
   if (!guard(value)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -111,7 +98,7 @@ export async function analyzePullRequest(
 ): Promise<ReviewAnalysis> {
   const progress = new Channel<ReviewRepositoryProgress>()
   progress.onmessage = onProgress
-  return validated(unwrap(await commands.analyzePullRequest(review, progress)), analysis)
+  return validated(unwrapIpc(await commands.analyzePullRequest(review, progress), ReviewAnalysisApiError), analysis)
 }
 
 export async function getReviewAnalysis(
@@ -120,33 +107,33 @@ export async function getReviewAnalysis(
 ): Promise<ReviewAnalysis | null> {
   const progress = new Channel<ReviewRepositoryProgress>()
   progress.onmessage = onProgress
-  const value = unwrap(await commands.getReviewAnalysis(review, progress))
+  const value = unwrapIpc(await commands.getReviewAnalysis(review, progress), ReviewAnalysisApiError)
   return value === null ? null : validated(value, analysis)
 }
 
 export async function getReviewDensity(providerAccountId: string): Promise<ReviewDensity | null> {
-  const value = unwrap(await commands.getReviewDensity(providerAccountId))
+  const value = unwrapIpc(await commands.getReviewDensity(providerAccountId), ReviewAnalysisApiError)
   return value === null ? null : validated(value, density)
 }
 
 export async function setReviewDensity(request: SetReviewDensityRequest): Promise<ReviewDensity> {
-  return validated(unwrap(await commands.setReviewDensity(request)), density)
+  return validated(unwrapIpc(await commands.setReviewDensity(request), ReviewAnalysisApiError), density)
 }
 
 export async function getReviewNodeExpansions(scope: ReviewAnalysisScope): Promise<ReviewNodeId[] | null> {
-  const value = unwrap(await commands.getReviewNodeExpansions(scope))
+  const value = unwrapIpc(await commands.getReviewNodeExpansions(scope), ReviewAnalysisApiError)
   return value === null ? null : validated(value, (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
 export async function setReviewNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<ReviewNodeId[]> {
-  return validated(unwrap(await commands.setReviewNodeExpanded(request)), (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
+  return validated(unwrapIpc(await commands.setReviewNodeExpanded(request), ReviewAnalysisApiError), (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
 export async function rankPullRequestInbox(): Promise<InboxRanking> {
-  return validated(unwrap(await commands.rankPullRequestInbox()), ranking)
+  return validated(unwrapIpc(await commands.rankPullRequestInbox(), ReviewAnalysisApiError), ranking)
 }
 
 export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string): Promise<DiffFile | null> {
-  const value = unwrap(await commands.getReviewFileDiff(scope, fileId))
+  const value = unwrapIpc(await commands.getReviewFileDiff(scope, fileId), ReviewAnalysisApiError)
   return value === null ? null : validated(value, exactDiff)
 }

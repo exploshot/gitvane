@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewRepositoryProviderLink, DbRepositoryProviderLink};
+use crate::sql::db_models::DbRepositoryProviderLink;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::records::RepositoryProviderLinkRecord;
 use crate::sql::tables::REPOSITORY_PROVIDER_LINK_TABLE;
@@ -88,7 +88,7 @@ impl RepositoryProviderLinkRepository {
             })?;
         if updated == 0 {
             diesel::insert_into(link_dsl::repository_provider_link)
-                .values(DbNewRepositoryProviderLink::from_record(record))
+                .values(DbRepositoryProviderLink::from_record(record))
                 .execute(conn)
                 .map_err(|error| {
                     map_backend_error(UPSERT_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)

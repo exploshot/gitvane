@@ -8,6 +8,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
 
+import { errorMessage } from '@/utils/ipcError'
+
 interface Association {
   generation: number
   busy: boolean
@@ -43,9 +45,6 @@ export function stackReviewParents(view: StackNavigationView): StackNavigationLi
     return true
   })
 }
-function failure(error: unknown): string {
-  return error instanceof Error ? error.message : copy.failed
-}
 export const useStackReviewStore = defineStore('stackReview', {
   state: () => ({ records: {} as Record<string, Association>, sequence: 0 }),
   actions: {
@@ -70,7 +69,7 @@ export const useStackReviewStore = defineStore('stackReview', {
         if (!isStackList(listing.data)) throw new Error(copy.invalid)
         state.repoPath = resolution.data.repoPath
         state.choices = listing.data.filter(stack => currentNode(stack, id) !== null)
-      } catch (error) { if (current()) state.error = failure(error) }
+      } catch (error) { if (current()) state.error = errorMessage(error, copy.failed) }
       finally { if (current()) state.busy = false }
     },
     async associate(id: string, stackId: string): Promise<void> {
@@ -96,7 +95,7 @@ export const useStackReviewStore = defineStore('stackReview', {
           || currentNode(stack, id) === null) throw new Error(copy.invalid)
         state.stack = stack
         state.navigation = result.data
-      } catch (error) { if (this.records[id]?.generation === generation) state.error = failure(error) }
+      } catch (error) { if (this.records[id]?.generation === generation) state.error = errorMessage(error, copy.failed) }
       finally { if (this.records[id]?.generation === generation) state.busy = false }
     },
     target(id: string, branch: string): StackNode | null {

@@ -1,8 +1,7 @@
-use std::fmt::Display;
-
 use shared_errors::{AccountRegistryRejection as Rejection, Error, Result};
 use shared_types::account_registry::{AccountRegistry, MAX_ENCODED_REGISTRY_BYTES};
 
+use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
@@ -36,7 +35,11 @@ pub fn put_account_registry(store: &SqlStore, registry: &AccountRegistry) -> Res
             )?
             .is_some();
             if !replacing && occupied >= ACCOUNT_REGISTRY_TABLE_LIMIT {
-                return Err(invalid(TABLE_OVER_LIMIT));
+                return Err(store_failure(
+                    VALIDATION_OPERATION,
+                    DURABLE_ACCOUNT_REGISTRY_TABLE,
+                    TABLE_OVER_LIMIT,
+                ));
             }
             durable_records::put(
                 connection,
@@ -53,7 +56,11 @@ pub fn get_account_registry(store: &SqlStore) -> Result<Option<AccountRegistry>>
         if durable_records::count(connection, DURABLE_ACCOUNT_REGISTRY_TABLE)?
             > ACCOUNT_REGISTRY_TABLE_LIMIT
         {
-            return Err(invalid(TABLE_OVER_LIMIT));
+            return Err(store_failure(
+                VALIDATION_OPERATION,
+                DURABLE_ACCOUNT_REGISTRY_TABLE,
+                TABLE_OVER_LIMIT,
+            ));
         }
         durable_records::get(
             connection,
@@ -78,9 +85,14 @@ pub fn clear_account_registry(store: &SqlStore) -> Result<()> {
 
 fn encode(registry: &AccountRegistry) -> Result<Vec<u8>> {
     registry.validate().map_err(refusal)?;
-    let body = serde_json::to_vec(registry).map_err(registry_error("encode"))?;
+    let body = serde_json::to_vec(registry)
+        .map_err(store_err("encode", DURABLE_ACCOUNT_REGISTRY_TABLE))?;
     if body.len() + 1 > ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES {
-        return Err(invalid(RECORD_TOO_LARGE));
+        return Err(store_failure(
+            VALIDATION_OPERATION,
+            DURABLE_ACCOUNT_REGISTRY_TABLE,
+            RECORD_TOO_LARGE,
+        ));
     }
     let mut value = vec![ACCOUNT_REGISTRY_ENCODING_VERSION];
     value.extend(body);
@@ -91,30 +103,19 @@ pub(crate) fn decode(value: &[u8]) -> Result<AccountRegistry> {
     if value.len() > ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES
         || value.first() != Some(&ACCOUNT_REGISTRY_ENCODING_VERSION)
     {
-        return Err(invalid(UNSUPPORTED_ENCODING));
+        return Err(store_failure(
+            VALIDATION_OPERATION,
+            DURABLE_ACCOUNT_REGISTRY_TABLE,
+            UNSUPPORTED_ENCODING,
+        ));
     }
-    let registry: AccountRegistry =
-        serde_json::from_slice(&value[1..]).map_err(|_| invalid(CORRUPT_RECORD))?;
+    let registry: AccountRegistry = serde_json::from_slice(&value[1..]).map_err(|_| {
+        store_failure(VALIDATION_OPERATION, DURABLE_ACCOUNT_REGISTRY_TABLE, CORRUPT_RECORD)
+    })?;
     registry.validate().map_err(refusal)?;
     Ok(registry)
 }
 
 fn refusal(reason: Rejection) -> Error {
     Error::AccountRegistry { reason }
-}
-
-fn invalid(detail: &str) -> Error {
-    Error::Store {
-        operation: VALIDATION_OPERATION,
-        table: DURABLE_ACCOUNT_REGISTRY_TABLE.to_owned(),
-        detail: detail.to_owned(),
-    }
-}
-
-fn registry_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: DURABLE_ACCOUNT_REGISTRY_TABLE.to_owned(),
-        detail: error.to_string(),
-    }
 }

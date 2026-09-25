@@ -12,6 +12,8 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
+    pre_push_hook,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
         into_cred, is_scp_like_remote_url, sanitized_rejected_ref_name, scrubbed_detail,
@@ -22,7 +24,6 @@ use crate::{
     validation::canonical_input_path,
 };
 
-pub(crate) const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";
@@ -69,8 +70,6 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
-const REMOTE_TRACKING_REF_PREFIX: &str = "refs/remotes/";
-const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -336,7 +335,7 @@ pub fn capture_remote_tracking_snapshot(
     remote_ref_name: &str,
 ) -> Result<RemoteTrackingSnapshotOutcome, Error> {
     if !git2::Reference::is_valid_name(remote_ref_name)
-        || !remote_ref_name.starts_with(REMOTE_TRACKING_REF_PREFIX)
+        || !remote_ref_name.starts_with(REMOTE_BRANCH_REF_PREFIX)
     {
         return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
     }
@@ -379,7 +378,7 @@ pub fn capture_remote_tracking_snapshot(
         Ok(source_ref) => source_ref,
         Err(_) => return Ok(RemoteTrackingSnapshotOutcome::InvalidReference),
     };
-    let Some(source_branch) = source_ref.strip_prefix(HEAD_REF_PREFIX) else {
+    let Some(source_branch) = source_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) else {
         return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
     };
     if source_branch.is_empty() {
@@ -592,8 +591,8 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = validated_branch_name(target.source_branch)?;
     let branch_name = validated_branch_name(target.destination_branch)?;
-    let source_ref = format!("{LOCAL_BRANCH_PREFIX}{source_branch}");
-    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let source_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{source_branch}");
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let local_oid = local_branch_oid(&repo, &source_ref)?;
     let refspec_prefix = if target.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec = validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{branch_ref}"))?;
@@ -621,6 +620,16 @@ fn push_named_branch_with_checkpoint(
             });
         }
     }
+    checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let warning = pre_push_hook::run(
+        &repo,
+        &remote_name,
+        &session.url,
+        Some(&branch_ref),
+        Some(local_oid),
+        &branch_ref,
+        advertised_oid,
+    )?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
@@ -699,6 +708,7 @@ fn push_named_branch_with_checkpoint(
         branch_name,
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -726,7 +736,7 @@ pub fn delete_remote_branch_with_checkpoint(
     }
     let expected_oid = Oid::from_str(&request.expected_remote_oid)
         .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() })?;
-    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
@@ -742,6 +752,16 @@ pub fn delete_remote_branch_with_checkpoint(
     if advertised_oid != Some(expected_oid) {
         return Err(refused(advertised_oid));
     }
+    checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let warning = pre_push_hook::run(
+        &repo,
+        &remote_name,
+        &session.url,
+        None,
+        None,
+        &branch_ref,
+        advertised_oid,
+    )?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);
     let push_result = {
@@ -790,6 +810,7 @@ pub fn delete_remote_branch_with_checkpoint(
         remote_name,
         branch_name,
         deleted_remote_oid: expected_oid.to_string(),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -801,7 +822,7 @@ fn validate_delete_tracking_mapping(
     branch_ref: &str,
 ) -> Result<(), Error> {
     let refused = || Error::Validation { reason: DELETE_TRACKING_MAPPING_REFUSED.to_string() };
-    let tracking_ref = format!("{REMOTE_TRACKING_REF_PREFIX}{remote_name}/{branch_name}");
+    let tracking_ref = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
     let mapped_remote = repo.branch_remote_name(&tracking_ref).map_err(|_| refused())?;
     if mapped_remote.as_str().map_err(|_| refused())? != remote_name {
         return Err(refused());

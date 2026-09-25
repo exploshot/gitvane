@@ -1,6 +1,7 @@
 use std::fmt;
 
 use shared_errors::{Error, Result};
+pub use shared_types::provider::{ProviderDeployment as Deployment, ProviderKind};
 
 use crate::transport::origin::InstanceOrigin;
 
@@ -11,40 +12,11 @@ pub const MAX_LOCATOR_SEGMENT_BYTES: usize = 255;
 const PATH_SEPARATOR: char = '/';
 const PARENT_SEGMENT: &str = "..";
 const CURRENT_SEGMENT: &str = ".";
-const GITHUB_LABEL: &str = "github";
-const GITLAB_LABEL: &str = "gitlab";
 const INVALID_ACCOUNT: &str = "provider account name is invalid";
 const INVALID_LOCATOR: &str = "provider repository path is invalid";
 const INVALID_REMOTE_ID: &str = "provider repository identifier is invalid";
 const MINIMUM_LOCATOR_DEPTH: usize = 2;
 const FLAT_NAMESPACE_DEPTH: usize = 1;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ProviderKind {
-    GitHub,
-    GitLab,
-}
-
-impl ProviderKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::GitHub => GITHUB_LABEL,
-            Self::GitLab => GITLAB_LABEL,
-        }
-    }
-}
-
-impl fmt::Display for ProviderKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.label())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Deployment {
-    Cloud,
-    SelfHosted,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AccountId(String);

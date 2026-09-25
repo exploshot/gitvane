@@ -16,7 +16,7 @@ import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
-const { busy, pending, error, remotes, remotesLoading, fetchOutcome, pushOutcome } = actions
+const { busy, pending, error, remotes, remotesLoading, fetchOutcome, pushOutcome, pushWarnings } = actions
 const selected = ref('')
 const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
 const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
@@ -143,6 +143,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <span class="gc-settings-label">{{ copy.advertisedOid }}</span>
         <span class="gc-settings-value" data-settings-engine-advertised-oid>{{ pushOutcome.advertisedRemoteOid ?? copy.advertisedUnknown }}</span>
       </div>
+      <p v-for="warning in pushWarnings" :key="warning" class="gc-settings-row gc-settings-description" data-settings-engine-push-warning>{{ warning }}</p>
     </GcSettingsGroup>
   </template>
 </template>

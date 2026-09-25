@@ -117,7 +117,9 @@ impl AdvisoryCorpusSync {
                         (provenance, None)
                     }
                 };
-                let mut durable = store::open_migrated(&root.join(store::SQL_DATABASE_FILE_NAME))?;
+                let mut durable = store::advisory::StateConnection::open(
+                    &root.join(store::SQL_DATABASE_FILE_NAME),
+                )?;
                 corpus.update_pointer(&mut durable, now()?)?;
                 if let Some(pending) = pending {
                     session

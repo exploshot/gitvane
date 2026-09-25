@@ -4,12 +4,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::{
+        cloud_oauth_grant, supported_authentication_methods, ApiToken, AuthScheme,
+        AuthenticationMethod, BoundCredential,
+    },
     capability::{Capability, CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
+use providers::oauth::config::{availability, OAuthClientConfig};
 use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
 use providers::transport::diagnostics::{
     build_diagnostic_chain, classify_status, classify_transport, status_delivery,
@@ -35,6 +39,7 @@ use reqwest::{
 };
 use serde_json::{json, Value};
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::provider::ProviderOAuthGrant;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -245,6 +250,209 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
             assert_eq!(repository.is_same_repository(&identity(right)), index == other);
         }
     }
+}
+
+#[test]
+fn authentication_methods_are_bound_to_provider_and_deployment() {
+    let cases = [
+        (
+            ProviderKind::GitHub,
+            Deployment::Cloud,
+            &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthDeviceCode][..],
+        ),
+        (
+            ProviderKind::GitLab,
+            Deployment::Cloud,
+            &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+            ][..],
+        ),
+        (
+            ProviderKind::GitHub,
+            Deployment::SelfHosted,
+            &[AuthenticationMethod::PersonalAccessToken][..],
+        ),
+        (
+            ProviderKind::GitLab,
+            Deployment::SelfHosted,
+            &[AuthenticationMethod::PersonalAccessToken][..],
+        ),
+    ];
+    assert_eq!(cases.len(), 4);
+    for (kind, deployment, expected) in cases {
+        let actual = supported_authentication_methods(kind, deployment);
+        assert!(!actual.is_empty());
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn cloud_oauth_grants_follow_authentication_policy() {
+    let providers = availability().providers;
+    assert_eq!(providers.len(), 2);
+    for provider in providers {
+        let kind = provider.kind;
+        let (method, grant) = match kind {
+            ProviderKind::GitHub => {
+                (AuthenticationMethod::OAuthDeviceCode, ProviderOAuthGrant::DeviceCode)
+            }
+            ProviderKind::GitLab => (
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+                ProviderOAuthGrant::AuthorizationCodePkce,
+            ),
+        };
+        let methods = supported_authentication_methods(kind, Deployment::Cloud);
+        assert!(!methods.is_empty());
+        assert!(methods.contains(&method));
+        assert_eq!(provider.grant, grant);
+        assert_eq!(cloud_oauth_grant(kind), grant);
+        assert_eq!(OAuthClientConfig::new(kind, "fixture-client").unwrap().grant(), grant);
+        assert!(!supported_authentication_methods(kind, Deployment::SelfHosted).contains(&method));
+    }
+}
+
+#[test]
+fn cloud_capability_sets_match_supported_adapter_operations() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let github = GithubAdapter::new(client(github_scope, ScriptedTransport::new(vec![]))).unwrap();
+    let gitlab = GitlabAdapter::new(client(gitlab_scope, ScriptedTransport::new(vec![]))).unwrap();
+    let cases = [
+        (
+            github.capabilities(),
+            &[
+                Capability::RepositoryDiscovery,
+                Capability::ChangeRequestList,
+                Capability::ChangeRequestSync,
+                Capability::ChangeRequestDetail,
+                Capability::ChangeRequestDiff,
+                Capability::ForkRelationship,
+                Capability::DraftChangeRequest,
+                Capability::ReviewSummaries,
+                Capability::ReviewSubmission,
+                Capability::InlineComment,
+                Capability::CheckRuns,
+                Capability::CommitStatuses,
+                Capability::ServerVersionReport,
+                Capability::JobLogs,
+                Capability::TeamMembership,
+                Capability::NativeStacks,
+            ][..],
+        ),
+        (
+            gitlab.capabilities(),
+            &[
+                Capability::RepositoryDiscovery,
+                Capability::ChangeRequestList,
+                Capability::ChangeRequestSync,
+                Capability::ChangeRequestDetail,
+                Capability::ChangeRequestDiff,
+                Capability::ForkRelationship,
+                Capability::DraftChangeRequest,
+                Capability::ReviewThreads,
+                Capability::ReviewSubmission,
+                Capability::InlineComment,
+                Capability::Approvals,
+                Capability::Pipelines,
+                Capability::CommitStatuses,
+                Capability::ServerVersionReport,
+                Capability::JobLogs,
+            ][..],
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (actual, expected) in cases {
+        assert!(!actual.is_empty());
+        assert_eq!(actual.len(), expected.len());
+        for capability in expected {
+            assert!(actual.supports(*capability));
+            assert!(actual.require(*capability).is_ok());
+        }
+    }
+    assert!(!github.capabilities().supports(Capability::Approvals));
+    assert!(!gitlab.capabilities().supports(Capability::CheckRuns));
+}
+
+#[tokio::test]
+async fn cloud_repository_rename_keeps_remote_identity_across_adapter_resolutions() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!({
+            "id": 42,
+            "full_name": "renamed/project",
+            "fork": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/renamed/project"
+        })),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let before =
+        github.repository(&RepositoryLocator::parse("group/project").unwrap()).await.unwrap();
+    let after =
+        github.repository(&RepositoryLocator::parse("renamed/project").unwrap()).await.unwrap();
+    let github_before = RepositoryIdentity::new(
+        github_scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let github_after = RepositoryIdentity::new(
+        github_scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(github_before.is_same_repository(&github_after));
+    assert_ne!(github_before.locator(), github_after.locator());
+    github_transport.assert_exhausted(2);
+    {
+        let github_requests = github_transport.requests.lock().unwrap();
+        assert_eq!(github_requests.len(), 2);
+        assert!(github_requests[0].url().path().ends_with("/repos/group/project"));
+        assert!(github_requests[1].url().path().ends_with("/repos/renamed/project"));
+    }
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/project",
+            "web_url": "https://gitlab.com/group/subgroup/project"
+        })),
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/renamed",
+            "web_url": "https://gitlab.com/group/subgroup/renamed"
+        })),
+    ]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let before = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/project").unwrap())
+        .await
+        .unwrap();
+    let after = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/renamed").unwrap())
+        .await
+        .unwrap();
+    let gitlab_before = RepositoryIdentity::new(
+        gitlab_scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let gitlab_after = RepositoryIdentity::new(
+        gitlab_scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(gitlab_before.is_same_repository(&gitlab_after));
+    assert_ne!(gitlab_before.locator(), gitlab_after.locator());
+    gitlab_transport.assert_exhausted(2);
+    let gitlab_requests = gitlab_transport.requests.lock().unwrap();
+    assert_eq!(gitlab_requests.len(), 2);
+    assert!(gitlab_requests[0].url().path().ends_with("/projects/group%2Fsubgroup%2Fproject"));
+    assert!(gitlab_requests[1].url().path().ends_with("/projects/group%2Fsubgroup%2Frenamed"));
 }
 
 #[test]

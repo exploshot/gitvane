@@ -29,6 +29,7 @@ use crate::contract::{
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
+use crate::wire::invalid;
 use backoff::{
     BackoffPolicy, RetryContext, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE,
     MAX_CALL_DEADLINE_SECONDS,
@@ -757,6 +758,13 @@ impl ApiClient {
         let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
         let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
         self.observe_delivery(&response)?;
+        if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_string(),
+                status_code: response.status.as_u16(),
+                detail: MISSING_NATIVE_STACK.to_string(),
+            });
+        }
         self.check_status(&response)?;
         decode_response(&response)
     }
@@ -953,7 +961,7 @@ impl ApiClient {
         }
     }
 
-    // see NGG-377: GitHub Stacks preview answers 404 or 422 when unavailable.
+    // see NGG-377, NGG-390
     pub async fn get_stack_capability(
         &self,
         segments: &[&str],
@@ -961,6 +969,13 @@ impl ApiClient {
     ) -> Result<crate::contract::capability::CapabilityOutcome<Value>> {
         let url = self.credential.origin().resolve(segments, &[])?;
         let response = self.request(Method::GET, url, None).await?;
+        if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_string(),
+                status_code: response.status.as_u16(),
+                detail: MISSING_NATIVE_STACK.to_string(),
+            });
+        }
         if matches!(
             response.status,
             StatusCode::NOT_FOUND
@@ -1275,6 +1290,25 @@ fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
     }
 }
 
+const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
+    "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
+pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
+
+fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
+    if response.body.is_empty() {
+        return Ok(false);
+    }
+    if response.body.len() > MAX_RESPONSE_BYTES {
+        return Err(invalid("provider response exceeds its size limit"));
+    }
+    Ok(serde_json::from_slice::<Value>(&response.body).is_ok_and(|value| {
+        value.get("message").and_then(Value::as_str) == Some("Not Found")
+            && value.get("documentation_url").and_then(Value::as_str)
+                == Some(GITHUB_STACK_GET_DOCUMENTATION_URL)
+            && value.get("status").and_then(Value::as_str) == Some("404")
+    }))
+}
+
 fn failure_error(provider: &str, status_code: u16, failure: ConnectionFailure) -> Error {
     match failure {
         ConnectionFailure::RateLimited => {
@@ -1425,10 +1459,6 @@ fn transport_fault(error: &reqwest::Error, response_received: bool) -> Transport
 
 fn transport_error(error: &reqwest::Error) -> Error {
     provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_string() }
 }
 
 fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {

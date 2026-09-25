@@ -1,3 +1,8 @@
+use std::fmt;
+
+const GITHUB_LABEL: &str = "github";
+const GITLAB_LABEL: &str = "gitlab";
+
 #[derive(
     Debug,
     Clone,
@@ -6,6 +11,7 @@
     Eq,
     PartialOrd,
     Ord,
+    Hash,
     serde::Serialize,
     serde::Deserialize,
     specta::Type,
@@ -16,7 +22,34 @@ pub enum ProviderKind {
     GitLab,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+impl ProviderKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => GITHUB_LABEL,
+            Self::GitLab => GITLAB_LABEL,
+        }
+    }
+}
+
+impl fmt::Display for ProviderKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderDeployment {
     Cloud,

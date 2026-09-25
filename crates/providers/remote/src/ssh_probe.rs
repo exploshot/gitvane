@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use shared_errors::SshProbeError;
 use shared_types::daemon_probe::{DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES};
+use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
@@ -17,8 +18,6 @@ const PROBE_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const STDERR_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
-const HOST_LIMIT: usize = 253;
-const USER_LIMIT: usize = 64;
 const PATH_LIMIT: usize = 4096;
 const MISSING: &[u8] = b"GITVANE_DAEMON_ABSENT_V1\n";
 const PROBE_SCRIPT: &str = "if [ ! -d \"$2\" ] || [ ! -x \"$2\" ]; then exit 126; fi; if [ -L \"$1\" ]; then exit 126; fi; if [ ! -e \"$1\" ]; then printf \"GITVANE_DAEMON_ABSENT_V1\\n\"; exit 0; fi; if [ ! -f \"$1\" ] || [ ! -x \"$1\" ]; then exit 126; fi; exec \"$1\" --probe";
@@ -235,10 +234,10 @@ async fn read_stderr(mut stream: impl AsyncRead + Unpin) -> ProbeResult<(Vec<u8>
 }
 
 fn validate(config: &SshProbeConfig) -> ProbeResult<()> {
-    if !label(&config.host, HOST_LIMIT) {
+    if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }
-    if config.user.as_ref().is_some_and(|user| !label(user, USER_LIMIT)) {
+    if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
     if config.port == 0 {
@@ -276,13 +275,6 @@ fn safe_path(path: &Path, field: &'static str) -> ProbeResult<()> {
         return Err(invalid(field));
     }
     Ok(())
-}
-
-fn label(value: &str, limit: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= limit
-        && !value.starts_with('-')
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 fn invalid(field: &'static str) -> SshProbeError {

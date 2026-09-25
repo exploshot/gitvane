@@ -1,4 +1,6 @@
-use crate::daemon_artifact::{DaemonArtifactManifest, DaemonArtifactTarget};
+use crate::daemon_artifact::{
+    valid_sha256_hex, valid_version, DaemonArtifactManifest, DaemonArtifactTarget,
+};
 use crate::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
@@ -12,8 +14,6 @@ pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
 pub const REMOTE_CONSENT_RUNTIME_PATH: &str = "/tmp/gv-<remote account uid>";
 const CONSENT_KEY_SCHEME: &str = "ssh";
 const CONSENT_KEY_SEPARATOR: char = '|';
-const SHA256_HEX_BYTES: usize = 64;
-const MAX_VERSION_BYTES: usize = 128;
 const RUNS_AS_INVOKING_SSH_USER: bool = true;
 const STAGING_REMOVED_AFTER_LAUNCH: bool = true;
 const STAGING_MAY_REMAIN_AFTER_INTERRUPTED_UPLOAD: bool = true;
@@ -128,21 +128,10 @@ impl RemoteConsentArtifact {
         Ok(artifact)
     }
     pub fn validate(&self) -> Result<()> {
-        if self.binary_version.is_empty()
-            || self.binary_version.len() > MAX_VERSION_BYTES
-            || !self
-                .binary_version
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-+".contains(&byte))
-        {
+        if !valid_version(&self.binary_version) {
             return Err(invalid("artifact.binaryVersion"));
         }
-        if self.sha256.len() != SHA256_HEX_BYTES
-            || !self
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if !valid_sha256_hex(&self.sha256) {
             return Err(invalid("artifact.sha256"));
         }
         if self.byte_length == 0 {

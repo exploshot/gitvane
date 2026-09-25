@@ -28,8 +28,6 @@ const CONFLICT_MARKER_TOO_LARGE: &str = "conflict marker exceeds index entry siz
 const CONFLICT_START: &str = "<<<<<<< ours\n";
 const CONFLICT_MIDDLE: &str = "=======\n";
 const CONFLICT_END: &str = ">>>>>>> theirs\n";
-const REGULAR_FILE_MODE: u32 = 0o100644;
-const EXECUTABLE_FILE_MODE: u32 = 0o100755;
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const NUL: char = '\0';
 const LINE_END: char = '\n';
@@ -628,7 +626,8 @@ fn classify_conflict(
         return Ok(ConflictCarry::MissingSide);
     };
     if ours.path != theirs.path
-        || !matches!(ours.mode, REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE)
+        || (ours.mode != u32::from(git2::FileMode::Blob)
+            && ours.mode != u32::from(git2::FileMode::BlobExecutable))
         || ours.mode != theirs.mode
     {
         return Ok(ConflictCarry::ModeMismatch);
@@ -835,14 +834,11 @@ pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
-        let entry = conflict
-            .our
-            .or(conflict.their)
-            .or(conflict.ancestor)
+        let entry = crate::conflicts::first_conflict_side_entry(&conflict)
             .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_string() })?;
-        let path = String::from_utf8(entry.path)
+        let path = std::str::from_utf8(&entry.path)
             .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
-        paths.insert(path);
+        paths.insert(path.to_string());
     }
     Ok(paths.into_iter().collect())
 }

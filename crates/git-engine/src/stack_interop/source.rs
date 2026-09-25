@@ -16,7 +16,6 @@ const SQLITE_ROLLBACK_JOURNAL_VERSION: u8 = 1;
 const SQLITE_WAL_VERSION: u8 = 2;
 const SQLITE_HEADER_BYTES: usize = 100;
 const BUSY_SIDECAR_SUFFIXES: [&str; 2] = ["-journal", "-wal"];
-const CANONICAL_OID_HEX_LEN: usize = 40;
 const TABLE_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1";
 const TABLE_COLUMNS_QUERY: &str = "SELECT name FROM pragma_table_info(?1) ORDER BY cid";
@@ -137,11 +136,6 @@ pub(crate) fn table_shape(connection: &Connection, table: &str) -> Result<Vec<Ta
         .map_err(sqlite_err)?;
     let columns = rows.map(|row| row.map_err(sqlite_err)).collect::<Result<Vec<_>, _>>()?;
     Ok(columns)
-}
-
-pub(crate) fn canonical_oid_text(value: &str) -> bool {
-    value.len() == CANONICAL_OID_HEX_LEN
-        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub(crate) fn sqlite_err(err: rusqlite::Error) -> Error {

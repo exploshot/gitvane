@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import { REVIEW_DIFF_DEFAULT_MODE, REVIEW_DIFF_PREFERENCES_KEY } from '@/constants/reviewDiff'
 
@@ -18,14 +19,7 @@ function defaultPreferences(): ReviewDiffPreferences {
 }
 
 export function readReviewDiffPreferences(): ReviewDiffPreferences {
-  try {
-    const raw = globalThis.localStorage.getItem(REVIEW_DIFF_PREFERENCES_KEY)
-    if (raw === null) return defaultPreferences()
-    const parsed: unknown = JSON.parse(raw)
-    return isReviewDiffPreferences(parsed) ? parsed : defaultPreferences()
-  } catch {
-    return defaultPreferences()
-  }
+  return readStoredJson(REVIEW_DIFF_PREFERENCES_KEY, isReviewDiffPreferences) ?? defaultPreferences()
 }
 
 // see NGG-231: client-local UI preference, mirrors useRecentRepositories —
@@ -34,12 +28,7 @@ export const useReviewDiffPreferencesStore = defineStore('reviewDiffPreferences'
   state: (): ReviewDiffPreferences & { storageUnavailable: boolean } => ({ ...readReviewDiffPreferences(), storageUnavailable: false }),
   actions: {
     persist(): void {
-      try {
-        globalThis.localStorage.setItem(REVIEW_DIFF_PREFERENCES_KEY, JSON.stringify({ mode: this.mode }))
-        this.storageUnavailable = false
-      } catch {
-        this.storageUnavailable = true
-      }
+      this.storageUnavailable = !writeStoredJson(REVIEW_DIFF_PREFERENCES_KEY, { mode: this.mode })
     },
     setMode(mode: DiffMode): void {
       this.mode = mode

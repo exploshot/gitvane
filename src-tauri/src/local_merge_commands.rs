@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
@@ -7,7 +6,7 @@ use shared_types::{
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestState,
     LocalRepositoryIdentity, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
-use tauri::{Manager, Window};
+use tauri::Window;
 
 use workspace_runtime::mutations::MutationOperation;
 
@@ -15,10 +14,9 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_repository_identity_operation, run_repository_mutation, GitOperationKind,
 };
+use crate::local_command_support::{repository_path_str, store, unix_timestamp_secs};
 use gitvane_core::stack_journal::block_on;
 
-const STORE_UNAVAILABLE: &str = "local pull request store is not registered";
-const INVALID_REPOSITORY_PATH: &str = "local merge repository path is not UTF-8";
 const CLOCK_UNAVAILABLE: &str = "local merge projection timestamp is unavailable";
 const MERGED_PULL_REQUEST_MISSING: &str = "merged local pull request is missing";
 const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unreadable";
@@ -27,13 +25,6 @@ const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unrea
 enum MergeGateInputs {
     Ready { checks: LocalCheckVerdict, unresolved_threads: u64 },
     Refused(LocalMergeRefusal),
-}
-
-fn store(window: &Window) -> Result<Arc<store::SqlStore>, IpcError> {
-    window
-        .try_state::<Arc<store::SqlStore>>()
-        .map(|state| Arc::clone(state.inner()))
-        .ok_or_else(|| Error::Ipc { detail: STORE_UNAVAILABLE.to_owned() }.into())
 }
 
 fn unresolved_thread_count_for_merge(
@@ -79,22 +70,12 @@ fn merge_gate_inputs(
     }
 }
 
-fn timestamp() -> Result<i64, Error> {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNAVAILABLE.to_owned() })?
-        .as_secs();
-    i64::try_from(seconds).map_err(|_| Error::Validation { reason: CLOCK_UNAVAILABLE.to_owned() })
-}
-
 fn publish_merged_projection(
     store: &store::SqlStore,
     path: &std::path::Path,
     id: &LocalPullRequestId,
 ) -> Result<(), Error> {
-    let repo = path
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+    let repo = repository_path_str(path)?;
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     let value = match git_engine::open_local_pull_request(repo, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => value,
@@ -119,7 +100,7 @@ fn publish_merged_projection(
     };
     block_on(store.upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
         record,
-        projected_at: timestamp()?,
+        projected_at: unix_timestamp_secs(CLOCK_UNAVAILABLE)?,
     }))
 }
 
@@ -136,9 +117,7 @@ pub async fn merge_local_pull_request(
     let gate_head_oid = request.expected_head_oid.clone();
     let gate =
         run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, move |path| {
-            let path = path
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+            let path = repository_path_str(&path)?;
             Ok(merge_gate_inputs(gate_store.as_ref(), path, &gate_id, &gate_head_oid))
         })
         .await?;

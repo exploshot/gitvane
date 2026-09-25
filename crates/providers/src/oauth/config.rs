@@ -4,6 +4,7 @@ use shared_types::provider::{
     ProviderScopeProfile,
 };
 
+use crate::contract::auth::cloud_oauth_grant;
 use crate::contract::identity::ProviderKind;
 
 pub const GITHUB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITHUB_CLIENT_ID";
@@ -74,10 +75,7 @@ impl OAuthClientConfig {
     }
 
     pub fn grant(&self) -> ProviderOAuthGrant {
-        match self.kind {
-            ProviderKind::GitHub => ProviderOAuthGrant::DeviceCode,
-            ProviderKind::GitLab => ProviderOAuthGrant::AuthorizationCodePkce,
-        }
+        cloud_oauth_grant(self.kind)
     }
 
     pub fn scopes(&self, profile: ProviderScopeProfile) -> Vec<String> {
@@ -112,33 +110,16 @@ pub fn availability() -> ProviderOAuthAvailability {
                     Err(_) => (false, Some(INVALID_CLIENT_ID.to_owned())),
                 };
                 ProviderOAuthProviderAvailability {
-                    kind: wire_kind(kind),
+                    kind,
                     configured,
                     configuration_error,
                     client_id_variable: client_id_variable(kind).to_owned(),
                     scopes: scopes_for(kind, ProviderScopeProfile::Full),
                     read_only_scopes: scopes_for(kind, ProviderScopeProfile::ReadOnly),
-                    grant: match kind {
-                        ProviderKind::GitHub => ProviderOAuthGrant::DeviceCode,
-                        ProviderKind::GitLab => ProviderOAuthGrant::AuthorizationCodePkce,
-                    },
+                    grant: cloud_oauth_grant(kind),
                 }
             })
             .collect(),
-    }
-}
-
-pub fn wire_kind(kind: ProviderKind) -> shared_types::provider::ProviderKind {
-    match kind {
-        ProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-        ProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-    }
-}
-
-pub fn domain_kind(kind: shared_types::provider::ProviderKind) -> ProviderKind {
-    match kind {
-        shared_types::provider::ProviderKind::GitHub => ProviderKind::GitHub,
-        shared_types::provider::ProviderKind::GitLab => ProviderKind::GitLab,
     }
 }
 

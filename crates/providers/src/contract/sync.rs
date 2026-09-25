@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
 use crate::contract::{
     identity::{AccountScope, RemoteRepositoryId},
     time::Timestamp,
 };
 use crate::transport::pagination::RateLimit;
+use crate::wire::invalid;
 
 pub const MAX_SYNC_LABELS: usize = 100;
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -30,10 +31,6 @@ const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
 const CURSOR_REPOSITORY_MISMATCH: &str =
     "pull request sync cursor does not match the current repository";
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
-}
 
 /// GitHub's fullDatabaseId is a BigInt scalar; the wire form may be a JSON
 /// number or a decimal string. This is the REST natural key, not a node ID.

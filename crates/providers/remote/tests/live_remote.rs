@@ -1092,10 +1092,11 @@ async fn cancelling_ssh_output_terminates_its_actual_child() {
     const PROCESS_POLL: Duration = Duration::from_millis(10);
     let root = tempfile::tempdir().unwrap();
     let executable = root.path().join("ssh-fixture");
+    let staged_executable = executable.with_extension("tmp");
     let pidfile = root.path().join("pid");
     let readyfile = root.path().join("ready");
     std::fs::write(
-        &executable,
+        &staged_executable,
         format!(
             r#"#!/bin/sh
 printf '%s' "$$" > {}
@@ -1107,7 +1108,8 @@ exec sleep 60
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&staged_executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::rename(&staged_executable, &executable).unwrap();
     let env = LiveEnv {
         host: "fixture.invalid".into(),
         port: 2222,

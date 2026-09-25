@@ -6,8 +6,8 @@ pub const DAEMON_ARTIFACT_FILENAME: &str = "gitvane-daemon";
 pub const DAEMON_ARTIFACT_SCHEMA_VERSION: u16 = 1;
 pub const MAX_DAEMON_ARTIFACT_MANIFEST_BYTES: usize = 4096;
 pub const MAX_DAEMON_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_VERSION_BYTES: usize = 128;
-const SHA256_HEX_BYTES: usize = 64;
+pub(crate) const MAX_VERSION_BYTES: usize = 128;
+pub(crate) const SHA256_HEX_BYTES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DaemonArtifactTarget {
@@ -121,19 +121,19 @@ pub fn decode_daemon_artifact_manifest(
     if manifest.byte_length == 0 || manifest.byte_length > MAX_DAEMON_ARTIFACT_BYTES {
         return Err(DaemonArtifactError::InvalidLength);
     }
-    if manifest.sha256.len() != SHA256_HEX_BYTES
-        || !manifest
-            .sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !valid_sha256_hex(&manifest.sha256) {
         return Err(DaemonArtifactError::InvalidDigest);
     }
     Ok(DaemonArtifactManifest(manifest))
 }
 
-fn valid_version(value: &str) -> bool {
+pub(crate) fn valid_version(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_VERSION_BYTES
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-+".contains(&byte))
+}
+
+pub(crate) fn valid_sha256_hex(value: &str) -> bool {
+    value.len() == SHA256_HEX_BYTES
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

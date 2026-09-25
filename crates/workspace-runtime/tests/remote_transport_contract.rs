@@ -22,7 +22,7 @@ fn cases() -> Vec<(Value, Value)> {
         ),
         (
             request("push", json!({"remoteName":"origin","branchName":"main","force":false})),
-            json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":null}}),
+            json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":null,"warnings":[]}}),
         ),
     ]
 }

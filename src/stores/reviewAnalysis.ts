@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   analyzePullRequest,
   getReviewAnalysis,
@@ -106,7 +107,7 @@ export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
       recovery: REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
     }
   }
-  return { message: reason instanceof Error ? reason.message : REVIEW_ANALYSIS_COPY.loadFailed, recovery: null }
+  return { message: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), recovery: null }
 }
 
 function fail(record: ReviewAnalysisRecord, reason: unknown): void {

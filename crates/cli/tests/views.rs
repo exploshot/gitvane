@@ -2,7 +2,7 @@ use clap::Parser;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{views, Cli, Command};
 use serde_json::{json, Value};
-use shared_types::Worktree;
+use shared_types::{DeleteRemoteBranchOutcome, PushOutcome, PushWarning, Worktree};
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
 
@@ -11,6 +11,26 @@ fn row(branch: &str, path: &str) -> Value {
 }
 fn result(rows: Vec<Value>) -> Vec<Worktree> {
     serde_json::from_value(json!(rows)).unwrap()
+}
+
+#[test]
+fn push_views_show_ignored_hook_warnings() {
+    let warnings = vec![PushWarning::IgnoredHook { path: "/repo/hooks/pre-push".into() }];
+    let pushed = PushOutcome {
+        remote_name: "origin".into(),
+        branch_name: "main".into(),
+        local_oid: "a".repeat(40),
+        advertised_remote_oid: None,
+        warnings: warnings.clone(),
+    };
+    let deleted = DeleteRemoteBranchOutcome {
+        remote_name: "origin".into(),
+        branch_name: "main".into(),
+        deleted_remote_oid: "a".repeat(40),
+        warnings,
+    };
+    assert!(views::push(&pushed).contains("hook '/repo/hooks/pre-push' was ignored"));
+    assert!(views::push_delete(&deleted).contains("hook '/repo/hooks/pre-push' was ignored"));
 }
 
 #[test]

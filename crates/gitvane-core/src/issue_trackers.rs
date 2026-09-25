@@ -145,6 +145,20 @@ async fn blocking_store<T: Send + 'static>(
         .map_err(|_| Error::Ipc { detail: STORAGE_TASK_FAILED.to_owned() })?
 }
 
+async fn previous_connection_at_origin(
+    service: &TrackerService,
+    connection: &TrackerConnection,
+) -> Result<Option<TrackerConnection>, Error> {
+    let store = Arc::clone(&service.store);
+    let connection_id = connection.connection_id.clone();
+    let previous =
+        blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
+    if previous.as_ref().is_some_and(|old| old.base_url != connection.base_url) {
+        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
+    }
+    Ok(previous)
+}
+
 fn issue_prefix(issue_id: &str) -> Result<&str, Error> {
     issue_tracker::validate_issue_id(issue_id)?;
     let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid(INVALID_ISSUE_KEY))?;
@@ -164,19 +178,15 @@ pub async fn connect_impl(
     connection: TrackerConnection,
     access_token: String,
 ) -> Result<TrackerPersistence, Error> {
-    let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
-    let store = Arc::clone(&service.store);
-    let connection_id = canonical.connection_id.clone();
-    let previous =
-        blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
-    if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
-        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
-    }
-    service.invalidate_connection(&canonical.connection_id).await?;
+    previous_connection_at_origin(service, &canonical).await?;
     let token = ApiToken::from_secret(access_token.into_bytes())?;
-    issue_tracker::connect(&canonical, token).await?;
+    let verified = issue_tracker::verify(&canonical, token).await?;
+    let _edit = service.edits.lock().await;
+    let previous = previous_connection_at_origin(service, &canonical).await?;
+    service.invalidate_connection(&canonical.connection_id).await?;
+    verified.save_credentials()?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;

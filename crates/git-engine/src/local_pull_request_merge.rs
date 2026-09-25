@@ -1,4 +1,4 @@
-use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
+use git2::{ErrorCode, IndexConflict, MergeOptions, Reference, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
@@ -6,8 +6,9 @@ use crate::local_pull_request::{
     local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
     MarkLocalPullRequestMergedOutcome,
 };
-use crate::repository::{git_err, open_repository};
-use crate::validation::validated_oid;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::repository::{git_err, observed_ref_target, open_repository};
+use crate::validation::canonical_oid;
 use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
@@ -20,7 +21,6 @@ pub const MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
 
@@ -176,7 +176,11 @@ pub fn merge_local_pull_request(
     match update {
         Ok(_) => {}
         Err(error) if error.code() == ErrorCode::Modified => {
-            let observed = observed_target(&repository, &request.target_branch)?;
+            let observed = observed_ref_target(
+                &repository,
+                &request.target_branch,
+                "observe_local_merge_target",
+            )?;
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: request.expected_base_oid.clone(),
                 observed,
@@ -246,7 +250,7 @@ fn validate_failed_checks(failed: &[String]) -> Result<(), Error> {
 
 fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error> {
     if request.target_branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES
-        || !request.target_branch.starts_with(LOCAL_BRANCH_PREFIX)
+        || !request.target_branch.starts_with(LOCAL_BRANCH_REF_PREFIX)
         || !Reference::is_valid_name(&request.target_branch)
     {
         return Err(validation("local merge target branch is invalid"));
@@ -258,14 +262,6 @@ fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error>
         validate_message(message)?;
     }
     Ok(())
-}
-
-fn canonical_oid(value: &str, field: &'static str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
-    if oid.is_zero() || oid.to_string() != value {
-        return Err(validation(field));
-    }
-    Ok(oid)
 }
 
 fn merge_message(request: &MergeLocalPullRequestRequest, title: &str) -> Result<String, Error> {
@@ -292,7 +288,7 @@ fn validate_message(message: &str) -> Result<(), Error> {
 
 fn dirty_target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<String>, Error> {
     let branch = target_branch
-        .strip_prefix(LOCAL_BRANCH_PREFIX)
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation("local merge target branch is invalid"))?;
     let worktrees = list_worktrees(repo_path)?;
     if worktrees.len() > MAX_LOCAL_MERGE_WORKTREES {
@@ -354,14 +350,6 @@ fn conflict_path(conflict: &IndexConflict) -> Result<String, Error> {
     }
     String::from_utf8(raw.to_vec())
         .map_err(|_| validation("merge conflict path is not valid UTF-8"))
-}
-
-fn observed_target(repository: &Repository, name: &str) -> Result<Option<String>, Error> {
-    match repository.find_reference(name) {
-        Ok(reference) => Ok(reference.target().map(|oid| oid.to_string())),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err("observe_local_merge_target", error)),
-    }
 }
 
 fn validation(reason: &'static str) -> Error {

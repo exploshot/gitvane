@@ -18,8 +18,8 @@ use shared_types::{
 };
 use stack_interop_support::{
     assert_files_unchanged, assert_validation, branch_commit, commit_on, edge_triples, file_states,
-    git_dir, main_tip, native_stack, node_names, ref_snapshot, repo_path, request, set_branch,
-    stack_rejection, IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
+    git_dir, install_capture, main_tip, native_stack, node_names, ref_snapshot, repo_path, request,
+    set_branch, stack_rejection, IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::GhStack;
@@ -29,16 +29,13 @@ const BUSY_STATE_FILES: [&str; 2] = ["gh-stack-rebase-state", "gh-stack-modify-s
 const UPSTREAM_SCHEMA: &str = include_str!("fixtures/stack_interop/gh_stack/schema.json");
 const CAPTURED_DOCUMENT: &str = include_str!("fixtures/stack_interop/gh_stack/captured.json");
 const EXPECTED_SCHEMA_PROPERTIES: usize = 15;
-const CAPTURED_ALPHA_ONE: &str = "feature/alpha-one";
-const CAPTURED_ALPHA_TWO: &str = "feature/alpha-two";
-const CAPTURED_BETA_ONE: &str = "feature/beta-one";
-const CAPTURED_BETA_TWO: &str = "feature/beta-two";
-const CAPTURED_ALPHA_ONE_PR: u64 = 101;
-const CAPTURED_ALPHA_TWO_PR: u64 = 102;
-const CAPTURED_BETA_ONE_PR: u64 = 103;
-const CAPTURED_BETA_TWO_PR: u64 = 104;
-const EXPECTED_CAPTURED_STACKS: usize = 2;
-const EXPECTED_CAPTURED_HINTS: usize = 4;
+const CAPTURED_REFS: &str = include_str!("fixtures/stack_interop/gh_stack/captured_refs.txt");
+const CAPTURED_BRANCH_ONE: &str = "layer-one";
+const CAPTURED_BRANCH_TWO: &str = "layer-two";
+const CAPTURED_MAIN_OID: &str = "05a4dc7fe74b6b7f7e95749243b013fb64d13640";
+const CAPTURED_BRANCH_ONE_OID: &str = "80318d9a2373e323585985a18e9a02e176505634";
+const EXPECTED_CAPTURED_REFS: usize = 3;
+const EXPECTED_CAPTURED_BRANCHES: usize = 2;
 const PULL_REQUEST_NUMBER: u64 = 7;
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
@@ -715,86 +712,66 @@ fn every_upstream_schema_property_and_the_required_minimum_are_accepted() {
     assert_eq!(node_names(&preview.stacks[0]), [BRANCH_A]);
 }
 
-fn write_captured_metadata(fixture: &BareRemoteFixture) -> (Oid, Oid, Oid, Oid, Oid, Oid) {
+fn write_captured_metadata(fixture: &BareRemoteFixture) -> (Oid, Oid, Oid) {
+    let objects = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stack_interop/gh_stack/objects");
+    install_capture(fixture, &objects, CAPTURED_REFS, EXPECTED_CAPTURED_REFS);
     let repo = &fixture.local;
     let main = main_tip(repo);
-    let drifted_base = commit_on(repo, &[main], "trunk-advance-one");
-    let advanced_main = commit_on(repo, &[drifted_base], "trunk-advance-two");
-    set_branch(repo, MAIN_BRANCH, advanced_main);
-    let alpha_one = branch_commit(repo, CAPTURED_ALPHA_ONE, advanced_main);
-    let alpha_two = branch_commit(repo, CAPTURED_ALPHA_TWO, alpha_one);
-    let beta_one = branch_commit(repo, CAPTURED_BETA_ONE, drifted_base);
-    let beta_two = branch_commit(repo, CAPTURED_BETA_TWO, beta_one);
-    let document = CAPTURED_DOCUMENT
-        .replace("{{MAIN_HEAD}}", &advanced_main.to_string())
-        .replace("{{ALPHA_ONE_HEAD}}", &alpha_one.to_string())
-        .replace("{{ALPHA_TWO_HEAD}}", &alpha_two.to_string())
-        .replace("{{DRIFTED_BASE}}", &drifted_base.to_string())
-        .replace("{{BETA_ONE_HEAD}}", &beta_one.to_string())
-        .replace("{{BETA_TWO_HEAD}}", &beta_two.to_string());
-    std::fs::write(metadata_path(fixture), document).unwrap();
-    (advanced_main, drifted_base, alpha_one, alpha_two, beta_one, beta_two)
+    let branch_one = repo.refname_to_id(&format!("refs/heads/{CAPTURED_BRANCH_ONE}")).unwrap();
+    let branch_two = repo.refname_to_id(&format!("refs/heads/{CAPTURED_BRANCH_TWO}")).unwrap();
+    assert_eq!(main.to_string(), CAPTURED_MAIN_OID);
+    assert_eq!(branch_one.to_string(), CAPTURED_BRANCH_ONE_OID);
+    std::fs::write(metadata_path(fixture), CAPTURED_DOCUMENT).unwrap();
+    (main, branch_one, branch_two)
 }
 
 #[test]
-fn captured_document_with_two_stacks_a_drifted_base_and_mixed_pull_request_fields_imports() {
+fn gh_stack_v011_local_capture_imports_without_optional_ids_or_heads() {
     let fixture = BareRemoteFixture::new("interop-gh-captured");
-    let (main, drifted_base, alpha_one, alpha_two, beta_one, beta_two) =
-        write_captured_metadata(&fixture);
+    let (main, branch_one, branch_two) = write_captured_metadata(&fixture);
+    let captured: Value = serde_json::from_str(CAPTURED_DOCUMENT).unwrap();
+    let stacks = captured["stacks"].as_array().unwrap();
+    assert_eq!(stacks.len(), 1);
+    assert!(stacks[0].get("id").is_none());
+    assert!(stacks[0].get("number").is_none());
+    let captured_branches = stacks[0]["branches"].as_array().unwrap();
+    assert_eq!(captured_branches.len(), EXPECTED_CAPTURED_BRANCHES);
+    assert!(captured_branches.iter().all(|branch| branch.get("head").is_none()));
+    assert_eq!(CAPTURED_REFS.lines().count(), EXPECTED_CAPTURED_REFS);
     let files = file_states(&[metadata_path(&fixture)]);
     let refs = ref_snapshot(&fixture.local);
+    assert!(refs.len() >= EXPECTED_CAPTURED_REFS);
 
     let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
     assert_eq!(detection.format, "gh-stack-json");
     assert_eq!(detection.version, "1");
-
     let request = request(&fixture, TOOL);
     let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
-    assert_eq!(preview.stacks.len(), EXPECTED_CAPTURED_STACKS);
+    assert_eq!(preview.stacks.len(), 1);
     assert!(preview.unimportable.is_empty());
+    assert!(preview.binding_hints.is_empty());
     assert!(preview.frozen_branches.is_empty());
-
-    let alpha = &preview.stacks[0];
-    assert_eq!(node_names(alpha), [CAPTURED_ALPHA_ONE, CAPTURED_ALPHA_TWO]);
+    let imported = &preview.stacks[0];
+    assert_eq!(imported.nodes.len(), EXPECTED_CAPTURED_BRANCHES);
+    assert_eq!(node_names(imported), [CAPTURED_BRANCH_ONE, CAPTURED_BRANCH_TWO]);
     assert_eq!(
-        edge_triples(alpha),
+        edge_triples(imported),
         [
-            (CAPTURED_ALPHA_ONE.to_string(), MAIN_BRANCH.to_string(), main.to_string()),
-            (CAPTURED_ALPHA_TWO.to_string(), CAPTURED_ALPHA_ONE.to_string(), alpha_one.to_string()),
+            (CAPTURED_BRANCH_ONE.to_string(), MAIN_BRANCH.to_string(), main.to_string()),
+            (
+                CAPTURED_BRANCH_TWO.to_string(),
+                CAPTURED_BRANCH_ONE.to_string(),
+                branch_one.to_string()
+            ),
         ]
     );
-    assert!(alpha.nodes.iter().any(|node| node.tip_oid == alpha_two.to_string()));
-
-    let beta = &preview.stacks[1];
-    assert_eq!(node_names(beta), [CAPTURED_BETA_ONE, CAPTURED_BETA_TWO]);
-    assert_eq!(
-        edge_triples(beta),
-        [
-            (CAPTURED_BETA_ONE.to_string(), MAIN_BRANCH.to_string(), drifted_base.to_string()),
-            (CAPTURED_BETA_TWO.to_string(), CAPTURED_BETA_ONE.to_string(), beta_one.to_string()),
-        ]
-    );
-    assert!(beta.nodes.iter().any(|node| node.tip_oid == beta_two.to_string()));
-
-    let expected_hints: Vec<StackImportBindingHint> = [
-        (CAPTURED_ALPHA_ONE, CAPTURED_ALPHA_ONE_PR),
-        (CAPTURED_ALPHA_TWO, CAPTURED_ALPHA_TWO_PR),
-        (CAPTURED_BETA_ONE, CAPTURED_BETA_ONE_PR),
-        (CAPTURED_BETA_TWO, CAPTURED_BETA_TWO_PR),
-    ]
-    .into_iter()
-    .map(|(branch_name, change_request_number)| StackImportBindingHint {
-        branch_name: branch_name.to_string(),
-        change_request_number,
-    })
-    .collect();
-    assert_eq!(expected_hints.len(), EXPECTED_CAPTURED_HINTS);
-    assert_eq!(preview.binding_hints, expected_hints);
-
+    assert_eq!(imported.nodes[1].tip_oid, branch_two.to_string());
     let plan =
         confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
-    assert_eq!(plan.imported_stacks.len(), EXPECTED_CAPTURED_STACKS);
-
+    assert_eq!(plan.imported_stacks.len(), 1);
+    assert_eq!(plan.imported_stacks[0].nodes, imported.nodes);
+    assert_eq!(plan.imported_stacks[0].edges, imported.edges);
     assert_files_unchanged(&files);
     assert_eq!(ref_snapshot(&fixture.local), refs);
 }

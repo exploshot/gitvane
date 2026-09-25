@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::Result;
 
-use crate::sql::db_models::{DbNewWorktree, DbWorktree};
+use crate::sql::db_models::DbWorktree;
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::WORKTREE_LIST_LIMIT;
 use crate::sql::records::WorktreeRecord;
@@ -29,7 +29,7 @@ impl WorktreeRepository {
             .map_err(|error| map_backend_error(UPSERT_OPERATION, WORKTREE_TABLE, error))?;
         if updated == 0 {
             diesel::insert_into(worktree_dsl::worktree)
-                .values(DbNewWorktree::from_record(record))
+                .values(DbWorktree::from_record(record))
                 .execute(conn)
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, WORKTREE_TABLE, error))?;
         }

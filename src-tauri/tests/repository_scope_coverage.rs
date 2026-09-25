@@ -75,6 +75,11 @@ const REMOTE_CONTROL_COMMANDS: [(&str, &str, &str, &str, bool); 4] = [
 ];
 const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
+const REMOTE_SERVICE_TYPE: &str = "RemoteConnectionService";
+const AUTHORITY_CHECK: &str = "authority";
+const AUTHORITY_CHOKEPOINT: &str = "authorize";
+const WINDOW_ARGUMENT: &str = "window";
+const AUTHORITY_REFUSAL_MAPPING: &str = "map_err";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
 const DEPENDENCY_INSIGHTS_SOURCE: &str = "src/ipc/dependency_insights.rs";
@@ -240,7 +245,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 57] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -292,6 +297,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 57] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    // see NGG-553: transforms an admitted immutable history snapshot.
+    ("../crates/workspace-runtime/src/history_index.rs", "index_snapshot"),
     // see NGG-509
     ("../crates/workspace-runtime/src/history_index.rs", "reindex_pin"),
     // see NGG-474
@@ -3584,16 +3591,12 @@ fn verify_request_chokepoint(method: &syn::ImplItemFn, window_first: bool) -> Re
             format!("RemoteRoute::{name} must send (&window, endpoint, ..) through self.service")
         });
     }
-    let checked = match method.block.stmts.first() {
-        Some(syn::Stmt::Expr(Expr::Try(first), Some(_))) => match first.expr.as_ref() {
-            Expr::MethodCall(mapped) => matches!(mapped.receiver.as_ref(), Expr::MethodCall(auth)
-                if auth.method == "authority" && is_ident(&auth.receiver, "self")
-                    && auth.args.len() == 1 && is_ident(&auth.args[0], "window")),
-            _ => false,
-        },
-        _ => false,
-    };
-    let ordered = checked && calls.calls.iter().filter(|c| *c == "authority").count() == 1;
+    let checked = matches!(method.block.stmts.first(),
+        Some(syn::Stmt::Expr(Expr::Try(first), Some(_)))
+            if is_self_window_call(&first.expr, AUTHORITY_CHOKEPOINT));
+    let ordered = checked
+        && calls.calls.iter().filter(|c| *c == AUTHORITY_CHOKEPOINT).count() == 1
+        && !calls.calls.iter().any(|c| c == AUTHORITY_CHECK);
     let delegated = matches!(scan.requests.as_slice(), [sent]
         if field_chain(&sent.receiver) == ["self", "0", "registry"]
             && sent.args.len() == 3
@@ -3602,7 +3605,45 @@ fn verify_request_chokepoint(method: &syn::ImplItemFn, window_first: bool) -> Re
             && is_ident(&sent.args[1], "endpoint")
             && is_ident(&sent.args[2], "operation"));
     (ordered && delegated).then_some(()).ok_or_else(|| {
-        format!("RemoteConnectionService::{name} must check authority(window) before delegating")
+        format!(
+            "{REMOTE_SERVICE_TYPE}::{name} must call {AUTHORITY_CHOKEPOINT}(window)? before \
+             delegating"
+        )
+    })
+}
+
+fn is_self_window_call(expr: &Expr, method: &str) -> bool {
+    matches!(expr, Expr::MethodCall(call) if call.method == method
+        && is_ident(&call.receiver, "self")
+        && call.args.len() == 1
+        && is_ident(&call.args[0], WINDOW_ARGUMENT))
+}
+
+fn verify_authority_chokepoint(method: &syn::ImplItemFn) -> Result<(), String> {
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&method.block);
+    let mapped = matches!(method.block.stmts.as_slice(),
+        [syn::Stmt::Expr(Expr::MethodCall(mapped), None)]
+            if mapped.method == AUTHORITY_REFUSAL_MAPPING
+                && is_self_window_call(&mapped.receiver, AUTHORITY_CHECK)
+                && matches!(mapped.args.first(), Some(Expr::Closure(closure))
+                    if mapped.args.len() == 1
+                        && closure.inputs.len() == 1
+                        && matches!(closure.inputs.iter().next(), Some(Pat::Wild(_)))
+                        && matches!(closure.body.as_ref(), Expr::Call(call)
+                            if matches!(call.func.as_ref(), Expr::Path(path)
+                                if path.path.segments.len() == 2
+                                    && path.path.segments[0].ident == "super"
+                                    && path.path.segments[1].ident == "transport")
+                                && matches!(call.args.first(), Some(argument)
+                                    if call.args.len() == 1
+                                        && is_ident(argument, "AUTHORITY_REFUSED")))));
+    let single = calls.calls.iter().filter(|c| *c == AUTHORITY_CHECK).count() == 1;
+    (mapped && single).then_some(()).ok_or_else(|| {
+        format!(
+            "{REMOTE_SERVICE_TYPE}::{AUTHORITY_CHOKEPOINT} must return exactly one mapped \
+             self.{AUTHORITY_CHECK}(window)"
+        )
     })
 }
 
@@ -3647,10 +3688,12 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
     let listed: BTreeSet<String> =
         REMOTE_CONTROL_COMMANDS.iter().map(|(_, helper, ..)| (*helper).to_owned()).collect();
     assert_eq!(control_helpers, listed, "every control helper must be audited by name");
+    verify_authority_chokepoint(impl_method(&service, REMOTE_SERVICE_TYPE, AUTHORITY_CHOKEPOINT))
+        .unwrap_or_else(|reason| panic!("{reason}"));
     for name in ["request", "request_bound"] {
         let method = impl_method(&routing, "RemoteRoute", name);
         verify_request_chokepoint(method, true).unwrap_or_else(|reason| panic!("{reason}"));
-        let method = impl_method(&service, "RemoteConnectionService", name);
+        let method = impl_method(&service, REMOTE_SERVICE_TYPE, name);
         verify_request_chokepoint(method, false).unwrap_or_else(|reason| panic!("{reason}"));
     }
     let ipc = parse(IPC_COMMAND_MODULE);
@@ -4069,6 +4112,49 @@ fn remote_control_audit_rejects_a_fall_through_redirect_or_dropped_authority() {
         }
     };
     assert!(verify_request_chokepoint(&unauthorised, false).is_err());
+    let discarded: syn::ImplItemFn = syn::parse_quote! {
+        pub async fn request(
+            &self, window: &RegisteredRemoteWindow, endpoint: &str, operation: RepositoryOperation,
+        ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+            let _ = self.authorize(window);
+            self.0.registry.request(&window.0.owner, endpoint, operation).await
+        }
+    };
+    assert!(verify_request_chokepoint(&discarded, false).is_err());
+    let bypassed: syn::ImplItemFn = syn::parse_quote! {
+        pub async fn request(
+            &self, window: &RegisteredRemoteWindow, endpoint: &str, operation: RepositoryOperation,
+        ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+            self.authority(window).map_err(|_| super::transport(AUTHORITY_REFUSED))?;
+            self.0.registry.request(&window.0.owner, endpoint, operation).await
+        }
+    };
+    assert!(verify_request_chokepoint(&bypassed, false).is_err());
+    let hollow: syn::ImplItemFn = syn::parse_quote! {
+        fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+            Ok(())
+        }
+    };
+    assert!(verify_authority_chokepoint(&hollow).is_err());
+    let ignored: syn::ImplItemFn = syn::parse_quote! {
+        fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+            let _ = self.authority(window);
+            Ok(())
+        }
+    };
+    assert!(verify_authority_chokepoint(&ignored).is_err());
+    let swallowed: syn::ImplItemFn = syn::parse_quote! {
+        fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+            self.authority(window).or(Ok(()))
+        }
+    };
+    assert!(verify_authority_chokepoint(&swallowed).is_err());
+    let wrong_mapper: syn::ImplItemFn = syn::parse_quote! {
+        fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+            self.authority(window).map_err(|_| super::transport("wrong reason"))
+        }
+    };
+    assert!(verify_authority_chokepoint(&wrong_mapper).is_err());
 }
 
 #[test]

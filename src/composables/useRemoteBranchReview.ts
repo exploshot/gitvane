@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   remoteBranchReviewUnavailableCopy,
   openChangeRequestInBrowser,
@@ -26,10 +27,6 @@ function accountPopulation(): string {
     .map((account) => account.connectionId)
     .sort()
     .join('\u0000')
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : 'Unable to resolve this pull request.'
 }
 
 export function useRemoteBranchReview(branch: Ref<BranchRef>) {
@@ -101,7 +98,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     } catch (reason: unknown) {
       if (owned !== token || !current(request)) return
       state.value = 'error'
-      error.value = errorMessage(reason)
+      error.value = errorMessage(reason, 'Unable to resolve this pull request.')
     }
   }
 

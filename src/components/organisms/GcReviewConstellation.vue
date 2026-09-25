@@ -45,6 +45,7 @@ import {
   REVIEW_CANVAS_SIMPLIFY_ZOOM,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
+  REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD,
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
@@ -347,7 +348,7 @@ function diffFor(fileId: string): DiffFile | null {
 }
 
 function hasLongDiff(diff: DiffFile | null): boolean {
-  return (diff?.hunks.reduce((total, hunk) => total + hunk.lines.length, 0) ?? 0) > 15
+  return (diff?.hunks.reduce((total, hunk) => total + hunk.lines.length, 0) ?? 0) > REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD
 }
 
 function emitDetailOpen(trigger: HTMLElement, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {

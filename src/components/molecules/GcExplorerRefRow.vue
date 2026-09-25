@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
@@ -59,7 +60,7 @@ const actions = useBranchActions(toRef(props, 'branch'))
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
+  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -174,7 +175,7 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'view-changes') remoteReview.openReview('files')
   else if (action === 'review') {
     try { await remoteReview.openBrowser() }
-    catch (reason: unknown) { error.value = reason instanceof Error ? reason.message : branchCopy.failed }
+    catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
   }
   else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
@@ -297,6 +298,7 @@ async function chooseContextAction(action: string): Promise<void> {
       <div class="flex flex-col gap-gc-8">
         <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
         <p v-if="notice !== null" role="status" data-ui="branch-action.notice" class="text-gc-13 text-tx">{{ notice }}</p>
+        <p v-for="warning in warnings" :key="warning" role="status" data-ui="branch-action.warning" class="text-gc-13 text-tx">{{ warning }}</p>
         <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
       </div>
     </GcModal>

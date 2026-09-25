@@ -572,8 +572,10 @@ impl Workers {
         let markers = fixture.root.join("markers");
         fs::create_dir(&markers).unwrap();
         let helper = fixture.root.join("marker-helper.sh");
-        fs::write(&helper, HELPER_SCRIPT).unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let staged_helper = helper.with_extension("tmp");
+        fs::write(&staged_helper, HELPER_SCRIPT).unwrap();
+        fs::set_permissions(&staged_helper, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::rename(&staged_helper, &helper).unwrap();
         let home = fixture.root.join("home");
         let directory = home.join(".config").join("gitvane");
         fs::create_dir_all(&directory).unwrap();

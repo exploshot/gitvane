@@ -7,8 +7,6 @@ import { STACK_COPY } from '@/constants/stacks'
 import type { DiffLineOrigin } from '@/types/generated/bindings'
 
 export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
-export type WorkspaceTone = 'muted' | 'current' | 'accent' | 'tag'
-export type WorkspaceRowState = 'default' | 'active' | 'current'
 
 export const REF_TONES = {
   head: 'border-ref-teal-edge bg-ref-teal text-teal',
@@ -28,19 +26,6 @@ export const REF_ICONS = {
   pending: 'plus',
 } as const satisfies Record<RefTone, IconName>
 
-export const WORKSPACE_ICON_TONES = {
-  muted: 'text-tx3',
-  current: 'text-teal',
-  accent: 'text-ac',
-  tag: 'text-amber',
-} as const satisfies Record<WorkspaceTone, string>
-
-export const WORKSPACE_ROW_STATES = {
-  default: 'text-tx2',
-  active: 'bg-acbg text-tx',
-  current: 'bg-branch-current text-tx',
-} as const satisfies Record<WorkspaceRowState, string>
-
 export const GRAPH_COLUMNS = {
   rail: 'w-gc-150 shrink-0',
   commit: 'min-w-0 flex-1',
@@ -54,18 +39,6 @@ export const AVATAR_SIZES = {
   detail: 'h-gc-26 w-gc-26 text-gc-10',
   rail: 'h-gc-30 w-gc-30 text-gc-11',
 } as const
-
-export const DIFF_ORIGIN_TONES = {
-  context: 'text-tx2',
-  addition: 'bg-diff-addition-bg text-diff-addition',
-  deletion: 'bg-diff-deletion-bg text-diff-deletion',
-} as const satisfies Record<DiffLineOrigin, string>
-
-export const DIFF_GUTTER_TONES = {
-  context: 'text-tx3',
-  addition: 'text-green',
-  deletion: 'text-red',
-} as const satisfies Record<DiffLineOrigin, string>
 
 export const DIFF_STAT_BAR_TONES = {
   context: 'bg-elev2',

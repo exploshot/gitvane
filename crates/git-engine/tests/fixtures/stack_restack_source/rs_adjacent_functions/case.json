@@ -1,0 +1,5 @@
+{
+  "source_file": "module.rs",
+  "line_merge_conflicts": true,
+  "false_positive_conflict": true
+}

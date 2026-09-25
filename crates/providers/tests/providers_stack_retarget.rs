@@ -13,7 +13,10 @@ use providers::transport::{
     diagnostics::ConnectionFailure, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
     TransportFault, TransportResult,
 };
-use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
+use providers::{
+    github::{parse_provider_stack, GithubAdapter},
+    gitlab::GitlabAdapter,
+};
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     Method, Request, StatusCode,
@@ -446,12 +449,43 @@ async fn github_create_stack_readback_transport_failure_is_uncertain_without_ret
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7)])),
         response(github_repository(scope.instance())),
-        transport_failure(),
+        Err(TransportFault::with_error(
+            ConnectionFailure::Protocol,
+            Error::Provider {
+                provider: "GitHub".to_owned(),
+                detail: format!("{SECRET}: <html>Not Found</html>"),
+            },
+        )),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
-    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("provider transport failed")
+            && !detail.contains(SECRET)
+            && !detail.contains("<html>")
+    ));
     transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_create_stack_readback_repository_error_has_sanitized_detail() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
+    transport.assert_exhausted(5);
 }
 
 #[tokio::test]
@@ -489,6 +523,26 @@ async fn github_add_to_stack_readback_missing_member_is_post_send_without_retry(
 }
 
 #[tokio::test]
+async fn github_add_to_stack_readback_repository_error_has_sanitized_detail() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
+    transport.assert_exhausted(5);
+}
+
+#[tokio::test]
 async fn github_unstack_confirms_after_readback_without_the_member() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
@@ -501,6 +555,72 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
     let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(4);
+}
+
+async fn github_unstack_after_missing_stack_readback(body: &[u8]) -> WriteOutcome<ProviderStack> {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: body.to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    transport.assert_exhausted(4);
+    outcome
+}
+
+#[tokio::test]
+async fn github_unstack_confirms_after_documented_json_404_readback() {
+    let outcome = github_unstack_after_missing_stack_readback(
+        include_str!("fixtures/github/stacks/missing.json").as_bytes(),
+    )
+    .await;
+    let WriteOutcome::Confirmed(stack) = outcome else {
+        panic!("expected a confirmed unstack, got {outcome:?}");
+    };
+    assert_eq!(stack.number, 1);
+    assert!(stack.pull_requests.is_empty());
+}
+
+#[tokio::test]
+async fn github_unstack_is_uncertain_after_non_json_404_readback() {
+    let outcome = github_unstack_after_missing_stack_readback(b"<html>Not Found</html>").await;
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains("<html>")
+    ));
+}
+
+#[tokio::test]
+async fn github_unstack_repository_missing_after_post_is_uncertain() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: include_str!("fixtures/github/stacks/missing.json").as_bytes().to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[2].method(), Method::GET);
+    assert!(requests[2].url().path().ends_with("/repos/group/project"));
 }
 
 #[tokio::test]
@@ -599,4 +719,132 @@ async fn github_list_stacks_paginates_across_pages() {
         first.items.iter().chain(&second.items).map(|stack| stack.number).collect();
     assert_eq!(numbers, [1, 2]);
     transport.assert_exhausted(4);
+}
+
+#[test]
+fn github_live_stack_list_and_details_match_the_decoder() {
+    let list: Value =
+        serde_json::from_str(include_str!("fixtures/github/stacks/list.json")).unwrap();
+    let listed = list.as_array().unwrap();
+    assert_eq!(listed.len(), 3);
+    let parsed = listed.iter().map(parse_provider_stack).collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(parsed.len(), listed.len());
+    assert_eq!(parsed.iter().map(|stack| stack.number).collect::<Vec<_>>(), [15, 12, 5]);
+    assert_eq!(parsed.iter().map(|stack| stack.pull_requests.len()).sum::<usize>(), 11);
+
+    let details = [
+        (include_str!("fixtures/github/stacks/stack-15.json"), 15, 2),
+        (include_str!("fixtures/github/stacks/stack-12.json"), 12, 6),
+        (include_str!("fixtures/github/stacks/stack-5.json"), 5, 3),
+    ];
+    assert_eq!(details.len(), listed.len());
+    for (body, number, pull_request_count) in details {
+        let value: Value = serde_json::from_str(body).unwrap();
+        let embedded = value["pull_requests"].as_array().unwrap();
+        assert_eq!(embedded.len(), pull_request_count);
+        let stack = parse_provider_stack(&value).unwrap();
+        assert_eq!(stack.number, number);
+        assert_eq!(stack.pull_requests.len(), embedded.len());
+        assert_eq!(stack.base_ref, "main");
+    }
+    assert_eq!(parsed[0].pull_requests[0].state, StackPullRequestState::Open);
+    assert_eq!(parsed[1].pull_requests[0].state, StackPullRequestState::Merged);
+    assert_eq!(parsed[1].pull_requests[1].state, StackPullRequestState::Closed);
+}
+
+#[tokio::test]
+async fn github_missing_stack_uses_live_documented_404_as_not_found() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: include_str!("fixtures/github/stacks/missing.json").as_bytes().to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.get_stack(&identity(&scope), 999999).await.unwrap_err();
+    assert!(matches!(
+        error,
+        Error::ProviderResponse { status_code: 404, detail, .. }
+            if detail == "the requested native stack does not exist"
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_get_stack_retains_capability_absence_for_an_undocumented_404() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.get_stack(&identity(&scope), 3).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_get_stack_retains_capability_absence_for_a_non_json_404() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: b"<html>Not Found</html>".to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.get_stack(&identity(&scope), 3).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_stack_pagination_accepts_observed_numeric_repository_link() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let list: Value =
+        serde_json::from_str(include_str!("fixtures/github/stacks/list.json")).unwrap();
+    let listed = list.as_array().unwrap();
+    assert_eq!(listed.len(), 3);
+    let mut first_page = response(json!([listed[0]])).unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://api.github.com/repositories/1356496887/stacks?per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/1356496887/stacks?per_page=1&page=3>; rel=\"last\"",
+        ),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first_page), response(json!([listed[1]]))]);
+    let client = client(scope, transport.clone());
+    let segments = ["repositories", "1356496887", "stacks"];
+    let query = [("per_page", "1".to_string())];
+    let first = client
+        .stacks_page(&segments, &query, PageCursor::First, Capability::NativeStacks)
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0]["number"], 15);
+    let second = client
+        .stacks_page(&segments, &query, first.cursor().unwrap(), Capability::NativeStacks)
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0]["number"], 12);
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/repositories/1356496887/stacks");
+    assert_eq!(requests[1].url().query(), Some("per_page=1&page=2"));
 }

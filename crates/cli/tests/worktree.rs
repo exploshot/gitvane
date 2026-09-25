@@ -195,7 +195,8 @@ fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
 #[test]
 fn worktree_add_accepts_absolute_and_parent_relative_sibling_targets() {
     let fixture = common::repository();
-    let absolute = fixture.temp.path().join("absolute-linked");
+    let canonical_temp = fixture.temp.path().canonicalize().unwrap();
+    let absolute = canonical_temp.join("absolute-linked");
     std::fs::create_dir(&absolute).unwrap();
     let absolute_text = absolute.to_str().unwrap();
     let (exit, added) =
@@ -211,14 +212,23 @@ fn worktree_add_accepts_absolute_and_parent_relative_sibling_targets() {
     assert_success(&added, "worktree.add", "addWorktree");
     assert_eq!(
         added["result"]["data"]["worktree"]["path"],
-        fixture.temp.path().join("relative-linked").to_str().unwrap()
+        canonical_temp.join("relative-linked").to_str().unwrap()
     );
+    let (exit, state) = json_in(&fixture.path, ["worktree", "lock", "../relative-linked"]);
+    assert_eq!(exit, 0, "{state}");
+    assert_success(&state, "worktree.lock", "worktreeLock");
+    let (exit, state) = json_in(&fixture.path, ["worktree", "unlock", "../relative-linked"]);
+    assert_eq!(exit, 0, "{state}");
+    let (exit, state) =
+        json_in(&fixture.path, ["worktree", "remove", "../relative-linked", "--with-branch"]);
+    assert_eq!(exit, 0, "{state}");
+    assert_success(&state, "worktree.remove", "removeWorktreeWithBranch");
     let listed = fixture.repo.worktrees().unwrap();
-    let expected_population = [absolute, fixture.temp.path().join("relative-linked")]
+    let expected_population = [absolute, canonical_temp.join("relative-linked")]
         .iter()
         .filter(|path| path.exists())
         .count();
-    assert!(expected_population >= 2);
+    assert!(expected_population >= 1);
     assert_eq!(listed.len(), expected_population);
 }
 

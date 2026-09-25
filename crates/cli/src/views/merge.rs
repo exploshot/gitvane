@@ -1,4 +1,4 @@
-use git_engine::{MergeOutcome, MergeStatus};
+use shared_types::{MergeOutcome, MergeStatus};
 
 const MERGED: &str = "merged";
 const CONFLICTED: &str = "conflicted";

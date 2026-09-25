@@ -74,17 +74,8 @@ const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
-    PushRequest, RefUpdate, RemoteEntry,
+    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry,
 };
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PushRefspecRequest {
-    pub remote_name: String,
-    pub source_branch: String,
-    pub destination_branch: String,
-    pub expected_remote_oid: Option<String>,
-}
 
 struct PushTarget<'a> {
     remote_name: &'a str,
@@ -609,7 +600,7 @@ fn push_named_branch_with_checkpoint(
     let mut remote = find_remote(&repo, &remote_name)?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
-    let expected_mismatch = |_observed: Option<Oid>| Error::PushRejected {
+    let expected_mismatch = || Error::PushRejected {
         remote_name: remote_name.clone(),
         rejections: vec![PushRejection {
             ref_name: branch_ref.clone(),
@@ -617,7 +608,7 @@ fn push_named_branch_with_checkpoint(
         }],
     };
     if target.expected_oid.is_some() && advertised_oid != target.expected_oid {
-        return Err(expected_mismatch(advertised_oid));
+        return Err(expected_mismatch());
     }
     if let Some(remote_oid) = advertised_oid {
         if !target.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
@@ -641,7 +632,7 @@ fn push_named_branch_with_checkpoint(
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
             let result = if target.expected_oid.is_some() && observed != target.expected_oid {
-                Err(expected_mismatch(observed))
+                Err(expected_mismatch())
             } else {
                 checkpoint(TransportCheckpointPhase::PushBeforeUpload)
                     .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))

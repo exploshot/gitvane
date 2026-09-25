@@ -5,6 +5,7 @@ use std::{
 
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
+use shared_types::WorktreeLockRequest;
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
@@ -446,6 +447,107 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+}
+
+#[test]
+fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
+    let fixture = build_fixture("placement-policy");
+    let sibling = fixture.path.with_extension("linked");
+    let _ = std::fs::remove_dir_all(&sibling);
+    let relative =
+        format!("../{}", sibling.file_name().expect("sibling name").to_str().expect("UTF-8"));
+    let contained = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        &relative,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::ContainedInRepository,
+    )
+    .expect_err("contained placement must reject siblings");
+    assert!(matches!(contained, Error::Worktree { .. }));
+    assert!(!sibling.exists());
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        &relative,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("user chosen sibling must be accepted");
+    assert_eq!(added.worktree.path, sibling.to_str().expect("UTF-8"));
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &relative)
+        .expect("relative sibling state must resolve");
+    assert_eq!(state.worktree.path, added.worktree.path);
+    let locked = git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &WorktreeLockRequest { worktree_path: relative.clone(), locked: true, reason: None },
+    )
+    .expect("relative sibling lock must resolve");
+    assert!(locked.worktree.locked);
+    git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &WorktreeLockRequest { worktree_path: relative.clone(), locked: false, reason: None },
+    )
+    .expect("relative sibling unlock must resolve");
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &relative)
+        .expect("relative sibling removal must resolve");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!sibling.exists());
+}
+
+#[test]
+fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
+    let fixture = build_fixture("placement-rollback");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("first worktree must be created");
+    let empty = fixture.path.join("second-empty");
+    std::fs::create_dir(&empty).expect("empty destination must exist");
+    let branch = "branch-that-must-not-remain";
+    let error = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "second-empty",
+        branch,
+    )
+    .expect_err("duplicate worktree name must fail");
+    assert!(matches!(error, Error::Worktree { .. }));
+    assert!(empty.is_dir());
+    assert!(fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
+    git_engine::add_worktree(repo_path(&fixture), "second-worktree", "second-empty", branch)
+        .expect("retry with a free name must succeed");
+}
+
+#[test]
+#[cfg(unix)]
+fn user_chosen_absolute_alias_remains_addressable() {
+    let fixture = build_fixture("absolute-alias");
+    let parent = fixture.path.parent().expect("fixture parent");
+    let target = fixture.path.with_extension("alias-linked");
+    let _ = std::fs::remove_dir_all(&target);
+    let alias_parent = fixture.path.join("parent-alias");
+    std::os::unix::fs::symlink(parent, &alias_parent).expect("parent alias");
+    let alias = alias_parent.join(target.file_name().expect("target name"));
+    let alias_text = alias.to_str().expect("UTF-8 alias");
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        alias_text,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("absolute alias add");
+    assert_eq!(added.worktree.path, target.to_str().expect("UTF-8 target"));
+    let state = git_engine::get_worktree_state(repo_path(&fixture), alias_text)
+        .expect("absolute alias state");
+    assert_eq!(state.worktree.path, added.worktree.path);
+    let removed = git_engine::remove_worktree(repo_path(&fixture), alias_text)
+        .expect("absolute alias remove");
+    assert_eq!(removed.worktree.path, added.worktree.path);
 }
 
 #[test]

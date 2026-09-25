@@ -194,9 +194,9 @@ pub enum MutationResult {
     ContinueRebase(RebaseExecution),
     ResolveConflicts(()),
     AbortRebase(RebaseRecovery),
-    StartMerge(git_engine::MergeOutcome),
-    ContinueMerge(git_engine::MergeOutcome),
-    AbortMerge(git_engine::MergeOutcome),
+    StartMerge(shared_types::MergeOutcome),
+    ContinueMerge(shared_types::MergeOutcome),
+    AbortMerge(shared_types::MergeOutcome),
 
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),

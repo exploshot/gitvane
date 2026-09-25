@@ -49,6 +49,12 @@ const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreePlacement {
+    ContainedInRepository,
+    UserChosenPath,
+}
+
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
     worktree_records(&repo)
@@ -99,21 +105,61 @@ pub fn add_worktree(
     worktree_path: &str,
     branch_name: &str,
 ) -> Result<WorktreeState, Error> {
+    add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        WorktreePlacement::ContainedInRepository,
+    )
+}
+
+pub fn add_worktree_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_add_worktree_path(&repo, worktree_path)?;
-    let branch = find_or_create_branch(&repo, branch_name)?;
+    let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
+    ensure_worktree_name_available(&repo, name)?;
+    let existed = target_path.is_dir();
     if target_path.is_dir() {
         std::fs::remove_dir(&target_path)
             .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
     }
+    let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
+        Ok(branch) => branch,
+        Err(err) => {
+            if existed {
+                std::fs::create_dir(&target_path)
+                    .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+            }
+            return Err(err);
+        }
+    };
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    let worktree = repo
-        .worktree(name, &target_path, Some(&options))
-        .map_err(|err| git_err(ADD_OPERATION, err))?;
+    let worktree = match repo.worktree(name, &target_path, Some(&options)) {
+        Ok(worktree) => worktree,
+        Err(err) => {
+            if created_branch {
+                repo.find_branch(branch_name, BranchType::Local)
+                    .map_err(|error| git_err(ADD_OPERATION, error))?
+                    .delete()
+                    .map_err(|error| git_err(ADD_OPERATION, error))?;
+            }
+            if existed && !target_path.exists() {
+                std::fs::create_dir(&target_path)
+                    .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+            }
+            return Err(git_err(ADD_OPERATION, err));
+        }
+    };
     worktree_state(&repo, &worktree)
 }
 
@@ -124,21 +170,49 @@ pub fn add_worktree_from_start(
     branch_name: &str,
     start_point: &str,
 ) -> Result<WorktreeState, Error> {
+    add_worktree_from_start_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        start_point,
+        WorktreePlacement::ContainedInRepository,
+    )
+}
+
+pub fn add_worktree_from_start_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
-    resolve_add_worktree_path(&repo, worktree_path)?;
+    resolve_add_worktree_path(&repo, worktree_path, placement)?;
+    ensure_worktree_name_available(&repo, name)?;
     let request = shared_types::BranchCreateRequest {
         branch_name: branch_name.to_owned(),
         start_point: start_point.to_owned(),
     };
     crate::checkout::create_branch(repo_path, &request)?;
-    add_worktree(repo_path, name, worktree_path, branch_name)
+    match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
+        Ok(state) => Ok(state),
+        Err(err) => {
+            repo.find_branch(branch_name, BranchType::Local)
+                .map_err(|error| git_err(ADD_OPERATION, error))?
+                .delete()
+                .map_err(|error| git_err(ADD_OPERATION, error))?;
+            Err(err)
+        }
+    }
 }
 
 pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION, true)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION)?;
     let worktree = find_worktree_at_path(&repo, &target_path)?;
     let state = worktree_state(&repo, &worktree)?;
 
@@ -170,7 +244,7 @@ pub fn set_worktree_lock(
     let reason =
         validated_lock_reason(&request.worktree_path, request.locked, request.reason.as_deref())?;
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, &request.worktree_path, LOCK_OPERATION, true)
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, LOCK_OPERATION)
         .map_err(|err| lock_refused(&request.worktree_path, &err.to_string()))?;
     let worktree =
         require_linked_worktree(&repo, &target_path, LOCK_OPERATION, MAIN_WORKTREE_NOT_LOCKABLE)
@@ -327,7 +401,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
 
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION, true)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
 
     if let Some(current_path) = repo.workdir() {
         if paths_match(current_path, &target_path)? {
@@ -349,15 +423,25 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
 fn find_or_create_branch<'repo>(
     repo: &'repo Repository,
     branch_name: &str,
-) -> Result<git2::Branch<'repo>, Error> {
+) -> Result<(git2::Branch<'repo>, bool), Error> {
     match repo.find_branch(branch_name, BranchType::Local) {
-        Ok(branch) => Ok(branch),
+        Ok(branch) => Ok((branch, false)),
         Err(err) if err.code() == ErrorCode::NotFound => {
             let head = repo.head().map_err(|err| git_err(BRANCH_OPERATION, err))?;
             let commit = head.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
-            repo.branch(branch_name, &commit, false).map_err(|err| git_err(BRANCH_OPERATION, err))
+            repo.branch(branch_name, &commit, false)
+                .map(|branch| (branch, true))
+                .map_err(|err| git_err(BRANCH_OPERATION, err))
         }
         Err(err) => Err(git_err(BRANCH_OPERATION, err)),
+    }
+}
+
+fn ensure_worktree_name_available(repo: &Repository, name: &str) -> Result<(), Error> {
+    match repo.find_worktree(name) {
+        Ok(_) => Err(invalid_worktree(ADD_OPERATION, "worktree name already exists")),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(ADD_OPERATION, err)),
     }
 }
 
@@ -514,36 +598,32 @@ fn resolve_worktree_path(
     repo: &Repository,
     input: &str,
     operation: &'static str,
-    accepts_record_path: bool,
 ) -> Result<PathBuf, Error> {
     let input_path = Path::new(input);
-    if input_path.as_os_str().is_empty() || input.contains('\0') {
+    if input_path.as_os_str().is_empty() || input.chars().any(char::is_control) {
         return Err(invalid_worktree(operation, "worktree path cannot be empty"));
     }
 
     if input_path.is_absolute() {
-        if !accepts_record_path {
-            return Err(invalid_worktree(
-                operation,
-                "worktree path must be relative and cannot traverse outside the repository",
-            ));
-        }
-
-        // NGG-293: a registered worktree whose directory was deleted
-        // (not yet pruned) cannot canonicalize; fall back to its raw path.
+        // NGG-293: a deleted registered worktree resolves by its record path.
         let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
-            let is_registered = worktree_records(repo)?
+            let records = worktree_records(repo)?;
+            if records
                 .iter()
-                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == input);
+                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == input)
+            {
+                return Ok(input_path.to_path_buf());
+            }
+            let resolved = resolve_user_chosen_path(repo, input, operation)?;
+            let resolved_text = path_as_string(&resolved, operation)?;
+            let is_registered = records.iter().any(|worktree| {
+                (worktree.prunable || worktree.locked) && worktree.path == resolved_text
+            });
             if !is_registered {
                 return Err(invalid_worktree(operation, "no worktree matches the requested path"));
             }
-            return Ok(input_path.to_path_buf());
+            return Ok(resolved);
         };
-        if path_as_string(&canonical_input, operation)? != input {
-            return Err(invalid_worktree(operation, "worktree record path must be canonical"));
-        }
-
         let canonical_input_string = path_as_string(&canonical_input, operation)?;
         let is_registered =
             worktree_records(repo)?.iter().any(|worktree| worktree.path == canonical_input_string);
@@ -554,30 +634,43 @@ fn resolve_worktree_path(
         return Ok(canonical_input);
     }
 
+    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let candidate = root.join(input_path);
+    for record in worktree_records(repo)? {
+        if paths_match(Path::new(&record.path), &candidate)? {
+            return Ok(PathBuf::from(record.path));
+        }
+    }
+
     validated_repo_path(repo, input).map_err(|err| invalid_worktree(operation, &err.to_string()))
 }
 
-fn resolve_add_worktree_path(repo: &Repository, input: &str) -> Result<PathBuf, Error> {
-    let input_path = Path::new(input);
-    if input_path.as_os_str().is_empty() || input.contains('\0') {
-        return Err(invalid_worktree(ADD_OPERATION, "worktree path cannot be empty"));
-    }
-    let root = canonicalize_path(&repository_workdir(repo)?, ADD_OPERATION)?;
-    let candidate =
-        if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
-    let name = candidate
-        .file_name()
-        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path must name a directory"))?;
-    let parent = candidate
-        .parent()
-        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
-    let target = canonicalize_path(parent, ADD_OPERATION)?.join(name);
+fn resolve_add_worktree_path(
+    repo: &Repository,
+    input: &str,
+    placement: WorktreePlacement,
+) -> Result<PathBuf, Error> {
+    let target = match placement {
+        WorktreePlacement::ContainedInRepository => {
+            let target = validated_repo_path(repo, input)
+                .map_err(|err| invalid_worktree(ADD_OPERATION, &err.to_string()))?;
+            let name = target.file_name().ok_or_else(|| {
+                invalid_worktree(ADD_OPERATION, "worktree path must name a directory")
+            })?;
+            let parent = target
+                .parent()
+                .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
+            canonicalize_path(parent, ADD_OPERATION)?.join(name)
+        }
+        WorktreePlacement::UserChosenPath => resolve_user_chosen_path(repo, input, ADD_OPERATION)?,
+    };
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
         canonicalize_path(main.path(), ADD_OPERATION)?
     } else {
         canonicalize_path(repo.path(), ADD_OPERATION)?
     };
+    let root = canonicalize_path(&repository_workdir(repo)?, ADD_OPERATION)?;
     if target.starts_with(&gitdir) || target == root {
         return Err(invalid_worktree(ADD_OPERATION, "worktree path targets repository metadata"));
     }
@@ -599,6 +692,27 @@ fn resolve_add_worktree_path(repo: &Repository, input: &str) -> Result<PathBuf, 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
         Err(error) => Err(worktree_err(ADD_OPERATION, &error.to_string())),
     }
+}
+
+fn resolve_user_chosen_path(
+    repo: &Repository,
+    input: &str,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() || input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, "worktree path cannot be empty"));
+    }
+    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let candidate =
+        if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
+    let name = candidate
+        .file_name()
+        .ok_or_else(|| invalid_worktree(operation, "worktree path must name a directory"))?;
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| invalid_worktree(operation, "worktree path has no parent"))?;
+    Ok(canonicalize_path(parent, operation)?.join(name))
 }
 
 fn main_repository(repo: &Repository) -> Result<Repository, Error> {
@@ -739,7 +853,7 @@ fn inspect_worktree_removal(
 ) -> Result<(WorktreeState, Vec<ConsequenceBlocker>), Error> {
     validate_deletable_branch_name(&request.branch_name, operation)?;
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, &request.worktree_path, operation, true)?;
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, operation)?;
     let worktree =
         require_linked_worktree(&repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
     let state = worktree_state(&repo, &worktree)?;

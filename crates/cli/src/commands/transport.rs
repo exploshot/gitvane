@@ -155,7 +155,7 @@ async fn publish(
     };
     let operation = if explicit_refspec || expected_remote_oid.is_some() {
         TransportOperation::PushRefspec {
-            request: git_engine::PushRefspecRequest {
+            request: shared_types::PushRefspecRequest {
                 remote_name: remote.clone(),
                 source_branch: source_branch.clone(),
                 destination_branch: destination_branch.clone(),

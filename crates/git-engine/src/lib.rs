@@ -15,6 +15,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod git_environment;
 mod graph_layout;
 mod graph_pages;
 mod history_edit;
@@ -171,9 +172,10 @@ pub use watch_paths::{
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
-    add_worktree, add_worktree_from_start, get_worktree_state, list_worktrees,
+    add_worktree, add_worktree_from_start, add_worktree_from_start_with_placement,
+    add_worktree_with_placement, get_worktree_state, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, remove_worktree,
-    remove_worktree_with_branch, set_worktree_lock,
+    remove_worktree_with_branch, set_worktree_lock, WorktreePlacement,
 };
 
 mod history_stream;

@@ -15,7 +15,7 @@ enum WireOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
     Push { request: PushRequest },
-    PushRefspec { request: git_engine::PushRefspecRequest },
+    PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
 }
 

@@ -234,12 +234,8 @@ pub enum Command {
     },
     #[command(about = MERGE_ABOUT)]
     Merge {
-        #[arg(value_parser = crate::parse_text)]
-        revision: Option<String>,
-        #[arg(long)]
-        no_ff: bool,
-        #[arg(short = 'm', value_parser = crate::parse_text)]
-        message: Option<String>,
+        #[command(subcommand)]
+        command: merge::MergeCommand,
     },
     #[command(about = LEASE_ABOUT)]
     Lease {
@@ -320,9 +316,7 @@ async fn dispatch(
             )
             .await
         }
-        Command::Merge { revision, no_ff, message } => {
-            merge::run(target, revision, no_ff, message).await
-        }
+        Command::Merge { command } => merge::run(target, command).await,
         Command::Lease { command } => lease::run(command, target, global).await,
         Command::Stack { command } => stack::run(command, target).await,
     }

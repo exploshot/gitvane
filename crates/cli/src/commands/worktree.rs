@@ -5,6 +5,7 @@ use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 use std::path::Path;
+use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -24,9 +25,9 @@ const UNLOCK_COMMAND: &str = "worktree.unlock";
 
 const PATH_HAS_NO_NAME: &str = "worktree path has no final path component to derive a name from";
 const NO_BRANCH_TO_REMOVE: &str = "worktree has no branch recorded to remove alongside it";
-const WORKTREE_NOT_FOUND: &str = "no worktree matches the requested path";
 const DEFAULT_START: &str = "HEAD";
-const BRANCH_OPTIONS_CONFLICT: &str = "worktree branch options conflict";
+const UNEXPECTED_START: &str = "a worktree start point requires a new branch";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {
@@ -40,8 +41,8 @@ pub enum WorktreeCommand {
         branch: Option<String>,
         #[arg(short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
-        #[arg(value_parser = crate::parse_text, requires = "new_branch")]
-        start: Option<String>,
+        #[arg(value_parser = crate::parse_text, default_value = DEFAULT_START)]
+        start: String,
         #[arg(long, value_parser = crate::parse_text)]
         name: Option<String>,
     },
@@ -94,33 +95,64 @@ async fn add(
     path: String,
     branch: Option<String>,
     new_branch: Option<String>,
-    start: Option<String>,
+    start: String,
     name: Option<String>,
 ) -> Result<Output, Failure> {
     let name = match name {
         Some(name) => name,
         None => derive_name(&path)?,
     };
-    let branch_name = match (&branch, &new_branch) {
-        (Some(branch), None) | (None, Some(branch)) => branch.clone(),
-        (None, None) => name.clone(),
-        (Some(_), Some(_)) => {
-            return Err(Error::Validation { reason: BRANCH_OPTIONS_CONFLICT.to_owned() }.into());
+    let branch_name = match branch.or(new_branch.clone()) {
+        Some(branch) => branch,
+        None => name.clone(),
+    };
+    if new_branch.is_none() && start != DEFAULT_START {
+        return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
+    }
+    let result = match target {
+        Target::Local(local) => {
+            local
+                .stack_mutation(MutationInterruption::Unsupported, move |canonical, _context| {
+                    let repo_path = canonical.to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                    })?;
+                    let placement = git_engine::WorktreePlacement::UserChosenPath;
+                    if new_branch.is_some() {
+                        git_engine::add_worktree_from_start_with_placement(
+                            repo_path,
+                            &name,
+                            &path,
+                            &branch_name,
+                            &start,
+                            placement,
+                        )
+                        .map(MutationResult::AddWorktreeFromStart)
+                    } else {
+                        git_engine::add_worktree_with_placement(
+                            repo_path,
+                            &name,
+                            &path,
+                            &branch_name,
+                            placement,
+                        )
+                        .map(MutationResult::AddWorktree)
+                    }
+                })
+                .await?
+        }
+        Target::Remote(_) => {
+            let operation = match new_branch {
+                Some(_) => MutationOperation::AddWorktreeFromStart {
+                    name,
+                    worktree_path: path,
+                    branch_name,
+                    start_point: start,
+                },
+                None => MutationOperation::AddWorktree { name, worktree_path: path, branch_name },
+            };
+            target.mutate(operation).await?
         }
     };
-    let operation = match new_branch {
-        Some(_) => MutationOperation::AddWorktreeFromStart {
-            name,
-            worktree_path: path,
-            branch_name,
-            start_point: match start {
-                Some(start) => start,
-                None => DEFAULT_START.to_owned(),
-            },
-        },
-        None => MutationOperation::AddWorktree { name, worktree_path: path, branch_name },
-    };
-    let result = target.mutate(operation).await?;
     let state = match &result {
         MutationResult::AddWorktree(state) | MutationResult::AddWorktreeFromStart(state) => state,
         _ => return Err(result_mismatch(ADD_COMMAND)),
@@ -182,15 +214,13 @@ fn derive_name(path: &str) -> Result<String, Failure> {
 }
 
 async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> {
-    let result = target.read(ReadOperation::Worktrees {}).await?;
-    let ReadResult::Worktrees(worktrees) = &result else {
+    let result =
+        target.read(ReadOperation::WorktreeState { worktree_path: path.to_owned() }).await?;
+    let ReadResult::WorktreeState(state) = &result else {
         return Err(result_mismatch(REMOVE_COMMAND));
     };
-    let worktree = worktrees
-        .iter()
-        .find(|worktree| worktree.path == path)
-        .ok_or_else(|| Error::Validation { reason: WORKTREE_NOT_FOUND.to_owned() })?;
-    worktree
+    state
+        .worktree
         .branch_name
         .clone()
         .ok_or_else(|| Error::Validation { reason: NO_BRANCH_TO_REMOVE.to_owned() }.into())

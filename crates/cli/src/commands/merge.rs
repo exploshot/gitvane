@@ -1,29 +1,32 @@
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
-use shared_errors::Error;
+use clap::Subcommand;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const COMMAND: &str = "merge";
-const INVALID_ARGUMENTS: &str = "merge continue and abort do not accept merge options";
-const REVISION_REQUIRED: &str = "merge requires a revision, continue, or abort";
 
-pub async fn run(
-    target: &Target,
-    revision: Option<String>,
-    no_ff: bool,
-    message: Option<String>,
-) -> Result<Output, Failure> {
-    let operation = match revision.as_deref() {
-        Some("continue") if !no_ff && message.is_none() => MutationOperation::ContinueMerge {},
-        Some("abort") if !no_ff && message.is_none() => MutationOperation::AbortMerge {},
-        Some("continue" | "abort") => {
-            return Err(Error::Validation { reason: INVALID_ARGUMENTS.to_owned() }.into());
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum MergeCommand {
+    Start {
+        #[arg(value_parser = crate::parse_text)]
+        revision: String,
+        #[arg(long)]
+        no_ff: bool,
+        #[arg(short = 'm', value_parser = crate::parse_text)]
+        message: Option<String>,
+    },
+    Continue,
+    Abort,
+}
+
+pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failure> {
+    let operation = match command {
+        MergeCommand::Start { revision, no_ff, message } => {
+            MutationOperation::StartMerge { revision, no_ff, message }
         }
-        Some(revision) => {
-            MutationOperation::StartMerge { revision: revision.to_owned(), no_ff, message }
-        }
-        None => return Err(Error::Validation { reason: REVISION_REQUIRED.to_owned() }.into()),
+        MergeCommand::Continue => MutationOperation::ContinueMerge {},
+        MergeCommand::Abort => MutationOperation::AbortMerge {},
     };
     let result = target.mutate(operation).await?;
     let outcome = match &result {

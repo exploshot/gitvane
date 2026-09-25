@@ -62,7 +62,7 @@ fn discover_repository(
         Some(paths) => std::env::split_paths(&paths).collect::<Vec<_>>(),
         None => Vec::new(),
     };
-    let ceilings = ceilings.iter().map(PathBuf::as_os_str).collect::<Vec<&OsStr>>();
+    let ceilings = ceilings.iter().map(|path| path.as_os_str()).collect::<Vec<&OsStr>>();
     let flags = if std::env::var(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV)
         .ok()
         .is_some_and(|value| across_filesystem_enabled(&value))

@@ -67,7 +67,20 @@ impl Failure {
     }
 
     pub fn exit_code(&self) -> u8 {
-        exit_code(self.class())
+        match self {
+            Self::Local(Error::RebaseConflict { .. } | Error::RevertConflict { .. }) => {
+                EXIT_INTERNAL
+            }
+            Self::LocalWithWarning { error, .. }
+                if matches!(
+                    error.as_ref(),
+                    Error::RebaseConflict { .. } | Error::RevertConflict { .. }
+                ) =>
+            {
+                EXIT_INTERNAL
+            }
+            _ => exit_code(self.class()),
+        }
     }
 
     pub fn warning(&self) -> Option<&str> {

@@ -3,29 +3,42 @@ mod common;
 use common::{gv_in, json_in, repository, TRACKED};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const SECOND_MESSAGE: &str = "second";
 const OTHER_BRANCH: &str = "other";
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
+const SECOND_CONTENT: &str = "two\n";
+const THIRD_CONTENT: &str = "three\n";
+const RESOLVED_CONTENT: &str = "resolved\n";
+const THIRD_MESSAGE: &str = "third";
 
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
-    fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    commit_tracked(fixture, SECOND_CONTENT, SECOND_MESSAGE, fixture.head)
+}
+
+fn commit_tracked(
+    fixture: &common::Fixture,
+    content: &str,
+    message: &str,
+    parent_oid: git2::Oid,
+) -> git2::Oid {
+    fs::write(fixture.path.join(TRACKED), content).unwrap();
     let mut index = fixture.repo.index().unwrap();
     index.add_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, SECOND_MESSAGE, &tree, &[&parent])
-        .unwrap()
+    let parent = fixture.repo.find_commit(parent_oid).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
 }
 
 fn configure_identity(repo: &git2::Repository) {
     let mut config = repo.config().unwrap();
     config.set_str("user.name", common::AUTHOR).unwrap();
     config.set_str("user.email", common::EMAIL).unwrap();
+    config.set_bool("commit.gpgsign", false).unwrap();
+    config.set_str("core.editor", "true").unwrap();
 }
 
 fn current_branch(fixture: &common::Fixture) -> String {
@@ -151,4 +164,72 @@ fn revert_refuses_an_unknown_revision_before_creating_a_commit() {
     common::assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
+fn conflicted_revert_matches_git_and_can_abort_or_continue() {
+    let fixture = repository();
+    let stock = repository();
+    for candidate in [&fixture, &stock] {
+        configure_identity(&candidate.repo);
+        let second = commit_second(candidate);
+        commit_tracked(candidate, THIRD_CONTENT, THIRD_MESSAGE, second);
+    }
+    let second = fixture.repo.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap();
+    let third = fixture.repo.head().unwrap().target().unwrap();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--no-edit", "HEAD~1"])
+        .output()
+        .unwrap();
+    assert_eq!(stock_output.status.code(), Some(1));
+
+    let (exit, reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
+    assert_eq!(exit, 1);
+    common::assert_failure(&reply, "revert_conflict", "conflict");
+    assert_eq!(fixture.repo.state(), stock.repo.state());
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Revert);
+    let gv_conflicts =
+        fixture.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    let stock_conflicts =
+        stock.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!stock_conflicts.is_empty());
+    assert_eq!(gv_conflicts.len(), stock_conflicts.len());
+    assert_eq!(gv_conflicts.len(), 1);
+    for conflict in [&gv_conflicts[0], &stock_conflicts[0]] {
+        assert!(conflict.ancestor.is_some());
+        assert!(conflict.our.is_some());
+        assert!(conflict.their.is_some());
+    }
+    let gv_content = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
+    let stock_content = fs::read_to_string(stock.path.join(TRACKED)).unwrap();
+    for marker in ["<<<<<<<", "=======", ">>>>>>>"] {
+        assert!(gv_content.contains(marker));
+        assert!(stock_content.contains(marker));
+    }
+    let (list_exit, list_reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(list_exit, 0);
+    assert_eq!(list_reply["result"]["data"].as_array().unwrap().len(), 1);
+
+    let (abort_exit, abort_reply) = json_in(&fixture.path, ["revert", "--abort"]);
+    assert_eq!(abort_exit, 0);
+    common::assert_success(&abort_reply, "revert", "abortRevert");
+    assert_eq!(fixture.repo.head().unwrap().target().unwrap(), third);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THIRD_CONTENT);
+
+    let (retry_exit, retry_reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
+    assert_eq!(retry_exit, 1);
+    common::assert_failure(&retry_reply, "revert_conflict", "conflict");
+    fs::write(fixture.path.join(TRACKED), RESOLVED_CONTENT).unwrap();
+    let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", TRACKED]);
+    assert_eq!(stage_exit, 0);
+    assert_eq!(stage_reply["status"], "success");
+    let (continue_exit, continue_reply) = json_in(&fixture.path, ["revert", "--continue"]);
+    assert_eq!(continue_exit, 0);
+    common::assert_success(&continue_reply, "revert", "continueRevert");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_ne!(fixture.repo.head().unwrap().target().unwrap(), third);
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), RESOLVED_CONTENT);
 }

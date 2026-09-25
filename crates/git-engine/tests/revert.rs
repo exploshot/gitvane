@@ -10,7 +10,7 @@ use common::{
     commit_all, test_signature, write_file,
 };
 use git2::{build::CheckoutBuilder, Oid, Repository};
-use git_engine::{revert_commit, revert_commit_consequence};
+use git_engine::{abort_revert, continue_revert, revert_commit, revert_commit_consequence};
 use shared_errors::Error;
 use shared_types::{ConsequenceBlocker, RevertRequest};
 
@@ -238,8 +238,44 @@ fn revert_reports_conflicting_paths_and_leaves_head_unchanged() {
     }
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), right);
+    assert_eq!(repo.state(), git2::RepositoryState::Revert);
+    let conflicts =
+        repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!conflicts.is_empty());
+    assert_eq!(conflicts.len(), 1);
+    let conflict = &conflicts[0];
+    assert!(conflict.ancestor.is_some());
+    assert!(conflict.our.is_some());
+    assert!(conflict.their.is_some());
+    let content = std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap();
+    for marker in ["<<<<<<<", "=======", ">>>>>>>"] {
+        assert!(content.contains(marker), "{content}");
+    }
+    abort_revert(&repo_path(&fixture)).unwrap();
+    let repo = reopen(&fixture);
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(repo.head().unwrap().target().unwrap(), right);
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), CONFLICTING_RIGHT);
+}
+
+#[test]
+fn conflicted_revert_continues_after_staging_the_resolution() {
+    let fixture = fixture("revert-conflict-continue");
+    let repo = &fixture.local;
+    let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
+    let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
+
+    let error = revert_commit(&repo_path(&fixture), &request(left, FIRST_MAINLINE)).unwrap_err();
+    assert!(matches!(error, Error::RevertConflict { .. }));
+    stage(repo, TRACKED_FILE, CONTENT_A);
+    let outcome = continue_revert(&repo_path(&fixture)).unwrap();
+
+    let repo = reopen(&fixture);
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.id().to_string(), outcome.commit_oid);
+    assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), right);
+    assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert!(!repo.index().unwrap().has_conflicts());
 }
 
 #[test]

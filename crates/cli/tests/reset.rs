@@ -136,12 +136,32 @@ fn revert_creates_inverse_commit() {
     let second = commit_second(&fixture);
     let (exit, reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
     assert_eq!(exit, 0);
-    common::assert_success(&reply, "revert", "revertCommit");
+    common::assert_success(&reply, "revert", "revertCommitRecoverable");
     let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
     let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
     assert_eq!(commit.parent_id(0).unwrap(), second);
     let content = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
     assert_eq!(content, "one\n");
+}
+
+#[test]
+fn revert_ignores_inherited_repository_location() {
+    let fixture = repository();
+    let other = repository();
+    configure_identity(&fixture.repo);
+    let second = commit_second(&fixture);
+    let other_head = other.repo.head().unwrap().target().unwrap();
+
+    let (exit, reply) = common::json_in_with_git_location(
+        &fixture.path,
+        &other.path,
+        ["revert", &second.to_string()],
+    );
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "revert", "revertCommitRecoverable");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), "one\n");
+    assert_eq!(other.repo.head().unwrap().target(), Some(other_head));
 }
 
 #[test]
@@ -153,6 +173,31 @@ fn revert_prints_human_readable_text() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("Reverted as "), "{stdout}");
+}
+
+#[test]
+fn revert_help_explains_recovery_controls() {
+    let fixture = repository();
+    let output = gv_in(&fixture.path, ["revert", "--help"]);
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("Continue a paused revert after resolving conflicts"));
+    assert!(help.contains("Abort a paused revert and restore the original state"));
+}
+
+#[cfg(unix)]
+#[test]
+fn revert_bounds_hook_failure_diagnostic() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let second = commit_second(&fixture);
+    common::install_noisy_failing_hook(&fixture.repo, "commit-msg");
+
+    let (exit, reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
+
+    assert_eq!(exit, 1, "{reply}");
+    common::assert_failure(&reply, "git", "internal");
+    assert!(reply["message"].as_str().unwrap().len() < 4300);
 }
 
 #[test]
@@ -186,7 +231,7 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     assert_eq!(stock_output.status.code(), Some(1));
 
     let (exit, reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, 5);
     common::assert_failure(&reply, "revert_conflict", "conflict");
     assert_eq!(fixture.repo.state(), stock.repo.state());
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Revert);
@@ -220,7 +265,7 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THIRD_CONTENT);
 
     let (retry_exit, retry_reply) = json_in(&fixture.path, ["revert", &second.to_string()]);
-    assert_eq!(retry_exit, 1);
+    assert_eq!(retry_exit, 5);
     common::assert_failure(&retry_reply, "revert_conflict", "conflict");
     fs::write(fixture.path.join(TRACKED), RESOLVED_CONTENT).unwrap();
     let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", TRACKED]);

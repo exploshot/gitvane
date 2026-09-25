@@ -58,6 +58,12 @@ pub enum MutationOperation {
     ExecuteRebase {
         plan: RebasePlan,
     },
+    RunNativeRebase {
+        upstream_oid: String,
+        expected_head_oid: String,
+    },
+    ContinueNativeRebase {},
+    AbortNativeRebase {},
     ContinueRebase {
         pause: RebasePause,
     },
@@ -106,6 +112,11 @@ pub enum MutationOperation {
     RevertCommit {
         request: RevertRequest,
     },
+    RevertCommitRecoverable {
+        request: RevertRequest,
+    },
+    ContinueRevert {},
+    AbortRevert {},
     HistoryEdit {
         edit: HistoryEdit,
     },
@@ -191,6 +202,9 @@ pub enum MutationResult {
     DiscardHunk(()),
     ApplyPatch(PatchApplyOutcome),
     ExecuteRebase(RebaseExecution),
+    RunNativeRebase(RebaseExecution),
+    ContinueNativeRebase(CommitOutcome),
+    AbortNativeRebase(CommitOutcome),
     ContinueRebase(RebaseExecution),
     ResolveConflicts(()),
     AbortRebase(RebaseRecovery),
@@ -208,6 +222,9 @@ pub enum MutationResult {
     CreateTag(TagCreateOutcome),
     ResetBranch(CommitOutcome),
     RevertCommit(CommitOutcome),
+    RevertCommitRecoverable(CommitOutcome),
+    ContinueRevert(CommitOutcome),
+    AbortRevert(CommitOutcome),
     HistoryEdit(RebaseExecution),
 
     StageFile(()),
@@ -251,6 +268,9 @@ impl MutationOperation {
             Self::DiscardHunk { .. } => "discard_hunk",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
+            Self::RunNativeRebase { .. } => "run_native_rebase",
+            Self::ContinueNativeRebase { .. } => "continue_native_rebase",
+            Self::AbortNativeRebase { .. } => "abort_native_rebase",
             Self::ContinueRebase { .. } => "continue_rebase_plan",
             Self::ResolveConflicts { .. } => "resolve_merge_conflicts",
             Self::AbortRebase { .. } => "abort_rebase",
@@ -266,6 +286,9 @@ impl MutationOperation {
             Self::CreateTag { .. } => "create_tag",
             Self::ResetBranch { .. } => "reset_branch",
             Self::RevertCommit { .. } => "revert_commit",
+            Self::RevertCommitRecoverable { .. } => "revert_commit_recoverable",
+            Self::ContinueRevert { .. } => "continue_revert",
+            Self::AbortRevert { .. } => "abort_revert",
             Self::HistoryEdit { .. } => "apply_history_edit",
             Self::StageFile { .. } => "stage_file",
             Self::UnstageFile { .. } => "unstage_file",
@@ -300,6 +323,9 @@ impl MutationResult {
         into_discard_hunk => DiscardHunk: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
         into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
+        into_run_native_rebase => RunNativeRebase: RebaseExecution,
+        into_continue_native_rebase => ContinueNativeRebase: CommitOutcome,
+        into_abort_native_rebase => AbortNativeRebase: CommitOutcome,
         into_continue_rebase_plan => ContinueRebase: RebaseExecution,
         into_resolve_merge_conflicts => ResolveConflicts: (),
         into_abort_rebase => AbortRebase: RebaseRecovery,
@@ -311,6 +337,9 @@ impl MutationResult {
         into_create_tag => CreateTag: TagCreateOutcome,
         into_reset_branch => ResetBranch: CommitOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
+        into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
+        into_continue_revert => ContinueRevert: CommitOutcome,
+        into_abort_revert => AbortRevert: CommitOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
@@ -344,6 +373,9 @@ impl MutationResult {
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
+                | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
+                | (Self::ContinueNativeRebase(_), MutationOperation::ContinueNativeRebase { .. })
+                | (Self::AbortNativeRebase(_), MutationOperation::AbortNativeRebase { .. })
                 | (Self::ContinueRebase(_), MutationOperation::ContinueRebase { .. })
                 | (Self::ResolveConflicts(_), MutationOperation::ResolveConflicts { .. })
                 | (Self::AbortRebase(_), MutationOperation::AbortRebase { .. })
@@ -362,6 +394,12 @@ impl MutationResult {
                 | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
                 | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
                 | (Self::RevertCommit(_), MutationOperation::RevertCommit { .. })
+                | (
+                    Self::RevertCommitRecoverable(_),
+                    MutationOperation::RevertCommitRecoverable { .. }
+                )
+                | (Self::ContinueRevert(_), MutationOperation::ContinueRevert { .. })
+                | (Self::AbortRevert(_), MutationOperation::AbortRevert { .. })
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
                 | (Self::StageFile(_), MutationOperation::StageFile { .. })
                 | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
@@ -495,6 +533,16 @@ fn dispatch_mutation(
         MutationOperation::ExecuteRebase { plan } => {
             git_engine::execute_rebase_plan(path, plan).map(MutationResult::ExecuteRebase)
         }
+        MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid } => {
+            git_engine::run_native_rebase(path, &upstream_oid, &expected_head_oid)
+                .map(MutationResult::RunNativeRebase)
+        }
+        MutationOperation::ContinueNativeRebase {} => {
+            git_engine::continue_native_rebase(path).map(MutationResult::ContinueNativeRebase)
+        }
+        MutationOperation::AbortNativeRebase {} => {
+            git_engine::abort_native_rebase(path).map(MutationResult::AbortNativeRebase)
+        }
         MutationOperation::ContinueRebase { pause } => {
             git_engine::continue_rebase_plan(path, pause).map(MutationResult::ContinueRebase)
         }
@@ -554,7 +602,17 @@ fn dispatch_mutation(
             git_engine::reset_branch(path, &request).map(MutationResult::ResetBranch)
         }
         MutationOperation::RevertCommit { request } => {
-            git_engine::revert_commit(path, &request).map(MutationResult::RevertCommit)
+            git_engine::revert_commit_aborting_conflicts(path, &request)
+                .map(MutationResult::RevertCommit)
+        }
+        MutationOperation::RevertCommitRecoverable { request } => {
+            git_engine::revert_commit(path, &request).map(MutationResult::RevertCommitRecoverable)
+        }
+        MutationOperation::ContinueRevert {} => {
+            git_engine::continue_revert(path).map(MutationResult::ContinueRevert)
+        }
+        MutationOperation::AbortRevert {} => {
+            git_engine::abort_revert(path).map(MutationResult::AbortRevert)
         }
         MutationOperation::HistoryEdit { edit } => {
             git_engine::apply_history_edit(path, &edit).map(MutationResult::HistoryEdit)

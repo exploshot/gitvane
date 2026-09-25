@@ -128,9 +128,7 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES,
 };
 pub use merge::{abort_merge, continue_merge, start_merge, MergeOutcome, MergeStatus};
-pub use native_rebase::{
-    abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
-};
+pub use native_rebase::{abort_native_rebase, continue_native_rebase, run_native_rebase};
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::{pull_branch, pull_remote_name};
 pub use rebase::{
@@ -149,7 +147,10 @@ pub use remotes::{
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};
-pub use revert::{abort_revert, continue_revert, revert_commit, revert_commit_consequence};
+pub use revert::{
+    abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
+    revert_commit_consequence,
+};
 pub use review_diff::{
     checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffCompatibleFile,
     ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,

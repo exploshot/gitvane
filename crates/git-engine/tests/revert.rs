@@ -10,7 +10,10 @@ use common::{
     commit_all, test_signature, write_file,
 };
 use git2::{build::CheckoutBuilder, Oid, Repository};
-use git_engine::{abort_revert, continue_revert, revert_commit, revert_commit_consequence};
+use git_engine::{
+    abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
+    revert_commit_consequence,
+};
 use shared_errors::Error;
 use shared_types::{ConsequenceBlocker, RevertRequest};
 
@@ -256,6 +259,33 @@ fn revert_reports_conflicting_paths_and_leaves_head_unchanged() {
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
     assert_eq!(repo.head().unwrap().target().unwrap(), right);
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), CONFLICTING_RIGHT);
+}
+
+#[test]
+fn gui_revert_conflict_aborts_and_reports_typed_conflict() {
+    let fixture = fixture("gui-revert-conflict");
+    let repo = &fixture.local;
+    let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
+    let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
+
+    let result =
+        revert_commit_aborting_conflicts(&repo_path(&fixture), &request(left, FIRST_MAINLINE));
+
+    match result {
+        Err(Error::RevertConflict { paths, .. }) => {
+            assert!(!paths.is_empty());
+            assert!(paths.contains(&TRACKED_FILE.to_owned()));
+        }
+        other => panic!("{other:?}"),
+    }
+    let repo = reopen(&fixture);
+    assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(repo.head().unwrap().target(), Some(right));
+    assert!(!repo.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        CONFLICTING_RIGHT
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 use git2::{Commit, Index, Repository, Status, StatusOptions};
 use shared_errors::Error;
@@ -10,6 +10,7 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
+    git_environment::scrub_repository_location,
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -30,6 +31,7 @@ const GIT_MAINLINE: &str = "--mainline";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_FAILURE: &str = "git revert failed without diagnostic output";
+const MAX_ERROR_CHARS: usize = 4096;
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 
@@ -40,8 +42,8 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
     let mainline = validated_mainline(&target, &request.commit_oid, request.mainline_parent_index)?;
     head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
-    let mut command = Command::new(GIT_PROGRAM);
-    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path).arg(GIT_REVERT).arg(GIT_NO_EDIT);
+    let mut command = git_command(repo_path);
+    command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
     if mainline != NON_MERGE_MAINLINE {
         command.arg(GIT_MAINLINE).arg(mainline.to_string());
     }
@@ -49,7 +51,8 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
         .arg(target.id().to_string())
         .output()
         .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
-    let index = repo.index().map_err(|err| git_err(REVERT, err))?;
+    let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
+    index.read(true).map_err(|err| git_err(REVERT, err))?;
     if index.has_conflicts() {
         return Err(Error::RevertConflict {
             commit_oid: request.commit_oid.clone(),
@@ -57,7 +60,7 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
         });
     }
     if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = bounded_stderr(&output);
         return Err(Error::Git {
             operation: REVERT,
             detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
@@ -70,6 +73,19 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
         .map_err(|err| git_err(REVERT, err))?
         .id();
     Ok(CommitOutcome { commit_oid: oid.to_string() })
+}
+
+pub fn revert_commit_aborting_conflicts(
+    repo_path: &str,
+    request: &RevertRequest,
+) -> Result<CommitOutcome, Error> {
+    match revert_commit(repo_path, request) {
+        Err(conflict @ Error::RevertConflict { .. }) => {
+            abort_revert(repo_path)?;
+            Err(conflict)
+        }
+        result => result,
+    }
 }
 
 pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
@@ -97,9 +113,7 @@ pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
 }
 
 fn run_revert_control(repo_path: &str, action: &str) -> Result<(), Error> {
-    let output = Command::new(GIT_PROGRAM)
-        .arg(GIT_DIRECTORY_FLAG)
-        .arg(repo_path)
+    let output = git_command(repo_path)
         .arg(GIT_REVERT)
         .arg(action)
         .output()
@@ -107,11 +121,23 @@ fn run_revert_control(repo_path: &str, action: &str) -> Result<(), Error> {
     if output.status.success() {
         return Ok(());
     }
-    let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let detail = bounded_stderr(&output);
     Err(Error::Git {
         operation: REVERT,
         detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
     })
+}
+
+fn git_command(repo_path: &str) -> Command {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
+    scrub_repository_location(&mut command);
+    command.stdin(Stdio::null());
+    command
+}
+
+fn bounded_stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 pub fn revert_commit_consequence(

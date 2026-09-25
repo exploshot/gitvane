@@ -17,6 +17,10 @@ const THEIRS_BRANCH: &str = "theirs-branch";
 const UNRELATED_FILE: &str = "unrelated.txt";
 const LARGE_LINE_COUNT: usize = 600;
 const MAX_JSON_EXPANSION_FACTOR: usize = 3;
+const DIFF3_CONFLICT: &str =
+    "<<<<<<< ours\nour-change\n||||||| base\nbase\n=======\ntheir-change\n>>>>>>> theirs\n";
+const TWO_HUNK_CONFLICT: &str = "<<<<<<< ours\nfirst ours\n=======\nfirst theirs\n>>>>>>> theirs\nshared\n<<<<<<< ours\nsecond ours\n=======\nsecond theirs\n>>>>>>> theirs\n";
+const BINARY_CONFLICT: &[u8] = b"<<<<<<< ours\n\xff\n=======\n\xfe\n>>>>>>> theirs\n";
 
 struct ConflictFixture {
     temp: tempfile::TempDir,
@@ -188,7 +192,59 @@ fn conflicts_list_prints_human_readable_table() {
     assert_eq!(conflicts.len(), expected_conflicts);
     let hunk_count = conflicts[0]["hunks"].as_array().unwrap().len();
     assert!(hunk_count > 0);
-    assert!(stdout.lines().last().unwrap().ends_with(hunk_count.to_string().as_str()));
+    assert!(stdout.lines().nth(2).unwrap().ends_with(hunk_count.to_string().as_str()));
+    assert!(stdout.contains(&format!("Hunk 1 ({SHARED_FILE})\n")), "{stdout}");
+    assert!(stdout.contains("  ours:\n    our-change\n"), "{stdout}");
+    assert!(stdout.contains("  theirs:\n    their-change\n"), "{stdout}");
+}
+
+#[test]
+fn conflicts_list_prints_base_when_the_hunk_has_an_ancestor() {
+    let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert_eq!(expected_conflicts, 1);
+    fs::write(fixture.path.join(SHARED_FILE), DIFF3_CONFLICT).unwrap();
+
+    let output = gv_in(&fixture.path, ["conflicts", "list"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout
+            .contains("  ours:\n    our-change\n  base:\n    base\n  theirs:\n    their-change\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn conflicts_list_prints_each_hunk_in_order() {
+    let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert_eq!(expected_conflicts, 1);
+    fs::write(fixture.path.join(SHARED_FILE), TWO_HUNK_CONFLICT).unwrap();
+
+    let output = gv_in(&fixture.path, ["conflicts", "list"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.lines().nth(2).unwrap().ends_with('2'), "{stdout}");
+    let first = stdout.find("Hunk 1 (shared.txt)\n  ours:\n    first ours\n").unwrap();
+    let second = stdout.find("Hunk 2 (shared.txt)\n  ours:\n    second ours\n").unwrap();
+    assert!(first < second, "{stdout}");
+    assert!(stdout.contains("  theirs:\n    first theirs\n"), "{stdout}");
+    assert!(stdout.contains("  theirs:\n    second theirs\n"), "{stdout}");
+}
+
+#[test]
+fn conflicts_list_prints_non_utf8_hunk_bytes_as_base64() {
+    let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert_eq!(expected_conflicts, 1);
+    fs::write(fixture.path.join(SHARED_FILE), BINARY_CONFLICT).unwrap();
+
+    let output = gv_in(&fixture.path, ["conflicts", "list"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("  ours (base64): /wo=\n"), "{stdout}");
+    assert!(stdout.contains("  theirs (base64): /go=\n"), "{stdout}");
 }
 
 #[test]
@@ -217,7 +273,12 @@ fn conflicts_list_paths_match_git_from_subdirectory_for_both_relative_paths_sett
             .unwrap();
         assert_eq!(human.status.code(), Some(0));
         let human_text = String::from_utf8(human.stdout).unwrap();
-        let human_paths: Vec<_> = human_text.lines().skip(2).collect();
+        let human_paths: Vec<_> = human_text
+            .lines()
+            .skip(2)
+            .take(expected_conflicts)
+            .map(|row| row.rsplit_once("  ").unwrap().0)
+            .collect();
         assert_eq!(human_paths, conflict_paths);
 
         let json = Command::new(env!("CARGO_BIN_EXE_gv"))

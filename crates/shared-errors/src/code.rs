@@ -1,4 +1,4 @@
-use crate::Error;
+use crate::{Error, TransportCause};
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
@@ -66,7 +66,14 @@ macro_rules! define_error_codes {
 define_error_codes! {
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::Authentication { .. } => "authentication", Credential,
-    Error::Transport { .. } => "transport", Transport,
+    Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
+    Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,
+    Error::Transport { cause: TransportCause::ConnectionRefused, .. } => "transport_connection_refused", Transport,
+    Error::Transport { cause: TransportCause::TimedOut, .. } => "transport_timeout", Transport,
+    Error::Transport { cause: TransportCause::HostKey, .. } => "transport_host_key", Transport,
+    Error::Transport { cause: TransportCause::RepositoryNotFound, .. } => "transport_repository_not_found", Transport,
+    Error::Transport { cause: TransportCause::Protocol, .. } => "transport_protocol", Transport,
+    Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionAmbiguous { .. } => "revision_ambiguous", InvalidInput,

@@ -15,7 +15,7 @@ use git2::{Oid, Repository};
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::process::{kill_process_group, Pid, Signal};
-use shared_errors::{Error, PushRejection};
+use shared_errors::{Error, PushRejection, TransportCause};
 
 use super::{
     classify_remote_url, is_fast_forward, PushTarget, RemoteEndpoint, TransportCheckpointPhase,
@@ -130,6 +130,8 @@ const FETCH_FIRST: &str = "fetch first";
 const AUTHENTICATION_DENIED: &str = "permission denied";
 const PUBLIC_KEY_DENIED: &str = "publickey";
 const COULD_NOT_RESOLVE_HOST: &str = "could not resolve hostname";
+const NETWORK_UNREACHABLE: &str = "network is unreachable";
+const NO_ROUTE_TO_HOST: &str = "no route to host";
 const CONNECTION_REFUSED: &str = "connection refused";
 const CONNECTION_TIMED_OUT: &str = "connection timed out";
 const PRE_RECEIVE_HOOK_DECLINED: &str = "pre-receive hook declined";
@@ -145,6 +147,8 @@ const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
 const PROGRESS_FLAG: &str = "--progress";
 const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
+const HOST_IDENTIFICATION_CHANGED: &str = "remote host identification has changed";
+const REPOSITORY_NOT_FOUND: &str = "repository not found";
 const REMOTE_STDERR_PREFIX: &str = "remote:";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -984,9 +988,13 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         AUTHENTICATION_DENIED,
         PUBLIC_KEY_DENIED,
         COULD_NOT_RESOLVE_HOST,
+        NETWORK_UNREACHABLE,
+        NO_ROUTE_TO_HOST,
         CONNECTION_REFUSED,
         CONNECTION_TIMED_OUT,
         HOST_KEY_VERIFICATION_FAILED,
+        HOST_IDENTIFICATION_CHANGED,
+        REPOSITORY_NOT_FOUND,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
         return transport_failed();
@@ -995,20 +1003,33 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
 }
 
 fn classify_network_error(error: Error, url: &str) -> Error {
-    let Error::Git { detail, .. } = &error else { return error };
+    let cause = match &error {
+        Error::Git { detail, .. } => match detail.as_str() {
+            AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => None,
+            COULD_NOT_RESOLVE_HOST => Some(TransportCause::Dns),
+            NETWORK_UNREACHABLE | NO_ROUTE_TO_HOST => Some(TransportCause::Unreachable),
+            CONNECTION_REFUSED => Some(TransportCause::ConnectionRefused),
+            CONNECTION_TIMED_OUT => Some(TransportCause::TimedOut),
+            HOST_KEY_VERIFICATION_FAILED | HOST_IDENTIFICATION_CHANGED => {
+                Some(TransportCause::HostKey)
+            }
+            REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
+            _ => Some(TransportCause::Protocol),
+        },
+        Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED => {
+            Some(TransportCause::Protocol)
+        }
+        _ => return error,
+    };
     let identity = match RemoteIdentity::parse(url) {
         Ok(identity) => identity,
         Err(validation) => return validation,
     };
     let host = identity.host().to_owned();
     let username = ssh_url_options(url).0.map(str::to_owned);
-    match detail.as_str() {
-        AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => Error::Authentication { host, username },
-        COULD_NOT_RESOLVE_HOST
-        | CONNECTION_REFUSED
-        | CONNECTION_TIMED_OUT
-        | HOST_KEY_VERIFICATION_FAILED => Error::Transport { host, username },
-        _ => error,
+    match cause {
+        Some(cause) => Error::Transport { host, username, cause },
+        None => Error::Authentication { host, username },
     }
 }
 

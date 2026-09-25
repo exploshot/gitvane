@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
-use shared_errors::{DispatchPhase, Error};
+use shared_errors::{DispatchPhase, Error, TransportCause};
 use workspace_runtime::credential_settlement::settle_credentials;
 
 #[derive(Default)]
@@ -30,8 +30,12 @@ fn settlement_rejects_phase_wrapped_authentication_only() {
             true,
         ),
         (
-            Error::Transport { host: "example.test".into(), username: None }
-                .with_dispatch_phase(DispatchPhase::PostSend),
+            Error::Transport {
+                host: "example.test".into(),
+                username: None,
+                cause: TransportCause::Other,
+            }
+            .with_dispatch_phase(DispatchPhase::PostSend),
             false,
         ),
     ];

@@ -71,6 +71,34 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
 
 const REJECTION_SEPARATOR: &str = "; ";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportCause {
+    Dns,
+    Unreachable,
+    ConnectionRefused,
+    TimedOut,
+    HostKey,
+    RepositoryNotFound,
+    Protocol,
+    Other,
+}
+
+impl std::fmt::Display for TransportCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Dns => "host could not be resolved; check the hostname and DNS",
+            Self::Unreachable => "host is unreachable; check the network route and VPN",
+            Self::ConnectionRefused => "connection was refused; check the host and port",
+            Self::TimedOut => "connection timed out; check network access to the host",
+            Self::HostKey => "SSH host key verification failed; verify the host key",
+            Self::RepositoryNotFound => "repository was not found; check its path and access",
+            Self::Protocol => "remote protocol failed; check the remote URL and server",
+            Self::Other => "network connection failed; check the remote and network",
+        };
+        formatter.write_str(message)
+    }
+}
+
 const REPOSITORY_ABSENT_OPERATION: &str = "validate_repository_directory";
 const REPOSITORY_ABSENT_OS_ERROR: i32 = 2;
 
@@ -189,10 +217,10 @@ pub enum Error {
     #[error("IPC boundary error: {detail}")]
     Ipc { detail: String },
 
-    #[error("transport to '{host}' failed")]
-    Transport { host: String, username: Option<String> },
+    #[error("transport to '{host}' failed: {cause}")]
+    Transport { host: String, username: Option<String>, cause: TransportCause },
 
-    #[error("authentication for '{host}' failed")]
+    #[error("authentication for '{host}' failed; check credentials and repository access")]
     Authentication { host: String, username: Option<String> },
 
     #[error("checkout of '{target}' refused: dirty worktree")]

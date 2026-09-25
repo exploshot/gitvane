@@ -304,6 +304,17 @@ fn json_object_members_merge_by_key() {
 }
 
 #[test]
+fn novel_keyed_items_in_one_gap_use_key_order() {
+    let base = "{\"a\": 1}";
+    let ours = "{\"a\": 1, \"z\": 2, \"m\": 3}";
+    let theirs = "{\"a\": 1, \"b\": 4}";
+    let (triplet, plan) = merged(JSON_PATH, base, ours, theirs);
+    assert_eq!(rendered(&triplet, &plan), "{\"a\":1,\"b\":4,\"m\":3,\"z\":2}");
+    let (swapped, swapped_plan) = merged(JSON_PATH, base, theirs, ours);
+    assert_eq!(rendered(&swapped, &swapped_plan), rendered(&triplet, &plan));
+}
+
+#[test]
 fn json_array_elements_merge_by_base_anchors() {
     let (triplet, plan) = merged(JSON_PATH, "[1, 2, 3]", "[1, 20, 3]", "[1, 2, 30]");
     assert_eq!(rendered(&triplet, &plan), "[1,20,30]");

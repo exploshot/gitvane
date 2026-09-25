@@ -652,6 +652,20 @@ enum ItemKey {
     Text(Vec<u8>),
 }
 
+impl ItemKey {
+    fn comparison_bytes(&self) -> usize {
+        match self {
+            Self::Entity(key) => key.scope().iter().fold(
+                key.kind().len().saturating_add(key.name().len()),
+                |total, segment| {
+                    total.saturating_add(segment.kind().len()).saturating_add(segment.name().len())
+                },
+            ),
+            Self::Group(text) | Self::Text(text) => text.len(),
+        }
+    }
+}
+
 struct Item {
     side: BlobSide,
     node: usize,
@@ -1151,9 +1165,9 @@ impl<'a> Context<'a> {
         side: BlobSide,
         lists: KeyedLists<'_>,
         anchors: &BTreeSet<ItemKey>,
-    ) -> Flow<BTreeMap<Option<ItemKey>, Vec<MergedChild>>> {
+    ) -> Flow<BTreeMap<Option<ItemKey>, Vec<(ItemKey, MergedChild)>>> {
         let KeyedLists { own, base, other } = lists;
-        let mut gaps: BTreeMap<Option<ItemKey>, Vec<MergedChild>> = BTreeMap::new();
+        let mut gaps: BTreeMap<Option<ItemKey>, Vec<(ItemKey, MergedChild)>> = BTreeMap::new();
         let mut gap = None;
         for (key, node) in &own.order {
             state.budget.spend(1)?;
@@ -1188,7 +1202,9 @@ impl<'a> Context<'a> {
                 MergedNode::Source { side, node: *node, provenance: provenance_of(side)? }
             };
             let role = self.role(side, *node)?;
-            gaps.entry(gap.clone()).or_default().push(MergedChild { role, node: merged });
+            gaps.entry(gap.clone())
+                .or_default()
+                .push((key.clone(), MergedChild { role, node: merged }));
         }
         Ok(gaps)
     }
@@ -1732,14 +1748,20 @@ impl Merger<'_> {
             &anchors,
         )?;
         let mut children = Vec::new();
-        drain_gap(&mut ours_gaps, &mut theirs_gaps, &None, &mut children);
+        drain_gap(&mut self.state.budget, &mut ours_gaps, &mut theirs_gaps, &None, &mut children)?;
         for key in order {
             let ours_node = ours_keys.node(&key)?;
             let role = self.context.role(BlobSide::Ours, ours_node)?;
             let node =
                 self.merge(base_keys.node(&key)?, ours_node, theirs_keys.node(&key)?, depth)?;
             children.push(MergedChild { role, node });
-            drain_gap(&mut ours_gaps, &mut theirs_gaps, &Some(key), &mut children);
+            drain_gap(
+                &mut self.state.budget,
+                &mut ours_gaps,
+                &mut theirs_gaps,
+                &Some(key),
+                &mut children,
+            )?;
         }
         if !ours_gaps.is_empty() || !theirs_gaps.is_empty() {
             return Err(invalid_tree().into());
@@ -1817,15 +1839,25 @@ impl Merger<'_> {
 }
 
 fn drain_gap(
-    ours: &mut BTreeMap<Option<ItemKey>, Vec<MergedChild>>,
-    theirs: &mut BTreeMap<Option<ItemKey>, Vec<MergedChild>>,
+    budget: &mut Budget,
+    ours: &mut BTreeMap<Option<ItemKey>, Vec<(ItemKey, MergedChild)>>,
+    theirs: &mut BTreeMap<Option<ItemKey>, Vec<(ItemKey, MergedChild)>>,
     gap: &Option<ItemKey>,
     into: &mut Vec<MergedChild>,
-) {
+) -> Flow<()> {
+    let mut items = Vec::new();
     if let Some(children) = ours.remove(gap) {
-        into.extend(children);
+        items.extend(children);
     }
     if let Some(children) = theirs.remove(gap) {
-        into.extend(children);
+        items.extend(children);
     }
+    let rounds = usize::try_from(usize::BITS - items.len().leading_zeros())
+        .map_err(|_| Halt::Failed(invalid_tree()))?;
+    let compared_bytes =
+        items.iter().fold(0usize, |total, (key, _)| total.saturating_add(key.comparison_bytes()));
+    budget.spend(compared_bytes.saturating_mul(rounds))?;
+    items.sort_by(|left, right| left.0.cmp(&right.0));
+    into.extend(items.into_iter().map(|(_, child)| child));
+    Ok(())
 }

@@ -167,22 +167,41 @@ pub fn match_structural_triplet_within(
     triplet: &ParsedTriplet,
     comparison_limit: usize,
 ) -> Result<StructuralMatchOutcome> {
-    let regions = index_triplet(path, triplet)?;
     let mut budget = Budget { limit: comparison_limit, used: 0, side: BlobSide::Base };
-    match match_sides(&regions, triplet, &mut budget) {
-        Ok((ours, theirs)) => Ok(StructuralMatchOutcome::Matched(Box::new(TripletMatching {
-            version: STRUCTURAL_MATCH_VERSION,
-            regions,
-            ours,
-            theirs,
-            comparisons: budget.used,
-        }))),
+    match match_indexed(path, triplet, &mut budget) {
+        Ok((regions, ours, theirs)) => {
+            Ok(StructuralMatchOutcome::Matched(Box::new(TripletMatching {
+                version: STRUCTURAL_MATCH_VERSION,
+                regions,
+                ours,
+                theirs,
+                comparisons: budget.used,
+            })))
+        }
         Err(Halt::Exhausted(side)) => Ok(StructuralMatchOutcome::Declined(StructuralDecline {
             side: Some(side),
             reason: StructuralDeclineReason::ComparisonBudget,
         })),
         Err(Halt::Failed(error)) => Err(error),
     }
+}
+
+fn match_indexed(
+    path: &str,
+    triplet: &ParsedTriplet,
+    budget: &mut Budget,
+) -> Flow<(TripletRegions, SideMatching, SideMatching)> {
+    for (side, blob) in [
+        (BlobSide::Base, &triplet.base),
+        (BlobSide::Ours, &triplet.ours),
+        (BlobSide::Theirs, &triplet.theirs),
+    ] {
+        budget.side = side;
+        budget.spend(blob.source.len().saturating_add(blob.nodes.len()))?;
+    }
+    let regions = index_triplet(path, triplet)?;
+    let (ours, theirs) = match_sides(&regions, triplet, budget)?;
+    Ok((regions, ours, theirs))
 }
 
 fn match_sides(

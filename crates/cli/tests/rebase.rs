@@ -447,6 +447,8 @@ fn rebase_conflict_can_continue_and_replay_later_commits() {
     assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
+// NGG-596: a native rebase pause has no legacy ngg-rebase-recoveries registration,
+// so plan/run/abort answer the native-pause contract, not the legacy exit 4.
 #[test]
 fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     let fixture = build(true);
@@ -455,23 +457,26 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     assert_eq!(first_exit, 5);
     common::assert_failure(&first_reply, "rebase_conflict", "conflict");
 
-    for command in ["plan", "run"] {
-        let (exit, reply) = json_in(&fixture.path, ["rebase", command, UPSTREAM_BRANCH]);
-        assert_eq!(exit, 4);
-        common::assert_failure(&reply, "rebase_in_progress", "refused");
-    }
-    let (exit, reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
-    assert_eq!(exit, 0);
-    let entries = reply["result"]["data"]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 1);
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(plan_exit, 1, "{plan_reply}");
+    common::assert_failure(&plan_reply, "rebase", "internal");
+
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(run_exit, 2, "{run_reply}");
+    common::assert_failure(&run_reply, "validation", "invalid_input");
+
+    let (recoveries_exit, recoveries_reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
+    assert_eq!(recoveries_exit, 0);
+    let entries = recoveries_reply["result"]["data"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 0);
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
     assert_eq!(abort_exit, 0);
-    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
-    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
-    assert_eq!(plan_exit, 0);
-    common::assert_success(&plan_reply, "rebase.plan", "buildRebase");
+    common::assert_success(&abort_reply, "rebase.abort", "abortNativeRebase");
+    let (replan_exit, replan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(replan_exit, 0);
+    common::assert_success(&replan_reply, "rebase.plan", "buildRebase");
 }
 
 #[test]
@@ -512,4 +517,21 @@ fn rebase_run_onto_identical_upstream_matches_stock_git_no_op() {
         .unwrap();
     assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
     assert_eq!(topic_tip(&git_fixture.repo), git_original_tip);
+}
+
+// NGG-596: an upstream that is a strict ancestor of HEAD (not merely equal to
+// it) also makes git replay nothing ("up to date"); appliedStepCount must
+// report 0, not the pre-existing ahead count of HEAD over that ancestor.
+#[test]
+fn rebase_run_onto_ancestor_upstream_reports_zero_applied_steps() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", &fixture.topic1.to_string()]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert!(reply["result"]["data"]["pause"].is_null());
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
 }

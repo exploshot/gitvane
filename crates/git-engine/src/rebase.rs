@@ -548,7 +548,7 @@ fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
     ensure_no_active_rebase_in(&source)
 }
 
-fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
+pub(crate) fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
     let records = recovery_registrations(source)?;
     for record in records {
         match record {

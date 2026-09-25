@@ -109,6 +109,42 @@ fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
     }
 }
 
+fn assert_json_value_parser_failure(arguments: &[&str], argument_name: &str) {
+    let output = gv(arguments);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1);
+    let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert_eq!(
+        message,
+        format!("validation rejected input: {argument_name}: argument must not be empty")
+    );
+    assert!(!message.contains('\n'));
+    assert!(!message.contains("--help"));
+}
+
+#[test]
+fn json_pr_show_empty_id_uses_clean_value_parser_error() {
+    assert_json_value_parser_failure(&["--json", "pr", "show", ""], "<ID>");
+    let human = gv(["pr", "show", ""]);
+    assert_eq!(human.status.code(), Some(2));
+    assert!(human.stdout.is_empty());
+    let stderr = String::from_utf8(human.stderr).unwrap();
+    assert!(stderr.contains("invalid value '' for '<ID>'"));
+    assert!(stderr.contains("For more information, try '--help'."));
+}
+
+#[test]
+fn json_review_draft_empty_payload_uses_clean_value_parser_error() {
+    assert_json_value_parser_failure(
+        &["--json", "review", "draft", "--payload", ""],
+        "--payload <JSON>",
+    );
+}
+
 #[test]
 fn binary_help_version_and_human_errors_follow_clap_conventions() {
     let help = gv(["worktree", "list", "--help"]);

@@ -61,7 +61,7 @@ fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCo
         return Ok(ExitCode::SUCCESS);
     }
     if arguments.iter().any(|argument| argument == JSON_FLAG) {
-        let failure = Failure::Local(Error::Validation { reason: error.to_string() });
+        let failure = Failure::from_clap(error)?;
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
     } else {
         write_output(std::io::stderr().lock(), &error.to_string())?;

@@ -10,7 +10,7 @@ use common::{
         BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_BRANCH, MAIN_REF,
         ORIGIN, TRACKED_FILE, TRACKING_REF,
     },
-    commit_all, write_file,
+    commit_all, install_pre_push_hook, write_file,
 };
 use git2::Oid;
 use git_engine::{
@@ -612,6 +612,7 @@ fn delete_remote_branch_refuses_malformed_expected_oid_before_connection() {
 #[test]
 fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
     let request = delete_request(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());

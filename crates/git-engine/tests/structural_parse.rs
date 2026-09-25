@@ -99,7 +99,9 @@ fn supported_tsx_and_vue_script_preserve_source_spans() {
     assert_eq!(vue_triplet.language, StructuralLanguage::VueScript);
     let span = vue_triplet.ours.parse_span.clone();
     assert_eq!(&vue_triplet.ours.source[span.clone()], b"\nconst count = 2;\n");
-    assert_eq!(vue_triplet.ours.nodes[0].span, span);
+    let root_span = vue_triplet.ours.nodes[0].span.clone();
+    assert_eq!(root_span, span.start + b"\n".len()..span.end);
+    assert_eq!(&vue_triplet.ours.source[root_span], b"const count = 2;\n");
 }
 
 #[test]

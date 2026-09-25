@@ -310,12 +310,12 @@ fn reserve_capacity(
 }
 
 fn build_recovery_coverage(
-    repo_path: &str,
+    common: PathBuf,
     paths: &[PathBuf],
     watched_paths: &HashSet<PathBuf>,
     recovery_ancestors: Option<(PathBuf, PathBuf)>,
+    recovery_watch_roots: Vec<PathBuf>,
 ) -> Result<WatchCoverage, Error> {
-    let common = git_engine::repository_identity(repo_path)?;
     let mut content_roots = vec![common.join("objects"), common.join("logs")];
     let worktree_metadata = common.join("worktrees");
     for path in paths {
@@ -330,7 +330,7 @@ fn build_recovery_coverage(
         Some((recovery_parent, recovery_root)) => {
             // NGG-302: first fast-forward publication creates these
             // under the watched gitdir; treat as content, not topology.
-            content_roots.extend(git_engine::repository_recovery_watch_roots(repo_path)?);
+            content_roots.extend(recovery_watch_roots);
             content_roots.push(recovery_root.clone());
             // Baseline identity captured synchronously so a pre-existing
             // symlink/error surfaces before the subscription completes.
@@ -489,8 +489,19 @@ impl RepositoryWatchService {
             generation,
             watched_directories: paths.len() as u32,
         };
-        let coverage =
-            build_recovery_coverage(repo_path, &paths, &watched_paths, recovery_ancestors)?;
+        let common = git_engine::repository_identity(repo_path)?;
+        let recovery_watch_roots = if remote {
+            git_engine::repository_recovery_watch_roots(repo_path)?
+        } else {
+            Vec::new()
+        };
+        let coverage = build_recovery_coverage(
+            common,
+            &paths,
+            &watched_paths,
+            recovery_ancestors,
+            recovery_watch_roots,
+        )?;
         let (stop, worker) = self.spawn_watch_worker(
             repo_path,
             generation,

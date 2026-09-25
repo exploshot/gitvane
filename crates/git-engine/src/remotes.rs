@@ -663,6 +663,7 @@ pub fn delete_remote_branch_with_checkpoint(
     if advertised_oid != Some(expected_oid) {
         return Err(refused(advertised_oid));
     }
+    checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     pre_push_hook::run(&repo, &remote_name, &session.url, None, None, &branch_ref, advertised_oid)?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);

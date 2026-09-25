@@ -14,6 +14,11 @@ const SESSION: &str = ".git/ngg-rebase-session.json";
 const JOURNAL: &str = "ngg-rebase-recoveries";
 const OPERATION_LOCK: &str = ".git/ngg-rebase-operation.lock";
 const RECOVERY_LIMIT: usize = 64;
+const RECOVERY_SCAN_LIMIT: usize = 2 * RECOVERY_LIMIT;
+const COMPLETED_EXTENSION: &str = "completed";
+const REGISTRATION_EXTENSION: &str = "json";
+const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase/";
+const RECOVERY_REF_SUFFIXES: [&str; 2] = ["original", "result"];
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -250,8 +255,8 @@ fn interrupted_pending_registration_does_not_block_start() {
     let pause = execution.pause.unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
-    assert_eq!(recovery_entries(fixture.path()).len(), 2);
-    assert_eq!(fs::read(pending).unwrap(), b"partial");
+    assert_eq!(recovery_entries(fixture.path()).len(), 1);
+    assert!(!pending.exists());
 }
 
 #[test]
@@ -269,8 +274,181 @@ fn pending_registrations_do_not_exhaust_the_recovery_limit() {
     let pause = execution.pause.unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
-    assert_eq!(recovery_entries(fixture.path()).len(), RECOVERY_LIMIT + 1);
-    assert_eq!(fs::read(journal.join(".pending-0")).unwrap(), b"partial");
+    assert_eq!(recovery_entries(fixture.path()).len(), 1);
+    assert!(!journal.join(".pending-0").exists());
+}
+
+#[test]
+fn excess_pending_registrations_are_bounded_and_reclaimed_by_start() {
+    let fixture = Fixture::new();
+    let journal = fixture.repository.path().join(JOURNAL);
+    fs::create_dir(&journal).unwrap();
+    let written = 2 * RECOVERY_SCAN_LIMIT;
+    for index in 0..written {
+        fs::write(journal.join(format!(".pending-{index}")), b"partial").unwrap();
+    }
+    assert_eq!(fs::read_dir(&journal).unwrap().count(), written);
+    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    assert!(git_engine::execute_rebase_plan(fixture.path(), plan.clone()).is_err());
+    assert_eq!(fs::read_dir(&journal).unwrap().count(), written - RECOVERY_SCAN_LIMIT);
+    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+    let files = journal_files(&fixture);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].extension(), Some(std::ffi::OsStr::new(REGISTRATION_EXTENSION)));
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CrashPoint {
+    Tombstoned,
+    RefsRemoved,
+    SequencerPartlyRemoved,
+    SequencerRemoved,
+    RegistrationWithoutSequencer,
+}
+
+const CRASH_POINTS: [CrashPoint; 5] = [
+    CrashPoint::Tombstoned,
+    CrashPoint::RefsRemoved,
+    CrashPoint::SequencerPartlyRemoved,
+    CrashPoint::SequencerRemoved,
+    CrashPoint::RegistrationWithoutSequencer,
+];
+
+impl CrashPoint {
+    fn keeps_refs(self) -> bool {
+        matches!(self, Self::Tombstoned | Self::RegistrationWithoutSequencer)
+    }
+}
+
+fn journal_files(fixture: &Fixture) -> Vec<PathBuf> {
+    let mut files: Vec<_> = fs::read_dir(fixture.repository.path().join(JOURNAL))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    files
+}
+
+fn recovery_refs(repository: &Repository) -> Vec<String> {
+    repository
+        .references()
+        .unwrap()
+        .names()
+        .map(|name| name.unwrap().to_owned())
+        .filter(|name| name.starts_with(RECOVERY_REF_PREFIX))
+        .collect()
+}
+
+fn simulate_crash(fixture: &Fixture, point: CrashPoint) -> RebasePause {
+    let pause = fixture.pause();
+    let sequencer = PathBuf::from(&pause.sequencer_path);
+    let name = sequencer.file_name().unwrap().to_str().unwrap().to_owned();
+    let head = fixture.repository.head().unwrap().target().unwrap();
+    for suffix in RECOVERY_REF_SUFFIXES {
+        fixture
+            .repository
+            .reference(&format!("{RECOVERY_REF_PREFIX}{name}/{suffix}"), head, false, "crash")
+            .unwrap();
+    }
+    let files = journal_files(fixture);
+    assert_eq!(files.len(), 1);
+    if point != CrashPoint::RegistrationWithoutSequencer {
+        fs::rename(&files[0], files[0].with_extension(COMPLETED_EXTENSION)).unwrap();
+    }
+    if !point.keeps_refs() {
+        for reference in recovery_refs(&fixture.repository) {
+            fixture.repository.find_reference(&reference).unwrap().delete().unwrap();
+        }
+    }
+    match point {
+        CrashPoint::Tombstoned | CrashPoint::RefsRemoved => {}
+        CrashPoint::SequencerPartlyRemoved => fs::remove_dir_all(sequencer.join(".git")).unwrap(),
+        CrashPoint::SequencerRemoved | CrashPoint::RegistrationWithoutSequencer => {
+            fs::remove_dir_all(&sequencer).unwrap()
+        }
+    }
+    pause
+}
+
+fn expected_refs(point: CrashPoint) -> usize {
+    if point.keeps_refs() {
+        RECOVERY_REF_SUFFIXES.len()
+    } else {
+        0
+    }
+}
+
+#[test]
+fn every_completion_crash_point_is_retryable_and_does_not_block_start() {
+    assert_eq!(CRASH_POINTS.len(), 5);
+    for point in CRASH_POINTS {
+        let fixture = Fixture::new();
+        let pause = simulate_crash(&fixture, point);
+        let before = fixture.snapshot();
+        assert_eq!(journal_files(&fixture).len(), 1, "{point:?}");
+        assert_eq!(recovery_refs(&fixture.repository).len(), expected_refs(point), "{point:?}");
+        assert!(available_recoveries(fixture.path()).unwrap().is_empty(), "{point:?}");
+        assert_eq!(unavailable_recoveries(fixture.path()).len(), 1, "{point:?}");
+        assert!(
+            git_engine::build_rebase_plan(
+                fixture.path(),
+                &fixture.plan.upstream_oid,
+                &fixture.plan.head_oid
+            )
+            .is_ok(),
+            "{point:?}"
+        );
+        git_engine::cleanup_rebase_session(fixture.path(), pause.clone()).unwrap();
+        assert!(journal_files(&fixture).is_empty(), "{point:?}");
+        assert!(recovery_refs(&fixture.repository).is_empty(), "{point:?}");
+        assert!(!Path::new(&pause.sequencer_path).exists(), "{point:?}");
+        assert!(git_engine::cleanup_rebase_session(fixture.path(), pause).is_err(), "{point:?}");
+        assert_eq!(fixture.snapshot(), before, "{point:?}");
+    }
+}
+
+#[test]
+fn rebase_start_finishes_every_completion_crash_point() {
+    assert_eq!(CRASH_POINTS.len(), 5);
+    for point in CRASH_POINTS {
+        let fixture = Fixture::new();
+        let stale = simulate_crash(&fixture, point);
+        let resumed = fixture.pause();
+        assert!(!Path::new(&stale.sequencer_path).exists(), "{point:?}");
+        assert!(Path::new(&resumed.sequencer_path).is_dir(), "{point:?}");
+        assert_eq!(recovery_refs(&fixture.repository).len(), expected_refs(point), "{point:?}");
+        let files = journal_files(&fixture);
+        let expected = if point == CrashPoint::RegistrationWithoutSequencer { 2 } else { 1 };
+        assert_eq!(files.len(), expected, "{point:?}");
+        assert!(files.iter().all(|file| {
+            file.extension() == Some(std::ffi::OsStr::new(REGISTRATION_EXTENSION))
+        }));
+        let available = available_recoveries(fixture.path()).unwrap();
+        assert_eq!(available.len(), 1, "{point:?}");
+        assert_eq!(
+            available[0].execution.pause.as_ref().unwrap().sequencer_path,
+            resumed.sequencer_path
+        );
+    }
+}
+
+#[test]
+fn completed_session_cannot_be_continued_back_into_the_journal() {
+    let fixture = Fixture::new();
+    let pause = simulate_crash(&fixture, CrashPoint::RefsRemoved);
+    let files = journal_files(&fixture);
+    assert_eq!(files.len(), 1);
+    let before = fs::read(&files[0]).unwrap();
+    let source = fixture.snapshot();
+    assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+    assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
+    assert_eq!(journal_files(&fixture), files);
+    assert_eq!(fs::read(&files[0]).unwrap(), before);
+    assert_eq!(fixture.snapshot(), source);
 }
 
 #[test]
@@ -447,9 +625,12 @@ fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
     let external = tempfile::tempdir().unwrap();
     fs::write(external.path().join("sentinel"), b"untouched").unwrap();
     std::os::unix::fs::symlink(external.path(), &journal).unwrap();
+    fs::write(external.path().join(".pending-external"), b"untouched").unwrap();
     assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
     assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
+    assert!(git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()).is_err());
     assert_eq!(fs::read(external.path().join("sentinel")).unwrap(), b"untouched");
+    assert_eq!(fs::read(external.path().join(".pending-external")).unwrap(), b"untouched");
 }
 
 #[test]
@@ -667,10 +848,12 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
     let before = fs::read(&registration).unwrap();
     fs::rename(path, &hidden).unwrap();
     assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
-    assert!(matches!(
-        git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()),
-        Err(shared_errors::Error::RebaseInProgress)
-    ));
+    assert!(git_engine::build_rebase_plan(
+        fixture.path(),
+        &fixture.plan.upstream_oid,
+        &fixture.plan.head_oid
+    )
+    .is_ok());
     assert_eq!(fs::read(&registration).unwrap(), before);
     fs::rename(hidden, path).unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);

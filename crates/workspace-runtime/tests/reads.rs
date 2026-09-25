@@ -20,6 +20,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     index.add_path(std::path::Path::new("sample.txt")).unwrap();
     index.write().unwrap();
     let tree_id = index.write_tree().unwrap();
+    assert!(index.len() > 0);
     let tree = repo.find_tree(tree_id).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     repo.commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[]).unwrap();
@@ -62,7 +63,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::Diff { target: target.clone() },
         ReadOperation::DiffFiles { target: target.clone() },
         ReadOperation::DiffStats { target: target.clone(), paths: vec!["sample.txt".into()] },
-        ReadOperation::DiffFile { target, path: "sample.txt".into() },
+        ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
+        ReadOperation::DiffPath { target, path: "absent.txt".into() },
         ReadOperation::DiffContext {
             request: DiffContextRequest { context, old_start: 1, new_start: 1, count: 3 },
         },
@@ -117,6 +119,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::DiffFiles(files) => assert_eq!(files.len(), 1),
             ReadResult::DiffStats(files) => assert_eq!(files.len(), 1),
             ReadResult::DiffFile(file) => assert!(!file.hunks.is_empty()),
+            ReadResult::DiffPath(files) => assert!(files.is_empty()),
             ReadResult::DiffContext(lines) => {
                 assert_eq!(lines.len(), 3);
                 assert_eq!(lines[0].content, "line 1\n");

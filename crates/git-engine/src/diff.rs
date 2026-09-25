@@ -354,6 +354,18 @@ pub fn get_diff_file_with_checkpoint(
     path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<DiffFile, Error> {
+    get_diff_path_with_checkpoint(repo_path, target, path, checkpoint)?
+        .into_iter()
+        .next()
+        .ok_or_else(missing_diff_file)
+}
+
+pub fn get_diff_path_with_checkpoint(
+    repo_path: &str,
+    target: &DiffTarget,
+    path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     validated_path(path)?;
     let files = match target {
@@ -369,7 +381,7 @@ pub fn get_diff_file_with_checkpoint(
             workdir_diff_files(repo_path, sha, Some(path), checkpoint)?
         }
     };
-    files.into_iter().next().ok_or_else(missing_diff_file)
+    Ok(files)
 }
 
 fn missing_diff_file() -> Error {
@@ -384,7 +396,9 @@ pub(crate) fn validate_single_file(diff: &Diff<'_>, requested: Option<&str>) -> 
         return Ok(());
     };
     let mut deltas = diff.deltas();
-    let delta = deltas.next().ok_or_else(missing_diff_file)?;
+    let Some(delta) = deltas.next() else {
+        return Ok(());
+    };
     if deltas.next().is_some() {
         return Err(missing_diff_file());
     }

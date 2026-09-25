@@ -2,6 +2,64 @@ mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
 use git2::BranchType;
+use std::process::Command;
+
+fn upstream_matches_git(target: &str, remote_target: bool) {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch("base", &commit, false).unwrap();
+        fixture.repo.branch("tracked", &commit, false).unwrap();
+        if remote_target {
+            fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+            fixture
+                .repo
+                .reference("refs/remotes/origin/main", fixture.head, false, "fixture")
+                .unwrap();
+        }
+    }
+    let stock_head = stock.repo.head().unwrap().target();
+    let gv_head = gv.repo.head().unwrap().target();
+    let stock_result = Command::new("git")
+        .arg("branch")
+        .arg(format!("--set-upstream-to={target}"))
+        .arg("tracked")
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_exit, reply) = json_in(&gv.path, ["branch", "upstream", "tracked", target]);
+    assert_eq!(gv_exit, stock_result.status.code().unwrap());
+    assert_success(&reply, "branch.upstream", "setBranchUpstream");
+    let stock_branch = stock.repo.find_branch("tracked", BranchType::Local).unwrap();
+    let gv_branch = gv.repo.find_branch("tracked", BranchType::Local).unwrap();
+    assert_eq!(
+        gv_branch.upstream().unwrap().get().name().unwrap(),
+        stock_branch.upstream().unwrap().get().name().unwrap()
+    );
+    let stock_config = stock.repo.config().unwrap();
+    let gv_config = gv.repo.config().unwrap();
+    assert_eq!(
+        gv_config.get_string("branch.tracked.remote").unwrap(),
+        stock_config.get_string("branch.tracked.remote").unwrap()
+    );
+    assert_eq!(
+        gv_config.get_string("branch.tracked.merge").unwrap(),
+        stock_config.get_string("branch.tracked.merge").unwrap()
+    );
+    assert_eq!(stock.repo.head().unwrap().target(), stock_head);
+    assert_eq!(gv.repo.head().unwrap().target(), gv_head);
+}
+
+#[test]
+fn branch_upstream_local_target_matches_git() {
+    upstream_matches_git("base", false);
+}
+
+#[test]
+fn branch_upstream_short_remote_target_matches_git() {
+    upstream_matches_git("origin/main", true);
+}
 
 #[test]
 fn branch_list_reports_a_population_of_local_branches() {

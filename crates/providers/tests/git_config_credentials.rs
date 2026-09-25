@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use git_engine::{
@@ -12,6 +12,7 @@ use providers::git_config_credentials::GitConfigCredentialSource;
 
 const REMOTE_URL: &str = "https://example.test/repository.git";
 const SECRET: &str = "helper-secret-never-print";
+const HELPER_ATTRIBUTES_GIT_VERSION: (u32, u32) = (2, 41);
 const TEST_ENV_KEYS: [&str; 7] = [
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",
@@ -30,7 +31,7 @@ struct TestEnvironment {
 
 impl TestEnvironment {
     fn new(directory: &Path) -> Self {
-        let lock = TEST_ENV_LOCK.lock().unwrap();
+        let lock = TEST_ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let previous = TEST_ENV_KEYS.iter().map(|key| (*key, std::env::var_os(key))).collect();
         let home = directory.join("home");
         std::fs::create_dir(&home).unwrap();
@@ -253,9 +254,18 @@ fn helper_attributes_and_long_password_are_returned_to_store() {
     source.authenticated();
     assert!(source.take_warning().is_none());
     let data = std::fs::read_to_string(stored).unwrap();
-    assert!(data.contains("password_expiry_utc=4102444800"));
-    assert!(data.contains("oauth_refresh_token=refresh-canary"));
+    let attributes_supported = installed_git_version() >= HELPER_ATTRIBUTES_GIT_VERSION;
+    assert_eq!(data.contains("password_expiry_utc=4102444800"), attributes_supported);
+    assert_eq!(data.contains("oauth_refresh_token=refresh-canary"), attributes_supported);
     assert!(data.contains(&format!("password={password}")));
+}
+
+fn installed_git_version() -> (u32, u32) {
+    let output = std::process::Command::new("git").arg("--version").output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let version = text.split_whitespace().nth(2).unwrap();
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap());
+    (parts.next().unwrap(), parts.next().unwrap())
 }
 
 #[test]

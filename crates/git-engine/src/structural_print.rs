@@ -59,24 +59,22 @@ pub fn print_merge_plan(triplet: &ParsedTriplet, plan: &MergePlan) -> Result<Pri
         Ok(candidate) => candidate,
         Err(reason) => return Ok(PrintOutcome::Declined(reason)),
     };
-    if triplet.language == StructuralLanguage::VueScript {
-        let source = &triplet.ours.source;
-        let ours_root = node_span(triplet, BlobSide::Ours, 0);
-        let span = match ours_root {
-            Ok(span) => span,
-            Err(reason) => return Ok(PrintOutcome::Declined(reason)),
-        };
-        let prefix = source.get(..span.start);
-        let suffix = source.get(span.end..);
-        let (Some(prefix), Some(suffix)) = (prefix, suffix) else {
-            return Ok(PrintOutcome::Declined(PrintDeclineReason::MalformedPlan));
-        };
-        let mut document = Vec::with_capacity(prefix.len() + candidate.len() + suffix.len());
-        document.extend_from_slice(prefix);
-        document.append(&mut candidate);
-        document.extend_from_slice(suffix);
-        candidate = document;
-    }
+    let source = &triplet.ours.source;
+    let ours_root = node_span(triplet, BlobSide::Ours, 0);
+    let span = match ours_root {
+        Ok(span) => span,
+        Err(reason) => return Ok(PrintOutcome::Declined(reason)),
+    };
+    let prefix = source.get(..span.start);
+    let suffix = source.get(span.end..);
+    let (Some(prefix), Some(suffix)) = (prefix, suffix) else {
+        return Ok(PrintOutcome::Declined(PrintDeclineReason::MalformedPlan));
+    };
+    let mut document = Vec::with_capacity(prefix.len() + candidate.len() + suffix.len());
+    document.extend_from_slice(prefix);
+    document.append(&mut candidate);
+    document.extend_from_slice(suffix);
+    candidate = document;
     if candidate.len() > MAX_STRUCTURAL_BLOB_BYTES {
         return Ok(PrintOutcome::Declined(PrintDeclineReason::ReparseDeclined));
     }

@@ -37,6 +37,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const HELPER_NAME: &str = "gitvane-structural-helper";
 const HELPER_CURRENT_DIRECTORY: &str = "/";
 const DEPENDENCY_DIRECTORY: &str = "deps";
+const SELF_HOSTING_BINARIES: [&str; 3] = ["GitVane", "gitvane", "ngg"];
 pub const HELPER_ARGUMENT: &str = "--gitvane-structural-helper";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +213,12 @@ fn helper_path() -> Option<(PathBuf, bool)> {
         let program = directory.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
         return program.is_file().then_some((program, false));
     }
-    Some((current, true))
+    let sibling = parent.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
+    if sibling.is_file() {
+        return Some((sibling, false));
+    }
+    let host = current.file_stem()?.to_str()?;
+    SELF_HOSTING_BINARIES.contains(&host).then_some((current, true))
 }
 
 fn valid_path(path: &str) -> bool {
@@ -368,7 +374,7 @@ fn decode_response(bytes: &[u8], blobs: &StructuralBlobs<'_>) -> StructuralResol
         return declined(StructuralAttemptDecline::HelperFailed);
     }
     if take(&mut input, RESPONSE_MAGIC.len()) != Some(RESPONSE_MAGIC.as_slice())
-        || take(&mut input, 1) != Some(&[PROTOCOL_VERSION])
+        || take(&mut input, 1) != Some([PROTOCOL_VERSION].as_slice())
     {
         return declined(StructuralAttemptDecline::HelperFailed);
     }
@@ -494,7 +500,7 @@ pub fn run_helper_stdio() -> i32 {
         return 1;
     }
     let mut trailing = [0];
-    if input.read(&mut trailing) != Ok(0) {
+    if !matches!(input.read(&mut trailing), Ok(0)) {
         return 1;
     }
     let Some((request, stale)) = decode_request(&body) else {
@@ -590,49 +596,53 @@ mod linux_sandbox {
     #[cfg(target_arch = "aarch64")]
     const EXPECTED_ARCH: u32 = 0xc000_00b7;
 
+    const COMMON_BLOCKED: &[libc::c_long] = &[
+        libc::SYS_socket,
+        libc::SYS_socketpair,
+        libc::SYS_connect,
+        libc::SYS_bind,
+        libc::SYS_listen,
+        libc::SYS_accept,
+        libc::SYS_accept4,
+        libc::SYS_openat,
+        libc::SYS_openat2,
+        libc::SYS_unlinkat,
+        libc::SYS_renameat,
+        libc::SYS_renameat2,
+        libc::SYS_mkdirat,
+        libc::SYS_ftruncate,
+        libc::SYS_linkat,
+        libc::SYS_symlinkat,
+        libc::SYS_fchmodat,
+        libc::SYS_clone,
+        libc::SYS_clone3,
+        libc::SYS_execve,
+        libc::SYS_execveat,
+        libc::SYS_io_uring_setup,
+        libc::SYS_ptrace,
+        libc::SYS_process_vm_writev,
+    ];
+    #[cfg(target_arch = "x86_64")]
+    const ARCH_BLOCKED: &[libc::c_long] = &[
+        libc::SYS_open,
+        libc::SYS_creat,
+        libc::SYS_unlink,
+        libc::SYS_rename,
+        libc::SYS_mkdir,
+        libc::SYS_rmdir,
+        libc::SYS_truncate,
+        libc::SYS_link,
+        libc::SYS_symlink,
+        libc::SYS_chmod,
+        libc::SYS_fchmod,
+        libc::SYS_fork,
+        libc::SYS_vfork,
+    ];
+    #[cfg(target_arch = "aarch64")]
+    const ARCH_BLOCKED: &[libc::c_long] = &[];
+
     pub(super) fn restrict() -> bool {
-        let mut blocked = vec![
-            libc::SYS_socket,
-            libc::SYS_socketpair,
-            libc::SYS_connect,
-            libc::SYS_bind,
-            libc::SYS_listen,
-            libc::SYS_accept,
-            libc::SYS_accept4,
-            libc::SYS_openat,
-            libc::SYS_openat2,
-            libc::SYS_unlinkat,
-            libc::SYS_renameat,
-            libc::SYS_renameat2,
-            libc::SYS_mkdirat,
-            libc::SYS_ftruncate,
-            libc::SYS_linkat,
-            libc::SYS_symlinkat,
-            libc::SYS_fchmodat,
-            libc::SYS_clone,
-            libc::SYS_clone3,
-            libc::SYS_execve,
-            libc::SYS_execveat,
-            libc::SYS_io_uring_setup,
-            libc::SYS_ptrace,
-            libc::SYS_process_vm_writev,
-        ];
-        #[cfg(target_arch = "x86_64")]
-        blocked.extend([
-            libc::SYS_open,
-            libc::SYS_creat,
-            libc::SYS_unlink,
-            libc::SYS_rename,
-            libc::SYS_mkdir,
-            libc::SYS_rmdir,
-            libc::SYS_truncate,
-            libc::SYS_link,
-            libc::SYS_symlink,
-            libc::SYS_chmod,
-            libc::SYS_fchmod,
-            libc::SYS_fork,
-            libc::SYS_vfork,
-        ]);
+        let blocked = [COMMON_BLOCKED, ARCH_BLOCKED].concat();
         let mut filters = Vec::with_capacity(2 * blocked.len() + 7);
         filters.push(sock_filter { code: BPF_LOAD_ARCH, jt: 0, jf: 0, k: SECCOMP_ARCH_OFFSET });
         filters.push(sock_filter { code: BPF_JUMP_EQUAL, jt: 1, jf: 0, k: EXPECTED_ARCH });

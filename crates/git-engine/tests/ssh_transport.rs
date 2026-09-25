@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 
 use git_engine::{fetch_remote, CredentialRequest, CredentialSource, GitCredential, SshTransport};
 use shared_errors::Error;
@@ -108,6 +108,21 @@ impl CredentialSource for NoCredential {
     }
 
     fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+struct SignallingCredential {
+    authorized: Mutex<mpsc::Sender<String>>,
+}
+
+impl CredentialSource for SignallingCredential {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("SSH transport called the libgit2 credential callback")
+    }
+
+    fn ssh_transport(&self, request: &CredentialRequest) -> Result<SshTransport, Error> {
+        self.authorized.lock().unwrap().send(request.url().to_owned()).unwrap();
         Ok(SshTransport::UserConfig)
     }
 }
@@ -1090,6 +1105,91 @@ fn multiple_remote_urls_are_refused_before_any_upload() {
 }
 
 #[test]
+fn empty_push_url_falls_back_to_both_remote_urls() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-empty-pushurl");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let mut config = fixture.local.config().unwrap();
+    config.set_multivar("remote.origin.url", "^$", "git@other.test:other.git").unwrap();
+    config.set_str("remote.origin.pushurl", "").unwrap();
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(
+        matches!(result, Err(Error::RemoteTransport { reason }) if reason == "SSH push has multiple configured push URLs")
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn fetch_authorizes_the_first_rewritten_remote_url() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-first-fetch-url");
+    let transport = local_transport(&fixture);
+    let wrapper = script(
+        &temp.path().join("first-only-ssh"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *example.test*) exec '{}' \"$@\" ;; esac\nexit 1\n",
+            transport.display()
+        ),
+    );
+    std::env::set_var("GIT_SSH_COMMAND", wrapper);
+    fixture.local.remote_set_url("origin", "alias:repository.git").unwrap();
+    let mut config = fixture.local.config().unwrap();
+    config.set_str("url.git@example.test:.insteadOf", "alias:").unwrap();
+    config.set_multivar("remote.origin.url", "^$", "git@other.test:other.git").unwrap();
+    let expected = fixture.advance_remote();
+    let (authorized, received) = mpsc::channel();
+    let source = SignallingCredential { authorized: Mutex::new(authorized) };
+    let result = fetch_remote(fixture_path(&fixture), &request(), &source);
+    assert!(result.is_ok());
+    assert_eq!(received.recv().unwrap(), REMOTE_URL);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), expected);
+}
+
+#[test]
+fn push_authorizes_the_push_instead_of_url() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-rewritten-push-url");
+    local_transport(&fixture);
+    fixture.local.remote_set_url("origin", "alias:repository.git").unwrap();
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("url.git@example.test:.pushInsteadOf", "alias:")
+        .unwrap();
+    let expected = advance_local(&fixture);
+    let (authorized, received) = mpsc::channel();
+    let source = SignallingCredential { authorized: Mutex::new(authorized) };
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &source,
+        &|_| Ok(()),
+    );
+    assert!(result.is_ok());
+    assert_eq!(received.recv().unwrap(), REMOTE_URL);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), expected);
+}
+
+#[test]
 fn single_push_url_overrides_multiple_fetch_urls() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
@@ -1131,12 +1231,18 @@ fn ssh_fetch_waits_for_a_bounded_staging_lock() {
         },
         0
     );
-    let holder = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(lock);
+    let (authorized, received) = mpsc::channel();
+    let (finished, completed) = mpsc::channel();
+    let path = fixture_path(&fixture).to_owned();
+    let worker = std::thread::spawn(move || {
+        let source = SignallingCredential { authorized: Mutex::new(authorized) };
+        finished.send(fetch_remote(&path, &request(), &source)).unwrap();
     });
-    assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
-    holder.join().unwrap();
+    assert_eq!(received.recv().unwrap(), REMOTE_URL);
+    assert!(matches!(completed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    drop(lock);
+    assert!(completed.recv().unwrap().is_ok());
+    worker.join().unwrap();
 }
 
 #[test]
@@ -1145,10 +1251,28 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-stale-hook-gate");
     local_transport(&fixture);
-    let stale = fixture.local.commondir().join("gitvane-hook-2147483647-stale");
-    let live = fixture.local.commondir().join(format!("gitvane-hook-{}-live", std::process::id()));
+    let stale =
+        fixture.local.commondir().join(format!("gitvane-hook-{}-stale", std::process::id()));
+    let live = fixture.local.commondir().join("gitvane-hook-2147483647-live");
+    let foreign = fixture.local.commondir().join("gitvane-hook-2147483647-foreign");
     std::fs::create_dir(&stale).unwrap();
     std::fs::create_dir(&live).unwrap();
+    if unsafe { libc::geteuid() } == 0 {
+        std::fs::create_dir(&foreign).unwrap();
+        std::fs::write(foreign.join("owner.lock"), "").unwrap();
+        let path = std::ffi::CString::new(foreign.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);
+    }
+    std::fs::write(stale.join("owner.lock"), "").unwrap();
+    let live_lock = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(live.join("owner.lock"))
+        .unwrap();
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&live_lock), libc::LOCK_EX) },
+        0
+    );
     let new = advance_local(&fixture);
     let pushed = push_branch_with_checkpoint(
         fixture_path(&fixture),
@@ -1164,6 +1288,9 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
     assert!(!stale.exists());
     assert!(live.exists());
+    if unsafe { libc::geteuid() } == 0 {
+        assert!(foreign.exists());
+    }
 }
 
 #[test]
@@ -1318,6 +1445,109 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             child.wait().unwrap();
             panic!("interactive SSH child did not finish");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(status.success());
+}
+
+#[test]
+fn background_tty_group_does_not_claim_the_foreground() {
+    if let Some(root) = std::env::var_os("GITVANE_TEST_BACKGROUND_TTY_CHILD") {
+        let root = PathBuf::from(root);
+        let _environment = Environment::new(&root);
+        let repo = repository(&root);
+        let invoked = root.join("invoked");
+        let ssh = script(
+            &root.join("background-ssh"),
+            &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+        );
+        std::env::set_var("GIT_SSH_COMMAND", ssh);
+        std::env::set_var("GIT_SSH_VARIANT", "ssh");
+        let mut helper_command = Command::new("sleep");
+        helper_command.arg("30");
+        unsafe {
+            helper_command.pre_exec(|| {
+                if libc::setpgid(0, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut helper = helper_command.spawn().unwrap();
+        let terminal = File::open("/dev/tty").unwrap();
+        let own_group = unsafe { libc::getpgrp() };
+        unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+        assert_eq!(
+            unsafe {
+                libc::tcsetpgrp(std::os::fd::AsRawFd::as_raw_fd(&terminal), helper.id() as i32)
+            },
+            0
+        );
+        assert!(fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &InteractiveCredential
+        )
+        .is_err());
+        assert!(invoked.exists());
+        assert_eq!(
+            unsafe { libc::tcsetpgrp(std::os::fd::AsRawFd::as_raw_fd(&terminal), own_group) },
+            0
+        );
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let child_root = temp.path().join("child");
+    std::fs::create_dir(&child_root).unwrap();
+    let mut master = -1;
+    let mut slave = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        },
+        0
+    );
+    let output = unsafe { libc::dup(slave) };
+    let error = unsafe { libc::dup(slave) };
+    assert!(output >= 0 && error >= 0);
+    let mut child_command = Command::new(std::env::current_exe().unwrap());
+    child_command
+        .arg("--exact")
+        .arg("background_tty_group_does_not_claim_the_foreground")
+        .arg("--nocapture")
+        .env("GITVANE_TEST_BACKGROUND_TTY_CHILD", &child_root)
+        .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
+        .stdout(unsafe { Stdio::from(File::from_raw_fd(output)) })
+        .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
+    unsafe {
+        child_command.pre_exec(|| {
+            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = child_command.spawn().unwrap();
+    let _terminal = unsafe { File::from_raw_fd(master) };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            child.wait().unwrap();
+            panic!("background SSH child did not finish");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };

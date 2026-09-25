@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -17,9 +17,7 @@ use rustix::io::Errno;
 use rustix::process::{kill_process_group, Pid, Signal};
 use shared_errors::{Error, PushRejection};
 
-use super::{
-    classify_remote_url, is_fast_forward, push_url, RemoteEndpoint, TransportCheckpointPhase,
-};
+use super::{classify_remote_url, is_fast_forward, RemoteEndpoint, TransportCheckpointPhase};
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
     RemoteScheme, SshTransport,
@@ -32,6 +30,10 @@ const SSH: &str = "ssh";
 const FETCH: &str = "fetch";
 const PUSH: &str = "push";
 const LS_REMOTE: &str = "ls-remote";
+const REMOTE: &str = "remote";
+const GET_URL: &str = "get-url";
+const ALL_URLS_FLAG: &str = "--all";
+const PUSH_URLS_FLAG: &str = "--push";
 const SSH_CONFIG_QUERY: &str = "-G";
 const SSH_CONFIG_FILE_FLAG: &str = "-F";
 const SSH_CONFIG_USER_FLAG: &str = "-l";
@@ -140,11 +142,13 @@ const SSH_USER_HOME_PREFIX: char = '~';
 const CONFIG_ASSIGNMENT: &str = "=";
 const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
 const HOOK_GATE_PREFIX: &str = "gitvane-hook-";
+const HOOK_GATE_LOCK_FILE: &str = "owner.lock";
+const HOOK_GATE_NAME_SEPARATOR: char = '-';
+const LEGACY_HOOK_SUFFIX_LENGTH: usize = 6;
+const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
 const SSH_FETCH_BUSY: &str = "SSH fetch staging is busy";
 const SSH_COMMAND_STOPPED: &str = "SSH transport command stopped";
 const REMOTE_CONFIG_PREFIX: &str = "remote.";
-const PUSH_URL_CONFIG_SUFFIX: &str = ".pushurl";
-const URL_CONFIG_SUFFIX: &str = ".url";
 const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
@@ -159,22 +163,62 @@ pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     )
 }
 
+pub(super) struct TransportTarget<'a> {
+    pub(super) repo_path: &'a str,
+    pub(super) url: &'a str,
+}
+
+pub(super) fn effective_fetch_url(repo_path: &str, remote_name: &str) -> Result<String, Error> {
+    let urls = configured_urls(repo_path, remote_name, false)?;
+    urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
+}
+
+pub(super) fn effective_push_url(repo_path: &str, remote_name: &str) -> Result<String, Error> {
+    let urls = configured_urls(repo_path, remote_name, true)?;
+    if urls.len() != 1 {
+        return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
+    }
+    urls.into_iter().next().ok_or(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED })
+}
+
+fn configured_urls(repo_path: &str, remote_name: &str, push: bool) -> Result<Vec<String>, Error> {
+    let mut command = git(repo_path, false, &SshTransport::UserConfig);
+    command.arg(REMOTE).arg(GET_URL).arg(ALL_URLS_FLAG);
+    if push {
+        command.arg(PUSH_URLS_FLAG);
+    }
+    command.arg(ARGUMENT_END).arg(remote_name);
+    let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
+    let urls = String::from_utf8(output.stdout)
+        .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
+    if !urls.ends_with('\n') {
+        return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
+    }
+    urls.lines()
+        .map(|url| {
+            if url.is_empty() || url.chars().any(char::is_control) {
+                return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
+            }
+            Ok(url.to_owned())
+        })
+        .collect()
+}
+
 pub(super) fn fetch(
     repo: &Repository,
-    repo_path: &str,
+    target: TransportTarget<'_>,
     refspecs: &[String],
     request: &FetchRequest,
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
     source: &dyn CredentialSource,
 ) -> Result<(FetchOutcome, bool), Error> {
+    let TransportTarget { repo_path, url } = target;
     let remote_name = &request.remote_name;
     let outcome = || FetchOutcome { remote_name: remote_name.to_owned(), updates: Vec::new() };
     if cancelled() {
         return Ok((outcome(), false));
     }
-    let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(FETCH, error))?;
-    let url = super::fetch_url(&remote)?;
     let policy = authorize(source, url, RemoteIntent::Fetch)?;
     if matches!(&policy, SshTransport::UserConfig) {
         prepare(repo, url)?;
@@ -279,7 +323,7 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
                 .split_once(REFSPEC_SEPARATOR)
                 .ok_or_else(|| Error::RemoteTransport { reason: STAGING_FAILED })?;
             let wildcard = source.ends_with(GLOB);
-            let prefix = format!("{stage}/{index}/");
+            let prefix = format!("{stage}{PATH_SEPARATOR}{index}{PATH_SEPARATOR}");
             let staged = if wildcard {
                 format!("{prefix}{GLOB}")
             } else {
@@ -298,7 +342,7 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
 
 fn staged_references(repo: &Repository, stage: &str) -> Result<BTreeMap<String, Oid>, Error> {
     let all = references(repo)?;
-    let prefix = format!("{stage}/");
+    let prefix = format!("{stage}{PATH_SEPARATOR}");
     Ok(all.into_iter().filter(|(name, _)| name.starts_with(&prefix)).collect())
 }
 
@@ -311,7 +355,7 @@ fn remove_staging(repo: &Repository, stage: &str) -> Result<(), Error> {
 }
 
 fn remove_stale_staging(repo: &Repository) -> Result<(), Error> {
-    let prefix = format!("{STAGING_PREFIX}/");
+    let prefix = format!("{STAGING_PREFIX}{PATH_SEPARATOR}");
     for (name, _) in references(repo)?.into_iter().filter(|(name, _)| name.starts_with(&prefix)) {
         let mut reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
         reference.delete().map_err(|_| transport_failed())?;
@@ -430,24 +474,34 @@ fn publish_staging(
 
 struct HookGate {
     directory: tempfile::TempDir,
+    _lock: File,
     completed: Cell<bool>,
 }
 
 impl HookGate {
     fn new(repo: &Repository) -> Result<Self, Error> {
         sweep_stale_hook_gates(repo)?;
-        let prefix = format!("{HOOK_GATE_PREFIX}{}-", std::process::id());
+        let prefix = format!("{HOOK_GATE_PREFIX}{}{HOOK_GATE_NAME_SEPARATOR}", std::process::id());
         let directory = tempfile::Builder::new()
             .prefix(&prefix)
             .tempdir_in(repo.commondir())
             .map_err(|_| hook_gate_failed())?;
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(STAGING_LOCK_MODE)
+            .open(directory.path().join(HOOK_GATE_LOCK_FILE))
+            .map_err(|_| hook_gate_failed())?;
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
+            return Err(hook_gate_failed());
+        }
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
         let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" || exit $?; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
             .map_err(|_| hook_gate_failed())?;
-        let gate = Self { directory, completed: Cell::new(false) };
+        let gate = Self { directory, _lock: lock, completed: Cell::new(false) };
         Ok(gate)
     }
 
@@ -504,15 +558,52 @@ fn sweep_stale_hook_gates(repo: &Repository) -> Result<(), Error> {
         let Some(name) = name.to_str().and_then(|name| name.strip_prefix(HOOK_GATE_PREFIX)) else {
             continue;
         };
-        let Some((owner, _)) = name.split_once('-') else { continue };
-        let Ok(owner) = owner.parse::<libc::pid_t>() else { continue };
-        if owner <= 0 {
+        let recognized = match name.split_once(HOOK_GATE_NAME_SEPARATOR) {
+            Some((owner, suffix)) => {
+                !owner.is_empty()
+                    && owner.bytes().all(|byte| byte.is_ascii_digit())
+                    && !suffix.is_empty()
+                    && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }
+            None => {
+                name.len() == LEGACY_HOOK_SUFFIX_LENGTH
+                    && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }
+        };
+        if !recognized {
             continue;
         }
-        if unsafe { libc::kill(owner, 0) } == -1
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        let metadata = entry.metadata().map_err(|_| hook_gate_failed())?;
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            continue;
+        }
+        let lock = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(entry.path().join(HOOK_GATE_LOCK_FILE))
         {
-            std::fs::remove_dir_all(entry.path()).map_err(|_| hook_gate_failed())?;
+            Ok(lock) => lock,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(_) => return Err(hook_gate_failed()),
+        };
+        if !lock.metadata().map_err(|_| hook_gate_failed())?.is_file() {
+            continue;
+        }
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::WouldBlock
+                || error.kind() == std::io::ErrorKind::PermissionDenied
+            {
+                continue;
+            }
+            return Err(hook_gate_failed());
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(_) => return Err(hook_gate_failed()),
         }
     }
     Ok(())
@@ -578,18 +669,16 @@ fn run_push(
 
 pub(super) fn push(
     repo: &Repository,
-    repo_path: &str,
+    target: TransportTarget<'_>,
     remote_name: &str,
     local_oid: Oid,
     request: &shared_types::PushRequest,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     source: &dyn CredentialSource,
 ) -> Result<PushOutcome, Error> {
+    let TransportTarget { repo_path, url } = target;
     let branch_name = &request.branch_name;
     let branch_ref = format!("{}{branch_name}", super::LOCAL_BRANCH_PREFIX);
-    let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(PUSH, error))?;
-    require_single_push_url(repo, remote_name)?;
-    let url = push_url(&remote)?;
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
         prepare(repo, url)?;
@@ -642,19 +731,17 @@ pub(super) fn push(
 
 pub(super) fn delete(
     repo: &Repository,
-    repo_path: &str,
+    target: TransportTarget<'_>,
     remote_name: &str,
     branch_ref: &str,
     expected_oid: Oid,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     source: &dyn CredentialSource,
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
+    let TransportTarget { repo_path, url } = target;
     let branch_name = branch_ref
         .strip_prefix(super::LOCAL_BRANCH_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
-    let remote = repo.find_remote(remote_name).map_err(|error| super::git_err(PUSH, error))?;
-    require_single_push_url(repo, remote_name)?;
-    let url = push_url(&remote)?;
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
         prepare(repo, url)?;
@@ -718,28 +805,6 @@ fn authorize(
         intent,
     )?;
     source.ssh_transport(&request)
-}
-
-fn require_single_push_url(repo: &Repository, remote_name: &str) -> Result<(), Error> {
-    let config = repo.config().map_err(|_| transport_failed())?;
-    let push_url_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{PUSH_URL_CONFIG_SUFFIX}");
-    let url_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{URL_CONFIG_SUFFIX}");
-    let mut entries = config.entries(None).map_err(|_| transport_failed())?;
-    let mut push_urls = 0;
-    let mut urls = 0;
-    while let Some(entry) = entries.next() {
-        let entry = entry.map_err(|_| transport_failed())?;
-        match entry.name() {
-            Some(name) if name == push_url_key => push_urls += 1,
-            Some(name) if name == url_key => urls += 1,
-            _ => {}
-        }
-    }
-    let effective_urls = if push_urls > 0 { push_urls } else { urls };
-    if effective_urls != 1 {
-        return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
-    }
-    Ok(())
 }
 
 fn shell_quoted(value: &str) -> String {

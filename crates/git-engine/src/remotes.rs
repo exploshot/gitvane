@@ -448,9 +448,16 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
-    if ssh_transport::is_ssh(fetch_url(&remote)?)? {
+    let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
+    if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::fetch(
-            &repo, repo_path, &refspecs, request, cancelled, checkpoint, source,
+            &repo,
+            ssh_transport::TransportTarget { repo_path, url: &effective_url },
+            &refspecs,
+            request,
+            cancelled,
+            checkpoint,
+            source,
         );
     }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
@@ -541,10 +548,11 @@ pub fn push_branch_with_checkpoint(
     let refspec_prefix = if request.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec = validated_push_refspec(&format!("{refspec_prefix}{branch_ref}:{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
-    if ssh_transport::is_ssh(push_url(&remote)?)? {
+    let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
+    if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::push(
             &repo,
-            repo_path,
+            ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &remote_name,
             local_oid,
             request,
@@ -665,10 +673,11 @@ pub fn delete_remote_branch_with_checkpoint(
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
-    if ssh_transport::is_ssh(push_url(&remote)?)? {
+    let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
+    if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::delete(
             &repo,
-            repo_path,
+            ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &remote_name,
             &branch_ref,
             expected_oid,

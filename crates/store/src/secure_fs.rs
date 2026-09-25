@@ -93,6 +93,14 @@ impl PrivateStagingFile {
         validate_parent_identity(&self.parent)?;
         validate_entry_identity(&self.parent.directory, &self.parent.name, &self.file)
     }
+
+    pub(crate) fn publish_as(&self, destination: &Path) -> Result<()> {
+        self.validate()?;
+        let target = prepare_private_file_parent(destination)?;
+        validate_parent_identity(&target)?;
+        publish_private_staging_file(self, &target)?;
+        validate_entry_identity(&target.directory, &target.name, &self.file)
+    }
 }
 
 pub(crate) fn create_private_directory(path: &Path) -> Result<()> {
@@ -109,13 +117,6 @@ pub(crate) fn create_private_file(path: &Path) -> Result<()> {
         create_private_directory(parent)?;
     }
     open_private(path)
-}
-
-pub(crate) fn create_private_file_if_missing(path: &Path) -> Result<bool> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        create_private_directory(parent)?;
-    }
-    open_private_if_missing(path)
 }
 
 pub(crate) fn prepare_private_file_parent(path: &Path) -> Result<PrivateFileParent> {
@@ -228,24 +229,6 @@ fn open_private(path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn open_private_if_missing(path: &Path) -> Result<bool> {
-    use rustix::fs::OFlags;
-
-    let file = match rustix::fs::open(
-        path,
-        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        PRIVATE_FILE_PERMISSIONS,
-    ) {
-        Ok(file) => file,
-        Err(error) if error == rustix::io::Errno::EXIST => return Ok(false),
-        Err(error) => return Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
-    };
-    rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
-        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
-    Ok(true)
-}
-
-#[cfg(unix)]
 fn open_private_new_at(directory: &File, name: &std::ffi::OsStr, _path: &Path) -> Result<File> {
     use rustix::fs::{openat, OFlags};
 
@@ -324,6 +307,39 @@ fn publish_private_file(file: &PrivateNewFile) -> Result<()> {
         &file.staging_name,
         &file.parent.directory,
         &file.parent.name,
+        RenameFlags::NOREPLACE,
+    )
+    .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(unix)]
+fn publish_private_staging_file(
+    file: &PrivateStagingFile,
+    target: &PrivateFileParent,
+) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    use rustix::fs::{renameat_with, RenameFlags};
+
+    let source = file
+        .parent
+        .directory
+        .metadata()
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    let destination =
+        target.directory.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    if source.dev() != destination.dev() || source.ino() != destination.ino() {
+        return Err(Error::Store {
+            operation: CREATE_FILE_OPERATION,
+            table: SECURE_FS_SUBJECT.to_string(),
+            detail: CHANGED_FILE_DETAIL.to_string(),
+        });
+    }
+    renameat_with(
+        &file.parent.directory,
+        &file.parent.name,
+        &target.directory,
+        &target.name,
         RenameFlags::NOREPLACE,
     )
     .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
@@ -470,15 +486,6 @@ fn open_private(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn open_private_if_missing(path: &Path) -> Result<bool> {
-    match std::fs::OpenOptions::new().create_new(true).write(true).open(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
-    }
-}
-
-#[cfg(not(unix))]
 fn open_private_new_at(_directory: &File, _name: &std::ffi::OsStr, path: &Path) -> Result<File> {
     std::fs::OpenOptions::new()
         .create_new(true)
@@ -498,6 +505,18 @@ fn open_publication_directory(_parent: &File) -> Result<File> {
 
 #[cfg(not(unix))]
 fn publish_private_file(_file: &PrivateNewFile) -> Result<()> {
+    Err(Error::Store {
+        operation: CREATE_FILE_OPERATION,
+        table: SECURE_FS_SUBJECT.to_string(),
+        detail: PUBLICATION_UNSUPPORTED_DETAIL.to_string(),
+    })
+}
+
+#[cfg(not(unix))]
+fn publish_private_staging_file(
+    _file: &PrivateStagingFile,
+    _target: &PrivateFileParent,
+) -> Result<()> {
     Err(Error::Store {
         operation: CREATE_FILE_OPERATION,
         table: SECURE_FS_SUBJECT.to_string(),

@@ -709,7 +709,15 @@ export class Ci {
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1): Promise<string> {
+  async verify(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    tests: boolean = true,
+    runId: string = '',
+    cargoJobs: number = -1,
+    laneConcurrency: number = -1,
+    /** Run every lane after a failure. */
+    @argument() reportAll: boolean = false,
+  ): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES
@@ -768,7 +776,7 @@ export class Ci {
     } }))
 
     try {
-      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency })}`
+      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll })}`
     } catch (error) {
       if (error instanceof Error) {
         error.message = `${sizingReport}\n${error.message}`

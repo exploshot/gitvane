@@ -53,6 +53,8 @@ GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c
 export GATE_LOCK_TOKEN
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
+VERIFY_REPORT_ALL ?= 0
+GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
 $(error Invalid .env.dagger assignment)
@@ -321,6 +323,7 @@ verify-fast: gate-lock-acquire
 
 verify: gate-lock-acquire
 	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
+	case "$(VERIFY_REPORT_ALL)" in 0|1) ;; *) echo "VERIFY_REPORT_ALL must be 0 or 1" >&2; exit 2;; esac; \
 	rm -f .gate.log .gate.sha; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log || exit 1; \
 	if [ -n "$$(git status --porcelain)" ]; then \
@@ -328,7 +331,7 @@ verify: gate-lock-acquire
 		echo "verify refuses a dirty tree: commit or stash first" >&2; \
 		exit 1; \
 	fi; \
-	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
+	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG); then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \

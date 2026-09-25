@@ -136,6 +136,63 @@ test('concurrent failures retain every name and command stdout/stderr', async ()
   })
 })
 
+test('report-all settles every lane, reports both failures, and respects concurrency', async () => {
+  const lanes = ['firstFailure', 'firstPass', 'secondFailure', 'secondPass']
+  assert.ok(lanes.length > 0)
+  const failureNames = lanes.filter(name => name.endsWith('Failure'))
+  const passNames = lanes.filter(name => name.endsWith('Pass'))
+  assert.ok(failureNames.length > 0)
+  assert.ok(passNames.length > 0)
+  let active = 0
+  let peak = 0
+  const definitions = lanes.map(name => ({
+    name,
+    run: async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise(resolve => setImmediate(resolve))
+      active -= 1
+      if (name.endsWith('Failure')) throw new Error(name)
+      return name
+    },
+  }))
+
+  await assert.rejects(verifyLanes(definitions, { ...OPTIONS, reportAll: true }), error => {
+    const failures = error.message.match(/\] FAILED/g)
+    assert.ok(failures && failures.length > 0)
+    assert.equal(failures.length, 2)
+    for (const name of failureNames) {
+      assert.ok(error.message.includes(`[${name}] FAILED`))
+    }
+    for (const name of passNames) {
+      assert.ok(error.message.includes(`[${name}] PASSED\n${name}`))
+    }
+    const settled = error.message.match(/\] (?:PASSED|FAILED)/g)
+    assert.ok(settled && settled.length > 0)
+    assert.equal(settled.length, lanes.length)
+    return true
+  })
+  assert.ok(peak > 0)
+  assert.equal(peak, OPTIONS.maxConcurrent)
+})
+
+test('report-all still times out and identifies unsettled lanes', { timeout: DEADLINE_MS }, async () => {
+  const lanes = [
+    { name: 'failed', run: async () => { throw new Error('refusal') } },
+    { name: 'blocked', run: stuck },
+    { name: 'queued', run: stuck },
+  ]
+  assert.ok(lanes.length > 0)
+  await assert.rejects(verifyLanes(lanes, {
+    failureDrainMs: 10, timeoutMs: 30, maxConcurrent: 2, reportAll: true,
+  }), error => {
+    assert.match(error.message, /\[failed\] FAILED/)
+    assert.match(error.message, /\[blocked\] TIMED OUT/)
+    assert.match(error.message, /\[queued\] TIMED OUT/)
+    return true
+  })
+})
+
 test('success waits for every lane and retains declaration order', async () => {
   let finish
   const pending = new Promise(resolve => { finish = resolve })

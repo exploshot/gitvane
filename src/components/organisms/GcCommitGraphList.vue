@@ -9,7 +9,7 @@ import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
-import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
+import { graphDisplayRows, graphLayoutMatches } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
@@ -61,8 +61,8 @@ function revealSelection(): void {
   scrollTop.value = Math.max(0, Math.min(targetTop, totalHeightPx.value - viewportHeight.value))
   containerRef.value.scrollTop = scrollTop.value
 }
-const layout = computed(() => displayRows.value.map((row) => row.graph))
-const laneCount = computed(() => countCommitGraphLanes(layout.value))
+const displayLayout = computed(() => displayRows.value.map((row) => row.graph))
+const laneCount = computed(() => countCommitGraphLanes(displayLayout.value))
 const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount.value) * COMMIT_GRAPH_LANE_WIDTH_PX))
 const totalHeightPx = computed(() => displayRows.value.length * COMMIT_ROW_HEIGHT_PX)
 const widths = computed(() => ({ ...props.widths, graph: Math.max(props.widths.graph, railWidthPx.value) }))
@@ -72,10 +72,11 @@ const visibleRange = computed(() => ({
   first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
 }))
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
-const hoverNodes = computed(() => displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }))
+const layoutMatchesCommits = computed(() => graphLayoutMatches(props.commits, props.layout))
+const hoverNodes = computed(() => layoutMatchesCommits.value ? displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }) : [])
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))
 const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
-const indexedEdges = computed(() => graphEdgeIndex(layout.value))
+const indexedEdges = computed(() => graphEdgeIndex(displayLayout.value))
 const edgeRows = computed(() => indexedEdges.value(visibleRange.value.first, visibleRange.value.last))
 watch(laneCount, count => emit('overflowLanes', Math.max(0, count - COMMIT_GRAPH_VISIBLE_LANE_LIMIT)), { immediate: true })
 watch(railWidthPx, (width) => emit('railWidth', width), { immediate: true })

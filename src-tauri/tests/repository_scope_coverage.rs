@@ -236,7 +236,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 57] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -290,7 +290,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
     // see NGG-509
     ("../crates/workspace-runtime/src/history_index.rs", "reindex_pin"),
-    ("../crates/workspace-runtime/src/graph_layout.rs", "commit_graph"),
     // see NGG-474
     ("../crates/workspace-runtime/src/transport.rs", "execute_admitted_guarded_transport"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
@@ -532,7 +531,7 @@ const STACK_ENGINE_HELPERS: [&str; 4] = [
     "submission_run_action",
     "execute_submission_action",
 ];
-const PURE_ENGINE_TRANSFORMATION: &str = "reparent_onto_merged_upstream";
+const PURE_ENGINE_TRANSFORMATIONS: [&str; 2] = ["reparent_onto_merged_upstream", "layout_commits"];
 const CORE_SOURCE_ROOT: &str = "../crates/gitvane-core/src";
 const CORE_CRATE: &str = "gitvane_core";
 const CORE_SELF: &str = "self";
@@ -633,7 +632,11 @@ impl<'ast> Visit<'ast> for CoreReach<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
         let reference = match segments.as_slice() {
-            [root, name] if root == GIT_ENGINE && name == PURE_ENGINE_TRANSFORMATION => None,
+            [root, name]
+                if root == GIT_ENGINE && PURE_ENGINE_TRANSFORMATIONS.contains(&name.as_str()) =>
+            {
+                None
+            }
             [root, ..] if root == GIT_ENGINE => {
                 self.direct = true;
                 None
@@ -955,7 +958,9 @@ fn is_direct_engine_type(ty: &Type) -> bool {
 impl<'ast> Visit<'ast> for EngineScan {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
-        if segments == [GIT_ENGINE, PURE_ENGINE_TRANSFORMATION] {
+        if matches!(segments.as_slice(), [root, name]
+            if root == GIT_ENGINE && PURE_ENGINE_TRANSFORMATIONS.contains(&name.as_str()))
+        {
             return;
         }
         let rooted_in_core = segments.first().is_some_and(|root| root == CORE_CRATE);

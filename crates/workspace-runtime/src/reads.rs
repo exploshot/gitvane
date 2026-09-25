@@ -66,6 +66,7 @@ pub enum ReadOperation {
     DiffFiles { target: DiffTarget },
     DiffStats { target: DiffTarget, paths: Vec<String> },
     DiffFile { target: DiffTarget, path: String },
+    DiffPath { target: DiffTarget, path: String },
     DiffContext { request: DiffContextRequest },
     WorkingFile { path: String },
     GraphPage { request: GraphPageRequest },
@@ -103,6 +104,7 @@ pub enum ReadResult {
     DiffFiles(Vec<DiffFileSummary>),
     DiffStats(Vec<DiffFileStats>),
     DiffFile(DiffFile),
+    DiffPath(Vec<DiffFile>),
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
     GraphPage(GraphPage),
@@ -144,6 +146,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
+            Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
             Self::GraphPage { .. } => "get_commit_graph_page",
@@ -179,6 +182,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffStats { .. } => GitOperationKind::Read,
             Self::DiffFile { .. } => GitOperationKind::HeavyRead,
+            Self::DiffPath { .. } => GitOperationKind::HeavyRead,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
@@ -213,6 +217,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_diff_path => DiffPath: Vec<DiffFile>,
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
         into_graph_page => GraphPage: GraphPage,
@@ -248,6 +253,7 @@ impl ReadResult {
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
+                | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
@@ -520,6 +526,9 @@ fn dispatch_read(
         )),
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
+        )),
+        ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
+            git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
         ReadOperation::DiffContext { request } => {
             Ok(ReadResult::DiffContext(git_engine::get_diff_context(path, &request)?))

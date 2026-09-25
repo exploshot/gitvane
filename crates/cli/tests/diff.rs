@@ -276,11 +276,52 @@ fn commit_selector_resolves_annotated_tag_commit_expression() {
 }
 
 #[test]
-fn name_only_rejects_an_explicit_path_filter() {
+fn clean_path_has_empty_patch_hunks_stats_and_names() {
     let fixture = common::repository();
+    std::fs::write(fixture.path.join("other.txt"), "changed\n").unwrap();
+    let tracked_count = fixture.repo.index().unwrap().len();
+    assert!(tracked_count > 0);
+    let changed = git_engine::list_diff_files(
+        fixture.path.to_str().unwrap(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+    )
+    .unwrap();
+    assert!(!changed.is_empty());
+    let modes = [
+        (vec!["diff", TRACKED], "diff"),
+        (vec!["diff", "--hunks", TRACKED], "diffHunks"),
+        (vec!["diff", "--stat", TRACKED], "diffStats"),
+        (vec!["diff", "--name-only", TRACKED], "diffFiles"),
+    ];
+    assert_eq!(modes.len(), 4);
+    for (mode, operation) in modes {
+        let (exit, reply) = json_in(&fixture.path, &mode);
+        assert_eq!(exit, 0, "{mode:?}: {reply}");
+        assert_success(&reply, "diff", operation);
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+        let human = gv_in(&fixture.path, &mode);
+        assert!(human.status.success(), "{mode:?}");
+        assert!(human.stdout.is_empty(), "{mode:?}: {:?}", human.stdout);
+    }
+}
+
+#[test]
+fn name_only_path_filter_keeps_only_the_requested_change() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    std::fs::write(fixture.path.join("other.txt"), "new\n").unwrap();
+    let changed = git_engine::list_diff_files(
+        fixture.path.to_str().unwrap(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+    )
+    .unwrap();
+    assert!(changed.len() > 1);
     let (exit, reply) = json_in(&fixture.path, ["diff", "--name-only", TRACKED]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], TRACKED);
 }
 
 #[test]

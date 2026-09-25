@@ -12,6 +12,36 @@ const RESULT_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 const FILE_LIST_BUDGET_BYTES: usize = 256 * 1024;
 
 #[test]
+fn path_diff_returns_no_files_for_a_clean_tracked_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "clean.txt", "clean\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("clean.txt")).expect("stage clean file");
+    index.write().expect("write index");
+    let head = commit_all(&repo, "clean", None);
+    assert!(index.len() > 0);
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let targets = [
+        DiffTarget::WorkdirToIndex,
+        DiffTarget::IndexToHead,
+        DiffTarget::TreeToWorkdir { sha: head.to_string() },
+        DiffTarget::TreeToTree { old_sha: head.to_string(), new_sha: head.to_string() },
+    ];
+    assert_eq!(targets.len(), 4);
+    for target in targets {
+        let files =
+            git_engine::get_diff_path_with_checkpoint(path, &target, "clean.txt", &|| Ok(()))
+                .expect("clean path diff");
+        assert!(files.is_empty());
+        assert!(matches!(
+            git_engine::get_diff_file(path, &target, "clean.txt"),
+            Err(Error::Diff { .. })
+        ));
+    }
+}
+
+#[test]
 fn large_changed_set_lists_metadata_and_loads_one_untracked_body() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");

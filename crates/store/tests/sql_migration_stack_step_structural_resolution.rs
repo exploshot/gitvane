@@ -19,7 +19,6 @@ const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const MIGRATION_COUNT: usize = 35;
 const STACK_ID: &str = "stack-structural-resolution";
-const LEGACY_POPULATION_FLOOR: usize = 3;
 const EXPECTED_LEGACY_RESOLUTIONS: [Option<&str>; 3] =
     [None, Some("cherry_pick"), Some("synthetic_anchor")];
 const EXPECTED_LEGACY_TIERS: [Option<StoredStackResolutionTier>; 3] = [
@@ -43,6 +42,19 @@ const REJECTED_STEP_UPDATES: [&str; 6] = [
 
 type StepRow = (String, i32, String, String, String, Option<String>, i32);
 type DetailRow = (i32, Option<String>, Option<i64>, Option<String>);
+
+fn legacy_resolution_rank(tier: Option<StoredStackResolutionTier>) -> usize {
+    match tier {
+        None => 0,
+        Some(StoredStackResolutionTier::CherryPick) => 1,
+        Some(StoredStackResolutionTier::SyntheticAnchor) => 2,
+        Some(StoredStackResolutionTier::Structural) => 3,
+    }
+}
+
+fn legacy_population_floor() -> usize {
+    legacy_resolution_rank(Some(StoredStackResolutionTier::SyntheticAnchor)) + 1
+}
 
 fn step_rows(connection: &mut SqliteConnection) -> Vec<StepRow> {
     use store::sql_schema::stack_operation_step::dsl;
@@ -162,7 +174,7 @@ fn structural_resolution_migration_preserves_every_legacy_tier_and_row() {
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded at 34");
 
     let before = step_rows(&mut connection);
-    assert!(before.len() >= LEGACY_POPULATION_FLOOR);
+    assert!(before.len() >= legacy_population_floor());
     assert_eq!(before.len(), operation.steps.len());
     let resolutions_before: Vec<Option<&str>> = before.iter().map(|row| row.5.as_deref()).collect();
     assert_eq!(resolutions_before, EXPECTED_LEGACY_RESOLUTIONS);
@@ -180,6 +192,7 @@ fn structural_resolution_migration_preserves_every_legacy_tier_and_row() {
         store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
             .expect("migrated journal read")
             .expect("migrated operation retained");
+    assert!(loaded.steps.len() >= legacy_population_floor());
     assert_eq!(loaded.steps.len(), EXPECTED_LEGACY_TIERS.len());
     let tiers: Vec<Option<StoredStackResolutionTier>> =
         loaded.steps.iter().map(|step| step.resolution).collect();
@@ -264,7 +277,7 @@ fn store_refuses_a_resolution_detail_that_disagrees_with_its_tier() {
             ..stack_step(0, "feature", StoredStackStepState::Pending)
         },
     ];
-    assert_eq!(mismatched.len(), 4);
+    assert!(!mismatched.is_empty());
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
@@ -286,8 +299,8 @@ fn structural_resolution_check_rejects_a_partial_or_mismatched_raw_row() {
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");
     let before = detail_rows(&mut connection);
-    assert!(before.len() >= LEGACY_POPULATION_FLOOR);
-    assert_eq!(REJECTED_STEP_UPDATES.len(), 6);
+    assert!(before.len() >= legacy_population_floor());
+    assert!(!REJECTED_STEP_UPDATES.is_empty());
     for update in REJECTED_STEP_UPDATES {
         let error = diesel::sql_query(update)
             .execute(&mut connection)
@@ -334,7 +347,7 @@ fn structural_resolution_downgrade_carries_legacy_rows_back_to_34() {
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");
     let before = step_rows(&mut connection);
-    assert!(before.len() >= LEGACY_POPULATION_FLOOR);
+    assert!(before.len() >= legacy_population_floor());
     assert_eq!(before.len(), operation.steps.len());
 
     let reverted =

@@ -65,9 +65,10 @@ const collapseExplanation = computed(() => {
   return STACK_ANCHOR_VERDICT_EXPLAINERS[collapse.anchorVerdict](collapse)
 })
 
-// see NGG-548/550: resolutionDetail stays absent until the structural engine
-// fills it in, so the badge only renders once a tier and its detail both arrive.
-const resolutionProvenance = computed(() => props.resolutionDetail?.provenance ?? null)
+// see NGG-548/550: provenance is only defined for structural resolution.
+const resolutionProvenance = computed(() => props.resolutionTier === 'structural'
+  ? props.resolutionDetail?.provenance ?? null
+  : null)
 </script>
 
 <template>

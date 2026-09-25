@@ -159,24 +159,25 @@ export function isStackResolutionTier(value: unknown): value is StackResolutionT
 }
 
 const STACK_RESOLUTION_PROVENANCES: readonly StackResolutionProvenance[] = ['automatic', 'humanApproved']
+const MAX_RESOLUTION_ENGINE_VERSION = 0xFFFFFFFF
 
 export function isStackResolutionProvenance(value: unknown): value is StackResolutionProvenance {
   return STACK_RESOLUTION_PROVENANCES.some((provenance) => provenance === value)
 }
 
 function isStackResolutionDetail(value: unknown): value is StackResolutionDetail {
-  return record(value) && typeof value.engineVersion === 'number' && isStackResolutionProvenance(value.provenance)
-}
-
-function isStackOperationStepResolutionDetail(value: unknown): value is StackResolutionDetail | null | undefined {
-  return value === undefined || value === null || isStackResolutionDetail(value)
+  return record(value) && typeof value.engineVersion === 'number' && Number.isInteger(value.engineVersion) &&
+    value.engineVersion >= 0 && value.engineVersion <= MAX_RESOLUTION_ENGINE_VERSION &&
+    isStackResolutionProvenance(value.provenance)
 }
 
 function isStackOperationStep(value: unknown): value is StackOperationStep {
   return record(value) && typeof value.ordinal === 'number' && typeof value.branchName === 'string' &&
     record(value.action) && typeof value.state === 'string' &&
     (value.resolution === null || isStackResolutionTier(value.resolution)) &&
-    isStackOperationStepResolutionDetail(value.resolutionDetail)
+    (value.resolution === 'structural'
+      ? isStackResolutionDetail(value.resolutionDetail)
+      : value.resolutionDetail === null || value.resolutionDetail === undefined)
 }
 
 export function isStackOperation(value: unknown): value is StackOperation {
@@ -196,14 +197,12 @@ export function resolutionTierForBranch(operation: StackOperation, branchName: s
   return journalled.at(-1) ?? null
 }
 
-// see NGG-548/550: resolutionDetail stays absent until the structural engine
-// starts filling it in, so a resumed operation may journal a tier with no detail.
+// see NGG-548/550: use the latest resolved step for the provenance badge.
 export function resolutionDetailForBranch(operation: StackOperation, branchName: string): StackResolutionDetail | null {
   const journalled = operation.steps
-    .filter((step) => step.branchName === branchName)
-    .map((step) => step.resolutionDetail)
-    .filter((detail): detail is StackResolutionDetail => isStackResolutionDetail(detail))
-  return journalled.at(-1) ?? null
+    .filter((step) => step.branchName === branchName && isStackResolutionTier(step.resolution))
+    .at(-1)
+  return journalled?.resolution === 'structural' ? journalled.resolutionDetail ?? null : null
 }
 
 // see NGG-449: the operation carries the collapse diagnostic computed at apply

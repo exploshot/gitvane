@@ -9,6 +9,14 @@ const RESOLUTION_TIER_WIRE_FORMS: [(StackResolutionTier, &str); 3] = [
     (StackResolutionTier::Structural, "structural"),
 ];
 
+fn tier_index(tier: StackResolutionTier) -> usize {
+    match tier {
+        StackResolutionTier::CherryPick => 0,
+        StackResolutionTier::SyntheticAnchor => 1,
+        StackResolutionTier::Structural => 2,
+    }
+}
+
 fn step_action() -> Value {
     json!({
         "kind": "refUpdate",
@@ -38,7 +46,14 @@ fn step_json(resolution: Option<&str>, resolution_detail: Option<Value>) -> Valu
 
 #[test]
 fn every_resolution_tier_round_trips_through_its_wire_string() {
-    assert_eq!(RESOLUTION_TIER_WIRE_FORMS.len(), 3);
+    let expected_population = tier_index(StackResolutionTier::Structural) + 1;
+    let actual_population = RESOLUTION_TIER_WIRE_FORMS
+        .iter()
+        .map(|(tier, _)| tier_index(*tier))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    assert!(actual_population > 0);
+    assert_eq!(actual_population, expected_population);
     for (tier, wire) in RESOLUTION_TIER_WIRE_FORMS {
         let encoded = serde_json::to_value(tier).expect("tier serializes");
         assert_eq!(encoded, json!(wire));
@@ -110,4 +125,20 @@ fn step_rejects_unknown_fields() {
         .insert("unknownField".to_string(), json!(true));
     let result: Result<StackOperationStep, _> = serde_json::from_value(document);
     assert!(result.is_err());
+}
+
+#[test]
+fn step_rejects_missing_or_unrelated_resolution_detail() {
+    let detail = json!({ "engineVersion": 1, "provenance": "automatic" });
+    let invalid = [
+        step_json(Some("structural"), None),
+        step_json(Some("cherryPick"), Some(detail.clone())),
+        step_json(Some("syntheticAnchor"), Some(detail.clone())),
+        step_json(None, Some(detail)),
+    ];
+    assert!(invalid.len() >= tier_index(StackResolutionTier::Structural) + 1);
+    for document in invalid {
+        let result: Result<StackOperationStep, _> = serde_json::from_value(document);
+        assert!(result.is_err());
+    }
 }

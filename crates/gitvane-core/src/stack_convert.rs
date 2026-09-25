@@ -14,6 +14,8 @@ use shared_types::{
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
 pub(crate) const STEP_ORDINAL_OUT_OF_RANGE: &str =
     "stack operation step ordinal does not fit its target type";
+const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
+    "stack step resolution detail must accompany only the structural tier";
 const SCHEMA_VERSION_OUT_OF_RANGE: &str = "stack schema version does not fit u32";
 const SCHEMA_VERSION_EXCEEDS_STORE: &str = "stack schema version exceeds its stored i32 column";
 const IMPORTED_PROVENANCE_MISSING_RECORD: &str =
@@ -288,6 +290,10 @@ pub fn stored_stack_step_action_to_dto(
 pub fn stack_operation_step_to_stored(
     step: &StackOperationStep,
 ) -> Result<store::StackOperationStepRecord> {
+    if !StackOperationStep::resolution_detail_matches_tier(step.resolution, step.resolution_detail)
+    {
+        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+    }
     let ordinal = i32::try_from(step.ordinal)
         .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?;
     Ok(store::StackOperationStepRecord {
@@ -303,14 +309,19 @@ pub fn stack_operation_step_to_stored(
 pub fn stored_stack_operation_step_to_dto(
     step: store::StackOperationStepRecord,
 ) -> Result<StackOperationStep> {
+    let resolution = step.resolution.map(stored_stack_resolution_tier_to_dto);
+    let resolution_detail = step.resolution_detail.map(stored_stack_resolution_detail_to_dto);
+    if !StackOperationStep::resolution_detail_matches_tier(resolution, resolution_detail) {
+        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+    }
     Ok(StackOperationStep {
         ordinal: u32::try_from(step.ordinal)
             .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?,
         branch_name: step.branch_name,
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
-        resolution: step.resolution.map(stored_stack_resolution_tier_to_dto),
-        resolution_detail: step.resolution_detail.map(stored_stack_resolution_detail_to_dto),
+        resolution,
+        resolution_detail,
     })
 }
 

@@ -122,6 +122,11 @@ describe('useStackPlan type guards', () => {
       expect(resolutionDetailForBranch(operation, step.branchName)).toBeNull()
     })
     expect(resolutionDetailForBranch(operation, 'feature/never-journalled')).toBeNull()
+    const structural = withDetail[0]
+    expect(structural).toBeDefined()
+    if (structural === undefined) return
+    const later = { ...structural, ordinal: structural.ordinal + operation.steps.length, resolution: 'cherryPick' as const, resolutionDetail: null }
+    expect(resolutionDetailForBranch({ ...operation, steps: [...operation.steps, later] }, structural.branchName)).toBeNull()
   })
 
   it('accepts the modelled resolution provenance kinds and rejects anything else', () => {
@@ -195,7 +200,7 @@ describe('useStackPlan type guards', () => {
     expect(isStackOperation({ ...operation, steps: [{ ...first, resolution: null }] })).toBe(true)
   })
 
-  it('rejects an operation step whose resolution detail is malformed and accepts an absent or valid one', () => {
+  it('rejects malformed or mismatched resolution detail and accepts a valid structural one', () => {
     const operation = stackOperationFixture()
     const detailed = operation.steps.find((step) => step.resolutionDetail !== null && step.resolutionDetail !== undefined)
     expect(detailed).toBeDefined()
@@ -208,8 +213,13 @@ describe('useStackPlan type guards', () => {
       ...operation,
       steps: [{ ...detailed, resolutionDetail: { provenance: 'automatic' } }],
     })).toBe(false)
-    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: null }] })).toBe(true)
-    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: undefined }] })).toBe(true)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: null }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: undefined }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: 'cherryPick' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: 'syntheticAnchor' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: null }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: { ...detailed.resolutionDetail, engineVersion: -1 } }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: { ...detailed.resolutionDetail, engineVersion: 1.5 } }] })).toBe(false)
     expect(isStackOperation({
       ...operation,
       steps: [{ ...detailed, resolutionDetail: stackResolutionDetailFixture({ provenance: 'automatic' }) }],

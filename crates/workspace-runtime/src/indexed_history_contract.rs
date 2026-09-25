@@ -81,6 +81,8 @@ impl ReadOperation {
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }
             | Self::Stashes { .. }
+            | Self::StashShowConfig { .. }
+            | Self::StashShowPatch { .. }
             | Self::GraphPage { .. } => true,
             Self::ResolveRevision { revision } => {
                 !revision.is_empty()
@@ -173,6 +175,8 @@ impl ReadResult {
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
                 | Self::Stashes(_)
+                | Self::StashShowConfig(_)
+                | Self::StashShowPatch(_)
                 | Self::GraphPage(_),
                 _,
             ) => true,

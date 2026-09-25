@@ -5,10 +5,10 @@ use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFileSummary, DiffTarget, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
-    StashSaveRequest, StatusEntry, WorkingTreeStatus,
+    DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, StashApplyRequest, StashDropRequest,
+    StashEntry, StashPopRequest, StashSaveRequest, StatusEntry,
 };
-use std::collections::BTreeSet;
+use std::cmp::Ordering;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -17,7 +17,7 @@ const SAVE_ABOUT: &str = "Save the working tree to a new stash";
 const APPLY_ABOUT: &str = "Apply a stash without removing it";
 const POP_ABOUT: &str = "Apply a stash and remove it";
 const DROP_ABOUT: &str = "Remove a stash without applying it";
-const SHOW_ABOUT: &str = "Show the tracked changes in a stash";
+const SHOW_ABOUT: &str = "Show changes in a stash";
 
 const LIST_COMMAND: &str = "stash.list";
 const SAVE_COMMAND: &str = "stash.save";
@@ -30,16 +30,24 @@ const APPLY_OPERATION: &str = "stash_apply";
 const POP_OPERATION: &str = "stash_pop";
 const DROP_OPERATION: &str = "stash_drop";
 const SHOW_OPERATION: &str = "stash_show";
-const MISSING_DIFF_PATH: &str = "stash diff entry has no path";
 const INVALID_STASH_INDEX: &str = "stash index is outside the supported range";
 const UNKNOWN_STASH_ID: &str = "stash object ID does not name a listed entry";
 const APPLY_RESULT_OPERATION: &str = "applyStash";
 const POP_RESULT_OPERATION: &str = "popStash";
+const SHOW_RESULT_OPERATION: &str = "stashShow";
+const LATEST_STASH_INDEX: &str = "0";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppliedStash {
     changed_paths: Vec<StatusEntry>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownStash {
+    stats: Vec<DiffFileStats>,
+    files: Vec<DiffFile>,
 }
 
 #[derive(Serialize)]
@@ -68,9 +76,13 @@ pub enum StashCommand {
     #[command(about = SHOW_ABOUT)]
     Show {
         #[arg(value_parser = crate::parse_text)]
-        entry: String,
+        entry: Option<String>,
         #[arg(short, long)]
         patch: bool,
+        #[arg(long)]
+        stat: bool,
+        #[arg(long)]
+        include_untracked: bool,
     },
 }
 
@@ -83,7 +95,9 @@ pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failu
         StashCommand::Apply { index } => apply(target, index).await,
         StashCommand::Pop { index } => pop(target, index).await,
         StashCommand::Drop { index } => drop_stash(target, index).await,
-        StashCommand::Show { entry, patch } => show(target, &entry, patch).await,
+        StashCommand::Show { entry, patch, stat, include_untracked } => {
+            show(target, entry.as_deref(), patch, stat, include_untracked).await
+        }
     }
 }
 
@@ -110,110 +124,172 @@ async fn save(
 
 async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), APPLY_OPERATION).await?;
-    let paths = stash_paths(target, &entry).await?;
+    let before = status(target, APPLY_COMMAND).await?;
     let request = StashApplyRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
     let MutationResult::ApplyStash(_) = &result else {
         return Err(result_mismatch(APPLY_COMMAND));
     };
-    applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, paths).await
+    applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before).await
 }
 
 async fn pop(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), POP_OPERATION).await?;
-    let paths = stash_paths(target, &entry).await?;
+    let before = status(target, POP_COMMAND).await?;
     let request = StashPopRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
     let MutationResult::PopStash(_) = &result else {
         return Err(result_mismatch(POP_COMMAND));
     };
-    applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, paths).await
+    applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, &before).await
 }
 
-async fn show(target: &Target, reference: &str, patch: bool) -> Result<Output, Failure> {
-    let entry = resolve_entry(target, reference, SHOW_OPERATION).await?;
-    let diff_target = DiffTarget::TreeToTree { old_sha: entry.parent_oid, new_sha: entry.oid };
-    if patch {
-        let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
-        let ReadResult::Diff(files) = &result else {
-            return Err(result_mismatch(SHOW_COMMAND));
-        };
-        let text = if files.is_empty() { String::new() } else { views::diff_patch(files) };
-        return Output::new(SHOW_COMMAND, &result, text);
-    }
-    let result = target
-        .read(ReadOperation::DiffStats {
-            target: diff_target,
-            paths: Vec::new(),
-            tracked_only: true,
-        })
-        .await?;
-    let ReadResult::DiffStats(stats) = &result else {
+async fn show(
+    target: &Target,
+    reference: Option<&str>,
+    patch: bool,
+    stat: bool,
+    include_untracked: bool,
+) -> Result<Output, Failure> {
+    let config_result = target.read(ReadOperation::StashShowConfig {}).await?;
+    let ReadResult::StashShowConfig(config) = config_result else {
         return Err(result_mismatch(SHOW_COMMAND));
     };
-    Output::new(SHOW_COMMAND, &result, views::diff_stats(stats))
-}
-
-async fn stash_paths(target: &Target, entry: &StashEntry) -> Result<BTreeSet<String>, Failure> {
-    let mut paths = BTreeSet::new();
-    let tracked =
-        DiffTarget::TreeToTree { old_sha: entry.parent_oid.clone(), new_sha: entry.oid.clone() };
-    collect_paths(target, tracked, &mut paths).await?;
-    if let Some(oid) = &entry.untracked_parent_oid {
-        collect_paths(target, DiffTarget::EmptyTreeToTree { new_sha: oid.clone() }, &mut paths)
-            .await?;
-    }
-    Ok(paths)
-}
-
-async fn collect_paths(
-    target: &Target,
-    diff_target: DiffTarget,
-    paths: &mut BTreeSet<String>,
-) -> Result<(), Failure> {
-    let result =
-        target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
-    let ReadResult::DiffFiles(files) = result else {
-        return Err(result_mismatch(APPLY_COMMAND));
+    let reference = match reference {
+        Some(value) => value,
+        None => LATEST_STASH_INDEX,
     };
-    for file in files {
-        paths.insert(diff_path(&file)?.to_owned());
+    let entry = resolve_entry(target, reference, SHOW_OPERATION).await?;
+    let (show_stat, show_patch) =
+        if stat || patch { (stat, patch) } else { (config.stat, config.patch) };
+    let untracked_oid = if include_untracked || config.include_untracked {
+        entry.untracked_parent_oid
+    } else {
+        None
+    };
+    let mut targets = vec![DiffTarget::TreeToTree {
+        old_sha: entry.parent_oid.clone(),
+        new_sha: entry.oid.clone(),
+    }];
+    if let Some(oid) = &untracked_oid {
+        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
     }
-    Ok(())
+    let mut stats = Vec::new();
+    let mut files = Vec::new();
+    let mut text = String::new();
+    if show_stat {
+        for diff_target in &targets {
+            let result = target
+                .read(ReadOperation::DiffStats {
+                    target: diff_target.clone(),
+                    paths: Vec::new(),
+                    tracked_only: true,
+                })
+                .await?;
+            let ReadResult::DiffStats(entries) = result else {
+                return Err(result_mismatch(SHOW_COMMAND));
+            };
+            stats.extend(entries);
+        }
+        stats.sort_by(|left, right| compare_paths(stat_path(left), stat_path(right)));
+        text.push_str(&views::diff_stats(&stats));
+    }
+    if show_patch {
+        if show_stat && !text.is_empty() {
+            text.push('\n');
+        }
+        let result = target
+            .read(ReadOperation::StashShowPatch {
+                old_sha: Some(entry.parent_oid),
+                new_sha: entry.oid,
+                untracked_sha: untracked_oid,
+            })
+            .await?;
+        let ReadResult::StashShowPatch(patch_text) = result else {
+            return Err(result_mismatch(SHOW_COMMAND));
+        };
+        text.push_str(&patch_text);
+        for diff_target in &targets {
+            let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
+            let ReadResult::Diff(entries) = result else {
+                return Err(result_mismatch(SHOW_COMMAND));
+            };
+            files.extend(entries);
+        }
+        files.sort_by(|left, right| {
+            compare_paths(
+                left.new_path.as_deref().or(left.old_path.as_deref()),
+                right.new_path.as_deref().or(right.old_path.as_deref()),
+            )
+        });
+    }
+    match (show_stat, show_patch) {
+        (true, false) => Output::new(SHOW_COMMAND, &ReadResult::DiffStats(stats), text),
+        (false, true) => Output::new(SHOW_COMMAND, &ReadResult::Diff(files), text),
+        _ => Output::new(
+            SHOW_COMMAND,
+            &OperationResult {
+                operation: SHOW_RESULT_OPERATION,
+                data: ShownStash { stats, files },
+            },
+            text,
+        ),
+    }
 }
 
-fn diff_path(file: &DiffFileSummary) -> Result<&str, Failure> {
-    file.new_path
-        .as_deref()
-        .or(file.old_path.as_deref())
-        .ok_or_else(|| Error::Diff { detail: MISSING_DIFF_PATH.to_owned() }.into())
+fn stat_path(entry: &DiffFileStats) -> Option<&str> {
+    match entry {
+        DiffFileStats::Ready { path, .. } | DiffFileStats::Unavailable { path, .. } => Some(path),
+        DiffFileStats::Truncated { .. } => None,
+    }
+}
+
+fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.cmp(right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 async fn applied_output(
     target: &Target,
     command: &'static str,
     operation: &'static str,
-    paths: BTreeSet<String>,
+    before: &RepositoryStatus,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::Status {}).await?;
-    let ReadResult::Status(status) = result else {
-        return Err(result_mismatch(command));
-    };
-    let changed_paths = paths
+    let after = status(target, command).await?;
+    let changed_paths = after
+        .entries
         .into_iter()
-        .map(|path| match status.entries.iter().find(|entry| entry.path == path) {
-            Some(entry) => entry.clone(),
-            None => StatusEntry {
-                path,
-                orig_path: None,
-                index_status: WorkingTreeStatus::Unmodified,
-                worktree_status: WorkingTreeStatus::Unmodified,
-            },
+        .filter(|entry| {
+            before
+                .entries
+                .iter()
+                .find(|previous| previous.path == entry.path)
+                .is_none_or(|previous| !same_status(previous, entry))
         })
         .collect();
     let report = AppliedStash { changed_paths };
     let text = views::stash_applied(&report.changed_paths);
     Output::new(command, &OperationResult { operation, data: report }, text)
+}
+
+async fn status(target: &Target, command: &'static str) -> Result<RepositoryStatus, Failure> {
+    let result = target.read(ReadOperation::Status {}).await?;
+    let ReadResult::Status(status) = result else {
+        return Err(result_mismatch(command));
+    };
+    Ok(status)
+}
+
+fn same_status(before: &StatusEntry, after: &StatusEntry) -> bool {
+    before.orig_path == after.orig_path
+        && std::mem::discriminant(&before.index_status)
+            == std::mem::discriminant(&after.index_status)
+        && std::mem::discriminant(&before.worktree_status)
+            == std::mem::discriminant(&after.worktree_status)
 }
 
 async fn drop_stash(target: &Target, index: usize) -> Result<Output, Failure> {

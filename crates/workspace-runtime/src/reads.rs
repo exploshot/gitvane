@@ -75,6 +75,12 @@ pub enum ReadOperation {
     },
     Subtrees {},
     Stashes {},
+    StashShowConfig {},
+    StashShowPatch {
+        old_sha: Option<String>,
+        new_sha: String,
+        untracked_sha: Option<String>,
+    },
 
     CommitIdentity {},
     DestructivePreview {
@@ -150,6 +156,8 @@ pub enum ReadResult {
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
     Stashes(StashListing),
+    StashShowConfig(git_engine::StashShowConfig),
+    StashShowPatch(String),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -194,6 +202,8 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => "inspect_submodule",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
+            Self::StashShowConfig { .. } => "stash_show_config",
+            Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
@@ -231,6 +241,8 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
             Self::Stashes { .. } => GitOperationKind::Read,
+            Self::StashShowConfig { .. } => GitOperationKind::Read,
+            Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
@@ -269,6 +281,8 @@ impl ReadResult {
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
+        into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
+        into_stash_show_patch => StashShowPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_commit_graph => CommitGraph: Vec<CommitNode>,
@@ -304,6 +318,8 @@ impl ReadResult {
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
+                | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
@@ -339,9 +355,6 @@ struct AdmittedRepository {
     admission: Arc<RepositoryAdmission>,
 }
 
-/// The fenced authority a read executes under. Held whole so only indexed
-/// history pays for a second grant validation, and so the owner travels with
-/// the admission instead of widening every executor signature.
 pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -414,7 +427,6 @@ pub async fn execute_read(
         .await
 }
 
-/// Execute only the original backend admission; never refresh a revoked grant by path.
 pub async fn execute_admitted_read<F>(
     authority: ReadAuthority,
     scheduler: &GitScheduler,
@@ -551,6 +563,18 @@ fn dispatch_read(
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::StashShowConfig {} => {
+            git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)
+        }
+        ReadOperation::StashShowPatch { old_sha, new_sha, untracked_sha } => {
+            git_engine::stash_show_patch(
+                path,
+                old_sha.as_deref(),
+                &new_sha,
+                untracked_sha.as_deref(),
+            )
+            .map(ReadResult::StashShowPatch)
+        }
 
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path).map(ReadResult::CommitIdentity)

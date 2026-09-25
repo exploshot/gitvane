@@ -56,6 +56,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     .into_diff_file()
     .unwrap();
     let context = file.context.unwrap();
+    let commit_sha = repo.head().unwrap().target().unwrap().to_string();
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
@@ -75,6 +76,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             request: DiffContextRequest { context, old_start: 1, new_start: 1, count: 3 },
         },
         ReadOperation::WorkingFile { path: "sample.txt".into() },
+        ReadOperation::StashShowConfig {},
+        ReadOperation::StashShowPatch { old_sha: None, new_sha: commit_sha, untracked_sha: None },
         ReadOperation::GraphPage {
             request: GraphPageRequest {
                 pinned_sha: None,
@@ -114,6 +117,15 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
             | ReadResult::Stashes(_) => panic!("unexpected operation"),
+            ReadResult::StashShowConfig(config) => {
+                assert!(config.stat);
+                assert!(!config.patch);
+                assert!(!config.include_untracked);
+            }
+            ReadResult::StashShowPatch(patch) => {
+                assert!(!patch.is_empty());
+                assert!(patch.contains("index "));
+            }
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
             ReadResult::ResolveRevision(oid) => {

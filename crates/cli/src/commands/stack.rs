@@ -6,7 +6,8 @@ use clap::Subcommand;
 use gitvane_core::stack_commands::{self, StackExecutionScope, STACK_SERVICES};
 use shared_errors::Error;
 use shared_types::{
-    JobId, Stack, StackBackupRestore, StackOperation, StackPreview, StackRestorePoint,
+    JobId, Stack, StackBackupRestore, StackOperation, StackOperationState, StackPauseReason,
+    StackPreview, StackRestorePoint,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -280,6 +281,20 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
             },
         )
         .await?;
+    if let StackOperationState::Paused { pauses } = &operation.state {
+        let branches: Vec<String> = pauses
+            .iter()
+            .filter(|pause| pause.reason == StackPauseReason::Conflict)
+            .map(|pause| pause.branch_name.clone())
+            .collect();
+        if !branches.is_empty() {
+            return Err(Error::StackRestackConflict {
+                operation_id: operation.id.as_str().to_owned(),
+                branches,
+            }
+            .into());
+        }
+    }
     let text = views::stack::operation(&operation);
     let result = StackResult::Restack(operation);
     Output::new(RESTACK_COMMAND, &result, text)

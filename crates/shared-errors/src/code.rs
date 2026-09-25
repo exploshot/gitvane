@@ -96,6 +96,8 @@ define_error_codes! {
     Error::RebasePlanMissingCommit { .. } => "rebase_plan_missing_commit", InvalidInput,
     Error::RebasePlanIllegalReorder { .. } => "rebase_plan_illegal_reorder", InvalidInput,
     Error::RebaseConflict { .. } => "rebase_conflict", Conflict,
+    Error::MergeConflict { .. } => "merge_conflict", Conflict,
+    Error::StackRestackConflict { .. } => "stack_restack_conflict", Conflict,
     Error::Conflict { .. } => "conflict", Conflict,
     Error::Worktree { .. } => "worktree", Internal,
     Error::WorktreeLockedByAgent { .. } => "worktree_locked_by_agent", Busy,

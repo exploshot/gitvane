@@ -130,6 +130,8 @@ define_ipc_error_codes! {
     shared_errors::Error::RebasePlanMissingCommit { .. } => Unknown,
     shared_errors::Error::RebasePlanIllegalReorder { .. } => Unknown,
     shared_errors::Error::RebaseConflict { .. } => Unknown,
+    shared_errors::Error::MergeConflict { .. } => Conflict,
+    shared_errors::Error::StackRestackConflict { .. } => Conflict,
     shared_errors::Error::Conflict { .. } => Conflict,
     shared_errors::Error::Worktree { .. } => Worktree,
     shared_errors::Error::WorktreeLockedByAgent { .. } => WorktreeLockedByAgent,

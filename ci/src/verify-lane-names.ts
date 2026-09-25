@@ -1,6 +1,7 @@
 export const VERIFY_LANE_NAMES = [
   'rust',
   'muslClippy',
+  'repositoryLeaseTests',
   'typecheck',
   'eslint',
   'vitest',
@@ -10,5 +11,4 @@ export const VERIFY_LANE_NAMES = [
   'agentqWeb',
   'tauriMcp',
   'ciTests',
-  'repositoryLeaseTests',
 ] as const

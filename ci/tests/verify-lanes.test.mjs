@@ -7,11 +7,12 @@ const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
 const stuck = () => new Promise(() => {})
 
-test('the production lane list runs the two longest lanes first', () => {
+test('the production lane list starts the three cargo lanes first', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
   assert.equal(VERIFY_LANE_NAMES.length, 12)
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
+  assert.equal(VERIFY_LANE_NAMES[2], 'repositoryLeaseTests')
 })
 
 test('explicit scheduling caps at two concurrent lanes and fills released slots', async () => {

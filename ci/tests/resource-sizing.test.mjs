@@ -27,6 +27,11 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   assert.equal(checked, cases.length)
 })
 
+test('sizing reserves jobs for both generated bindings lanes', () => {
+  const capacity = { cpu_count: 32, memory_bytes: 128 * GIB }
+  assert.deepEqual(sizeGate(capacity, -1, -1, 12, 5), { cargoJobs: 6, laneConcurrency: 9 })
+})
+
 test('two-lane override fits the measured eight-GiB machine and clamps for verify-fast', () => {
   const capacity = { cpu_count: 8, memory_bytes: 8 * GIB }
   assert.deepEqual(sizeGate(capacity, -1, 2, 12, 3), { cargoJobs: 1, laneConcurrency: 2 })

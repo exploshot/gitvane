@@ -11,8 +11,13 @@ import time
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
-    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor', 'tools/ci', 'ci/src/index.ts',
+    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
+    'tools/ci/contracts',
 )
+PACKAGE_EXTERNAL_SOURCES = {
+    'ngg': ('tools/ci/contracts',),
+    'shared-types': ('src-tauri/src/error/refusal.rs',),
+}
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
 # NGG-204
 MARKER = '.gitvane-source-v2'
@@ -369,7 +374,8 @@ def compile_snapshot(arguments):
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
             directory = Path(package['manifest_path']).parent
-            content = source_digest(root, [directory.relative_to(root).as_posix()])
+            content = source_digest(root, [directory.relative_to(root).as_posix(),
+                                           *PACKAGE_EXTERNAL_SOURCES.get(package['name'], ())])
             current_package_digests[spec] = content
 
         trace('package_hash_done', packages=len(current_package_digests))
@@ -434,9 +440,10 @@ def compile_snapshot(arguments):
             subprocess.run(clean, check=True)
             trace('cleanup_done')
 
+        cargo_started = time.monotonic()
         trace('cargo_start', command=arguments[0])
         subprocess.run(['cargo', *arguments], check=True)
-        trace('cargo_done', command=arguments[0])
+        trace('cargo_done', command=arguments[0], build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 

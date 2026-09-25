@@ -78,3 +78,39 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB', source)
         self.assertNotIn('CPU_CORES_RESERVED_PER_LANE', source)
+
+    def test_cargo_feature_lanes_have_disjoint_target_volumes(self):
+        source = SOURCE.read_text()
+        volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
+        self.assertEqual(len(volumes), 4)
+        self.assertEqual(len({key for _, key in volumes}), 4)
+        self.assertIn("RUST_IMAGE.split('-')[0].replace(':', '-')", source)
+        self.assertEqual(source.count("'debug-mcp'"), 1)
+        self.assertEqual(source.count("'release-default'"), 1)
+        self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
+        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME', self.method(source, 'repositoryLeaseTests'))
+        verify = self.method(source, 'verify')
+        self.assertIn(
+            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            verify,
+        )
+        self.assertIn('mcpRust = rust', verify)
+        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", verify)
+        self.assertIn('CARGO_CLI_BUILD_VOLUME_PREFIX', self.method(source, 'cliBuildLinux'))
+        self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'tauriBuild'))
+        self.assertIn('CARGO_MACOS_BUILD_VOLUME_PREFIX', self.method(source, 'tauriMacosExperimentalBuild'))
+        self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
+        self.assertIn('ci_lane_time lane=${name} elapsed_s=', verify)
+
+    def test_sizing_counts_all_verify_lanes_that_generate_cargo_artifacts(self):
+        source = SOURCE.read_text()
+        names = re.search(r'^const RUST_LANE_NAMES = \[(.*?)\] as const$', source, re.MULTILINE)
+        self.assertIsNotNone(names)
+        cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
+        self.assertEqual(len(cargo_lanes), 5)
+        self.assertEqual(set(cargo_lanes), {'rust', 'muslClippy', 'repositoryLeaseTests', 'typecheck', 'vitest'})
+        for lane in ('typecheck', 'vitest'):
+            body = self.method(source, lane)
+            self.assertIn('this.frontendContainer(', body)
+        self.assertIn('return this.rawGeneratedTypes(source, cargoJobs)', self.method(source, 'checkedGeneratedTypes'))
+        self.assertIn('RUST_LANE_NAMES.length', self.method(source, 'verify'))

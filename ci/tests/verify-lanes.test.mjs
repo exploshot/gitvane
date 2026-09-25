@@ -136,6 +136,68 @@ test('concurrent failures retain every name and command stdout/stderr', async ()
   })
 })
 
+test('report-all settles every lane, reports both failures, and respects concurrency', async () => {
+  const lanes = ['firstFailure', 'firstPass', 'secondFailure', 'secondPass']
+  const failureNames = lanes.filter(name => name.endsWith('Failure'))
+  const passNames = lanes.filter(name => name.endsWith('Pass'))
+  let active = 0
+  let peak = 0
+  const definitions = lanes.map(name => ({
+    name,
+    run: async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise(resolve => setImmediate(resolve))
+      active -= 1
+      if (name.endsWith('Failure')) throw new Error(name)
+      return name
+    },
+  }))
+
+  await assert.rejects(verifyLanes(definitions, { ...OPTIONS, reportAll: true }), error => {
+    const failures = error.message.match(/\] FAILED/g)
+    assert.equal(failures?.length, 2)
+    for (const name of failureNames) {
+      assert.ok(error.message.includes(`[${name}] FAILED`))
+    }
+    for (const name of passNames) {
+      assert.ok(error.message.includes(`[${name}] PASSED\n${name}`))
+    }
+    const settled = error.message.match(/\] (?:PASSED|FAILED)/g)
+    assert.equal(settled?.length, lanes.length)
+    return true
+  })
+  assert.equal(peak, OPTIONS.maxConcurrent)
+})
+
+test('report-all labels every passing lane PASSED', async () => {
+  const lanes = ['first', 'second']
+  const result = await verifyLanes(lanes.map(name => ({
+    name,
+    run: async () => name,
+  })), { ...OPTIONS, reportAll: true })
+
+  assert.equal(result, '[first] PASSED\nfirst\n\n[second] PASSED\nsecond')
+})
+
+test('report-all still times out and identifies unsettled lanes', { timeout: DEADLINE_MS }, async () => {
+  let queuedStarted = false
+  const lanes = [
+    { name: 'failed', run: async () => { throw new Error('refusal') } },
+    { name: 'blocked', run: stuck },
+    { name: 'queued', run: async () => { queuedStarted = true; return stuck() } },
+  ]
+  await assert.rejects(verifyLanes(lanes, {
+    timeoutMs: 30, maxConcurrent: 2, reportAll: true,
+  }), error => {
+    assert.match(error.message, /\[failed\] FAILED/)
+    assert.match(error.message, /\[blocked\] TIMED OUT/)
+    assert.match(error.message, /\[queued\] TIMED OUT/)
+    assert.equal(queuedStarted, true)
+    return true
+  })
+})
+
 test('success waits for every lane and retains declaration order', async () => {
   let finish
   const pending = new Promise(resolve => { finish = resolve })

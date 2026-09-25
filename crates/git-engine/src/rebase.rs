@@ -352,7 +352,7 @@ fn continue_registered(source: &Repository, pause: RebasePause) -> Result<Rebase
             let commit = repository
                 .find_commit(parse_oid(&step.commit_oid)?)
                 .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-            let head = apply_index(&repository, step, &commit)?;
+            let head = apply_index(source, &repository, step, &commit)?;
             checkpoint_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
                 return release_session(
@@ -394,7 +394,7 @@ fn run_session(
             applied_step_count: session.applied_step_count,
             pause: None,
         }),
-        _ => match replay_plan(repository, session) {
+        _ => match replay_plan(source, repository, session) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
                 return Err(Error::RebaseConflict {
@@ -1264,6 +1264,7 @@ fn commit_range(
 }
 
 fn replay_plan(
+    source: &Repository,
     repository: &Repository,
     session: &mut RebaseSession,
 ) -> Result<ReplayResult, ReplayFailure> {
@@ -1295,7 +1296,7 @@ fn replay_plan(
                 paths: conflict_paths(&index)?,
             });
         }
-        let head = apply_index(repository, &step, &source_commit)?;
+        let head = apply_index(source, repository, &step, &source_commit)?;
         checkpoint_commit(repository, session, head)?;
         if matches!(session.phase, SessionPhase::Edit) {
             return Ok(ReplayResult::Paused);
@@ -1318,13 +1319,14 @@ fn increment_applied(count: u32) -> Result<u32, Error> {
 }
 
 fn apply_index(
+    source: &Repository,
     repository: &Repository,
     step: &RebaseStep,
     commit: &Commit<'_>,
 ) -> Result<Oid, Error> {
     match step.action {
         RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit => {
-            commit_cherry_pick(repository, commit, step_message(step, commit)?)
+            commit_cherry_pick(source, repository, commit, step_message(step, commit)?)
         }
         RebaseAction::Squash | RebaseAction::Fixup => {
             amend_cherry_pick(repository, commit, step.action)
@@ -1831,6 +1833,7 @@ fn persist_object(
 }
 
 fn commit_cherry_pick(
+    source: &Repository,
     repository: &Repository,
     source_commit: &Commit<'_>,
     message: &str,
@@ -1847,15 +1850,11 @@ fn commit_cherry_pick(
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?
         .peel_to_commit()
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+    let committer = source
+        .committer_from_env()
+        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
     repository
-        .commit(
-            None,
-            &source_commit.author(),
-            &source_commit.committer(),
-            message,
-            &tree,
-            &[&parent],
-        )
+        .commit(None, &source_commit.author(), &committer, message, &tree, &[&parent])
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))
 }
 

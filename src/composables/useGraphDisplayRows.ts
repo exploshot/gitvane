@@ -10,6 +10,10 @@ export type GraphDisplayRow =
   | { kind: 'commit'; key: string; graph: CommitGraphRow; commit: CommitNode }
   | { kind: 'worktree'; key: string; graph: CommitGraphRow; worktree: GraphWorktree }
 
+export function graphLayoutMatches(commits: readonly CommitNode[], layout: readonly GraphLayoutRow[]): boolean {
+  return layout.length === commits.length && layout.every((row, index) => row.sha === commits[index]?.sha)
+}
+
 export function graphDisplayRows(
   commits: readonly CommitNode[],
   refsBySha: ReadonlyMap<string, readonly BranchRef[]>,
@@ -19,7 +23,7 @@ export function graphDisplayRows(
 ): GraphDisplayRow[] {
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => values.some((value) => value.toLocaleLowerCase().includes(needle))
-  if (layout.length !== commits.length || layout.some((row, index) => row.sha !== commits[index]?.sha)) throw new RangeError(COMMIT_GRAPH_INVALID_LAYOUT)
+  if (!graphLayoutMatches(commits, layout)) throw new RangeError(COMMIT_GRAPH_INVALID_LAYOUT)
   const worktreeLaneStart = countCommitGraphLanes(layout)
   const worktreesByHead = new Map<string, GraphWorktree[]>()
   for (const worktree of worktrees) {

@@ -9,7 +9,7 @@ import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
-import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
+import { graphDisplayRows, graphLayoutMatches } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
@@ -72,7 +72,8 @@ const visibleRange = computed(() => ({
   first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
 }))
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
-const hoverNodes = computed(() => displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }))
+const layoutMatchesCommits = computed(() => graphLayoutMatches(props.commits, props.layout))
+const hoverNodes = computed(() => layoutMatchesCommits.value ? displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }) : [])
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))
 const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
 const indexedEdges = computed(() => graphEdgeIndex(displayLayout.value))

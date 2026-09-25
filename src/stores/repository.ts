@@ -1560,13 +1560,16 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingError = rejectedIpcError(reason)
         }
       })
+      const unpinnedGraphRead = graphPinFor(repoPath) === null
+        ? Promise.resolve().then(() => fetchCommitGraph(repoPath, null)) : null
       const branchRead = Promise.resolve().then(() => fetchBranches(repoPath))
-      const graphPromise = branchRead.then(async branches => {
+      const graphRead: Promise<Result<CommitGraph, IpcError>> = unpinnedGraphRead ?? branchRead.then(async branches => {
         if (branches.status === 'error' || !isRefreshBranches(branches.data)) return branches.status === 'error'
           ? { status: 'error' as const, error: branches.error }
           : { status: 'error' as const, error: { code: 'validation' as const, message: SHELL_COPY.invalidDto } }
         return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
-      }).then(result => {
+      })
+      const graphPromise = graphRead.then(result => {
         const live = current()
         if (live === null) return
         if (result.status === 'error') { fail(result.error); return }

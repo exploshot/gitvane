@@ -3,6 +3,7 @@ use git2::{ErrorCode, Repository};
 use shared_errors::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 
 const DISCOVER_OPERATION: &str = "discover";
@@ -153,6 +154,17 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
         }
     }
     Ok(repository)
+}
+
+pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
+    if let Some(selection) = REPOSITORY_SELECTION.get() {
+        if let Some(git_dir) = &selection.git_dir {
+            command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, &selection.root);
+        }
+        if let Some(index_file) = &selection.index_file {
+            command.env(GIT_INDEX_FILE_ENV, index_file);
+        }
+    }
 }
 
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {

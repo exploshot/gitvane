@@ -13,7 +13,7 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, selection_id},
     repository::{git_err, open_repository},
-    validation::validated_repo_path,
+    validation::{validated_index_entry_path, validated_repo_path},
 };
 
 const SELECTION_ID_BYTES: usize = 40;
@@ -55,7 +55,7 @@ pub fn stage_file_with_retry(
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
-        let target = validated_repo_path(&repo, path)?;
+        let target = validated_index_entry_path(&repo, path)?;
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
 
@@ -69,21 +69,32 @@ pub fn stage_file_with_retry(
                     Some(commit) => {
                         let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
                         match tree.get_path(Path::new(path)) {
-                            Ok(_) => true,
-                            Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+                            Ok(entry) => Some(entry.kind() == Some(git2::ObjectType::Tree)),
+                            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
                             Err(error) => return Err(git_err("head_tree_path", error)),
                         }
                     }
-                    None => false,
+                    None => None,
                 };
-                if !indexed && !tracked {
+                let directory_prefix = format!("{path}/");
+                let indexed_directory =
+                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()));
+                if !indexed && tracked.is_none() && !indexed_directory {
                     return Err(Error::Validation {
                         reason: format!("{PATHSPEC_UNMATCHED}: {path}"),
                     });
                 }
-                index
-                    .remove_path(Path::new(path))
-                    .map_err(|err| staging_err("remove_path", err))?;
+                if tracked == Some(true) || indexed_directory {
+                    for stage in INDEX_STAGES {
+                        index
+                            .remove_dir(Path::new(path), stage)
+                            .map_err(|err| staging_err("remove_dir", err))?;
+                    }
+                } else {
+                    index
+                        .remove_path(Path::new(path))
+                        .map_err(|err| staging_err("remove_path", err))?;
+                }
             }
             Err(err) => return Err(snapshot_io(err)),
         }
@@ -109,7 +120,7 @@ pub fn unstage_file_with_retry(
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
-        validated_repo_path(&repo, path)?;
+        validated_index_entry_path(&repo, path)?;
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         let commit = head_commit(&repo)?;

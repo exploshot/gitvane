@@ -158,7 +158,6 @@ fn gv_merge_ignores_inherited_repository_location_variables() {
         .arg(&fixture.path)
         .env("GIT_DIR", other.repo.path())
         .env("GIT_WORK_TREE", &other.path)
-        .env("GIT_INDEX_FILE", other.repo.path().join("index"))
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -167,6 +166,52 @@ fn gv_merge_ignores_inherited_repository_location_variables() {
     assert_eq!(started["result"]["data"]["status"], "conflicted");
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     assert_eq!(other.repo.head().unwrap().target(), other_head);
+}
+
+#[test]
+fn gv_merge_uses_git_dir_selection_for_the_subprocess() {
+    let (selected, _, _) = conflicting();
+    let foreign = common::repository();
+    let foreign_head = foreign.repo.head().unwrap().target();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&foreign.path)
+        .env("GIT_DIR", selected.repo.path())
+        .env_remove("GIT_WORK_TREE")
+        .args(["merge", "start", THEIRS, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "merge.start", "startMerge");
+    assert_eq!(reply["result"]["data"]["status"], "conflicted");
+    assert_eq!(selected.repo.state(), RepositoryState::Merge);
+    assert_eq!(foreign.repo.head().unwrap().target(), foreign_head);
+    assert_eq!(foreign.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
+fn gv_merge_uses_alternate_index_for_the_subprocess() {
+    let (fixture, _, _) = conflicting();
+    let alternate = fixture.path.join("alternate-index");
+    std::fs::copy(fixture.repo.path().join("index"), &alternate).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .env("GIT_INDEX_FILE", &alternate)
+        .args(["merge", "start", THEIRS, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "merge.start", "startMerge");
+    assert_eq!(reply["result"]["data"]["status"], "conflicted");
+    let mut alternate_index = git2::Index::open(&alternate).unwrap();
+    alternate_index.read(true).unwrap();
+    assert!(alternate_index.len() > 0);
+    assert!(alternate_index.has_conflicts());
+    let default_index = refreshed_index(&fixture.repo);
+    assert!(default_index.len() > 0);
+    assert!(!default_index.has_conflicts());
 }
 
 #[test]

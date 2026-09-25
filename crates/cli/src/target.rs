@@ -405,8 +405,16 @@ fn normalize_absolute_path(path: &Path) -> PathBuf {
 }
 
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
-    let mut ancestor = path.to_path_buf();
-    let mut missing = Vec::new();
+    let leaf = path.file_name().ok_or_else(|| {
+        Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+    })?;
+    let mut ancestor = path
+        .parent()
+        .ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+        })?
+        .to_path_buf();
+    let mut missing = vec![leaf.to_os_string()];
     while !ancestor.exists() {
         let segment = ancestor.file_name().ok_or_else(|| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })

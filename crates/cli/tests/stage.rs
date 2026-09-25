@@ -186,6 +186,85 @@ fn absolute_stage_path_accepts_a_symlinked_repository_prefix() {
     assert_eq!(staged.len(), tracked_population + 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn stage_preserves_a_symlink_file_inside_the_repository() {
+    let fixture = repository();
+    let link = fixture.path.join("link");
+    std::os::unix::fs::symlink(TRACKED, &link).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["link"]);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(index.len(), expected_population);
+    let entry = index.get_path(Path::new("link"), 0).unwrap();
+    assert_eq!(entry.mode, 0o120000);
+    assert_eq!(fixture.repo.find_blob(entry.id).unwrap().content(), TRACKED.as_bytes());
+    drop(index);
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "unstage", &["link"]);
+    let staged = indexed_paths(&fixture.repo);
+    assert_eq!(staged.len(), expected_population - 1);
+    assert!(!staged.iter().any(|path| path == "link"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_preserves_a_symlink_file_pointing_outside_the_repository() {
+    let fixture = repository();
+    let outside = fixture.temp.path().join("outside.txt");
+    fs::write(&outside, "outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.path.join("outside-link")).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "outside-link"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["outside-link"]);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(index.len(), expected_population);
+    let entry = index.get_path(Path::new("outside-link"), 0).unwrap();
+    assert_eq!(entry.mode, 0o120000);
+    assert_eq!(
+        fixture.repo.find_blob(entry.id).unwrap().content(),
+        outside.to_str().unwrap().as_bytes()
+    );
+}
+
+#[test]
+fn stage_deleted_tracked_directory_removes_its_index_entries() {
+    let fixture = repository();
+    let directory = fixture.path.join("gone");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("a.txt"), "a\n").unwrap();
+    fs::write(directory.join("b.txt"), "b\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("gone/a.txt")).unwrap();
+    index.add_path(Path::new("gone/b.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add directory", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+    fs::remove_dir_all(directory).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "gone"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["gone"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap().len();
+    assert!(expected_population > 0);
+    assert_eq!(staged.len(), expected_population);
+    assert!(!staged.iter().any(|path| path.starts_with("gone/")));
+}
+
 #[test]
 fn git_dir_stages_into_the_named_repository_from_a_foreign_worktree() {
     let selected = repository();

@@ -668,6 +668,9 @@ fn push_named_branch_with_checkpoint(
             &remote_name,
             local_oid,
             target,
+            &source_ref,
+            &destination_ref,
+            is_tag,
             checkpoint,
             source,
         );

@@ -53,6 +53,7 @@ const PROMPT_DISABLED: &str = "0";
 const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const ARGUMENT_END: &str = "--";
 const HEADS_FLAG: &str = "--heads";
+const TAGS_FLAG: &str = "--tags";
 const FORCE_FLAG: &str = "--force";
 const FORCE_WITH_LEASE_FLAG: &str = "--force-with-lease=";
 const CONFIG_FLAG: &str = "-c";
@@ -718,36 +719,62 @@ pub(super) fn push(
     remote_name: &str,
     local_oid: Oid,
     push_target: PushTarget<'_>,
+    source_ref: &str,
+    destination_ref: &str,
+    is_tag: bool,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     source: &dyn CredentialSource,
 ) -> Result<PushOutcome, Error> {
     let TransportTarget { repo_path, url } = target;
     let branch_name = push_target.destination_branch;
-    let source_ref = format!(
-        "{}{source_branch}",
-        crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-        source_branch = push_target.source_branch
-    );
-    let branch_ref = format!("{}{branch_name}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
         prepare(repo, url)?;
     }
     sweep_stale_staging_if_idle(repo)?;
     let interactive = source.interactive_credentials();
-    let advertised_oid =
-        advertised(repo, repo_path, remote_name, url, &branch_ref, interactive, &policy)?;
+    let advertised_oid = advertised(
+        repo,
+        repo_path,
+        remote_name,
+        url,
+        destination_ref,
+        is_tag,
+        interactive,
+        &policy,
+    )?;
     source.authenticated();
     if push_target.expected_oid.is_some() && advertised_oid != push_target.expected_oid {
         return Err(Error::PushRejected {
             remote_name: remote_name.to_owned(),
             rejections: vec![PushRejection {
-                ref_name: branch_ref.clone(),
+                ref_name: destination_ref.to_owned(),
                 reason: super::PUSH_EXPECTED_OID_MISMATCH.to_owned(),
             }],
         });
     }
-    if let Some(remote_oid) = advertised_oid {
+    if is_tag {
+        if let Some(remote_oid) = advertised_oid {
+            if remote_oid == local_oid {
+                return Ok(PushOutcome {
+                    remote_name: remote_name.to_owned(),
+                    branch_name: branch_name.to_owned(),
+                    local_oid: local_oid.to_string(),
+                    advertised_remote_oid: Some(remote_oid.to_string()),
+                    warnings: Vec::new(),
+                });
+            }
+            if !push_target.force {
+                return Err(Error::PushRejected {
+                    remote_name: remote_name.to_owned(),
+                    rejections: vec![PushRejection {
+                        ref_name: destination_ref.to_owned(),
+                        reason: super::PUSH_TAG_ALREADY_EXISTS.to_owned(),
+                    }],
+                });
+            }
+        }
+    } else if let Some(remote_oid) = advertised_oid {
         if !push_target.force && !is_fast_forward(repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
                 remote_name: remote_name.to_owned(),
@@ -765,13 +792,14 @@ pub(super) fn push(
         command.arg(FORCE_FLAG);
     }
     if let Some(expected_oid) = push_target.expected_oid {
-        command
-            .arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{expected_oid}"));
+        command.arg(format!(
+            "{FORCE_WITH_LEASE_FLAG}{destination_ref}{REFSPEC_SEPARATOR}{expected_oid}"
+        ));
     }
     command
         .arg(ARGUMENT_END)
         .arg(remote_name)
-        .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{branch_ref}"));
+        .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
     run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
         .map_err(|error| {
             classify_push_error(
@@ -779,7 +807,7 @@ pub(super) fn push(
                 url,
                 remote_name,
                 branch_name,
-                &branch_ref,
+                destination_ref,
                 local_oid,
                 advertised_oid,
             )
@@ -812,7 +840,8 @@ pub(super) fn delete(
     }
     sweep_stale_staging_if_idle(repo)?;
     let interactive = source.interactive_credentials();
-    let observed = advertised(repo, repo_path, remote_name, url, branch_ref, interactive, &policy)?;
+    let observed =
+        advertised(repo, repo_path, remote_name, url, branch_ref, false, interactive, &policy)?;
     source.authenticated();
     if observed != Some(expected_oid) {
         return Err(Error::RemoteBranchDeleteRefused {
@@ -1257,11 +1286,12 @@ fn advertised(
     remote_name: &str,
     url: &str,
     branch_ref: &str,
+    is_tag: bool,
     interactive: bool,
     policy: &SshTransport,
 ) -> Result<Option<Oid>, Error> {
     let mut command = git(repo_path, interactive, policy);
-    command.arg(LS_REMOTE).arg(HEADS_FLAG);
+    command.arg(LS_REMOTE).arg(if is_tag { TAGS_FLAG } else { HEADS_FLAG });
     let config = repo.config().map_err(|_| transport_failed())?;
     let upload_pack_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{UPLOAD_PACK_CONFIG_SUFFIX}");
     match config.get_string(&upload_pack_key) {

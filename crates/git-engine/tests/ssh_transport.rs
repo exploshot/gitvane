@@ -1649,6 +1649,71 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
     }
 }
 
+const SSH_TAG_NAME: &str = "ssh-transport-tag";
+const SSH_TAG_ALREADY_EXISTS: &str = "already exists";
+
+#[test]
+fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-tag-refspec");
+    local_transport(&fixture);
+    let local_head = fixture.local.head().unwrap().target().unwrap();
+    let commit = fixture.local.find_commit(local_head).unwrap();
+    fixture.local.tag_lightweight(SSH_TAG_NAME, commit.as_object(), false).unwrap();
+    let request = PushRefspecRequest {
+        remote_name: "origin".to_owned(),
+        source_branch: SSH_TAG_NAME.to_owned(),
+        destination_branch: SSH_TAG_NAME.to_owned(),
+        expected_remote_oid: None,
+    };
+
+    let outcome =
+        push_refspec_with_checkpoint(fixture_path(&fixture), &request, &NoCredential, &|_| Ok(()))
+            .expect("a tag push over ssh must resolve the tag refspec, not a branch refspec");
+
+    assert_eq!(outcome.branch_name, SSH_TAG_NAME);
+    assert_eq!(
+        fixture.remote.refname_to_id(&format!("refs/tags/{SSH_TAG_NAME}")).unwrap(),
+        local_head
+    );
+    assert!(fixture.remote.find_reference(&format!("refs/heads/{SSH_TAG_NAME}")).is_err());
+}
+
+#[test]
+fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-tag-refused");
+    local_transport(&fixture);
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(&format!("refs/tags/{SSH_TAG_NAME}"), base, false, "").unwrap();
+    let local = advance_local(&fixture);
+    let commit = fixture.local.find_commit(local).unwrap();
+    fixture.local.tag_lightweight(SSH_TAG_NAME, commit.as_object(), false).unwrap();
+    let request = PushRefspecRequest {
+        remote_name: "origin".to_owned(),
+        source_branch: SSH_TAG_NAME.to_owned(),
+        destination_branch: SSH_TAG_NAME.to_owned(),
+        expected_remote_oid: None,
+    };
+
+    let error =
+        push_refspec_with_checkpoint(fixture_path(&fixture), &request, &NoCredential, &|_| Ok(()))
+            .expect_err("a non-force ssh tag push must be refused when the remote tag differs");
+
+    match error {
+        Error::PushRejected { remote_name, rejections } => {
+            assert_eq!(remote_name, "origin");
+            assert_eq!(rejections.len(), 1);
+            assert_eq!(rejections[0].ref_name, format!("refs/tags/{SSH_TAG_NAME}"));
+            assert_eq!(rejections[0].reason, SSH_TAG_ALREADY_EXISTS);
+        }
+        other => panic!("expected a typed tag-exists rejection, got {other}"),
+    }
+    assert_eq!(fixture.remote.refname_to_id(&format!("refs/tags/{SSH_TAG_NAME}")).unwrap(), base);
+}
+
 #[test]
 fn ssh_progress_resets_the_idle_timeout() {
     let temp = tempfile::tempdir().unwrap();

@@ -146,14 +146,14 @@ async fn publish(
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let (source_branch, destination_branch, explicit_refspec) = match branch.split_once(':') {
+    let (source_branch, destination_branch) = match branch.split_once(':') {
         Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
-            (source.to_owned(), destination.to_owned(), true)
+            (source.to_owned(), destination.to_owned())
         }
         Some(_) => {
             return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
         }
-        None => (branch.clone(), branch, false),
+        None => (branch.clone(), branch),
     };
     let operation = TransportOperation::PushRefspec {
         request: shared_types::PushRefspecRequest {

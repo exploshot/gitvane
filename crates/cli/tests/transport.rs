@@ -193,10 +193,10 @@ fn warning_survives_a_non_object_success_result() {
 #[test]
 fn helper_erase_warning_preserves_authentication_failure() {
     let failure = Failure::LocalWithWarning {
-        error: shared_errors::Error::Authentication {
+        error: Box::new(shared_errors::Error::Authentication {
             host: "example.test".to_owned(),
             username: None,
-        },
+        }),
         warning: "helper erase failed".to_owned(),
     };
     let json = serde_json::to_value(Reply::failure(&failure)).unwrap();

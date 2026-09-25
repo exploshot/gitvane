@@ -42,6 +42,7 @@ fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
     )?;
     let source: &dyn CredentialSource = &CheckingCredentialSource;
     let credential = source.credential(&request)?;
+    source.authenticated();
     assert!(matches!(credential, GitCredential::SshAgent { username } if username == "git"));
     Ok(())
 }

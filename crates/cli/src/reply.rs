@@ -31,7 +31,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
 #[derive(Debug)]
 pub enum Failure {
     Local(Error),
-    LocalWithWarning { error: Error, warning: String },
+    LocalWithWarning { error: Box<Error>, warning: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
 }
 
@@ -44,21 +44,24 @@ impl From<Error> for Failure {
 impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.code(),
+            Self::Local(error) => error.code(),
+            Self::LocalWithWarning { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
         }
     }
 
     pub fn class(&self) -> ErrorClass {
         match self {
-            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.class(),
+            Self::Local(error) => error.class(),
+            Self::LocalWithWarning { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
         }
     }
 
     pub fn message(&self) -> String {
         match self {
-            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.to_string(),
+            Self::Local(error) => error.to_string(),
+            Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
         }
     }

@@ -354,7 +354,7 @@ pub async fn settle_transport_result(
                 }
             }
             match source.take_warning() {
-                Some(warning) => Err(Failure::LocalWithWarning { error, warning }),
+                Some(warning) => Err(Failure::LocalWithWarning { error: Box::new(error), warning }),
                 None => Err(error.into()),
             }
         }

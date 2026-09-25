@@ -6,10 +6,11 @@ use providers::token_credentials::EnvFileCredentialSource;
 use shared_errors::Error;
 use shared_types::{
     BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRequest,
-    PushRequest,
+    RefKind,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const FETCH_COMMAND: &str = "fetch";
@@ -154,31 +155,22 @@ async fn publish(
         }
         None => (branch.clone(), branch, false),
     };
-    let operation = if explicit_refspec || expected_remote_oid.is_some() || set_upstream {
-        TransportOperation::PushRefspec {
-            request: shared_types::PushRefspecRequest {
-                remote_name: remote.clone(),
-                source_branch: source_branch.clone(),
-                destination_branch: destination_branch.clone(),
-                expected_remote_oid,
-            },
-        }
-    } else {
-        TransportOperation::Push {
-            request: PushRequest {
-                remote_name: remote.clone(),
-                branch_name: source_branch.clone(),
-                force: false,
-            },
-        }
+    let operation = TransportOperation::PushRefspec {
+        request: shared_types::PushRefspecRequest {
+            remote_name: remote.clone(),
+            source_branch: source_branch.clone(),
+            destination_branch: destination_branch.clone(),
+            expected_remote_oid,
+        },
     };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
-    let outcome = match result {
-        TransportResult::Push(outcome) | TransportResult::PushRefspec(outcome) => outcome,
-        _ => return Err(result_mismatch(PUSH_COMMAND)),
+    let TransportResult::PushRefspec(outcome) = result else {
+        return Err(result_mismatch(PUSH_COMMAND));
     };
-    let upstream_warning = if set_upstream {
+    let upstream_warning = if set_upstream
+        && source_names_a_local_branch(target, &source_branch).await?
+    {
         set_branch_upstream_after_push(target, &remote, &source_branch, &destination_branch, token)
             .await?
     } else {
@@ -191,6 +183,19 @@ async fn publish(
         (None, None) => None,
     };
     Ok(Output::new(PUSH_COMMAND, result, views::push(outcome))?.with_warning(warning))
+}
+
+async fn source_names_a_local_branch(
+    target: &Target,
+    source_branch: &str,
+) -> Result<bool, Failure> {
+    let result = target.read(ReadOperation::Branches {}).await?;
+    let ReadResult::Branches(branches) = &result else {
+        return Err(result_mismatch(PUSH_COMMAND));
+    };
+    Ok(branches
+        .iter()
+        .any(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == source_branch))
 }
 
 async fn set_branch_upstream_after_push(

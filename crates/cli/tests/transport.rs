@@ -242,7 +242,7 @@ fn push_publishes_a_new_branch() {
 
     let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch]);
     assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "push", "push");
+    assert_success(&reply, "push", "pushRefspec");
     let outcome = &reply["result"]["data"];
     assert_eq!(outcome["remoteName"], "origin");
     assert_eq!(outcome["branchName"], branch);
@@ -288,7 +288,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
     for tag_name in [LIGHTWEIGHT_TAG, ANNOTATED_TAG] {
         let (exit, reply) = json_in(&fixture.path, ["push", "origin", tag_name]);
         assert_eq!(exit, 0, "{reply}");
-        assert_success(&reply, "push", "push");
+        assert_success(&reply, "push", "pushRefspec");
 
         let local = fixture.repo.find_reference(&format!("refs/tags/{tag_name}")).unwrap();
         let bare = git2::Repository::open_bare(&bare_path).unwrap();
@@ -308,7 +308,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
 }
 
 #[test]
-fn push_tag_with_set_upstream_refuses_before_publication() {
+fn push_tag_with_set_upstream_publishes_the_tag_and_sets_no_upstream() {
     let fixture = common::repository();
     let bare_path = init_bare_remote(fixture.temp.path(), "upstream-tag-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
@@ -317,10 +317,19 @@ fn push_tag_with_set_upstream_refuses_before_publication() {
 
     let (exit, reply) =
         json_in(&fixture.path, ["push", "origin", "tag-upstream", "--set-upstream"]);
-    assert_ne!(exit, 0, "{reply}");
-    assert_failure(&reply, "git", "internal");
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    let outcome = &reply["result"]["data"];
+    assert_eq!(outcome["remoteName"], "origin");
+    assert_eq!(outcome["branchName"], "tag-upstream");
+
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
-    assert!(bare.find_reference("refs/tags/tag-upstream").is_err());
+    let published = bare.find_reference("refs/tags/tag-upstream").unwrap();
+    assert_eq!(published.target(), Some(fixture.head));
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_reference("refs/remotes/origin/tag-upstream").is_err());
+    assert!(repo.find_branch("tag-upstream", git2::BranchType::Local).is_err());
 }
 
 #[test]
@@ -332,7 +341,7 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
 
     let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
     assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "push", "push");
+    assert_success(&reply, "push", "pushRefspec");
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let tracking = repo

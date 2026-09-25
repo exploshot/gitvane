@@ -48,6 +48,7 @@ pub mod structural_identity;
 pub mod structural_match;
 pub mod structural_merge;
 pub mod structural_parse;
+pub mod structural_print;
 mod submodules;
 mod subtrees;
 mod tags;

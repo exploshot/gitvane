@@ -218,11 +218,12 @@ fn a_username_only_advertisement_is_representable() {
     assert!(!kinds.user_pass_plaintext);
     let request = credential_request(
         &endpoint(),
-        "https://example.com/repo",
+        ENDPOINT_URL,
         None,
         CredentialType::USERNAME,
         RemoteIntent::Fetch,
-    );
+    )
+    .unwrap();
     assert!(request.allowed().username);
     assert_eq!(request.username_from_url(), None);
     assert_eq!(request.remote().host(), ENDPOINT_HOST);

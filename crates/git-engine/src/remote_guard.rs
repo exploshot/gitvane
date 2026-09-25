@@ -141,14 +141,15 @@ pub fn credential_request(
     username_from_url: Option<&str>,
     allowed: CredentialType,
     intent: RemoteIntent,
-) -> CredentialRequest {
-    CredentialRequest::new(
-        endpoint.clone(),
-        url.to_owned(),
-        username_from_url.map(str::to_string),
+) -> Result<CredentialRequest, Error> {
+    let request = CredentialRequest::for_remote_url(
+        url,
+        username_from_url,
         allowed_credential_kinds(allowed),
         intent,
-    )
+    )?;
+    matched_endpoint(endpoint, url)?;
+    Ok(request)
 }
 
 pub fn into_cred(

@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -37,6 +39,10 @@ const HELPER_IO: &str = "git credential helper could not be executed";
 const GIT_NOT_FOUND: &str = "git executable was not found";
 const HELPER_EXIT: &str = "git credential helper exited unsuccessfully";
 const HELPER_STATE: &str = "git credential helper state is unavailable";
+const HELPER_CANCELLED: &str = "git credential operation was cancelled";
+const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
+const TERMINAL_PROMPT_DISABLED: &str = "0";
+const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 const SSH_USER_ENV: &str = "USER";
 const HOME_ENV: &str = "HOME";
 const SSH_DIRECTORY: &str = ".ssh";
@@ -65,20 +71,40 @@ impl Drop for FilledCredential {
 pub struct GitConfigCredentialSource {
     repository: PathBuf,
     filled: Mutex<Option<FilledCredential>>,
-    keychain_attempted: Mutex<bool>,
+    cached: Mutex<HashMap<String, GitCredential>>,
     ssh_attempts: Mutex<usize>,
     warning: Mutex<Option<String>>,
+    interactive: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+pub struct CredentialOperationGuard(Arc<AtomicBool>);
+
+impl Drop for CredentialOperationGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl GitConfigCredentialSource {
     pub fn new(repository: PathBuf) -> Self {
+        Self::with_interaction(repository, false)
+    }
+
+    pub fn with_interaction(repository: PathBuf, interactive: bool) -> Self {
         Self {
             repository,
             filled: Mutex::new(None),
-            keychain_attempted: Mutex::new(false),
+            cached: Mutex::new(HashMap::new()),
             ssh_attempts: Mutex::new(0),
             warning: Mutex::new(None),
+            interactive,
+            cancelled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn operation_guard(&self) -> CredentialOperationGuard {
+        CredentialOperationGuard(Arc::clone(&self.cancelled))
     }
 
     pub fn finish(&self, authenticated: bool) -> Result<()> {
@@ -89,7 +115,14 @@ impl GitConfigCredentialSource {
         let action = if authenticated { APPROVE_ACTION } else { REJECT_ACTION };
         let mut input = filled.attributes.clone();
         input.push(b'\n');
-        let result = run_helper(&self.repository, action, &input, Some(STORE_TIMEOUT));
+        let result = run_helper(
+            &self.repository,
+            action,
+            &input,
+            Some(STORE_TIMEOUT),
+            self.interactive,
+            &self.cancelled,
+        );
         input.fill(0);
         if let Some(mut output) = result? {
             output.fill(0);
@@ -104,20 +137,30 @@ impl GitConfigCredentialSource {
         }
     }
 
-    fn record_warning(&self, error: Error) {
+    pub fn take_warning(&self) -> Option<String> {
+        match self.warning.lock() {
+            Ok(mut warning) => warning.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        }
+    }
+
+    pub fn record_warning(&self, error: Error) {
         match self.warning.lock() {
             Ok(mut warning) => *warning = Some(error.to_string()),
             Err(poisoned) => *poisoned.into_inner() = Some(error.to_string()),
         }
     }
 
-    pub fn record_finish_warning(&self, error: Error) {
-        self.record_warning(error);
-    }
-
     fn fill(&self, request: &CredentialRequest) -> Result<GitCredential> {
         let mut input = credential_input(request.url());
-        let result = run_helper(&self.repository, FILL_ACTION, &input, None);
+        let result = run_helper(
+            &self.repository,
+            FILL_ACTION,
+            &input,
+            None,
+            self.interactive,
+            &self.cancelled,
+        );
         input.fill(0);
         let mut output = result?.ok_or_else(|| missing(request))?;
         let parsed = parse_fill(&output, request);
@@ -179,28 +222,20 @@ impl CredentialSource for GitConfigCredentialSource {
             }
             return Err(missing(request));
         }
-        let use_keychain = {
-            let mut attempted = self.keychain_attempted.lock().map_err(|_| state_error())?;
-            let first = !*attempted;
-            *attempted = true;
-            first
-        };
-        if use_keychain {
+        let mut cached = self.cached.lock().map_err(|_| state_error())?;
+        if let Some(credential) = cached.get(request.url()) {
+            return Ok(credential.clone());
+        }
+        let credential =
             match KeychainCredentialSource::new(request, OsKeychain).credential(request) {
-                Ok(credential) => return Ok(credential),
+                Ok(credential) => credential,
                 Err(Error::MissingCredential { .. } | Error::Authentication { .. }) => {
-                    return self.fill(request)
+                    self.fill(request)?
                 }
                 Err(error) => return Err(error),
-            }
-        }
-        let previous_credential = self.filled.lock().map_err(|_| state_error())?.is_some();
-        if previous_credential {
-            if let Err(error) = self.finish(false) {
-                self.record_warning(error);
-            }
-        }
-        self.fill(request)
+            };
+        cached.insert(request.url().to_owned(), credential.clone());
+        Ok(credential)
     }
 }
 
@@ -240,8 +275,8 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
             return Err(invalid());
         }
     }
-    let username = username.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
-    let password = password.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
+    let username = username.filter(|value| !value.is_empty()).ok_or_else(|| missing(request))?;
+    let password = password.filter(|value| !value.is_empty()).ok_or_else(|| missing(request))?;
     if protocol != Some(HTTPS_PROTOCOL) {
         return Err(invalid());
     }
@@ -274,6 +309,8 @@ fn run_helper(
     action: &str,
     input: &[u8],
     timeout: Option<Duration>,
+    interactive: bool,
+    cancelled: &AtomicBool,
 ) -> Result<Option<Vec<u8>>> {
     if input.len() > MAX_HELPER_INPUT_BYTES {
         return Err(invalid());
@@ -285,10 +322,16 @@ fn run_helper(
         .arg(CREDENTIAL_COMMAND)
         .arg(action)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped());
+    if interactive {
+        command.stderr(Stdio::inherit());
+    } else {
+        command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
+    }
     #[cfg(unix)]
-    command.process_group(0);
+    if !interactive {
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(|error| Error::Repo {
         operation: CREDENTIAL_COMMAND,
         path: None,
@@ -300,7 +343,7 @@ fn run_helper(
     })?;
     let mut stdin = child.stdin.take().ok_or_else(helper_io)?;
     if stdin.write_all(input).is_err() {
-        terminate(&mut child)?;
+        terminate(&mut child, interactive)?;
         return Err(helper_io());
     }
     drop(stdin);
@@ -314,7 +357,7 @@ fn run_helper(
     let reader = match reader {
         Ok(reader) => reader,
         Err(_) => {
-            terminate(&mut child)?;
+            terminate(&mut child, interactive)?;
             return Err(helper_io());
         }
     };
@@ -325,17 +368,17 @@ fn run_helper(
             match receiver.try_recv() {
                 Ok(Ok(mut output)) if output.len() > MAX_HELPER_OUTPUT_BYTES as usize => {
                     output.fill(0);
-                    terminate(&mut child)?;
+                    terminate(&mut child, interactive)?;
                     return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
                 }
                 Ok(Ok(output)) => early_output = Some(output),
                 Ok(Err(_)) => {
-                    terminate(&mut child)?;
+                    terminate(&mut child, interactive)?;
                     return Err(helper_io());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    terminate(&mut child)?;
+                    terminate(&mut child, interactive)?;
                     return Err(helper_io());
                 }
             }
@@ -344,12 +387,16 @@ fn run_helper(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(_) => {
-                terminate(&mut child)?;
+                terminate(&mut child, interactive)?;
                 return Err(helper_io());
             }
         }
+        if cancelled.load(Ordering::Acquire) {
+            terminate(&mut child, interactive)?;
+            return Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() });
+        }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            terminate(&mut child)?;
+            terminate(&mut child, interactive)?;
             return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
         }
         std::thread::sleep(HELPER_POLL);
@@ -360,7 +407,7 @@ fn run_helper(
             Ok(Ok(output)) => output,
             Ok(Err(_)) => return Err(helper_io()),
             Err(_) => {
-                terminate(&mut child)?;
+                terminate(&mut child, interactive)?;
                 return Err(helper_io());
             }
         },
@@ -369,6 +416,10 @@ fn run_helper(
     if output.len() > MAX_HELPER_OUTPUT_BYTES as usize {
         output.fill(0);
         return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
+    }
+    if action == FILL_ACTION && status.code() == Some(GIT_MISSING_CREDENTIAL_EXIT) {
+        output.fill(0);
+        return Ok(None);
     }
     if !status.success() {
         output.fill(0);
@@ -380,17 +431,25 @@ fn run_helper(
     Ok(Some(output))
 }
 
-fn terminate(child: &mut std::process::Child) -> Result<()> {
+fn terminate(child: &mut std::process::Child, interactive: bool) -> Result<()> {
     #[cfg(unix)]
     {
-        let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(helper_io)?;
-        match kill_process_group(group, Signal::KILL) {
-            Ok(()) | Err(Errno::SRCH) => {}
-            Err(_) => child.kill().map_err(|_| helper_io())?,
+        if interactive {
+            child.kill().map_err(|_| helper_io())?;
+        } else {
+            let group =
+                i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(helper_io)?;
+            match kill_process_group(group, Signal::KILL) {
+                Ok(()) | Err(Errno::SRCH) => {}
+                Err(_) => child.kill().map_err(|_| helper_io())?,
+            }
         }
     }
     #[cfg(not(unix))]
-    child.kill().map_err(|_| helper_io())?;
+    {
+        let _ = interactive;
+        child.kill().map_err(|_| helper_io())?;
+    }
     child.wait().map_err(|_| helper_io())?;
     Ok(())
 }

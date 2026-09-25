@@ -14,7 +14,6 @@ pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
-const WARNING_FIELD: &str = "warning";
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -122,6 +121,7 @@ pub struct Output {
     pub command: &'static str,
     pub result: serde_json::Value,
     pub text: String,
+    warning: Option<String>,
 }
 
 impl Output {
@@ -130,14 +130,16 @@ impl Output {
         result: &T,
         text: String,
     ) -> Result<Self, Failure> {
-        Ok(Self { command, result: to_value(result)?, text })
+        Ok(Self { command, result: to_value(result)?, text, warning: None })
     }
 
     pub fn with_warning(mut self, warning: Option<String>) -> Self {
-        if let (Some(warning), serde_json::Value::Object(result)) = (warning, &mut self.result) {
-            result.insert(WARNING_FIELD.to_owned(), serde_json::Value::String(warning));
-        }
+        self.warning = warning;
         self
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
     }
 }
 
@@ -156,6 +158,8 @@ pub enum Reply {
         schema_version: u32,
         command: &'static str,
         result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
     },
     Failure {
         schema_version: u32,
@@ -173,6 +177,7 @@ impl Reply {
             schema_version: SCHEMA_VERSION,
             command: output.command,
             result: output.result.clone(),
+            warning: output.warning.clone(),
         }
     }
 

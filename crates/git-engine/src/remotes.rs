@@ -14,9 +14,9 @@ use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
-        into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
-        scrubbed_detail, url_without_userinfo, validated_fetch_refspec, validated_push_refspec,
-        CredentialAttempts, FirstSeen,
+        into_cred, is_scp_like_remote_url, sanitized_rejected_ref_name, scrubbed_detail,
+        url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,
+        FirstSeen,
     },
     repository::{git_err, open_repository},
     validation::canonical_input_path,
@@ -198,8 +198,7 @@ fn requested_credential(
         return Err(Error::Validation { reason: LOCAL_REMOTE_WITHOUT_CREDENTIALS.to_string() });
     };
     attempts.record(identity.host(), username_from_url.map(str::to_string))?;
-    matched_endpoint(identity, url)?;
-    let request = credential_request(identity, url, username_from_url, allowed_types, intent);
+    let request = credential_request(identity, url, username_from_url, allowed_types, intent)?;
     let credential = source.credential(&request)?;
     into_cred(request.allowed(), credential)
 }
@@ -536,7 +535,6 @@ pub fn push_branch_with_checkpoint(
     let mut remote = find_remote(&repo, &remote_name)?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
-    source.authenticated();
     if let Some(remote_oid) = advertised_oid {
         if !request.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
@@ -655,7 +653,6 @@ pub fn delete_remote_branch_with_checkpoint(
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
     };
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
-    source.authenticated();
     if advertised_oid != Some(expected_oid) {
         return Err(refused(advertised_oid));
     }

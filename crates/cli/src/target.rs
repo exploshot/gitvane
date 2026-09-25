@@ -2,7 +2,7 @@ use crate::commands::transport::TokenArgs;
 use crate::reply::{result_mismatch, Failure};
 use crate::GlobalArgs;
 use agents::{LeaseService, SystemLeaseClock};
-use providers::git_config_credentials::GitConfigCredentialSource;
+use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
@@ -62,6 +62,8 @@ pub struct Local {
     services: ReadServices,
     path: PathBuf,
     gate: Arc<dyn MutationAdmission>,
+    credential_source: Arc<GitConfigCredentialSource>,
+    _credential_guard: CredentialOperationGuard,
 }
 
 pub struct Remote {
@@ -80,7 +82,10 @@ impl Target {
             (Some(runtime), Some(label)) => {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
-            _ => Ok(Self::Local(Local::open(repository_directory(global)?)?)),
+            _ => Ok(Self::Local(Local::open(
+                repository_directory(global)?,
+                global.interactive_credentials,
+            )?)),
         }
     }
 
@@ -160,7 +165,7 @@ fn repository_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
 }
 
 impl Local {
-    pub fn open(repository: PathBuf) -> Result<Self, Failure> {
+    pub fn open(repository: PathBuf, interactive_credentials: bool) -> Result<Self, Failure> {
         let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
             reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
         })?;
@@ -177,7 +182,20 @@ impl Local {
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: None,
         };
-        Ok(Self { scope, scheduler: GitScheduler::default(), services, path: canonical, gate })
+        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
+            canonical.clone(),
+            interactive_credentials,
+        ));
+        let credential_guard = credential_source.operation_guard();
+        Ok(Self {
+            scope,
+            scheduler: GitScheduler::default(),
+            services,
+            path: canonical,
+            gate,
+            credential_source,
+            _credential_guard: credential_guard,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -247,7 +265,7 @@ impl Local {
             let result = self.execute_transport(operation, credentials).await?;
             return Ok(TransportResponse { result, warning: None });
         }
-        let source = Arc::new(GitConfigCredentialSource::new(self.path.clone()));
+        let source = Arc::clone(&self.credential_source);
         let result = self.execute_transport(operation, source.clone()).await;
         settle_transport_result(source, result).await
     }
@@ -320,22 +338,22 @@ pub async fn settle_transport_result(
     result: shared_errors::Result<TransportResult>,
 ) -> Result<TransportResponse, Failure> {
     match result {
-        Ok(outcome) => Ok(TransportResponse { result: outcome, warning: source.warning() }),
+        Ok(outcome) => Ok(TransportResponse { result: outcome, warning: source.take_warning() }),
         Err(error) => {
             if matches!(&error, Error::Authentication { .. }) {
                 let rejected = Arc::clone(&source);
                 let result = tokio::task::spawn_blocking(move || rejected.finish(false)).await;
                 match result {
                     Ok(Ok(())) => {}
-                    Ok(Err(warning)) => source.record_finish_warning(warning),
-                    Err(warning) => source.record_finish_warning(Error::Repo {
+                    Ok(Err(warning)) => source.record_warning(warning),
+                    Err(warning) => source.record_warning(Error::Repo {
                         operation: CREDENTIAL_REJECT_OPERATION,
                         path: None,
                         detail: warning.to_string(),
                     }),
                 }
             }
-            match source.warning() {
+            match source.take_warning() {
                 Some(warning) => Err(Failure::LocalWithWarning { error, warning }),
                 None => Err(error.into()),
             }

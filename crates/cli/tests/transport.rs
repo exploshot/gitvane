@@ -72,8 +72,19 @@ async fn local_auth_failure_erases_helper_credential_without_masking_error() {
         Err(failure) => failure,
     };
     assert_eq!(failure.code(), "authentication");
+    assert_eq!(failure.exit_code(), EXIT_CREDENTIAL);
     assert!(failure.warning().is_some());
     assert!(temp.path().join("erased").exists());
+}
+
+#[test]
+fn missing_credential_uses_exit_code_seven() {
+    let failure = Failure::Local(shared_errors::Error::MissingCredential {
+        host: "example.test".to_owned(),
+        username: None,
+    });
+    assert_eq!(failure.code(), "missing_credential");
+    assert_eq!(failure.exit_code(), EXIT_CREDENTIAL);
 }
 
 #[cfg(unix)]
@@ -108,8 +119,19 @@ fn helper_store_warning_is_in_success_result() {
     let reply = Reply::success(&output);
     let json = serde_json::to_value(reply).unwrap();
     assert_eq!(json["status"], "success");
-    assert_eq!(json["result"]["warning"], "helper store failed");
+    assert_eq!(json["warning"], "helper store failed");
     assert_eq!(json["result"]["operation"], "fetch");
+    assert!(serde_json::from_value::<TransportResult>(json["result"].clone()).is_ok());
+}
+
+#[test]
+fn warning_survives_a_non_object_success_result() {
+    let output = Output::new("fixture", &42, String::new())
+        .unwrap()
+        .with_warning(Some("helper store failed".to_owned()));
+    let json = serde_json::to_value(Reply::success(&output)).unwrap();
+    assert_eq!(json["result"], 42);
+    assert_eq!(json["warning"], "helper store failed");
 }
 
 #[test]

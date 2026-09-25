@@ -43,6 +43,7 @@ const VALIDATION_FIXTURE: &str = "remotes-validation";
 const EXPECTED_REMOTE_COUNT: usize = 1;
 const EXPECTED_FETCH_UPDATE_COUNT: usize = 1;
 const NO_CREDENTIAL_REQUESTS: usize = 0;
+const NO_COMPLETED_AUTHENTICATION: usize = 0;
 const ONE_COMPLETED_AUTHENTICATION: usize = 1;
 const INVALID_REMOTE_NAME: &str = "origin/../evil";
 const INVALID_BRANCH_NAME: &str = "bad..name";
@@ -384,7 +385,7 @@ fn diverged_push_is_refused_as_non_fast_forward() {
     }
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
-    assert_eq!(source.authenticated(), ONE_COMPLETED_AUTHENTICATION);
+    assert_eq!(source.authenticated(), NO_COMPLETED_AUTHENTICATION);
 }
 
 #[test]

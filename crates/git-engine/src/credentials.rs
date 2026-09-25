@@ -27,6 +27,7 @@ const UNSUPPORTED_IPV6_HOST: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
 
+#[derive(Clone)]
 pub struct SecretBytes(Vec<u8>);
 
 impl From<Vec<u8>> for SecretBytes {
@@ -48,6 +49,7 @@ impl Drop for SecretBytes {
     }
 }
 
+#[derive(Clone)]
 pub enum GitCredential {
     DefaultHelper,
     Username {

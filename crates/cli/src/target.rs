@@ -2,6 +2,7 @@ use crate::commands::transport::TokenArgs;
 use crate::reply::{result_mismatch, Failure};
 use crate::GlobalArgs;
 use agents::{LeaseService, SystemLeaseClock};
+use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
@@ -60,11 +62,18 @@ pub struct Local {
     services: ReadServices,
     path: PathBuf,
     gate: Arc<dyn MutationAdmission>,
+    credential_source: Arc<GitConfigCredentialSource>,
+    _credential_guard: CredentialOperationGuard,
 }
 
 pub struct Remote {
     client: Client,
     grant: RemoteGrantId,
+}
+
+pub struct TransportResponse {
+    pub result: TransportResult,
+    pub warning: Option<String>,
 }
 
 impl Target {
@@ -73,7 +82,10 @@ impl Target {
             (Some(runtime), Some(label)) => {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
-            _ => Ok(Self::Local(Local::open(repository_directory(global)?)?)),
+            _ => Ok(Self::Local(Local::open(
+                repository_directory(global)?,
+                global.interactive_credentials,
+            )?)),
         }
     }
 
@@ -112,7 +124,7 @@ impl Target {
         &self,
         operation: TransportOperation,
         token: &TokenArgs,
-    ) -> Result<TransportResult, Failure> {
+    ) -> Result<TransportResponse, Failure> {
         match self {
             Self::Local(local) => local.transport(operation, token).await,
             Self::Remote(remote) => {
@@ -122,7 +134,9 @@ impl Target {
                     );
                 }
                 match remote.request(RepositoryOperation::Transport(operation)).await? {
-                    RepositoryResult::Transport(result) => Ok(result),
+                    RepositoryResult::Transport(result) => {
+                        Ok(TransportResponse { result, warning: None })
+                    }
                     _ => Err(result_mismatch(TRANSPORT_COMMAND)),
                 }
             }
@@ -151,7 +165,7 @@ fn repository_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
 }
 
 impl Local {
-    pub fn open(repository: PathBuf) -> Result<Self, Failure> {
+    pub fn open(repository: PathBuf, interactive_credentials: bool) -> Result<Self, Failure> {
         let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
             reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
         })?;
@@ -168,7 +182,20 @@ impl Local {
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: None,
         };
-        Ok(Self { scope, scheduler: GitScheduler::default(), services, path: canonical, gate })
+        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
+            canonical.clone(),
+            interactive_credentials,
+        ));
+        let credential_guard = credential_source.operation_guard();
+        Ok(Self {
+            scope,
+            scheduler: GitScheduler::default(),
+            services,
+            path: canonical,
+            gate,
+            credential_source,
+            _credential_guard: credential_guard,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -232,9 +259,23 @@ impl Local {
         &self,
         operation: TransportOperation,
         token: &TokenArgs,
-    ) -> Result<TransportResult, Failure> {
-        let credentials = self.credentials(&operation, token)?;
-        Ok(execute_guarded_transport(
+    ) -> Result<TransportResponse, Failure> {
+        if token.selected() {
+            let credentials = self.credentials(&operation, token)?;
+            let result = self.execute_transport(operation, credentials).await?;
+            return Ok(TransportResponse { result, warning: None });
+        }
+        let source = Arc::clone(&self.credential_source);
+        let result = self.execute_transport(operation, source.clone()).await;
+        settle_transport_result(source, result).await
+    }
+
+    async fn execute_transport(
+        &self,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+    ) -> shared_errors::Result<TransportResult> {
+        execute_guarded_transport(
             self.scope(),
             &self.scheduler,
             self.path.clone(),
@@ -243,7 +284,7 @@ impl Local {
             None,
             Arc::clone(&self.gate),
         )
-        .await?)
+        .await
     }
 
     fn credentials(
@@ -251,9 +292,6 @@ impl Local {
         operation: &TransportOperation,
         token: &TokenArgs,
     ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
-        if !token.selected() {
-            return Ok(Arc::new(providers::OsCredentialSource));
-        }
         let path = self
             .path
             .to_str()
@@ -266,6 +304,9 @@ impl Local {
                 (git_engine::pull_remote_name(path)?, git_engine::RemoteIntent::Fetch)
             }
             TransportOperation::Push { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+            TransportOperation::PushRefspec { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
             TransportOperation::DeleteRemoteBranch { request } => {
@@ -291,10 +332,21 @@ impl Local {
             .map(|(_, url)| url)
             .ok_or_else(|| Error::Validation { reason: TOKEN_REMOTE_MISSING.to_owned() })?;
         let remote = git_engine::RemoteIdentity::parse(&url)?;
-        match token.source(remote, intent)? {
-            Some(source) => Ok(Arc::new(source)),
-            None => Ok(Arc::new(providers::OsCredentialSource)),
+        Ok(Arc::new(token.source(remote, intent)?))
+    }
+}
+
+pub async fn settle_transport_result(
+    source: Arc<GitConfigCredentialSource>,
+    result: shared_errors::Result<TransportResult>,
+) -> Result<TransportResponse, Failure> {
+    let settlement = settle_credentials_off_runtime(source, result).await;
+    match (settlement.result, settlement.warning) {
+        (Ok(result), warning) => Ok(TransportResponse { result, warning }),
+        (Err(error), Some(warning)) => {
+            Err(Failure::LocalWithWarning { error: Box::new(error), warning })
         }
+        (Err(error), None) => Err(error.into()),
     }
 }
 

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,7 +19,7 @@ use shared_types::{
 };
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{self, CredentialSource, GitOperationKind};
+use crate::ipc::dispatch::{self, CredentialSource, GitOperationKind, RepositoryCredentials};
 use crate::local_command_support::repository_path_str;
 use crate::provider_commands::{Connection, ProviderService};
 use crate::remote_connections::routing::RemoteRoute;
@@ -302,7 +303,7 @@ async fn submission_observed_provider_state(
 pub async fn preview_stack_submission_impl(
     store: &Arc<store::SqlStore>,
     provider: &Arc<ProviderService>,
-    credentials: &Arc<dyn CredentialSource>,
+    credentials: &Arc<dyn RepositoryCredentials>,
     request: StackSubmissionPreviewRequest,
 ) -> Result<StackSubmissionPreview, IpcError> {
     let identity = dispatch::run_repository_identity_operation(
@@ -337,11 +338,12 @@ pub async fn preview_stack_submission_impl(
                 .iter()
                 .map(|node| node.branch_name.clone())
                 .collect::<Vec<_>>();
-            let tips = git_engine::observe_remote_branch_tips(
-                &repo_path,
-                &remote,
-                &branches,
+            let tips = dispatch::with_repository_credentials(
                 credentials.as_ref(),
+                Path::new(&repo_path),
+                |source| {
+                    git_engine::observe_remote_branch_tips(&repo_path, &remote, &branches, source)
+                },
             )?;
             git_engine::plan_stack_submission(&validated, &projection, &sync, &remote, &tips)
         },
@@ -633,12 +635,15 @@ fn submission_run_action(
 ) -> shared_errors::Result<ActionResult> {
     match action {
         StackSubmissionAction::LeasePush { layer, lease_fence } => Ok(
-            match git_engine::lease_push_submission_layer(
-                repo_path,
-                remote_name,
-                layer,
-                lease_fence,
+            match dispatch::settle_repository_credentials(
                 credentials,
+                git_engine::lease_push_submission_layer(
+                    repo_path,
+                    remote_name,
+                    layer,
+                    lease_fence,
+                    credentials,
+                ),
             )? {
                 git_engine::SubmissionLeasePushOutcome::Pushed
                 | git_engine::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
@@ -769,7 +774,7 @@ pub async fn confirm_stack_submission_impl(
     route: Option<RemoteRoute<'_>>,
     store: Arc<store::SqlStore>,
     provider: Arc<ProviderService>,
-    credentials: Arc<dyn CredentialSource>,
+    credentials: Arc<dyn RepositoryCredentials>,
     request: ConfirmStackSubmissionRequest,
     job: JobId,
 ) -> Result<StackSubmissionReceipt, IpcError> {
@@ -780,6 +785,7 @@ pub async fn confirm_stack_submission_impl(
         Some(job.clone()),
         move |canonical, context| {
             let repo_path = path_to_string(&canonical)?;
+            let repository_credentials = credentials.for_repository(&canonical);
             let identity = path_to_string(&git_engine::repository_identity(&repo_path)?)?;
             let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
             repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
@@ -843,7 +849,7 @@ pub async fn confirm_stack_submission_impl(
                         remote_name: &expected_remote,
                         preview: &preview,
                         repositories: &repositories,
-                        credentials: credentials.as_ref(),
+                        credentials: repository_credentials.as_ref(),
                     },
                 )?;
                 match result {

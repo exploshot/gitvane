@@ -2,15 +2,19 @@ use clap::{error::ErrorKind, Parser};
 use gitvane_cli::reply::{Failure, Reply, EXIT_INVALID_INPUT};
 use gitvane_cli::{commands, views, Cli};
 use shared_errors::Error;
-use std::{io::Write, process::ExitCode};
+use std::{
+    io::{IsTerminal, Write},
+    process::ExitCode,
+};
 
 const OUTPUT_OPERATION: &str = "cli_output_write";
 const JSON_FLAG: &str = "--json";
+const WARNING_PREFIX: &str = "warning: ";
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Error> {
     let arguments: Vec<_> = std::env::args_os().collect();
-    let cli = match Cli::try_parse_from(&arguments) {
+    let mut cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
         Err(error) => return usage(&arguments, &error),
     };
@@ -18,6 +22,8 @@ async fn main() -> Result<ExitCode, Error> {
         gitvane_cli::mcp::serve(&cli.global).await?;
         return Ok(ExitCode::SUCCESS);
     }
+    cli.global.interactive_credentials =
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
     match commands::run(cli.command, &cli.global).await {
         Ok(output) if json => {
@@ -26,6 +32,9 @@ async fn main() -> Result<ExitCode, Error> {
         }
         Ok(output) => {
             write_output(std::io::stdout().lock(), &output.text)?;
+            if let Some(warning) = output.warning() {
+                write_output(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Err(failure) => {
@@ -33,6 +42,12 @@ async fn main() -> Result<ExitCode, Error> {
                 write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
             } else {
                 write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                if let Some(warning) = failure.warning() {
+                    write_output(
+                        std::io::stderr().lock(),
+                        &format!("{WARNING_PREFIX}{warning}\n"),
+                    )?;
+                }
             }
             Ok(ExitCode::from(failure.exit_code()))
         }

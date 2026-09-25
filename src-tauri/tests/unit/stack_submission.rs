@@ -270,6 +270,14 @@ impl CredentialSource for NoNetworkCredentials {
     }
 }
 
+struct NoNetworkRepositories;
+
+impl RepositoryCredentials for NoNetworkRepositories {
+    fn for_repository(&self, _repository: &std::path::Path) -> Arc<dyn CredentialSource> {
+        Arc::new(NoNetworkCredentials)
+    }
+}
+
 fn git(path: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -818,9 +826,13 @@ fn fixture_stack(fixture: &BareRemoteFixture) -> Stack {
     }
 }
 
-async fn prepared_fixture(
-) -> (BareRemoteFixture, Arc<store::SqlStore>, Arc<ProviderService>, Arc<dyn CredentialSource>, Stack)
-{
+async fn prepared_fixture() -> (
+    BareRemoteFixture,
+    Arc<store::SqlStore>,
+    Arc<ProviderService>,
+    Arc<dyn RepositoryCredentials>,
+    Stack,
+) {
     let fixture = BareRemoteFixture::new();
     if crate::desktop_workers::current().is_err() {
         let _ = crate::desktop_workers::initialize();
@@ -840,7 +852,7 @@ async fn prepared_fixture(
         .await
         .unwrap();
     let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap());
-    let credentials: Arc<dyn CredentialSource> = Arc::new(NoNetworkCredentials);
+    let credentials: Arc<dyn RepositoryCredentials> = Arc::new(NoNetworkRepositories);
     (fixture, store, provider, credentials, stack)
 }
 

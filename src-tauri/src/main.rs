@@ -209,6 +209,7 @@ fn register_remote_transport(
 }
 
 fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
     app.manage(ngg::desktop_workers::initialize()?);
     let app_data_dir = app
         .path()
@@ -411,8 +412,8 @@ fn main() {
             }
         })
         .manage(runtime)
-        .manage(std::sync::Arc::new(providers::OsCredentialSource)
-            as std::sync::Arc<dyn git_engine::CredentialSource>)
+        .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
+            as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
         .setup(register_services);
 
     #[cfg(all(feature = "mcp-bridge", debug_assertions))]

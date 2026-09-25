@@ -31,6 +31,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
 #[derive(Debug)]
 pub enum Failure {
     Local(Error),
+    LocalWithWarning { error: Box<Error>, warning: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
 }
 
@@ -44,6 +45,7 @@ impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Local(error) => error.code(),
+            Self::LocalWithWarning { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
         }
     }
@@ -51,6 +53,7 @@ impl Failure {
     pub fn class(&self) -> ErrorClass {
         match self {
             Self::Local(error) => error.class(),
+            Self::LocalWithWarning { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
         }
     }
@@ -58,12 +61,20 @@ impl Failure {
     pub fn message(&self) -> String {
         match self {
             Self::Local(error) => error.to_string(),
+            Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
         }
     }
 
     pub fn exit_code(&self) -> u8 {
         exit_code(self.class())
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        match self {
+            Self::LocalWithWarning { warning, .. } => Some(warning),
+            Self::Local(_) | Self::Remote { .. } => None,
+        }
     }
 
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
@@ -113,6 +124,7 @@ pub struct Output {
     pub command: &'static str,
     pub result: serde_json::Value,
     pub text: String,
+    warning: Option<String>,
 }
 
 impl Output {
@@ -121,7 +133,16 @@ impl Output {
         result: &T,
         text: String,
     ) -> Result<Self, Failure> {
-        Ok(Self { command, result: to_value(result)?, text })
+        Ok(Self { command, result: to_value(result)?, text, warning: None })
+    }
+
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        self.warning = warning;
+        self
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
     }
 }
 
@@ -136,8 +157,21 @@ fn serialize_error(error: &serde_json::Error) -> Error {
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Reply {
-    Success { schema_version: u32, command: &'static str, result: serde_json::Value },
-    Failure { schema_version: u32, code: &'static str, class: &'static str, message: String },
+    Success {
+        schema_version: u32,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    Failure {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
 }
 
 impl Reply {
@@ -146,6 +180,7 @@ impl Reply {
             schema_version: SCHEMA_VERSION,
             command: output.command,
             result: output.result.clone(),
+            warning: output.warning.clone(),
         }
     }
 
@@ -155,6 +190,7 @@ impl Reply {
             code: failure.code(),
             class: failure.class().as_str(),
             message: failure.message(),
+            warning: failure.warning().map(str::to_owned),
         }
     }
 

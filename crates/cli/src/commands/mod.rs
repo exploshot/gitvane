@@ -6,6 +6,7 @@ pub mod diff;
 pub mod graph;
 pub mod lease;
 pub mod log;
+pub mod merge;
 pub mod pr;
 pub mod rebase;
 pub mod remote;
@@ -13,6 +14,7 @@ pub mod reset;
 pub mod review;
 pub mod revision;
 pub mod schema;
+pub mod show;
 pub mod stack;
 pub mod stage;
 pub mod stash;
@@ -34,12 +36,13 @@ const LOG_ABOUT: &str = "Show the commit graph as a page";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION); same process only";
-const LOG_REF_HELP: &str = "A fully-qualified ref to start from, or '^ref' to hide it";
+const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
+const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
 const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
-const DIFF_STAT_HELP: &str = "Show added and deleted line counts for the given paths (1 to 32)";
+const DIFF_STAT_HELP: &str = "Show line counts for a whole range or 1 to 32 explicit paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
@@ -51,6 +54,7 @@ const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
@@ -108,6 +112,11 @@ pub enum Command {
         cursor: Option<GraphCursor>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
+    },
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text)]
+        revision: String,
     },
     #[command(about = GRAPH_ABOUT)]
     Graph,
@@ -225,10 +234,15 @@ pub enum Command {
         set_upstream: bool,
         #[arg(long, requires = "expected_remote_oid")]
         delete: bool,
-        #[arg(long, requires = "delete", value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
         #[command(flatten)]
         token: transport::TokenArgs,
+    },
+    #[command(about = MERGE_ABOUT)]
+    Merge {
+        #[command(subcommand)]
+        command: merge::MergeCommand,
     },
     #[command(about = LEASE_ABOUT)]
     Lease {
@@ -243,6 +257,14 @@ pub enum Command {
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath).await
+}
+
+pub(crate) async fn run_with_placement(
+    command: Command,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
@@ -252,7 +274,7 @@ pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failur
         return schema::run();
     }
     let target = Target::open(global).await?;
-    let output = dispatch(command, &target, global).await;
+    let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
     let output = output?;
     closed?;
@@ -263,6 +285,7 @@ async fn dispatch(
     command: Command,
     target: &Target,
     global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
         Command::Mcp => {
@@ -272,8 +295,9 @@ async fn dispatch(
         Command::Review { command } => review::run(command, target).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
-        Command::Worktree { command } => worktree::run(command, target).await,
+        Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
+        Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph => graph::run(target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
             diff::hunks(target, staged, commit, range, paths).await
@@ -309,6 +333,7 @@ async fn dispatch(
             )
             .await
         }
+        Command::Merge { command } => merge::run(target, command).await,
         Command::Lease { command } => lease::run(command, target, global).await,
         Command::Stack { command } => stack::run(command, target).await,
     }

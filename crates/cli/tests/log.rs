@@ -140,6 +140,37 @@ fn a_solo_positive_ref_filter_limits_the_page_to_its_ancestry() {
     assert_eq!(nodes[0]["sha"], fixture.head.to_string());
 }
 
+#[test]
+fn log_resolves_short_ids_and_parent_expressions() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let short = &fixture.head.to_string()[..8];
+    for revision in [short, "HEAD~1"] {
+        let (exit, reply) = json_in(&fixture.path, ["log", revision]);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), fixture.repo.find_commit(fixture.head).unwrap().parent_count() + 1);
+        assert!(!nodes.is_empty());
+        assert_eq!(nodes[0]["sha"], fixture.head.to_string());
+    }
+    assert_ne!(second, fixture.head);
+}
+
+#[test]
+fn hidden_short_id_and_parent_expression_are_accepted() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let short = &fixture.head.to_string()[..8];
+    for hidden in [format!("^{short}"), "^HEAD~1".to_owned()] {
+        let (exit, reply) = json_in(&fixture.path, ["log", &hidden]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     let fixture = common::repository();
@@ -150,8 +181,13 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     let expected_population = expected_shas.len();
     assert_eq!(expected_population, 3);
 
-    let global =
-        GlobalArgs { repo: Some(fixture.path.clone()), json: false, remote: None, grant: None };
+    let global = GlobalArgs {
+        repo: Some(fixture.path.clone()),
+        json: false,
+        remote: None,
+        grant: None,
+        interactive_credentials: false,
+    };
     let target = Target::open(&global).await.unwrap();
 
     let mut seen = BTreeSet::new();

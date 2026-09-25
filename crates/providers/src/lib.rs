@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod advisory;
 pub mod contract;
 pub mod feedback;
+pub mod git_config_credentials;
 pub mod github;
 mod github_inbox;
 mod github_signal;
@@ -158,13 +159,5 @@ impl<B: KeychainBackend> CredentialSource for KeychainCredentialSource<B> {
             }
             RemoteScheme::Https | RemoteScheme::Ssh => Err(self.missing()),
         }
-    }
-}
-
-pub struct OsCredentialSource;
-
-impl CredentialSource for OsCredentialSource {
-    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        KeychainCredentialSource::new(request, OsKeychain).credential(request)
     }
 }

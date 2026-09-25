@@ -136,9 +136,19 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
             reason: "commit OID must not be empty or contain NUL".to_string(),
         });
     }
-    Oid::from_str(value).map_err(|err| Error::Validation {
+    let oid = Oid::from_str(value).map_err(|err| Error::Validation {
         reason: format!("commit OID '{value}' is malformed: {err}"),
-    })
+    })?;
+    if oid.to_string() != value {
+        return Err(Error::Validation {
+            reason: format!("commit OID '{value}' is not canonical full-length hex"),
+        });
+    }
+    Ok(oid)
+}
+
+pub fn is_canonical_oid(value: &str) -> bool {
+    validated_oid(value).is_ok()
 }
 
 #[derive(Debug)]

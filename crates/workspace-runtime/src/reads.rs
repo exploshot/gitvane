@@ -515,9 +515,9 @@ fn dispatch_read(
         ReadOperation::DiffFiles { target } => {
             Ok(ReadResult::DiffFiles(git_engine::list_diff_files(path, &target)?))
         }
-        ReadOperation::DiffStats { target, paths } => {
-            Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats(path, &target, &paths)?))
-        }
+        ReadOperation::DiffStats { target, paths } => Ok(ReadResult::DiffStats(
+            git_engine::get_diff_file_stats_with_checkpoint(path, &target, &paths, checkpoint)?,
+        )),
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),

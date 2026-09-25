@@ -225,6 +225,15 @@ pub enum Error {
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("revision '{revision}' was not found")]
+    RevisionNotFound { revision: String },
+
+    #[error("revision '{revision}' is ambiguous")]
+    RevisionAmbiguous { revision: String },
+
+    #[error("revision '{revision}' does not resolve to a commit")]
+    RevisionNotCommit { revision: String },
+
     #[error("hunk id is malformed")]
     HunkIdInvalid,
 

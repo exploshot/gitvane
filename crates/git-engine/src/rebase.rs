@@ -36,6 +36,7 @@ const MERGE_ACTION_DETAIL: &str = "merge commit replay is unsupported";
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
+const OVERWRITE_DETAIL: &str = "untracked working tree files would be overwritten";
 const SESSION_VERSION: u32 = 2;
 const LEGACY_SESSION_VERSION: u32 = 1;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
@@ -225,7 +226,7 @@ fn execute_plan(
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
     }
     validate_source_tip(&source, &source_branch, parse_oid(&plan.head_oid)?)?;
-    require_clean_source(&source, publication_only)?;
+    require_clean_source(&source)?;
     let mut session = RebaseSession {
         version: SESSION_VERSION,
         publication_only,
@@ -1349,18 +1350,15 @@ fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> 
     Ok(())
 }
 
-pub(crate) fn source_has_pending_changes(
-    repository: &Repository,
-    include_ignored: bool,
-) -> Result<bool, git2::Error> {
+pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool, git2::Error> {
     let mut options = git2::StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(include_ignored);
+    options.include_untracked(false).include_ignored(false);
     let statuses = repository.statuses(Some(&mut options))?;
     Ok(!statuses.is_empty() || repository.state() != git2::RepositoryState::Clean)
 }
 
-fn require_clean_source(repository: &Repository, publication_only: bool) -> Result<(), Error> {
-    if source_has_pending_changes(repository, !publication_only)
+fn require_clean_source(repository: &Repository) -> Result<(), Error> {
+    if source_has_pending_changes(repository)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
     {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
@@ -1368,13 +1366,9 @@ fn require_clean_source(repository: &Repository, publication_only: bool) -> Resu
     Ok(())
 }
 
-fn checkout_matches(
-    repository: &Repository,
-    tree: &git2::Tree<'_>,
-    publication_only: bool,
-) -> Result<bool, Error> {
+fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bool, Error> {
     let mut options = git2::DiffOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(!publication_only);
+    options.include_untracked(false).include_ignored(false);
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -1448,7 +1442,7 @@ fn persist_rebase_result(
             .find_commit(head)
             .and_then(|commit| commit.tree())
             .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-        checkout_matches(source_repository, &tree, session.publication_only)?
+        checkout_matches(source_repository, &tree)?
     } else {
         false
     };
@@ -1456,11 +1450,11 @@ fn persist_rebase_result(
         .refname_to_id(&session.source_branch)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if recovering && actual == head && already_checked_out {
-        return require_clean_source(source_repository, session.publication_only);
+        return require_clean_source(source_repository);
     }
     validate_source_tip(source_repository, &session.source_branch, expected)?;
     if !already_checked_out {
-        require_clean_source(source_repository, session.publication_only)?;
+        require_clean_source(source_repository)?;
     }
     let source_objects =
         source_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
@@ -1494,21 +1488,37 @@ fn persist_rebase_result(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
         }
+        let mut conflicting_paths = Vec::new();
         let mut checkout = git2::build::CheckoutBuilder::new();
-        checkout.safe();
+        checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
         if session.publication_only {
             checkout.overwrite_ignored(false);
         }
-        source_repository
-            .checkout_tree(result_tree.as_object(), Some(&mut checkout))
-            .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+        checkout.notify(|_, path, _, _, _| {
+            if let Some(path) = path {
+                conflicting_paths.push(path.to_path_buf());
+            }
+            true
+        });
+        let result = source_repository.checkout_tree(result_tree.as_object(), Some(&mut checkout));
+        drop(checkout);
+        result.map_err(|err| {
+            if conflicting_paths.is_empty() {
+                rebase_git_error(REBASE_CHECKOUT_STEP, err)
+            } else {
+                rebase_error(
+                    REBASE_CHECKOUT_STEP,
+                    format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"),
+                )
+            }
+        })?;
     }
-    if !checkout_matches(source_repository, &result_tree, session.publication_only)? {
+    if !checkout_matches(source_repository, &result_tree)? {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
     }
     transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
-    require_clean_source(source_repository, session.publication_only)
+    require_clean_source(source_repository)
 }
 
 fn persist_commit(

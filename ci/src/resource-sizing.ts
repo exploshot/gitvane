@@ -1,9 +1,11 @@
 const GIB = 1024 ** 3
-const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
+const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = GIB
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const ENGINE_CPU_HEADROOM = 2
-const ENGINE_MEMORY_HEADROOM_BYTES = 2 * GIB
+const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = -1
+const DEFAULT_LANE_NAME = 'rust'
+const SHARED_TARGET_CARGO_LANE = 'gitCredentialAttributes'
 
 export type EngineCapacity = { cpu_count: number; memory_bytes: number }
 export type GateSizing = { cargoJobs: number; laneConcurrency: number }
@@ -15,18 +17,23 @@ function positiveSafeInteger(value: unknown, name: string): number {
   return value
 }
 
+function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>): number {
+  return new Set(laneNames.filter(name => cargoLaneNames.has(name))
+    .map(name => name === SHARED_TARGET_CARGO_LANE ? DEFAULT_LANE_NAME : name)).size
+}
+
 export function sizeGate(
   capacity: EngineCapacity,
   cargoJobsOverride: number = AUTO_SIZING,
   lanesOverride: number = AUTO_SIZING,
-  laneCount = 1,
-  rustLaneCount = 1,
+  laneNames: readonly string[] = [DEFAULT_LANE_NAME],
+  cargoLaneNames: ReadonlySet<string> = new Set([DEFAULT_LANE_NAME]),
 ): GateSizing {
   const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
   const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
-  const lanes = positiveSafeInteger(laneCount, 'Lane count')
-  const rustLanes = positiveSafeInteger(rustLaneCount, 'Rust lane count')
-  if (rustLanes > lanes) throw new Error('Rust lane count exceeds lane count')
+  const lanes = positiveSafeInteger(laneNames.length, 'Lane count')
+  if (new Set(laneNames).size !== lanes) throw new Error('Lane names must be unique')
+  if (!laneNames.some(name => cargoLaneNames.has(name))) throw new Error('Verification requires a Cargo lane')
   for (const [name, value] of [['Cargo jobs override', cargoJobsOverride], ['Gate lanes override', lanesOverride]] as const) {
     if (!Number.isSafeInteger(value) || (value !== AUTO_SIZING && value <= 0)) {
       throw new Error(`${name} must be a positive safe integer`)
@@ -38,7 +45,8 @@ export function sizeGate(
   const requestedJobs = cargoJobsOverride === AUTO_SIZING ? availableCpus : cargoJobsOverride
   let best: GateSizing | undefined
   for (let activeLanes = 1; activeLanes <= requestedLanes; activeLanes += 1) {
-    const activeRustLanes = Math.min(activeLanes, rustLanes)
+    const activeRustLanes = concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)
+    if (activeRustLanes === 0) continue
     const memoryJobs = Math.floor((availableMemory - activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES)
       / (activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
     const cpuJobs = Math.floor(availableCpus / activeRustLanes)
@@ -49,7 +57,8 @@ export function sizeGate(
     if (jobs * activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
       + activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
     const throughput = jobs * activeRustLanes
-    const bestThroughput = best === undefined ? 0 : best.cargoJobs * Math.min(best.laneConcurrency, rustLanes)
+    const bestThroughput = best === undefined ? 0 : best.cargoJobs
+      * concurrentCargoLanes(laneNames.slice(0, best.laneConcurrency), cargoLaneNames)
     if (throughput > bestThroughput
       || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)) {
       best = { cargoJobs: jobs, laneConcurrency: activeLanes }

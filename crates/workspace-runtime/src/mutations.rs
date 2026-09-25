@@ -67,11 +67,24 @@ pub enum MutationOperation {
     AbortRebase {
         pause: RebasePause,
     },
+    StartMerge {
+        revision: String,
+        no_ff: bool,
+        message: Option<String>,
+    },
+    ContinueMerge {},
+    AbortMerge {},
 
     AddWorktree {
         name: String,
         worktree_path: String,
         branch_name: String,
+    },
+    AddWorktreeFromStart {
+        name: String,
+        worktree_path: String,
+        branch_name: String,
+        start_point: String,
     },
     RemoveWorktree {
         worktree_path: String,
@@ -181,8 +194,12 @@ pub enum MutationResult {
     ContinueRebase(RebaseExecution),
     ResolveConflicts(()),
     AbortRebase(RebaseRecovery),
+    StartMerge(shared_types::MergeOutcome),
+    ContinueMerge(shared_types::MergeOutcome),
+    AbortMerge(shared_types::MergeOutcome),
 
     AddWorktree(WorktreeState),
+    AddWorktreeFromStart(WorktreeState),
     RemoveWorktree(WorktreeState),
     WorktreeLock(WorktreeState),
     RemoveWorktreeWithBranch(WorktreeState),
@@ -237,7 +254,11 @@ impl MutationOperation {
             Self::ContinueRebase { .. } => "continue_rebase_plan",
             Self::ResolveConflicts { .. } => "resolve_merge_conflicts",
             Self::AbortRebase { .. } => "abort_rebase",
+            Self::StartMerge { .. } => "start_merge",
+            Self::ContinueMerge { .. } => "continue_merge",
+            Self::AbortMerge { .. } => "abort_merge",
             Self::AddWorktree { .. } => "add_worktree",
+            Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
             Self::RemoveWorktree { .. } => "remove_worktree",
             Self::WorktreeLock { .. } => "set_worktree_lock",
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
@@ -326,7 +347,11 @@ impl MutationResult {
                 | (Self::ContinueRebase(_), MutationOperation::ContinueRebase { .. })
                 | (Self::ResolveConflicts(_), MutationOperation::ResolveConflicts { .. })
                 | (Self::AbortRebase(_), MutationOperation::AbortRebase { .. })
+                | (Self::StartMerge(_), MutationOperation::StartMerge { .. })
+                | (Self::ContinueMerge(_), MutationOperation::ContinueMerge { .. })
+                | (Self::AbortMerge(_), MutationOperation::AbortMerge { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
+                | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
                 | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
                 | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
                 | (
@@ -480,11 +505,34 @@ fn dispatch_mutation(
         MutationOperation::AbortRebase { pause } => {
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
         }
+        MutationOperation::StartMerge { revision, no_ff, message } => {
+            git_engine::start_merge(path, &revision, no_ff, message.as_deref())
+                .map(MutationResult::StartMerge)
+        }
+        MutationOperation::ContinueMerge {} => {
+            git_engine::continue_merge(path).map(MutationResult::ContinueMerge)
+        }
+        MutationOperation::AbortMerge {} => {
+            git_engine::abort_merge(path).map(MutationResult::AbortMerge)
+        }
 
         MutationOperation::AddWorktree { name, worktree_path, branch_name } => {
             git_engine::add_worktree(path, &name, &worktree_path, &branch_name)
                 .map(MutationResult::AddWorktree)
         }
+        MutationOperation::AddWorktreeFromStart {
+            name,
+            worktree_path,
+            branch_name,
+            start_point,
+        } => git_engine::add_worktree_from_start(
+            path,
+            &name,
+            &worktree_path,
+            &branch_name,
+            &start_point,
+        )
+        .map(MutationResult::AddWorktreeFromStart),
         MutationOperation::RemoveWorktree { worktree_path } => {
             git_engine::remove_worktree(path, &worktree_path).map(MutationResult::RemoveWorktree)
         }

@@ -108,6 +108,10 @@ const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const CLI_TYPED_READ_COMMANDS: usize = 1;
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 4] =
+    ["StartMerge", "ContinueMerge", "AbortMerge", "AddWorktreeFromStart"];
+const IPC_TRANSPORT_VARIANTS: [&str; 4] = ["Fetch", "Pull", "Push", "DeleteRemoteBranch"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["PushRefspec"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
@@ -241,7 +245,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 60] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -256,6 +260,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     // see NGG-285
+    ("../crates/workspace-runtime/src/credential_settlement.rs", "use"),
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
     ("../crates/workspace-runtime/src/clone_operation.rs", "run_clone_job"),
@@ -280,6 +285,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 58] = [
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
+    // see NGG-561
+    ("../crates/workspace-runtime/src/indexed_history_contract.rs", "valid_seed_ref"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
     // see NGG-304
     ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request_mutation"),
@@ -2981,7 +2988,7 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         .collect();
     assert_eq!(
         variants.len(),
-        MUTATION_REGISTRY_COMMANDS,
+        MUTATION_REGISTRY_COMMANDS + CLI_DAEMON_ONLY_MUTATIONS.len(),
         "mutation registry must contain the reviewed mutation family"
     );
     assert!(variants.contains(SET_BRANCH_UPSTREAM_OPERATION));
@@ -3051,7 +3058,13 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
             operations.extend(calls.variants);
         }
     }
-    assert_eq!(operations, variants);
+    let cli_daemon_only: BTreeSet<_> = variants.difference(&operations).cloned().collect();
+    assert_eq!(cli_daemon_only.len(), CLI_DAEMON_ONLY_MUTATIONS.len());
+    assert!(variants.len() > cli_daemon_only.len());
+    assert_eq!(
+        cli_daemon_only,
+        CLI_DAEMON_ONLY_MUTATIONS.iter().map(|name| (*name).to_owned()).collect()
+    );
     assert_eq!(covered.len(), MUTATION_REGISTRY_COMMANDS);
     covered
 }
@@ -3143,7 +3156,14 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
         })
         .flatten()
         .collect();
-    assert_eq!(variants.len(), 4, "transport registry must contain the reviewed transport family");
+    let expected_variants: BTreeSet<_> = IPC_TRANSPORT_VARIANTS
+        .iter()
+        .chain(CLI_DAEMON_ONLY_TRANSPORT.iter())
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(variants.len(), expected_variants.len());
+    assert!(variants.len() > CLI_DAEMON_ONLY_TRANSPORT.len());
+    assert_eq!(variants, expected_variants);
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_transport"].block);
@@ -3283,14 +3303,20 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
             operations.extend(calls.variants);
         }
     }
-    assert_eq!(operations, variants);
-    assert_eq!(covered.len(), 4);
+    assert_eq!(operations, IPC_TRANSPORT_VARIANTS.iter().map(|name| (*name).to_owned()).collect());
+    let cli_daemon_only: BTreeSet<_> = variants.difference(&operations).cloned().collect();
+    assert_eq!(cli_daemon_only.len(), CLI_DAEMON_ONLY_TRANSPORT.len());
+    assert_eq!(
+        cli_daemon_only,
+        CLI_DAEMON_ONLY_TRANSPORT.iter().map(|name| (*name).to_owned()).collect()
+    );
+    assert_eq!(covered.len(), IPC_TRANSPORT_VARIANTS.len());
     covered
 }
 
 #[test]
 fn typed_transport_keeps_grant_boundary() {
-    assert_eq!(verified_transport_registry_commands().len(), 4);
+    assert_eq!(verified_transport_registry_commands().len(), IPC_TRANSPORT_VARIANTS.len());
 }
 
 #[test]

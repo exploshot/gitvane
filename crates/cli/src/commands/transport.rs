@@ -23,6 +23,8 @@ const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
 const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
 const DELETE_REQUIRES_OID: &str = "push --delete requires --expected-remote-oid";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
+const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
 pub struct TokenArgs {
@@ -41,15 +43,13 @@ impl TokenArgs {
         &self,
         remote: git_engine::RemoteIdentity,
         intent: git_engine::RemoteIntent,
-    ) -> Result<Option<EnvFileCredentialSource>, Failure> {
+    ) -> Result<EnvFileCredentialSource, Failure> {
         match (&self.token_env, &self.token_file) {
-            (Some(name), None) => {
-                Ok(Some(EnvFileCredentialSource::from_env(remote, intent, name)?))
+            (Some(name), None) => Ok(EnvFileCredentialSource::from_env(remote, intent, name)?),
+            (None, Some(path)) => Ok(EnvFileCredentialSource::from_file(remote, intent, path)?),
+            (None, None) => {
+                Err(Error::Validation { reason: TOKEN_SOURCE_MISSING.to_owned() }.into())
             }
-            (None, Some(path)) => {
-                Ok(Some(EnvFileCredentialSource::from_file(remote, intent, path)?))
-            }
-            (None, None) => Ok(None),
             (Some(_), Some(_)) => {
                 Err(Error::Validation { reason: TOKEN_FLAGS_CONFLICT.to_owned() }.into())
             }
@@ -64,10 +64,10 @@ impl TokenArgs {
             return Ok(None);
         }
         let remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
-        match self.source(remote.clone(), git_engine::RemoteIntent::Fetch)? {
-            Some(source) => Ok(Some(source.provider_token_for(&remote)?)),
-            None => Ok(None),
-        }
+        Ok(Some(
+            self.source(remote.clone(), git_engine::RemoteIntent::Fetch)?
+                .provider_token_for(&remote)?,
+        ))
     }
 }
 
@@ -97,11 +97,12 @@ pub async fn fetch(
     );
     let request =
         FetchRequest { remote_name: remote, refspecs: vec![refspec], prune, download_tags: false };
-    let result = target.transport(TransportOperation::Fetch { request }, token).await?;
-    let TransportResult::Fetch(outcome) = &result else {
+    let response = target.transport(TransportOperation::Fetch { request }, token).await?;
+    let result = &response.result;
+    let TransportResult::Fetch(outcome) = result else {
         return Err(result_mismatch(FETCH_COMMAND));
     };
-    Output::new(FETCH_COMMAND, &result, views::fetch(outcome))
+    Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
 }
 
 pub async fn pull(
@@ -110,11 +111,12 @@ pub async fn pull(
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let request = PullRequest { policy: policy.into() };
-    let result = target.transport(TransportOperation::Pull { request }, token).await?;
-    let TransportResult::Pull(outcome) = &result else {
+    let response = target.transport(TransportOperation::Pull { request }, token).await?;
+    let result = &response.result;
+    let TransportResult::Pull(outcome) = result else {
         return Err(result_mismatch(PULL_COMMAND));
     };
-    Output::new(PULL_COMMAND, &result, views::pull(outcome))
+    Ok(Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning))
 }
 
 pub async fn push(
@@ -130,7 +132,7 @@ pub async fn push(
         (true, Some(expected_remote_oid)) => {
             delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
         }
-        (false, _) => publish(target, remote, branch, set_upstream, token).await,
+        (false, expected) => publish(target, remote, branch, set_upstream, expected, token).await,
         (true, None) => Err(Error::Validation { reason: DELETE_REQUIRES_OID.to_owned() }.into()),
     }
 }
@@ -140,29 +142,67 @@ async fn publish(
     remote: String,
     branch: String,
     set_upstream: bool,
+    expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let request =
-        PushRequest { remote_name: remote.clone(), branch_name: branch.clone(), force: false };
-    let result = target.transport(TransportOperation::Push { request }, token).await?;
-    let TransportResult::Push(outcome) = &result else {
-        return Err(result_mismatch(PUSH_COMMAND));
+    let (source_branch, destination_branch, explicit_refspec) = match branch.split_once(':') {
+        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
+            (source.to_owned(), destination.to_owned(), true)
+        }
+        Some(_) => {
+            return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
+        }
+        None => (branch.clone(), branch, false),
     };
-    if set_upstream {
-        set_branch_upstream_after_push(target, &remote, &branch, token).await?;
-    }
-    Output::new(PUSH_COMMAND, &result, views::push(outcome))
+    let operation = if explicit_refspec || expected_remote_oid.is_some() {
+        TransportOperation::PushRefspec {
+            request: shared_types::PushRefspecRequest {
+                remote_name: remote.clone(),
+                source_branch: source_branch.clone(),
+                destination_branch: destination_branch.clone(),
+                expected_remote_oid,
+            },
+        }
+    } else {
+        TransportOperation::Push {
+            request: PushRequest {
+                remote_name: remote.clone(),
+                branch_name: source_branch.clone(),
+                force: false,
+            },
+        }
+    };
+    let response = target.transport(operation, token).await?;
+    let result = &response.result;
+    let outcome = match result {
+        TransportResult::Push(outcome) | TransportResult::PushRefspec(outcome) => outcome,
+        _ => return Err(result_mismatch(PUSH_COMMAND)),
+    };
+    let upstream_warning = if set_upstream {
+        set_branch_upstream_after_push(target, &remote, &source_branch, &destination_branch, token)
+            .await?
+    } else {
+        None
+    };
+    let warning = match (response.warning, upstream_warning) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (Some(first), None) => Some(first),
+        (None, Some(second)) => Some(second),
+        (None, None) => None,
+    };
+    Ok(Output::new(PUSH_COMMAND, result, views::push(outcome))?.with_warning(warning))
 }
 
 async fn set_branch_upstream_after_push(
     target: &Target,
     remote: &str,
-    branch: &str,
+    source_branch: &str,
+    destination_branch: &str,
     token: &TokenArgs,
-) -> Result<(), Failure> {
-    let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{branch}");
-    let refspec = format!("+{LOCAL_BRANCH_PREFIX}{branch}:{tracking_ref}");
-    target
+) -> Result<Option<String>, Failure> {
+    let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{destination_branch}");
+    let refspec = format!("+{LOCAL_BRANCH_PREFIX}{destination_branch}:{tracking_ref}");
+    let response = target
         .transport(
             TransportOperation::Fetch {
                 request: FetchRequest {
@@ -178,7 +218,7 @@ async fn set_branch_upstream_after_push(
     let result = target
         .mutate(MutationOperation::SetBranchUpstream {
             request: BranchUpstreamRequest {
-                branch_name: branch.to_owned(),
+                branch_name: source_branch.to_owned(),
                 upstream_ref: tracking_ref,
             },
         })
@@ -186,7 +226,7 @@ async fn set_branch_upstream_after_push(
     let MutationResult::SetBranchUpstream(()) = result else {
         return Err(result_mismatch(SET_UPSTREAM_COMMAND));
     };
-    Ok(())
+    Ok(response.warning)
 }
 
 async fn delete_remote_branch(
@@ -198,10 +238,12 @@ async fn delete_remote_branch(
 ) -> Result<Output, Failure> {
     let request =
         DeleteRemoteBranchRequest { remote_name: remote, branch_name: branch, expected_remote_oid };
-    let result =
+    let response =
         target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
-    let TransportResult::DeleteRemoteBranch(outcome) = &result else {
+    let result = &response.result;
+    let TransportResult::DeleteRemoteBranch(outcome) = result else {
         return Err(result_mismatch(PUSH_DELETE_COMMAND));
     };
-    Output::new(PUSH_DELETE_COMMAND, &result, views::push_delete(outcome))
+    Ok(Output::new(PUSH_DELETE_COMMAND, result, views::push_delete(outcome))?
+        .with_warning(response.warning))
 }

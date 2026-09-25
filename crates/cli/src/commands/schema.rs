@@ -1,4 +1,5 @@
 use crate::reply::{exit_code, Failure, Output, EXIT_SUCCESS, SCHEMA_VERSION};
+use clap::CommandFactory;
 use serde::Serialize;
 use shared_errors::{ErrorClass, ERROR_CODES};
 
@@ -11,6 +12,7 @@ struct Schema {
     schema_version: u32,
     exit_codes: Vec<ExitCodeEntry>,
     error_codes: &'static [&'static str],
+    commands: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -27,7 +29,10 @@ pub fn run() -> Result<Output, Failure> {
             .iter()
             .map(|class| ExitCodeEntry { class: class.as_str(), code: exit_code(*class) }),
     );
-    let schema = Schema { schema_version: SCHEMA_VERSION, exit_codes, error_codes: ERROR_CODES };
+    let mut commands = Vec::new();
+    collect_commands(&crate::Cli::command(), "", &mut commands);
+    let schema =
+        Schema { schema_version: SCHEMA_VERSION, exit_codes, error_codes: ERROR_CODES, commands };
     let text = render(&schema);
     Output::new(COMMAND, &schema, text)
 }
@@ -37,5 +42,20 @@ fn render(schema: &Schema) -> String {
     for entry in &schema.exit_codes {
         output.push_str(&format!("exit {} {}\n", entry.code, entry.class));
     }
+    for command in &schema.commands {
+        output.push_str(&format!("command {command}\n"));
+    }
     output
+}
+
+fn collect_commands(command: &clap::Command, prefix: &str, names: &mut Vec<String>) {
+    for child in command.get_subcommands() {
+        let name = if prefix.is_empty() {
+            child.get_name().to_owned()
+        } else {
+            format!("{prefix}.{}", child.get_name())
+        };
+        names.push(name.clone());
+        collect_commands(child, &name, names);
+    }
 }

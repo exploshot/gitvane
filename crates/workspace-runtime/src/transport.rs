@@ -20,6 +20,7 @@ pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
     Push { request: PushRequest },
+    PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +29,7 @@ pub enum TransportResult {
     Fetch(FetchOutcome),
     Pull(PullOutcome),
     Push(PushOutcome),
+    PushRefspec(PushOutcome),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
 }
 impl shared_types::remote_protocol::RpcOperation for TransportOperation {
@@ -41,15 +43,17 @@ impl TransportOperation {
             Self::Fetch { .. } => "fetch_remote",
             Self::Pull { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
+            Self::PushRefspec { .. } => "push_refspec",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
         }
     }
     fn kind(&self) -> GitOperationKind {
         match self {
             Self::Pull { .. } => GitOperationKind::TransportMutation,
-            Self::Fetch { .. } | Self::Push { .. } | Self::DeleteRemoteBranch { .. } => {
-                GitOperationKind::Mutation
-            }
+            Self::Fetch { .. }
+            | Self::Push { .. }
+            | Self::PushRefspec { .. }
+            | Self::DeleteRemoteBranch { .. } => GitOperationKind::Mutation,
         }
     }
 }
@@ -66,6 +70,7 @@ impl TransportResult {
             (Self::Fetch(_), TransportOperation::Fetch { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
+                | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
         )
     }
@@ -180,6 +185,10 @@ fn dispatch_transport(
         TransportOperation::Push { request } => {
             git_engine::push_branch_with_checkpoint(path, &request, credentials, authority)
                 .map(TransportResult::Push)
+        }
+        TransportOperation::PushRefspec { request } => {
+            git_engine::push_refspec_with_checkpoint(path, &request, credentials, authority)
+                .map(TransportResult::PushRefspec)
         }
         TransportOperation::Pull { request } => {
             let failure = std::cell::RefCell::new(None);

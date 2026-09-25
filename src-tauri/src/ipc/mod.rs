@@ -1133,7 +1133,7 @@ pub async fn list_remotes(
 pub async fn fetch_remote(
     repo_path: String,
     request: FetchRequest,
-    credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -1156,7 +1156,7 @@ pub async fn pull_branch(
     repo_path: String,
     request: PullRequest,
     job: JobId,
-    credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -1178,7 +1178,7 @@ pub async fn pull_branch(
 pub async fn push_branch(
     repo_path: String,
     request: PushRequest,
-    credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -1200,7 +1200,7 @@ pub async fn push_branch(
 pub async fn delete_remote_branch(
     repo_path: String,
     request: DeleteRemoteBranchRequest,
-    credentials: State<'_, Arc<dyn dispatch::CredentialSource>>,
+    credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,

@@ -31,6 +31,8 @@ pub struct Cli {
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
 pub struct GlobalArgs {
+    #[arg(skip)]
+    pub interactive_credentials: bool,
     #[arg(
         long,
         global = true,

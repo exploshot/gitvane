@@ -96,6 +96,28 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
         ),
     ]
 }
+
+#[test]
+fn commit_index_status_accepts_canonical_commit_seed() {
+    let oid = node(2).sha;
+    let request = ReadOperation::CommitIndexStatus {
+        seed_filter: Some(shared_types::GraphSeedFilter {
+            hidden_refs: Vec::new(),
+            solo_ref: Some(oid.clone()),
+        }),
+        retry_failed: false,
+    };
+    assert_eq!(oid.len(), 40);
+    request.validate_indexed_history().unwrap();
+    let short = ReadOperation::CommitIndexStatus {
+        seed_filter: Some(shared_types::GraphSeedFilter {
+            hidden_refs: Vec::new(),
+            solo_ref: Some(oid[..8].to_owned()),
+        }),
+        retry_failed: false,
+    };
+    assert!(short.validate_indexed_history().is_err());
+}
 #[test]
 fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {
     let (hello, welcome) = welcome();

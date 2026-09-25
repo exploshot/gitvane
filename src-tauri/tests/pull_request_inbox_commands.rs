@@ -375,7 +375,11 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         InboxAccount { id: account_id("second", &second_id), source: Ok(second) },
         InboxAccount {
             id: account_id("offline", &offline_id),
-            source: Err(Error::Transport { host: GITHUB_HOST.into(), username: None }),
+            source: Err(Error::Transport {
+                host: GITHUB_HOST.into(),
+                username: None,
+                cause: shared_errors::TransportCause::Other,
+            }),
         },
         InboxAccount {
             id: account_id("unauthenticated", &unauthenticated_id),
@@ -466,7 +470,11 @@ async fn inbox_sweep_reports_current_failed_and_unavailable_team_membership() {
         .unwrap();
     let current = FakeSource::new("team-current");
     let failed = FakeSource::new("team-failed");
-    failed.script_teams(Err(Error::Transport { host: GITHUB_HOST.into(), username: None }));
+    failed.script_teams(Err(Error::Transport {
+        host: GITHUB_HOST.into(),
+        username: None,
+        cause: shared_errors::TransportCause::Other,
+    }));
     let unavailable = FakeSource::new("team-unavailable");
     unavailable.script_teams(Ok(ViewerTeamsOutcome::Unavailable(
         PrTeamMembershipUnavailableReason::CredentialNotAuthorized,

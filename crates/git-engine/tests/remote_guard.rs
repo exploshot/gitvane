@@ -15,7 +15,7 @@ use remote_guard::{
     url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,
     FirstSeen, MAX_CREDENTIAL_ATTEMPTS,
 };
-use shared_errors::Error;
+use shared_errors::{Error, TransportCause};
 
 const ENDPOINT_HOST: &str = "git.example.test";
 const ENDPOINT_PORT: u16 = 443;
@@ -312,6 +312,92 @@ fn transport_and_authentication_failures_are_classified_by_host() {
         ENDPOINT_URL,
     );
     assert!(matches!(local, Error::Git { operation, .. } if operation == OP_FETCH));
+}
+
+fn assert_network_cause(
+    class: ErrorClass,
+    code: ErrorCode,
+    message: &str,
+    cause: TransportCause,
+    expected_code: &str,
+) {
+    let error = classify_remote_error(
+        Some(&endpoint()),
+        None,
+        OP_FETCH,
+        &git2::Error::new(code, class, message),
+        ENDPOINT_URL_WITH_USERINFO,
+    );
+    assert!(matches!(&error, Error::Transport { host, cause: actual, .. }
+        if host == ENDPOINT_HOST && *actual == cause));
+    assert_eq!(error.code(), expected_code);
+    assert!(!error.to_string().contains(SECRET_USERNAME));
+    assert!(!error.to_string().contains(SECRET_TOKEN));
+}
+
+#[test]
+fn https_failures_keep_distinct_safe_causes() {
+    let auth = classify_remote_error(
+        Some(&endpoint()),
+        None,
+        OP_FETCH,
+        &git2::Error::new(
+            ErrorCode::GenericError,
+            ErrorClass::Http,
+            "requested URL returned error: 401",
+        ),
+        ENDPOINT_URL_WITH_USERINFO,
+    );
+    assert!(matches!(auth, Error::Authentication { .. }));
+    assert_network_cause(
+        ErrorClass::Http,
+        ErrorCode::GenericError,
+        "requested URL returned error: 404",
+        TransportCause::RepositoryNotFound,
+        "transport_repository_not_found",
+    );
+    assert_network_cause(
+        ErrorClass::Net,
+        ErrorCode::GenericError,
+        "Could not resolve host: git.example.test",
+        TransportCause::Dns,
+        "transport_dns",
+    );
+    assert_network_cause(
+        ErrorClass::Os,
+        ErrorCode::GenericError,
+        "No route to host",
+        TransportCause::Unreachable,
+        "transport_unreachable",
+    );
+    assert_network_cause(
+        ErrorClass::Os,
+        ErrorCode::GenericError,
+        "Connection refused",
+        TransportCause::ConnectionRefused,
+        "transport_connection_refused",
+    );
+    assert_network_cause(
+        ErrorClass::Ssl,
+        ErrorCode::GenericError,
+        "TLS handshake failed",
+        TransportCause::Protocol,
+        "transport_protocol",
+    );
+    assert_network_cause(
+        ErrorClass::Net,
+        ErrorCode::GenericError,
+        "protocol error",
+        TransportCause::Protocol,
+        "transport_protocol",
+    );
+    assert_network_cause(
+        ErrorClass::Ssh,
+        ErrorCode::GenericError,
+        "Host key verification failed",
+        TransportCause::HostKey,
+        "transport_host_key",
+    );
 }
 
 #[test]

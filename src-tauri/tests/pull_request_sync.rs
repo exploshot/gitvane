@@ -70,7 +70,11 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
         PullRequestSyncFailure::Authentication
     );
 
-    let transport = Error::Transport { host: "github.com".to_owned(), username: None };
+    let transport = Error::Transport {
+        host: "github.com".to_owned(),
+        username: None,
+        cause: shared_errors::TransportCause::Other,
+    };
     assert_eq!(classify_error_to_sync_failure(&transport), PullRequestSyncFailure::Offline);
 
     let validation = Error::Validation { reason: "invalid cursor".to_owned() };

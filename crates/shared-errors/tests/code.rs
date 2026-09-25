@@ -3,10 +3,10 @@ use std::path::PathBuf;
 
 use shared_errors::{
     BranchIntegrationRejection, DispatchPhase, Error, ErrorClass, PullRequestStartRejection,
-    ERROR_CODES,
+    TransportCause, ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 101;
+const EXPECTED_ERROR_CODE_COUNT: usize = 108;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
@@ -67,7 +67,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Credential,
         ),
         (Error::CredentialFile { reason: "permissions" }, "credential_file", ErrorClass::Refused),
-        (Error::Transport { host: "h".into(), username: None }, "transport", ErrorClass::Transport),
+        (
+            Error::Transport { host: "h".into(), username: None, cause: TransportCause::Other },
+            "transport",
+            ErrorClass::Transport,
+        ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
         (
             Error::CheckoutRefused { target: "topic".into() },

@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
-use shared_errors::{Error, PushRejection};
+use shared_errors::{Error, PushRejection, TransportCause};
 
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
@@ -45,6 +45,21 @@ const LOCAL_REMOTE_WITHOUT_TLS_PEER: &str =
     "a filesystem remote must not present a network certificate";
 const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
 const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
+const DNS_FAILURE: [&str; 3] =
+    ["could not resolve host", "name or service not known", "failed to resolve address"];
+const UNREACHABLE: [&str; 3] =
+    ["no route to host", "network is unreachable", "host is unreachable"];
+const CONNECTION_REFUSED: &str = "connection refused";
+const CONNECTION_TIMED_OUT: &str = "connection timed out";
+const HOST_KEY_FAILURE: [&str; 2] =
+    ["host key verification failed", "remote host identification has changed"];
+const REPOSITORY_MISSING: [&str; 4] =
+    ["repository not found", "requested url returned error: 404", "http 404", "status code: 404"];
+const HTTP_UNAUTHORIZED: [&str; 3] =
+    ["http 401", "status code: 401", "requested url returned error: 401"];
+const HTTP_FORBIDDEN: [&str; 3] =
+    ["http 403", "status code: 403", "requested url returned error: 403"];
+const PROTOCOL_FAILURE: [&str; 2] = ["protocol error", "unsupported protocol"];
 
 pub struct FirstSeen<T>(Cell<Option<T>>);
 
@@ -187,12 +202,37 @@ pub fn classify_remote_error(
         return Error::Git { operation, detail };
     };
     let host = endpoint.host().to_string();
-    if err.code() == ErrorCode::Auth {
+    let lower = err.message().to_ascii_lowercase();
+    let http_auth = err.class() == ErrorClass::Http
+        && (HTTP_UNAUTHORIZED.iter().any(|marker| lower.contains(marker))
+            || HTTP_FORBIDDEN.iter().any(|marker| lower.contains(marker)));
+    if err.code() == ErrorCode::Auth || http_auth {
         return Error::Authentication { host, username };
     }
     match err.class() {
         ErrorClass::Net | ErrorClass::Ssl | ErrorClass::Ssh | ErrorClass::Http | ErrorClass::Os => {
-            Error::Transport { host, username }
+            let cause = if DNS_FAILURE.iter().any(|marker| lower.contains(marker)) {
+                TransportCause::Dns
+            } else if UNREACHABLE.iter().any(|marker| lower.contains(marker)) {
+                TransportCause::Unreachable
+            } else if lower.contains(CONNECTION_REFUSED) {
+                TransportCause::ConnectionRefused
+            } else if lower.contains(CONNECTION_TIMED_OUT) {
+                TransportCause::TimedOut
+            } else if HOST_KEY_FAILURE.iter().any(|marker| lower.contains(marker)) {
+                TransportCause::HostKey
+            } else if (err.class() == ErrorClass::Http && err.code() == ErrorCode::NotFound)
+                || REPOSITORY_MISSING.iter().any(|marker| lower.contains(marker))
+            {
+                TransportCause::RepositoryNotFound
+            } else if PROTOCOL_FAILURE.iter().any(|marker| lower.contains(marker))
+                || matches!(err.class(), ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh)
+            {
+                TransportCause::Protocol
+            } else {
+                TransportCause::Other
+            };
+            Error::Transport { host, username, cause }
         }
         _ => Error::Git { operation, detail },
     }

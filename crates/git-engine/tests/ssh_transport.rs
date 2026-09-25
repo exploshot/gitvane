@@ -1689,7 +1689,46 @@ fn remote_stderr_cannot_choose_the_local_error_type() {
     );
     std::env::set_var("GIT_SSH_COMMAND", ssh);
     std::env::set_var("GIT_SSH_VARIANT", "ssh");
-    assert!(matches!(fetch(&repo), Err(Error::Transport { .. })));
+    assert!(matches!(
+        fetch(&repo),
+        Err(Error::Transport { cause: shared_errors::TransportCause::HostKey, .. })
+    ));
+}
+
+fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let repo = repository(temp.path());
+    let ssh = script(&temp.path().join("failure-ssh"), script_body);
+    std::env::set_var("GIT_SSH_COMMAND", ssh);
+    std::env::set_var("GIT_SSH_VARIANT", "ssh");
+    let error = fetch(&repo).unwrap_err();
+    assert_eq!(error.code(), expected_code);
+    assert!(error.to_string().contains("example.test"));
+}
+
+#[test]
+fn ssh_failures_keep_distinct_causes() {
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Could not resolve hostname example.test\\n' >&2\nexit 1\n",
+        "transport_dns",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Connection refused\\n' >&2\nexit 1\n",
+        "transport_connection_refused",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Network is unreachable\\n' >&2\nexit 1\n",
+        "transport_unreachable",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'Permission denied (publickey).\\n' >&2\nexit 1\n",
+        "authentication",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'fatal: protocol error\\n' >&2\nexit 1\n",
+        "transport_protocol",
+    );
 }
 
 #[test]

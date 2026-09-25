@@ -207,13 +207,14 @@ pub use stack::{
     StackOverrideRejectionReason, StackPause, StackPauseReason, StackPreview, StackPreviewEdge,
     StackProjectedBase, StackProjectedChain, StackProvenance, StackProviderBinding,
     StackProviderProjection, StackProviderSyncStep, StackReconciliation, StackRefreshedCheckout,
-    StackRejectedOverride, StackResolutionTier, StackRestorePoint, StackRestorePointBranch,
-    StackRestorePointRefusal, StackRestorePointStatus, StackRestoredRef, StackStepAction,
-    StackStepState, StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
-    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
-    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
-    StackSubmissionUncertainDelivery, StackSyntheticAnchorVerdict, StackUnimportableItem,
-    StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
+    StackRejectedOverride, StackResolutionDetail, StackResolutionProvenance, StackResolutionTier,
+    StackRestorePoint, StackRestorePointBranch, StackRestorePointRefusal, StackRestorePointStatus,
+    StackRestoredRef, StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionLayer,
+    StackSubmissionObservedTip, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery, StackSyntheticAnchorVerdict,
+    StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
+    STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

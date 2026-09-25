@@ -321,6 +321,12 @@ impl StoredStackOperationStateTag {
 labelled_enum!(StoredStackResolutionTier {
     CherryPick => "cherry_pick",
     SyntheticAnchor => "synthetic_anchor",
+    Structural => "structural",
+});
+
+labelled_enum!(StoredStackResolutionProvenance {
+    Automatic => "automatic",
+    HumanApproved => "human_approved",
 });
 
 labelled_enum!(StoredStackStepState {

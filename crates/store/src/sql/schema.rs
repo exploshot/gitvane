@@ -524,6 +524,8 @@ diesel::table! {
         state -> Text,
         resolution -> Nullable<Text>,
         action_version -> Integer,
+        resolution_engine_version -> Nullable<BigInt>,
+        resolution_provenance -> Nullable<Text>,
     }
 }
 

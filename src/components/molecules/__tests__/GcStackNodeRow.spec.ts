@@ -42,6 +42,18 @@ function renderedGate(join: StackNavigationJoin) {
 }
 
 describe('GcStackNodeRow join gate', () => {
+  it('shows provenance only with a structural resolution tier', () => {
+    const detail = { engineVersion: 1, provenance: 'humanApproved' as const }
+    const structural = mount(GcStackNodeRow, {
+      props: { branchName: BRANCH_NAME, verdict: 'unchanged', resolutionTier: 'structural', resolutionDetail: detail },
+    })
+    expect(structural.get(`[data-stack-resolution-provenance="${BRANCH_NAME}"]`).attributes('data-stack-resolution-provenance-kind')).toBe(detail.provenance)
+    const unrelated = mount(GcStackNodeRow, {
+      props: { branchName: BRANCH_NAME, verdict: 'unchanged', resolutionTier: 'cherryPick', resolutionDetail: detail },
+    })
+    expect(unrelated.find(`[data-stack-resolution-provenance="${BRANCH_NAME}"]`).exists()).toBe(false)
+  })
+
   it('labels a frozen branch', () => {
     const row = mount(GcStackNodeRow, { props: { branchName: BRANCH_NAME, verdict: 'unchanged', frozen: true } })
     expect(row.get(`[data-stack-frozen="${BRANCH_NAME}"]`).text()).toBe('Frozen')

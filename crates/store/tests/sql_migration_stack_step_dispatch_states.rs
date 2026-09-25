@@ -16,9 +16,9 @@ use crate::sql_support::{
 };
 
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
-const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
+const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
-const MIGRATION_COUNT: usize = 34;
+const MIGRATION_COUNT: usize = 35;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
@@ -155,7 +155,7 @@ fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 1], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 1], STRUCTURAL_RESOLUTION_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
@@ -257,12 +257,9 @@ fn stack_step_dispatch_states_revert_refuses_a_dispatching_or_uncertain_row() {
         assert!(error.to_string().contains("CHECK constraint failed"));
         let applied = applied_migration_versions(&mut connection);
         assert_eq!(applied.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
-        let loaded =
-            store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
-                .expect("journal read after refused downgrade")
-                .expect("operation survives refused downgrade");
-        assert_eq!(loaded.steps.len(), operation.steps.len());
-        assert_eq!(loaded.steps[0].state, state);
+        let rows = step_rows(&mut connection);
+        assert_eq!(rows.len(), operation.steps.len());
+        assert_eq!(rows[0].4, state.as_str());
     }
 }
 

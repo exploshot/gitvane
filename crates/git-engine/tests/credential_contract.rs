@@ -14,6 +14,7 @@ impl CredentialSource for CheckingCredentialSource {
         assert_eq!(request.remote().scheme(), RemoteScheme::Ssh);
         assert_eq!(request.remote().host(), "git.example.test");
         assert_eq!(request.remote().port(), 2222);
+        assert_eq!(request.url(), "ssh://git@git.example.test:2222/repository.git");
         assert_eq!(request.username_from_url(), Some("git"));
         assert_eq!(request.intent(), RemoteIntent::Push);
         assert!(!request.allowed().default_helper);
@@ -27,9 +28,9 @@ impl CredentialSource for CheckingCredentialSource {
 
 #[test]
 fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
-    let request = CredentialRequest::new(
-        RemoteIdentity::new(RemoteScheme::Ssh, "git.example.test".into(), 2222),
-        Some("git".into()),
+    let request = CredentialRequest::for_remote_url(
+        "ssh://git@git.example.test:2222/repository.git",
+        Some("git"),
         AllowedCredentialKinds {
             default_helper: false,
             username: false,
@@ -38,7 +39,7 @@ fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
             user_pass_plaintext: false,
         },
         RemoteIntent::Push,
-    );
+    )?;
     let source: &dyn CredentialSource = &CheckingCredentialSource;
     let credential = source.credential(&request)?;
     assert!(matches!(credential, GitCredential::SshAgent { username } if username == "git"));
@@ -49,6 +50,7 @@ fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
 fn request_preserves_absent_username_and_https_fetch() {
     let request = CredentialRequest::new(
         RemoteIdentity::new(RemoteScheme::Https, "example.test".into(), 443),
+        "https://example.test/repository.git".to_owned(),
         None,
         AllowedCredentialKinds {
             default_helper: true,
@@ -255,6 +257,7 @@ fn a_recording_source_observes_the_request_built_from_a_parsed_url() -> Result<(
     let identity = RemoteIdentity::parse(SSH_URL)?;
     let request = CredentialRequest::new(
         identity,
+        SSH_URL.to_owned(),
         Some(SSH_USERNAME.to_string()),
         AllowedCredentialKinds {
             default_helper: false,

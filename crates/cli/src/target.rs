@@ -2,6 +2,7 @@ use crate::commands::transport::TokenArgs;
 use crate::reply::{result_mismatch, Failure};
 use crate::GlobalArgs;
 use agents::{LeaseService, SystemLeaseClock};
+use providers::git_config_credentials::GitConfigCredentialSource;
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
@@ -44,6 +45,7 @@ const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
+const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
@@ -233,8 +235,35 @@ impl Local {
         operation: TransportOperation,
         token: &TokenArgs,
     ) -> Result<TransportResult, Failure> {
-        let credentials = self.credentials(&operation, token)?;
-        Ok(execute_guarded_transport(
+        if token.selected() {
+            let credentials = self.credentials(&operation, token)?;
+            return self.execute_transport(operation, credentials).await.map_err(Failure::from);
+        }
+        let source = Arc::new(GitConfigCredentialSource::new(self.path.clone()));
+        let result = self.execute_transport(operation, source.clone()).await;
+        match result {
+            Ok(outcome) => {
+                source.finish(Some(true))?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                let authenticated = matches!(&error, Error::Authentication { .. });
+                if authenticated {
+                    source.finish(Some(false))?;
+                } else {
+                    source.finish(None)?;
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    async fn execute_transport(
+        &self,
+        operation: TransportOperation,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+    ) -> shared_errors::Result<TransportResult> {
+        execute_guarded_transport(
             self.scope(),
             &self.scheduler,
             self.path.clone(),
@@ -243,7 +272,7 @@ impl Local {
             None,
             Arc::clone(&self.gate),
         )
-        .await?)
+        .await
     }
 
     fn credentials(
@@ -251,9 +280,6 @@ impl Local {
         operation: &TransportOperation,
         token: &TokenArgs,
     ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
-        if !token.selected() {
-            return Ok(Arc::new(providers::OsCredentialSource));
-        }
         let path = self
             .path
             .to_str()
@@ -293,7 +319,7 @@ impl Local {
         let remote = git_engine::RemoteIdentity::parse(&url)?;
         match token.source(remote, intent)? {
             Some(source) => Ok(Arc::new(source)),
-            None => Ok(Arc::new(providers::OsCredentialSource)),
+            None => Err(Error::Validation { reason: TOKEN_SOURCE_MISSING.to_owned() }.into()),
         }
     }
 }

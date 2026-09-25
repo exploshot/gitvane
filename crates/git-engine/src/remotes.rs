@@ -199,7 +199,7 @@ fn requested_credential(
     };
     attempts.record(identity.host(), username_from_url.map(str::to_string))?;
     matched_endpoint(identity, url)?;
-    let request = credential_request(identity, username_from_url, allowed_types, intent);
+    let request = credential_request(identity, url, username_from_url, allowed_types, intent);
     let credential = source.credential(&request)?;
     into_cred(request.allowed(), credential)
 }

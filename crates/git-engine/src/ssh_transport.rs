@@ -713,19 +713,29 @@ fn run_push(
     Ok(())
 }
 
+pub(super) struct PushRefs<'a> {
+    pub(super) local_oid: Oid,
+    pub(super) source_ref: &'a str,
+    pub(super) destination_ref: &'a str,
+    pub(super) is_tag: bool,
+}
+
+struct AdvertisedRef<'a> {
+    name: &'a str,
+    is_tag: bool,
+}
+
 pub(super) fn push(
     repo: &Repository,
     target: TransportTarget<'_>,
     remote_name: &str,
-    local_oid: Oid,
     push_target: PushTarget<'_>,
-    source_ref: &str,
-    destination_ref: &str,
-    is_tag: bool,
+    refs: PushRefs<'_>,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     source: &dyn CredentialSource,
 ) -> Result<PushOutcome, Error> {
     let TransportTarget { repo_path, url } = target;
+    let PushRefs { local_oid, source_ref, destination_ref, is_tag } = refs;
     let branch_name = push_target.destination_branch;
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
@@ -738,8 +748,7 @@ pub(super) fn push(
         repo_path,
         remote_name,
         url,
-        destination_ref,
-        is_tag,
+        AdvertisedRef { name: destination_ref, is_tag },
         interactive,
         &policy,
     )?;
@@ -840,8 +849,15 @@ pub(super) fn delete(
     }
     sweep_stale_staging_if_idle(repo)?;
     let interactive = source.interactive_credentials();
-    let observed =
-        advertised(repo, repo_path, remote_name, url, branch_ref, false, interactive, &policy)?;
+    let observed = advertised(
+        repo,
+        repo_path,
+        remote_name,
+        url,
+        AdvertisedRef { name: branch_ref, is_tag: false },
+        interactive,
+        &policy,
+    )?;
     source.authenticated();
     if observed != Some(expected_oid) {
         return Err(Error::RemoteBranchDeleteRefused {
@@ -1285,11 +1301,11 @@ fn advertised(
     repo_path: &str,
     remote_name: &str,
     url: &str,
-    branch_ref: &str,
-    is_tag: bool,
+    advertised_ref: AdvertisedRef<'_>,
     interactive: bool,
     policy: &SshTransport,
 ) -> Result<Option<Oid>, Error> {
+    let AdvertisedRef { name: branch_ref, is_tag } = advertised_ref;
     let mut command = git(repo_path, interactive, policy);
     command.arg(LS_REMOTE).arg(if is_tag { TAGS_FLAG } else { HEADS_FLAG });
     let config = repo.config().map_err(|_| transport_failed())?;

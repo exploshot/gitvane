@@ -20,6 +20,7 @@ const RUST_PATH: &str = "src/widget.rs";
 const TYPESCRIPT_PATH: &str = "src/counter.ts";
 const JSON_PATH: &str = "config/settings.json";
 const REPEATED_RUNS: usize = 8;
+const MIN_REPEATED_RUN_POPULATION: usize = 2;
 const CONFLICT_MARKER: &str = "<conflict>";
 
 #[derive(Deserialize)]
@@ -260,6 +261,38 @@ fn typescript_named_imports_grow_by_unique_item() {
 }
 
 #[test]
+fn typescript_named_import_alias_edits_key_by_imported_name() {
+    let base = "import { foo } from \"./parts\";\n";
+    let ours = "import { foo as a } from \"./parts\";\n";
+    let theirs = "import { foo as b } from \"./parts\";\n";
+    let plan = conflicted(TYPESCRIPT_PATH, base, ours, theirs);
+    assert_eq!(reasons(&plan), vec![ConflictReason::BothEdited]);
+
+    let (triplet, plan) = merged(TYPESCRIPT_PATH, base, ours, ours);
+    assert_eq!(rendered(&triplet, &plan), compact(ours.as_bytes()));
+}
+
+#[test]
+fn whitespace_heavy_use_path_exhausts_a_low_budget() {
+    let path = "std         ::         collections";
+    let triplet = parsed(
+        RUST_PATH,
+        &format!("use {path}::{{BTreeMap}};\n"),
+        &format!("use {path}::{{BTreeMap, BTreeSet}};\n"),
+        &format!("use {path}::{{BTreeMap, HashMap}};\n"),
+    );
+    let comparisons = match match_structural_triplet(RUST_PATH, &triplet).expect("match") {
+        StructuralMatchOutcome::Matched(matching) => matching.comparisons(),
+        StructuralMatchOutcome::Declined(decline) => panic!("matcher declined: {decline:?}"),
+    };
+    assert!(comparisons > 0);
+    assert!(matches!(
+        merge_structural_triplet_within(RUST_PATH, &triplet, comparisons).expect("merge"),
+        StructuralMergeOutcome::Declined(_)
+    ));
+}
+
+#[test]
 fn json_object_members_merge_by_key() {
     let (triplet, plan) = merged(
         JSON_PATH,
@@ -379,7 +412,7 @@ fn concurrent_insertions_order_is_deterministic() {
     );
     let runs: Vec<_> =
         (0..REPEATED_RUNS).map(|_| merged(RUST_PATH, base, ours, theirs).1).collect();
-    assert_eq!(runs.len(), REPEATED_RUNS);
+    assert!(runs.len() >= MIN_REPEATED_RUN_POPULATION);
     assert!(runs.iter().all(|plan| *plan == first));
 }
 

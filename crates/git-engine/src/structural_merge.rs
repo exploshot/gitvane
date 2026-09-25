@@ -24,6 +24,7 @@ const USE_DECLARATION_KIND: &str = "use_declaration";
 const SCOPED_USE_LIST_KIND: &str = "scoped_use_list";
 const USE_LIST_KIND: &str = "use_list";
 const SCOPED_IDENTIFIER_KIND: &str = "scoped_identifier";
+const IMPORT_SPECIFIER_KIND: &str = "import_specifier";
 const IDENTIFIER_KIND: &str = "identifier";
 const ARGUMENT_FIELD: &str = "argument";
 const PATH_FIELD: &str = "path";
@@ -1064,6 +1065,16 @@ impl<'a> Context<'a> {
         nodes.iter().map(|node| self.tree(side).text(*node)).collect()
     }
 
+    fn texts_equal(&self, state: &mut State, left: &[&[u8]], right: &[&[u8]]) -> Flow<bool> {
+        let byte_count = |texts: &[&[u8]]| {
+            texts.iter().fold(0usize, |total, text| total.saturating_add(text.len()))
+        };
+        let left_bytes = byte_count(left);
+        let right_bytes = byte_count(right);
+        state.budget.spend(left_bytes.saturating_add(right_bytes))?;
+        Ok(left == right)
+    }
+
     fn list_tokens(
         &self,
         state: &mut State,
@@ -1080,9 +1091,12 @@ impl<'a> Context<'a> {
         let (leading_texts, trailing_texts) =
             (self.texts(*side, leading)?, self.texts(*side, trailing)?);
         for (other_side, other_leading, other_trailing) in &split {
-            if self.texts(*other_side, other_leading)? != leading_texts
-                || self.texts(*other_side, other_trailing)? != trailing_texts
-            {
+            let other_leading_texts = self.texts(*other_side, other_leading)?;
+            if !self.texts_equal(state, &leading_texts, &other_leading_texts)? {
+                return Ok(None);
+            }
+            let other_trailing_texts = self.texts(*other_side, other_trailing)?;
+            if !self.texts_equal(state, &trailing_texts, &other_trailing_texts)? {
                 return Ok(None);
             }
         }
@@ -1107,6 +1121,11 @@ impl<'a> Context<'a> {
         if tree.kind(node)? == SCOPED_USE_LIST_KIND {
             if let Some(path) = tree.field_child(node, PATH_FIELD)? {
                 return Ok(ItemKey::Group(collapse(tree.text(path)?)));
+            }
+        }
+        if tree.kind(node)? == IMPORT_SPECIFIER_KIND {
+            if let Some(name) = tree.field_child(node, NAME_FIELD)? {
+                return Ok(ItemKey::Text(collapse(tree.text(name)?)));
             }
         }
         Ok(ItemKey::Text(collapse(tree.text(node)?)))
@@ -1200,9 +1219,14 @@ impl<'a> Context<'a> {
                 ) else {
                     return Ok(None);
                 };
-                (collapse(tree.text(path)?), Some(list), self.list_items(side, list)?)
+                let path_text = tree.text(path)?;
+                state.budget.spend(path_text.len().saturating_add(1))?;
+                (collapse(path_text), Some(list), self.list_items(side, list)?)
             }
-            USE_LIST_KIND => (Vec::new(), Some(argument), self.list_items(side, argument)?),
+            USE_LIST_KIND => {
+                state.budget.spend(1)?;
+                (Vec::new(), Some(argument), self.list_items(side, argument)?)
+            }
             SCOPED_IDENTIFIER_KIND => {
                 let (Some(path), Some(name)) = (
                     tree.field_child(argument, PATH_FIELD)?,
@@ -1210,12 +1234,16 @@ impl<'a> Context<'a> {
                 ) else {
                     return Ok(None);
                 };
-                (collapse(tree.text(path)?), None, vec![name])
+                let path_text = tree.text(path)?;
+                state.budget.spend(path_text.len().saturating_add(1))?;
+                (collapse(path_text), None, vec![name])
             }
-            IDENTIFIER_KIND => (Vec::new(), None, vec![argument]),
+            IDENTIFIER_KIND => {
+                state.budget.spend(1)?;
+                (Vec::new(), None, vec![argument])
+            }
             _ => return Ok(None),
         };
-        state.budget.spend(prefix.len().saturating_add(1))?;
         Ok(Some(UseView { prefix, frame, list, items }))
     }
 

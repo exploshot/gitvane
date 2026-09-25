@@ -211,7 +211,8 @@ impl Local {
         let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
-        let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+        let pages =
+            git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
         let graph_cache = GraphCacheService::new(Arc::new(store::open_in_memory()?))?;
         let services = ReadServices {
             graph_cache: Some(Arc::new(graph_cache)),

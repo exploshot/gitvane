@@ -217,3 +217,81 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     assert_eq!(seen, expected_shas);
     target.close().await.unwrap();
 }
+
+#[test]
+fn printed_cursor_resumes_across_cli_processes() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let expected_shas: BTreeSet<String> =
+        [fixture.head.to_string(), second.to_string(), third.to_string()].into_iter().collect();
+    assert_eq!(expected_shas.len(), 3);
+
+    let human = gv_in(&fixture.path, ["log", "--limit", "1"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    let cursor = text.lines().find_map(|line| line.strip_prefix("next ")).unwrap();
+
+    let mut seen = BTreeSet::new();
+    let mut pages = 0;
+    let mut next = Some(cursor.to_owned());
+    while let Some(cursor) = next {
+        let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1", "--cursor", &cursor]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert!(seen.insert(nodes[0]["sha"].as_str().unwrap().to_owned()));
+        pages += 1;
+        next = page["nextCursor"].as_object().map(|value| {
+            format!(
+                "{}:{}",
+                value["snapshotId"].as_str().unwrap(),
+                value["position"].as_str().unwrap()
+            )
+        });
+    }
+    assert_eq!(pages, 2);
+    assert_eq!(seen.len(), 2);
+    assert!(seen.is_subset(&expected_shas));
+    let first = expected_shas.difference(&seen).collect::<Vec<_>>();
+    assert_eq!(first.len(), 1);
+    assert!(text.contains(&first[0][..7]));
+}
+
+#[test]
+fn portable_cursor_rejects_tampering_and_changed_history() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1"]);
+    assert_eq!(exit, 0);
+    let value = &reply["result"]["data"]["nextCursor"];
+    let cursor = format!(
+        "{}:{}",
+        value["snapshotId"].as_str().unwrap(),
+        value["position"].as_str().unwrap()
+    );
+    let mut tampered = cursor.clone();
+    tampered.pop();
+    tampered.push(if cursor.ends_with('0') { '1' } else { '0' });
+    let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &tampered]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &cursor, &branch]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+
+    let other = common::repository();
+    append_commit(&other.repo, &other.path, "two\n", "second");
+    let (exit, reply) = json_in(&other.path, ["log", "--cursor", &cursor]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+
+    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &cursor]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+}

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use git2::{Oid, Repository};
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, GraphSeedFilter,
@@ -28,6 +29,7 @@ const TOKEN_PART_LENGTH: usize = 16;
 const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
+const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v1";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -263,12 +265,18 @@ struct RetainedSession {
 pub struct GraphPageStore {
     sessions: HashMap<String, RetainedSession>,
     limits: GraphPageLimits,
+    portable: bool,
 }
 
 impl GraphPageStore {
     pub fn new(limits: GraphPageLimits) -> Result<Self, Error> {
         limits.validate()?;
-        Ok(Self { sessions: HashMap::new(), limits })
+        Ok(Self { sessions: HashMap::new(), limits, portable: false })
+    }
+
+    pub fn new_portable(limits: GraphPageLimits) -> Result<Self, Error> {
+        limits.validate()?;
+        Ok(Self { sessions: HashMap::new(), limits, portable: true })
     }
 
     pub fn insert(&mut self, session: GraphPageSession, limit: u32) -> Result<GraphPage, Error> {
@@ -296,11 +304,11 @@ impl GraphPageStore {
         }
         let secret = RandomState::new();
         let sequence = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-        let id = format!(
-            "{:016x}{:016x}",
-            token_hash(&secret, sequence),
-            token_hash(&secret, !sequence)
-        );
+        let id = if self.portable {
+            portable_snapshot_id(&session)?
+        } else {
+            format!("{:016x}{:016x}", token_hash(&secret, sequence), token_hash(&secret, !sequence))
+        };
         let retained = RetainedSession { session, inserted: now, secret };
         let page = self.build_page(&id, &retained, 0, limit)?;
         self.sessions.insert(id, retained);
@@ -325,8 +333,37 @@ impl GraphPageStore {
         {
             return Err(rejected(cursor, "malformed graph snapshot"));
         }
+        let (position, checksum) = cursor
+            .position
+            .split_once(CURSOR_SEPARATOR)
+            .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
+        if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
+            return Err(rejected(cursor, "malformed graph position"));
+        }
+        let index = usize::from_str_radix(position, 16)
+            .map_err(|_| rejected(cursor, "malformed graph position"))?;
+        if index == 0
+            || (self.portable
+                && cursor.position != portable_position_token(&cursor.snapshot_id, index))
+        {
+            return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+        }
         let now = Instant::now();
         self.sessions.retain(|_, value| now.duration_since(value.inserted) < self.limits.max_age);
+        if self.portable && !self.sessions.contains_key(&cursor.snapshot_id) {
+            let session = GraphPageSession::capture_for_page_pinned(
+                repo_path,
+                self.limits.clone(),
+                request.limit,
+                request.seed_filter.as_ref(),
+                request.pinned_sha.as_deref(),
+                || Ok(()),
+            )?;
+            if portable_snapshot_id(&session)? != cursor.snapshot_id {
+                return Err(rejected(cursor, "repository history changed; reload history"));
+            }
+            self.insert(session, request.limit)?;
+        }
         let retained = self
             .sessions
             .get(&cursor.snapshot_id)
@@ -348,17 +385,7 @@ impl GraphPageStore {
         if canonical != captured {
             return Err(rejected(cursor, "graph snapshot belongs to another repository"));
         }
-        let (position, checksum) = cursor
-            .position
-            .split_once(CURSOR_SEPARATOR)
-            .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
-        if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
-            return Err(rejected(cursor, "malformed graph position"));
-        }
-        let index = usize::from_str_radix(position, 16)
-            .map_err(|_| rejected(cursor, "malformed graph position"))?;
-        if cursor.position != position_token(&retained.secret, index)
-            || index == 0
+        if cursor.position != self.position_token(&cursor.snapshot_id, &retained.secret, index)
             || index >= retained.session.nodes.len()
         {
             return Err(rejected(cursor, "graph position is invalid for this snapshot"));
@@ -406,7 +433,7 @@ impl GraphPageStore {
         let has_more = end < session.nodes.len();
         let next_cursor = has_more.then(|| GraphCursor {
             snapshot_id: id.to_string(),
-            position: position_token(&retained.secret, end),
+            position: self.position_token(id, &retained.secret, end),
         });
         let truncation = if end < desired_end {
             Some(GraphTruncation::ResponseSizeBudgetExhausted)
@@ -426,6 +453,14 @@ impl GraphPageStore {
         }
         Ok(page)
     }
+
+    fn position_token(&self, id: &str, secret: &RandomState, index: usize) -> String {
+        if self.portable {
+            portable_position_token(id, index)
+        } else {
+            position_token(secret, index)
+        }
+    }
 }
 
 fn token_hash(secret: &RandomState, value: u64) -> u64 {
@@ -434,6 +469,51 @@ fn token_hash(secret: &RandomState, value: u64) -> u64 {
 
 fn position_token(secret: &RandomState, index: usize) -> String {
     format!("{index:016x}-{:016x}", token_hash(secret, index as u64))
+}
+
+fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, PORTABLE_CURSOR_VERSION);
+    hash_field(&mut hasher, session.snapshot.repository_id().as_bytes());
+    let filter = serde_json::to_vec(session.snapshot.seed_filter())
+        .map_err(|error| invalid(&format!("graph filter serialization failed: {error}")))?;
+    hash_field(&mut hasher, &filter);
+    let pinned = serde_json::to_vec(&session.pinned_sha)
+        .map_err(|error| invalid(&format!("graph pin serialization failed: {error}")))?;
+    hash_field(&mut hasher, &pinned);
+    hash_field(&mut hasher, &(session.snapshot.tips().len() as u64).to_be_bytes());
+    for tip in session.snapshot.tips() {
+        hash_field(&mut hasher, tip.name().as_bytes());
+        hash_field(&mut hasher, tip.target_oid().as_bytes());
+    }
+    let mut shallow: Vec<_> = session.snapshot.shallow_boundaries().collect();
+    shallow.sort_unstable();
+    hash_field(&mut hasher, &(shallow.len() as u64).to_be_bytes());
+    for boundary in shallow {
+        hash_field(&mut hasher, boundary.as_bytes());
+    }
+    hash_field(&mut hasher, &(session.nodes.len() as u64).to_be_bytes());
+    for node in &session.nodes {
+        hash_field(&mut hasher, node.sha.as_bytes());
+    }
+    let digest = hasher.finalize();
+    Ok(digest[..SNAPSHOT_TOKEN_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn portable_position_token(id: &str, index: usize) -> String {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, PORTABLE_CURSOR_VERSION);
+    hash_field(&mut hasher, id.as_bytes());
+    hash_field(&mut hasher, &(index as u64).to_be_bytes());
+    let digest = hasher.finalize();
+    let checksum: String =
+        digest[..TOKEN_PART_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{index:016x}-{checksum}")
+}
+
+fn hash_field(hasher: &mut Sha256, value: &[u8]) {
+    hasher.update((value.len() as u64).to_be_bytes());
+    hasher.update(value);
 }
 
 fn encoded_size(value: &impl serde::Serialize) -> Result<usize, Error> {

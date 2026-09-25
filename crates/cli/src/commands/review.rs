@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use clap::Subcommand;
+use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRequest};
 use workspace_runtime::jobs::MutationInterruption;
@@ -19,6 +20,16 @@ const INVALID_DRAFT: &str = "review draft payload is invalid";
 const INVALID_SUBMISSION: &str = "review submission payload is invalid";
 const DRAFT_SAVED: &str = "review draft saved";
 const REVIEW_SUBMITTED: &str = "review submission completed";
+
+fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
+    let mut deserializer = serde_json::Deserializer::from_str(payload);
+    let request = serde_path_to_error::deserialize(&mut deserializer)
+        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
+    deserializer
+        .end()
+        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
+    Ok(request)
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewCommand {
@@ -41,8 +52,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
         ReviewCommand::Draft { payload } => {
-            let request: SaveReviewDraftRequest = serde_json::from_str(&payload)
-                .map_err(|_| Error::Validation { reason: INVALID_DRAFT.to_owned() })?;
+            let request: SaveReviewDraftRequest = parse_payload(&payload, INVALID_DRAFT)?;
             linked_account(&sql, local).await?;
             let common = local.admission()?.common().to_path_buf();
             let sql = Arc::clone(&sql);
@@ -59,8 +69,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             Output::new(DRAFT_COMMAND, &result, DRAFT_SAVED.to_owned())
         }
         ReviewCommand::Submit { payload, token } => {
-            let request: SubmitReviewDraftRequest = serde_json::from_str(&payload)
-                .map_err(|_| Error::Validation { reason: INVALID_SUBMISSION.to_owned() })?;
+            let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
             let connection = linked.connect(token.provider_token(&linked.profile)?)?;
             let common = local.admission()?.common().to_path_buf();

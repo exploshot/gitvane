@@ -29,6 +29,8 @@ use git_engine::{
 use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
+const DENY_DELETE_CURRENT: &str = "receive.denyDeleteCurrent";
+const ALLOW_CURRENT_BRANCH_DELETION: &str = "ignore";
 const ENV_KEYS: [&str; 31] = [
     "PATH",
     "HOME",
@@ -216,6 +218,15 @@ fn local_transport(fixture: &BareRemoteFixture) -> PathBuf {
     command
 }
 
+fn allow_current_branch_deletion(fixture: &BareRemoteFixture) {
+    fixture
+        .remote
+        .config()
+        .unwrap()
+        .set_str(DENY_DELETE_CURRENT, ALLOW_CURRENT_BRANCH_DELETION)
+        .unwrap();
+}
+
 fn fixture_path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
 }
@@ -375,14 +386,24 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     assert!(!observed_push.is_empty());
     assert!(observed_push.contains(&TransportCheckpointPhase::PushBeforeUpload));
     drop(observed_push);
+    let delete_request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: new.to_string(),
+    };
+    let refused = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &delete_request,
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(matches!(refused, Err(Error::PushRejected { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    allow_current_branch_deletion(&fixture);
     let delete_phases = Mutex::new(Vec::new());
     let deletion = delete_remote_branch_with_checkpoint(
         fixture_path(&fixture),
-        &DeleteRemoteBranchRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            expected_remote_oid: new.to_string(),
-        },
+        &delete_request,
         &NoCredential,
         &|phase| {
             delete_phases.lock().unwrap().push(phase);
@@ -487,6 +508,7 @@ fn ssh_push_and_delete_report_ignored_hook_warnings() {
     )
     .unwrap();
     assert_eq!(pushed.warnings, expected);
+    allow_current_branch_deletion(&fixture);
     let deleted = delete_remote_branch_with_checkpoint(
         fixture_path(&fixture),
         &DeleteRemoteBranchRequest {

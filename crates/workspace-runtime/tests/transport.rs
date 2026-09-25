@@ -152,11 +152,14 @@ fn delete_remote_branch_wire_rejects_unbounded_and_non_hex_confirmation_oids() {
     let request = shared_types::DeleteRemoteBranchRequest {
         remote_name: "origin".to_owned(),
         branch_name: "topic".to_owned(),
-        expected_remote_oid: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+        expected_remote_oid: Some("1234567890abcdef1234567890abcdef12345678".to_owned()),
     };
     let operation = TransportOperation::DeleteRemoteBranch { request: request.clone() };
     let wire = serde_json::to_value(operation).expect("bounded deletion wire");
     assert_eq!(wire["operation"], "deleteRemoteBranch");
+    let mut without_lease = wire.clone();
+    without_lease["parameters"]["request"]["expectedRemoteOid"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<TransportOperation>(without_lease).is_ok());
     let mut invalid = wire;
     invalid["parameters"]["request"]["expectedRemoteOid"] =
         serde_json::json!("z".repeat(CONFIRMED_OID_HEX_BYTES));
@@ -168,7 +171,7 @@ fn delete_remote_branch_wire_rejects_unbounded_and_non_hex_confirmation_oids() {
         shared_types::DeleteRemoteBranchOutcome {
             remote_name: request.remote_name,
             branch_name: request.branch_name,
-            deleted_remote_oid: request.expected_remote_oid,
+            deleted_remote_oid: request.expected_remote_oid.unwrap(),
             warnings: vec![],
         },
     );

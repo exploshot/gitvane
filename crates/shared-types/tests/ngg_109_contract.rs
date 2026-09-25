@@ -490,7 +490,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         DeleteRemoteBranchRequest {
             remote_name: "origin".into(),
             branch_name: "topic".into(),
-            expected_remote_oid: "a".repeat(40)
+            expected_remote_oid: Some("a".repeat(40))
         },
         ["branchName", "expectedRemoteOid", "remoteName"]
     );
@@ -907,7 +907,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         DeleteRemoteBranchRequest {
             remote_name: "origin".into(),
             branch_name: "topic".into(),
-            expected_remote_oid: "a".repeat(40)
+            expected_remote_oid: Some("a".repeat(40))
         }
     );
     check_input!(

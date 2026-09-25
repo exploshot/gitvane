@@ -21,7 +21,6 @@ const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
 const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
 const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
-const DELETE_REQUIRES_OID: &str = "push --delete requires --expected-remote-oid";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
@@ -128,12 +127,9 @@ pub async fn push(
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    match (delete, expected_remote_oid) {
-        (true, Some(expected_remote_oid)) => {
-            delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
-        }
-        (false, expected) => publish(target, remote, branch, set_upstream, expected, token).await,
-        (true, None) => Err(Error::Validation { reason: DELETE_REQUIRES_OID.to_owned() }.into()),
+    match delete {
+        true => delete_remote_branch(target, remote, branch, expected_remote_oid, token).await,
+        false => publish(target, remote, branch, set_upstream, expected_remote_oid, token).await,
     }
 }
 
@@ -233,7 +229,7 @@ async fn delete_remote_branch(
     target: &Target,
     remote: String,
     branch: String,
-    expected_remote_oid: String,
+    expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let request =

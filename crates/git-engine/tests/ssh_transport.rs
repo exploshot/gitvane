@@ -381,7 +381,7 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
         &DeleteRemoteBranchRequest {
             remote_name: "origin".to_owned(),
             branch_name: "main".to_owned(),
-            expected_remote_oid: new.to_string(),
+            expected_remote_oid: None,
         },
         &NoCredential,
         &|phase| {
@@ -399,6 +399,31 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let observed_delete = delete_phases.lock().unwrap();
     assert!(!observed_delete.is_empty());
     assert!(observed_delete.contains(&TransportCheckpointPhase::PushBeforeUpload));
+}
+
+#[test]
+fn ssh_delete_refuses_stale_expected_remote_oid() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    let request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+    };
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), advanced);
 }
 
 #[test]
@@ -492,7 +517,7 @@ fn ssh_push_and_delete_report_ignored_hook_warnings() {
         &DeleteRemoteBranchRequest {
             remote_name: "origin".to_owned(),
             branch_name: "main".to_owned(),
-            expected_remote_oid: new.to_string(),
+            expected_remote_oid: Some(new.to_string()),
         },
         &NoCredential,
         &|_| Ok(()),

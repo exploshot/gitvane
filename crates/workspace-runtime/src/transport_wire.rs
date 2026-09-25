@@ -35,8 +35,9 @@ fn validate(operation: &TransportOperation) -> Result<(), Error> {
         TransportOperation::DeleteRemoteBranch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)
-                && request.expected_remote_oid.len() == OID_HEX_BYTES
-                && request.expected_remote_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && request.expected_remote_oid.as_ref().is_none_or(|oid| {
+                    oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
         }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)

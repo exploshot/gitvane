@@ -269,7 +269,7 @@ fn remote_branch_delete_is_refused_by_the_hook() {
     let request = DeleteRemoteBranchRequest {
         remote_name: ORIGIN.to_owned(),
         branch_name: "main".to_owned(),
-        expected_remote_oid: before.to_string(),
+        expected_remote_oid: Some(before.to_string()),
     };
     let error = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials)
         .expect_err("deletion must be refused");
@@ -297,7 +297,7 @@ fn remote_branch_delete_reports_ignored_hook() {
     let request = DeleteRemoteBranchRequest {
         remote_name: ORIGIN.to_owned(),
         branch_name: "main".to_owned(),
-        expected_remote_oid: before.to_string(),
+        expected_remote_oid: Some(before.to_string()),
     };
     let outcome = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials).unwrap();
     assert_eq!(

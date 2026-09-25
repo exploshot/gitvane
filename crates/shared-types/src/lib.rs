@@ -928,7 +928,7 @@ pub enum PushWarning {
 pub struct DeleteRemoteBranchRequest {
     pub remote_name: String,
     pub branch_name: String,
-    pub expected_remote_oid: String,
+    pub expected_remote_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Debug;
+use std::path::Path;
 
 use git_engine::structural_identity::{
     index_triplet, BaseEntityId, BlobOid, ByteSpan, EntityKey, LineRangeReason, LineSpan,
@@ -242,7 +243,7 @@ fn ambiguous_names_are_rejected_with_a_typed_error() {
     let first_probe = line_of(AMBIGUOUS_BASE, "    1\n");
     let inside = base.region_at_lines(lines(first_probe, first_probe), base).expect("region");
     assert_eq!(inside.anchor(), &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity));
-    assert_eq!(inside.line_span(), lines(first_probe - 1, first_probe + 1));
+    assert_eq!(inside.line_span(), lines(first_probe, first_probe));
 
     let ours = regions.ours();
     assert_eq!(rejection(ours.entity(&probe, base)), StructuralIdentityRejection::EntityAmbiguous);
@@ -270,6 +271,8 @@ fn paths_blob_ids_and_grammars_are_validated() {
     let invalid_paths = [
         "",
         "/etc/passwd",
+        "C:/Windows/system32.rs",
+        "C:relative.rs",
         "../escape.rs",
         "src/../../escape.rs",
         "./src/main.rs",
@@ -296,6 +299,10 @@ fn paths_blob_ids_and_grammars_are_validated() {
     }
     assert!(rejected > 0);
     assert_eq!(rejected, invalid_paths.len());
+    assert_eq!(
+        rejection(RepositoryPath::from_path(Path::new("../escape.rs"))),
+        StructuralIdentityRejection::PathInvalid
+    );
     for path in ["src/main.rs", ".github/workflows/ci.yml", "a/b/c.json"] {
         assert_eq!(RepositoryPath::parse(path).expect("canonical path").as_str(), path);
     }
@@ -363,7 +370,7 @@ fn line_byte_and_node_spans_are_validated() {
     );
     let whole = index.region_at_bytes(accent, accent + 'é'.len_utf8(), &index).expect("region");
     assert_eq!(whole.entity_key(), Some(&key(&[], "function_item", "label")));
-    assert_eq!(whole.line_span(), lines(1, 3));
+    assert_eq!(whole.line_span(), lines(2, 2));
 
     let parsed = triplet(RUST_PATH, source, source, source);
     let blob = &parsed.base;
@@ -382,6 +389,10 @@ fn line_byte_and_node_spans_are_validated() {
         (
             StructuralIdentityRejection::NodeSpanInvalid,
             Box::new(move |copy: &mut ParsedBlob| copy.nodes[1].span = 0..length + 1),
+        ),
+        (
+            StructuralIdentityRejection::NodeSpanInvalid,
+            Box::new(|copy: &mut ParsedBlob| copy.nodes[0].span.start += 1),
         ),
         (
             StructuralIdentityRejection::NodeSpanInvalid,
@@ -558,4 +569,54 @@ fn typescript_json_and_trait_impl_scopes_nest() {
     );
     assert_eq!(fmt.grammar(), Some(StructuralLanguage::Rust));
     assert_eq!(fmt.path().as_str(), RUST_PATH);
+}
+
+#[test]
+fn requested_ranges_remain_distinct_inside_one_entity() {
+    let source = "fn run() {\n    let first = 1;\n    let second = 2;\n}\n";
+    let index = single(RUST_PATH, source);
+    let first = index.region_at_lines(lines(2, 2), &index).expect("first edit");
+    let second = index.region_at_lines(lines(3, 3), &index).expect("second edit");
+    assert_eq!(first.entity_key(), second.entity_key());
+    assert!(!first.line_span().intersects(&second.line_span()));
+    assert_eq!(first.line_span(), lines(2, 2));
+    assert_eq!(second.line_span(), lines(3, 3));
+    assert_ne!(first.byte_span(), second.byte_span());
+    let offset = source.find("first").expect("first edit offset");
+    let byte_region = index.region_at_bytes(offset, offset + "first".len(), &index).expect("bytes");
+    assert_eq!(
+        byte_region.byte_span(),
+        ByteSpan::new(offset, offset + "first".len()).expect("span")
+    );
+    assert_eq!(byte_region.line_span(), lines(2, 2));
+    let after_function = source.find('}').expect("function end") + 1;
+    let insertion =
+        index.region_at_bytes(after_function, after_function, &index).expect("insertion");
+    assert_eq!(insertion.anchor(), &RegionAnchor::LineRange(LineRangeReason::NoEnclosingEntity));
+}
+
+#[test]
+fn a_line_with_two_entities_has_no_single_entity_anchor() {
+    let source = "fn first() {} fn second() {}\n";
+    let index = single(RUST_PATH, source);
+    assert_eq!(index.entity_count(), 2);
+    let line_region = index.region_at_lines(lines(1, 1), &index).expect("line region");
+    assert_eq!(line_region.anchor(), &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity));
+    let offset = source.find("second").expect("second offset");
+    let byte_region =
+        index.region_at_bytes(offset, offset + "second".len(), &index).expect("bytes");
+    assert_eq!(byte_region.entity_key(), Some(&key(&[], "function_item", "second")));
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_repository_path_is_rejected() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = Path::new(OsStr::from_bytes(b"src/invalid-\xff.rs"));
+    assert_eq!(
+        rejection(RepositoryPath::from_path(path)),
+        StructuralIdentityRejection::PathInvalid
+    );
 }

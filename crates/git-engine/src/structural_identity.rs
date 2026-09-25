@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::Path;
 
 use git2::{ObjectType, Oid};
 use shared_errors::{Error, Result, StructuralIdentityRejection};
@@ -71,6 +72,12 @@ const TYPESCRIPT_NAMED_ENTITIES: &[&str] = &[
 pub struct RepositoryPath(String);
 
 impl RepositoryPath {
+    pub fn from_path(path: &Path) -> Result<Self> {
+        let text =
+            path.to_str().ok_or_else(|| rejected(StructuralIdentityRejection::PathInvalid))?;
+        Self::parse(text)
+    }
+
     pub fn parse(path: &str) -> Result<Self> {
         let malformed = path.is_empty()
             || path.len() > MAX_REGION_PATH_BYTES
@@ -78,6 +85,7 @@ impl RepositoryPath {
                 .chars()
                 .any(|character| character.is_control() || character == WINDOWS_SEPARATOR)
             || path.starts_with(PATH_SEPARATOR)
+            || path.as_bytes().get(1) == Some(&b':')
             || path.split(PATH_SEPARATOR).any(|segment| {
                 segment.is_empty()
                     || segment == CURRENT_SEGMENT
@@ -471,7 +479,10 @@ impl RegionIndex {
             return Err(rejected(StructuralIdentityRejection::ByteSpanInvalid));
         }
         let lines = self.lines_of_bytes(bytes)?;
-        self.select(base, bytes, lines, |entity| entity.bytes.contains(&bytes))
+        self.select(base, bytes, lines, |entity| {
+            entity.bytes.contains(&bytes)
+                && (bytes.start != bytes.end || bytes.start < entity.bytes.end)
+        })
     }
 
     pub fn join_region_at_lines(
@@ -501,6 +512,9 @@ impl RegionIndex {
         for (position, node) in blob.nodes.iter().enumerate() {
             let span = ByteSpan::new(node.span.start, node.span.end)
                 .map_err(|_| rejected(StructuralIdentityRejection::NodeSpanInvalid))?;
+            if position == 0 && span != parse_span {
+                return Err(rejected(StructuralIdentityRejection::NodeSpanInvalid));
+            }
             let parent_span = match node.parent {
                 None if position == 0 => parse_span,
                 Some(parent) if parent < position => *spans
@@ -571,23 +585,28 @@ impl RegionIndex {
         for entity in self.entities.iter().filter(|entity| contains(entity)) {
             by_depth.entry(entity.key.scope.len()).or_default().push(entity);
         }
-        let innermost =
-            by_depth.values().rev().find_map(|candidates| match candidates.as_slice() {
-                [single] => Some(*single),
-                _ => None,
-            });
-        match innermost {
+        match by_depth.iter().next_back().map(|(_, candidates)| candidates.as_slice()) {
             None => Ok(self.identity(
                 base,
                 bytes,
                 lines,
                 RegionAnchor::LineRange(LineRangeReason::NoEnclosingEntity),
             )),
-            Some(entity) => self.anchored(base, entity),
+            Some([entity]) => Ok(self.identity(base, bytes, lines, self.anchor_for(base, entity)?)),
+            Some(_) => Ok(self.identity(
+                base,
+                bytes,
+                lines,
+                RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity),
+            )),
         }
     }
 
     fn anchored(&self, base: &RegionIndex, entity: &IndexedEntity) -> Result<RegionIdentity> {
+        Ok(self.identity(base, entity.bytes, entity.lines, self.anchor_for(base, entity)?))
+    }
+
+    fn anchor_for(&self, base: &RegionIndex, entity: &IndexedEntity) -> Result<RegionAnchor> {
         let ambiguous_here =
             !matches!(self.occurrences.get(&entity.key).map(Vec::as_slice), Some([_]));
         let base_entity = match base.occurrences.get(&entity.key).map(Vec::as_slice) {
@@ -601,7 +620,7 @@ impl RegionIndex {
             }
             _ => RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity),
         };
-        Ok(self.identity(base, entity.bytes, entity.lines, anchor))
+        Ok(anchor)
     }
 
     fn identity(

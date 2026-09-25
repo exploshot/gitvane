@@ -606,6 +606,7 @@ pub fn stack_step(
         },
         state,
         resolution: None,
+        resolution_detail: None,
     }
 }
 

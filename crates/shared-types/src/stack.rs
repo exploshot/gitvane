@@ -418,7 +418,7 @@ pub enum StackStepState {
 pub enum StackResolutionTier {
     CherryPick,
     SyntheticAnchor,
-    // see NGG-548/549: store rejects persisting it until the CHECK migrates.
+    // see NGG-548/549: persisted by store migration 35.
     Structural,
 }
 

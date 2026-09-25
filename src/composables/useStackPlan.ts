@@ -26,6 +26,8 @@ import type {
   StackPreviewEdge,
   StackProvenance,
   StackRefreshedCheckout,
+  StackResolutionDetail,
+  StackResolutionProvenance,
   StackResolutionTier,
   StackRestoredRef,
   StackRestorePoint,
@@ -150,16 +152,31 @@ function isStackOperationStateKind(value: unknown): value is StackOperationState
   return STACK_OPERATION_STATE_KINDS.some((kind) => kind === value)
 }
 
-const STACK_RESOLUTION_TIERS: readonly StackResolutionTier[] = ['cherryPick', 'syntheticAnchor']
+const STACK_RESOLUTION_TIERS: readonly StackResolutionTier[] = ['cherryPick', 'syntheticAnchor', 'structural']
 
 export function isStackResolutionTier(value: unknown): value is StackResolutionTier {
   return STACK_RESOLUTION_TIERS.some((tier) => tier === value)
 }
 
+const STACK_RESOLUTION_PROVENANCES: readonly StackResolutionProvenance[] = ['automatic', 'humanApproved']
+
+export function isStackResolutionProvenance(value: unknown): value is StackResolutionProvenance {
+  return STACK_RESOLUTION_PROVENANCES.some((provenance) => provenance === value)
+}
+
+function isStackResolutionDetail(value: unknown): value is StackResolutionDetail {
+  return record(value) && typeof value.engineVersion === 'number' && isStackResolutionProvenance(value.provenance)
+}
+
+function isStackOperationStepResolutionDetail(value: unknown): value is StackResolutionDetail | null | undefined {
+  return value === undefined || value === null || isStackResolutionDetail(value)
+}
+
 function isStackOperationStep(value: unknown): value is StackOperationStep {
   return record(value) && typeof value.ordinal === 'number' && typeof value.branchName === 'string' &&
     record(value.action) && typeof value.state === 'string' &&
-    (value.resolution === null || isStackResolutionTier(value.resolution))
+    (value.resolution === null || isStackResolutionTier(value.resolution)) &&
+    isStackOperationStepResolutionDetail(value.resolutionDetail)
 }
 
 export function isStackOperation(value: unknown): value is StackOperation {
@@ -176,6 +193,16 @@ export function resolutionTierForBranch(operation: StackOperation, branchName: s
     .filter((step) => step.branchName === branchName)
     .map((step) => step.resolution)
     .filter(isStackResolutionTier)
+  return journalled.at(-1) ?? null
+}
+
+// see NGG-548/550: resolutionDetail stays absent until the structural engine
+// starts filling it in, so a resumed operation may journal a tier with no detail.
+export function resolutionDetailForBranch(operation: StackOperation, branchName: string): StackResolutionDetail | null {
+  const journalled = operation.steps
+    .filter((step) => step.branchName === branchName)
+    .map((step) => step.resolutionDetail)
+    .filter((detail): detail is StackResolutionDetail => isStackResolutionDetail(detail))
   return journalled.at(-1) ?? null
 }
 

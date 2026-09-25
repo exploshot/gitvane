@@ -1,5 +1,5 @@
 // see NGG-374: shared_types::stack <-> store::stack_records conversions.
-use shared_errors::{Error, Result, StackRejection};
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::Stack as DtoStack;
 use shared_types::{
@@ -7,8 +7,8 @@ use shared_types::{
     StackImportRecord as DtoImportRecord, StackMergeBaseCollapse, StackNativeChainOverride,
     StackNode, StackNodeMergeBaseCollapse, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackProvenance,
-    StackProviderBinding, StackResolutionTier, StackStepAction, StackStepState,
-    StackSyntheticAnchorVerdict,
+    StackProviderBinding, StackResolutionDetail, StackResolutionProvenance, StackResolutionTier,
+    StackStepAction, StackStepState, StackSyntheticAnchorVerdict,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
@@ -115,16 +115,11 @@ pub fn stored_stack_step_state_to_dto(state: store::StoredStackStepState) -> Sta
 
 pub fn stack_resolution_tier_to_stored(
     tier: StackResolutionTier,
-) -> Result<store::StoredStackResolutionTier> {
+) -> store::StoredStackResolutionTier {
     match tier {
-        StackResolutionTier::CherryPick => Ok(store::StoredStackResolutionTier::CherryPick),
-        StackResolutionTier::SyntheticAnchor => {
-            Ok(store::StoredStackResolutionTier::SyntheticAnchor)
-        }
-        // see NGG-549: no stored variant exists until the CHECK migrates.
-        StackResolutionTier::Structural => {
-            Err(Error::Stack { reason: StackRejection::StructuralResolutionPersistenceUnsupported })
-        }
+        StackResolutionTier::CherryPick => store::StoredStackResolutionTier::CherryPick,
+        StackResolutionTier::SyntheticAnchor => store::StoredStackResolutionTier::SyntheticAnchor,
+        StackResolutionTier::Structural => store::StoredStackResolutionTier::Structural,
     }
 }
 
@@ -134,6 +129,39 @@ pub fn stored_stack_resolution_tier_to_dto(
     match tier {
         store::StoredStackResolutionTier::CherryPick => StackResolutionTier::CherryPick,
         store::StoredStackResolutionTier::SyntheticAnchor => StackResolutionTier::SyntheticAnchor,
+        store::StoredStackResolutionTier::Structural => StackResolutionTier::Structural,
+    }
+}
+
+pub fn stack_resolution_detail_to_stored(
+    detail: StackResolutionDetail,
+) -> store::StoredStackResolutionDetail {
+    store::StoredStackResolutionDetail {
+        engine_version: detail.engine_version,
+        provenance: match detail.provenance {
+            StackResolutionProvenance::Automatic => {
+                store::StoredStackResolutionProvenance::Automatic
+            }
+            StackResolutionProvenance::HumanApproved => {
+                store::StoredStackResolutionProvenance::HumanApproved
+            }
+        },
+    }
+}
+
+pub fn stored_stack_resolution_detail_to_dto(
+    detail: store::StoredStackResolutionDetail,
+) -> StackResolutionDetail {
+    StackResolutionDetail {
+        engine_version: detail.engine_version,
+        provenance: match detail.provenance {
+            store::StoredStackResolutionProvenance::Automatic => {
+                StackResolutionProvenance::Automatic
+            }
+            store::StoredStackResolutionProvenance::HumanApproved => {
+                StackResolutionProvenance::HumanApproved
+            }
+        },
     }
 }
 
@@ -267,7 +295,8 @@ pub fn stack_operation_step_to_stored(
         branch_name: step.branch_name.clone(),
         action: stack_step_action_to_stored(&step.action)?,
         state: stack_step_state_to_stored(step.state),
-        resolution: step.resolution.map(stack_resolution_tier_to_stored).transpose()?,
+        resolution: step.resolution.map(stack_resolution_tier_to_stored),
+        resolution_detail: step.resolution_detail.map(stack_resolution_detail_to_stored),
     })
 }
 
@@ -281,8 +310,7 @@ pub fn stored_stack_operation_step_to_dto(
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
         resolution: step.resolution.map(stored_stack_resolution_tier_to_dto),
-        // see NGG-549: the store has no provenance/version column yet.
-        resolution_detail: None,
+        resolution_detail: step.resolution_detail.map(stored_stack_resolution_detail_to_dto),
     })
 }
 

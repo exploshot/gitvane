@@ -6,6 +6,7 @@ import type {
   StackMergeBaseCollapse,
   StackNodePreviewVerdict,
   StackOperationState,
+  StackResolutionProvenance,
   StackResolutionTier,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
@@ -38,17 +39,35 @@ export const STACK_NODE_VERDICT_TONES = {
 export const STACK_RESOLUTION_TIER_LABELS = {
   cherryPick: 'Replayed',
   syntheticAnchor: 'Auto-resolved',
+  structural: 'Structurally merged',
 } as const satisfies Record<StackResolutionTier, string>
 
 export const STACK_RESOLUTION_TIER_TONES = {
   cherryPick: 'neutral',
   syntheticAnchor: 'passed',
+  structural: 'passed',
 } as const satisfies Record<StackResolutionTier, StackTone>
 
 export const STACK_RESOLUTION_TIER_EXPLAINERS = {
   cherryPick: 'GitVane replayed this branch commit by commit onto its new base.',
   syntheticAnchor: 'The parent was rewritten, so GitVane replayed this branch against the recovered content-equivalent commit instead of the graph merge base.',
+  structural: 'GitVane compared the parsed syntax tree on each side and merged this branch structurally instead of replaying a line-based diff.',
 } as const satisfies Record<StackResolutionTier, string>
+
+export const STACK_RESOLUTION_PROVENANCE_LABELS = {
+  automatic: 'Computed automatically',
+  humanApproved: 'Matches an approved resolution',
+} as const satisfies Record<StackResolutionProvenance, string>
+
+export const STACK_RESOLUTION_PROVENANCE_TONES = {
+  automatic: 'neutral',
+  humanApproved: 'passed',
+} as const satisfies Record<StackResolutionProvenance, StackTone>
+
+export const STACK_RESOLUTION_PROVENANCE_EXPLAINERS = {
+  automatic: 'GitVane computed this resolution itself, without reusing an earlier human decision.',
+  humanApproved: 'GitVane reused byte-identical content a human already approved for this exact conflict.',
+} as const satisfies Record<StackResolutionProvenance, string>
 
 export type StackJoinGate = 'open' | 'blocked'
 

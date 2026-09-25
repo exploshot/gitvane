@@ -13,7 +13,7 @@ import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -28,7 +28,7 @@ import {
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
-import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -154,6 +154,10 @@ const pausedAnchorNextStep = computed(() => {
 
 function nodeResolutionTier(branchName: string): StackResolutionTier | null {
   return operation.value === null ? null : resolutionTierForBranch(operation.value, branchName)
+}
+
+function nodeResolutionDetail(branchName: string): StackResolutionDetail | null {
+  return operation.value === null ? null : resolutionDetailForBranch(operation.value, branchName)
 }
 
 function nodeJoin(branchName: string): StackNavigationJoin | null {
@@ -369,6 +373,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   :frozen="stack.frozenBranches?.includes(node.branchName) === true"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
                   :resolution-tier="nodeResolutionTier(node.branchName)"
+                  :resolution-detail="nodeResolutionDetail(node.branchName)"
                   :join="nodeJoin(node.branchName)"
                 />
               </ol>

@@ -272,8 +272,4 @@ pub enum StackRejection {
     StackSubmissionProviderAccountUnavailable { account_id: String },
     #[error("change request {change_request_number} has no stack provider binding")]
     StackSubmissionUnboundChangeRequest { change_request_number: u64 },
-    // see NGG-548/549: the structural tier has no stored representation
-    // until the CHECK constraint migrates.
-    #[error("the structural resolution tier cannot be persisted yet (see NGG-549)")]
-    StructuralResolutionPersistenceUnsupported,
 }

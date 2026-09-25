@@ -179,6 +179,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ReviewOrderRules { .. } => ReviewOrderRulesRejected,
     shared_errors::Error::DependencyInsights { .. } => DependencyInsightsRejected,
     shared_errors::Error::Stack { .. } => Stack,
+    shared_errors::Error::StructuralIdentity { .. } => Validation,
     shared_errors::Error::StackCheckoutRefreshFailed { .. } => Stack,
     shared_errors::Error::BranchHygiene { .. } => BranchHygiene,
     shared_errors::Error::BranchRemoval { .. } => Unknown,

@@ -42,6 +42,7 @@ mod stack_submission;
 mod staging;
 mod stash;
 mod status;
+pub mod structural_identity;
 pub mod structural_parse;
 mod submodules;
 mod subtrees;

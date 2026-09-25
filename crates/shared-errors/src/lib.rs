@@ -17,6 +17,7 @@ pub mod review_repository;
 pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
+pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
 
@@ -35,6 +36,7 @@ pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
+pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
@@ -349,6 +351,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("structural region identity rejected: {reason}")]
+    StructuralIdentity { reason: StructuralIdentityRejection },
 
     #[error(
         "checkout refresh failed for branch '{branch}' at '{path}' after refreshing {completed_paths:?}; later checkouts {untouched_paths:?} were untouched; failed checkout may have changed: {source}"

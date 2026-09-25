@@ -229,7 +229,11 @@ fn contended_source_lock_refuses_registration() {
         git_engine::execute_rebase_plan(fixture.path(), plan.clone()),
         Err(shared_errors::Error::RebaseInProgress)
     ));
-    assert_eq!(recovery_entries(fixture.path()).len(), 0);
+    assert!(matches!(
+        git_engine::list_rebase_recoveries(fixture.path()),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert!(!fixture.repository.path().join(JOURNAL).exists());
     lock.unlock().unwrap();
     let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
@@ -383,7 +387,7 @@ fn expected_refs(point: CrashPoint) -> usize {
 }
 
 fn refs_after_start(point: CrashPoint) -> usize {
-    if point == CrashPoint::RegistrationWithoutSequencer {
+    if point.keeps_refs() {
         RECOVERY_REF_SUFFIXES.len()
     } else {
         0
@@ -461,7 +465,7 @@ fn rebase_start_finishes_every_completion_crash_point() {
 }
 
 #[test]
-fn rebase_start_removes_the_recovery_refs_of_a_tombstoned_session() {
+fn rebase_start_preserves_the_recovery_refs_of_a_tombstoned_session() {
     let fixture = Fixture::new();
     let stale = simulate_crash(&fixture, CrashPoint::Tombstoned);
     let files = journal_files(&fixture);
@@ -470,10 +474,86 @@ fn rebase_start_removes_the_recovery_refs_of_a_tombstoned_session() {
     let stale_refs = stale_recovery_refs(&fixture.repository, &stale);
     assert_eq!(stale_refs.len(), RECOVERY_REF_SUFFIXES.len());
     fixture.pause();
-    assert!(stale_recovery_refs(&fixture.repository, &stale).is_empty());
+    assert_eq!(stale_recovery_refs(&fixture.repository, &stale), stale_refs);
     assert!(!files[0].exists());
     assert!(!Path::new(&stale.sequencer_path).exists());
     assert!(git_engine::cleanup_rebase_session(fixture.path(), stale).is_err());
+}
+
+#[test]
+fn unregistered_durable_session_is_discovered_and_registered() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    fs::remove_file(&journal[0]).unwrap();
+    assert!(journal_files(&fixture).is_empty());
+    assert!(matches!(
+        git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    let migrated = journal_files(&fixture);
+    assert_eq!(migrated.len(), 1);
+    fs::remove_file(&migrated[0]).unwrap();
+
+    let recoveries = available_recoveries(fixture.path()).unwrap();
+    assert_eq!(recoveries.len(), 1);
+    assert_eq!(
+        recoveries[0].execution.pause.as_ref().unwrap().sequencer_path,
+        pause.sequencer_path
+    );
+    assert_eq!(journal_files(&fixture).len(), 1);
+    assert!(matches!(
+        git_engine::build_rebase_plan(
+            fixture.path(),
+            &fixture.plan.upstream_oid,
+            &fixture.plan.head_oid
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[test]
+fn damaged_session_can_be_cleaned_up_with_or_without_registration() {
+    for remove_registration in [false, true] {
+        let fixture = Fixture::new();
+        let pause = fixture.pause();
+        let before = fixture.snapshot();
+        if remove_registration {
+            let journal = journal_files(&fixture);
+            assert_eq!(journal.len(), 1);
+            fs::remove_file(&journal[0]).unwrap();
+        }
+        fs::write(Path::new(&pause.sequencer_path).join(SESSION), b"{broken").unwrap();
+        let unavailable = unavailable_recoveries(fixture.path());
+        assert_eq!(unavailable.len(), 1);
+        assert_eq!(
+            unavailable[0].reason,
+            shared_types::RebaseRecoveryUnavailableReason::SessionUnreadable
+        );
+        assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+        assert!(matches!(
+            git_engine::build_rebase_plan(
+                fixture.path(),
+                &fixture.plan.upstream_oid,
+                &fixture.plan.head_oid
+            ),
+            Err(shared_errors::Error::RebaseInProgress)
+        ));
+        git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+        assert!(journal_files(&fixture).is_empty());
+        assert_eq!(fixture.snapshot(), before);
+        assert!(git_engine::build_rebase_plan(
+            fixture.path(),
+            &fixture.plan.upstream_oid,
+            &fixture.plan.head_oid
+        )
+        .is_ok());
+    }
 }
 
 #[test]

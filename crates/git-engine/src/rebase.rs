@@ -491,11 +491,16 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
     read_recovery_registration(source, &directory.join(registration_name(&path)?))?;
     let repository = open_repository(path_to_str(&path)?)?;
-    let initial = read_rebase_session(&repository)?;
-    validate_rebase_session(source, &repository, pause, &initial)?;
     let operation_lock = lock_session(&repository)?;
-    let session = read_rebase_session(&repository)?;
-    validate_rebase_session(source, &repository, pause, &session)?;
+    match read_rebase_session(&repository) {
+        Ok(session) => validate_rebase_session(source, &repository, pause, &session)?,
+        Err(error) => {
+            if !matches!(&error, Error::Rebase { .. }) {
+                return Err(error);
+            }
+            read_recovery_registration(source, &directory.join(registration_name(&path)?))?;
+        }
+    }
     validate_sequencer_path(source, &pause.sequencer_path)?;
     complete_recovery_registration(source, &path)?;
     remove_recovery_refs(source, &path)?;
@@ -506,8 +511,15 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
 
 pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, Error> {
     let source = open_repository(repo_path)?;
+    let registration_lock = lock_session(&source)?;
+    let result = list_registered_recoveries(&source);
+    release_session(result, registration_lock)
+}
+
+fn list_registered_recoveries(source: &Repository) -> Result<RebaseRecoveryListing, Error> {
+    register_unjournaled_sequencers(source)?;
     let mut entries = Vec::new();
-    for record in recovery_registrations(&source)? {
+    for record in recovery_registrations(source)? {
         let (registration_path, registration) = match record {
             RecoveryRecord::Valid { path, registration } => (path, registration),
             RecoveryRecord::Completed { path, registration } => {
@@ -529,7 +541,7 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
                 continue;
             }
         };
-        let entry = match retained_recovery(&source, &registration.sequencer_path) {
+        let entry = match retained_recovery(source, &registration.sequencer_path) {
             Ok(recovery) => RebaseRecoveryEntry::Available(recovery),
             Err((reason, error)) => RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
                 registration_path: registration_display_path(&registration_path),
@@ -545,7 +557,10 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
 
 fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
     let source = open_repository(repo_path)?;
-    ensure_no_active_rebase_in(&source)
+    let registration_lock = lock_session(&source)?;
+    let result =
+        register_unjournaled_sequencers(&source).and_then(|()| ensure_no_active_rebase_in(&source));
+    release_session(result, registration_lock)
 }
 
 fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
@@ -627,25 +642,58 @@ fn preserved_sequencer_error(error: Error, value: &str) -> Error {
 
 fn reclaim_recovery_journal(source: &Repository) -> Result<(), Error> {
     let directory = recovery_directory(source)?;
-    if path_is_missing(&directory)? {
+    if !path_is_missing(&directory)? {
+        validate_recovery_directory(&directory)?;
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?
+            .take(RECOVERY_SCAN_LIMIT)
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+        for path in entries {
+            if is_pending_registration(&path) {
+                remove_journal_entry(&directory, &path)?;
+            } else if is_completed_registration(&path) {
+                let registration = read_completed_registration(source, &path)?;
+                let sequencer = sequencer_location(source, &registration.sequencer_path)?;
+                finish_completed_session(source, &sequencer)?;
+            }
+        }
+    }
+    register_unjournaled_sequencers(source)
+}
+
+fn register_unjournaled_sequencers(source: &Repository) -> Result<(), Error> {
+    let root = sequencer_root(source)?;
+    if path_is_missing(&root)? {
         return Ok(());
     }
-    validate_recovery_directory(&directory)?;
-    let entries = fs::read_dir(&directory)
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?
-        .take(RECOVERY_SCAN_LIMIT)
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    for path in entries {
-        if is_pending_registration(&path) {
-            remove_journal_entry(&directory, &path)?;
-        } else if is_completed_registration(&path) {
-            let registration = read_completed_registration(source, &path)?;
-            let sequencer = sequencer_location(source, &registration.sequencer_path)?;
-            remove_recovery_refs(source, &sequencer)?;
-            finish_completed_session(source, &sequencer)?;
+    validate_recovery_directory(&root)?;
+    let mut count = 0;
+    for entry in
+        fs::read_dir(&root).map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?
+    {
+        let path =
+            entry.map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?.path();
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(SEQUENCER_DIRECTORY_PREFIX))
+        {
+            continue;
         }
+        if count >= MAX_RECOVERY_SESSIONS {
+            return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
+        }
+        count += 1;
+        let directory = recovery_directory(source)?;
+        if !path_is_missing(&directory.join(registration_name(&path)?))?
+            || !path_is_missing(&directory.join(completed_registration_name(&path)?))?
+        {
+            continue;
+        }
+        let path = validate_sequencer_path(source, path_to_str(&path)?)?;
+        register_recovery(source, &path)?;
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 export const VERIFY_LANE_NAMES = [
   'rust',
   'muslClippy',
+  'gitCredentialAttributes',
   'typecheck',
   'eslint',
   'vitest',

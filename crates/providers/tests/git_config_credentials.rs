@@ -12,7 +12,8 @@ use providers::git_config_credentials::GitConfigCredentialSource;
 
 const REMOTE_URL: &str = "https://example.test/repository.git";
 const SECRET: &str = "helper-secret-never-print";
-const HELPER_ATTRIBUTES_GIT_VERSION: (u32, u32) = (2, 41);
+const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
+const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
 const TEST_ENV_KEYS: [&str; 7] = [
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",
@@ -254,9 +255,15 @@ fn helper_attributes_and_long_password_are_returned_to_store() {
     source.authenticated();
     assert!(source.take_warning().is_none());
     let data = std::fs::read_to_string(stored).unwrap();
-    let attributes_supported = installed_git_version() >= HELPER_ATTRIBUTES_GIT_VERSION;
-    assert_eq!(data.contains("password_expiry_utc=4102444800"), attributes_supported);
-    assert_eq!(data.contains("oauth_refresh_token=refresh-canary"), attributes_supported);
+    let git_version = installed_git_version();
+    assert_eq!(
+        data.contains("password_expiry_utc=4102444800"),
+        git_version >= PASSWORD_EXPIRY_GIT_VERSION
+    );
+    assert_eq!(
+        data.contains("oauth_refresh_token=refresh-canary"),
+        git_version >= OAUTH_REFRESH_TOKEN_GIT_VERSION
+    );
     assert!(data.contains(&format!("password={password}")));
 }
 

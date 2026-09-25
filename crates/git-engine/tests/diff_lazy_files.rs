@@ -201,14 +201,15 @@ fn whole_range_stats_report_truncation_and_honor_cancellation() {
         .all(|entry| matches!(entry, DiffFileStats::Ready { .. })));
 
     let checks = Cell::new(0usize);
-    let cancelled = git_engine::get_diff_file_stats_with_checkpoint(path, &target, &[], &|| {
-        checks.set(checks.get() + 1);
-        if checks.get() == 3 {
-            Err(Error::Validation { reason: "cancelled".into() })
-        } else {
-            Ok(())
-        }
-    });
+    let cancelled =
+        git_engine::get_diff_file_stats_with_checkpoint(path, &target, &[], false, &|| {
+            checks.set(checks.get() + 1);
+            if checks.get() == 3 {
+                Err(Error::Validation { reason: "cancelled".into() })
+            } else {
+                Ok(())
+            }
+        });
     assert!(matches!(cancelled, Err(Error::Validation { .. })));
     assert_eq!(checks.get(), 3);
 }

@@ -1,5 +1,7 @@
 use shared_errors::Error;
-use shared_types::{DiffContextRequest, DiffTarget, GraphPageRequest, WorkingFileRead};
+use shared_types::{
+    DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, WorkingFileRead,
+};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::graph_cache::GraphCacheService;
@@ -62,7 +64,11 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::ChangeToken {},
         ReadOperation::Diff { target: target.clone() },
         ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
-        ReadOperation::DiffStats { target: target.clone(), paths: vec!["sample.txt".into()] },
+        ReadOperation::DiffStats {
+            target: target.clone(),
+            paths: vec!["sample.txt".into()],
+            tracked_only: false,
+        },
         ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
         ReadOperation::DiffPath { target, path: "absent.txt".into() },
         ReadOperation::DiffContext {
@@ -147,12 +153,59 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         &scheduler,
         services,
         path,
-        ReadOperation::DiffStats { target: DiffTarget::WorkdirToIndex, paths: vec![] },
+        ReadOperation::DiffStats {
+            target: DiffTarget::WorkdirToIndex,
+            paths: vec![],
+            tracked_only: false,
+        },
         None,
     )
     .await;
     assert!(matches!(invalid, Err(Error::Validation { .. })));
     cache.shutdown().unwrap();
+}
+
+#[tokio::test]
+async fn desktop_diff_stats_include_untracked_files() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join("untracked.txt"), "new\n").unwrap();
+    assert_eq!(repo.index().unwrap().len(), 0);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let desktop = ReadOperation::DiffStats {
+        target: DiffTarget::WorkdirToIndex,
+        paths: Vec::new(),
+        tracked_only: false,
+    };
+    let stats = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        desktop,
+        None,
+    )
+    .await
+    .unwrap()
+    .into_diff_stats()
+    .unwrap();
+    assert_eq!(stats.len(), 1);
+    assert!(matches!(&stats[0], DiffFileStats::Ready { path, .. } if path == "untracked.txt"));
+    let cli = ReadOperation::DiffStats {
+        target: DiffTarget::WorkdirToIndex,
+        paths: Vec::new(),
+        tracked_only: true,
+    };
+    let tracked = execute_read(scope, &scheduler, ReadServices::default(), path, cli, None)
+        .await
+        .unwrap()
+        .into_diff_stats()
+        .unwrap();
+    assert_eq!(tracked.len(), 0);
 }
 
 #[test]

@@ -105,36 +105,36 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
     let ready: Vec<_> = entries
         .iter()
         .filter_map(|entry| match entry {
-            DiffFileStats::Ready { path, additions, deletions, binary } => {
-                Some((sanitize(path), *additions, *deletions, *binary))
+            DiffFileStats::Ready { path, additions, deletions, binary, old_bytes, new_bytes } => {
+                Some((sanitize(path), *additions, *deletions, *binary, *old_bytes, *new_bytes))
             }
             DiffFileStats::Unavailable { .. } | DiffFileStats::Truncated { .. } => None,
         })
         .collect();
     let path_width = ready.iter().fold(0, |width, (path, ..)| width.max(path.len()));
-    let count_width = ready.iter().fold(1, |width, (_, added, deleted, _)| {
+    let count_width = ready.iter().fold(1, |width, (_, added, deleted, ..)| {
         width.max((u64::from(*added) + u64::from(*deleted)).to_string().len())
     });
     let mut output = String::new();
     let mut insertions = 0u64;
     let mut deletions = 0u64;
-    for (path, added, deleted, binary) in &ready {
+    for (path, added, deleted, binary, old_bytes, new_bytes) in &ready {
         insertions += u64::from(*added);
         deletions += u64::from(*deleted);
+        if *binary {
+            output
+                .push_str(&format!(" {path:path_width$} | Bin {old_bytes} -> {new_bytes} bytes\n"));
+            continue;
+        }
         let changes = u64::from(*added) + u64::from(*deleted);
-        let bars = if *binary {
-            String::from("Bin")
+        let total = changes as usize;
+        let plus = if total > STAT_BAR_LIMIT {
+            (*added as usize * STAT_BAR_LIMIT) / total
         } else {
-            let total = changes as usize;
-            let plus = if total > STAT_BAR_LIMIT {
-                (*added as usize * STAT_BAR_LIMIT) / total
-            } else {
-                *added as usize
-            };
-            let minus =
-                if total > STAT_BAR_LIMIT { STAT_BAR_LIMIT - plus } else { *deleted as usize };
-            format!("{}{}", "+".repeat(plus), "-".repeat(minus))
+            *added as usize
         };
+        let minus = if total > STAT_BAR_LIMIT { STAT_BAR_LIMIT - plus } else { *deleted as usize };
+        let bars = format!("{}{}", "+".repeat(plus), "-".repeat(minus));
         output.push_str(&format!(" {path:path_width$} | {changes:>count_width$} {bars}\n"));
     }
     let files = ready.len();

@@ -174,6 +174,40 @@ fn untracked_files_are_omitted_from_stat_and_name_only() {
 }
 
 #[test]
+fn binary_stat_reports_old_and_new_bytes_like_stock_git() {
+    const BINARY_BODY: &[u8] = b"\0new payload";
+    let fixture = common::repository();
+    let old_bytes = std::fs::metadata(fixture.path.join(TRACKED)).unwrap().len();
+    std::fs::write(fixture.path.join(TRACKED), BINARY_BODY).unwrap();
+    for selector in [None, Some("--cached")] {
+        if selector.is_some() {
+            let mut index = fixture.repo.index().unwrap();
+            index.add_path(Path::new(TRACKED)).unwrap();
+            index.write().unwrap();
+        }
+        let args: Vec<_> = selector.into_iter().chain(std::iter::once("--stat")).collect();
+        let stock = stock_diff(&fixture.path, &args);
+        assert_eq!(stock.status.code(), Some(0));
+        let stock_text = String::from_utf8(stock.stdout).unwrap();
+        assert!(stock_text.contains(&format!("Bin {old_bytes} -> {} bytes", BINARY_BODY.len())));
+        let mut gv_args = vec!["diff", "--stat"];
+        gv_args.extend(selector);
+        let human = gv_in(&fixture.path, &gv_args);
+        assert_eq!(human.status.code(), stock.status.code());
+        assert_eq!(String::from_utf8(human.stdout).unwrap(), stock_text);
+        let (exit, reply) = json_in(&fixture.path, &gv_args);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "diff", "diffStats");
+        let stats = reply["result"]["data"].as_array().unwrap();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0]["path"], TRACKED);
+        assert_eq!(stats[0]["binary"], true);
+        assert_eq!(stats[0]["oldBytes"], old_bytes);
+        assert_eq!(stats[0]["newBytes"].as_u64(), Some(BINARY_BODY.len() as u64));
+    }
+}
+
+#[test]
 fn double_dot_path_after_separator_is_a_literal_path() {
     const DOUBLE_DOT_PATH: &str = "a..b.txt";
     let fixture = common::repository();

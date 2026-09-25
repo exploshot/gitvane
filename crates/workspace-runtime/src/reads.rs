@@ -103,6 +103,8 @@ pub enum ReadOperation {
     DiffStats {
         target: DiffTarget,
         paths: Vec<String>,
+        #[serde(default)]
+        tracked_only: bool,
     },
     DiffFile {
         target: DiffTarget,
@@ -572,9 +574,15 @@ fn dispatch_read(
         ReadOperation::DiffFiles { target, tracked_only } => Ok(ReadResult::DiffFiles(
             git_engine::list_diff_files_filtered(path, &target, tracked_only)?,
         )),
-        ReadOperation::DiffStats { target, paths } => Ok(ReadResult::DiffStats(
-            git_engine::get_diff_file_stats_with_checkpoint(path, &target, &paths, checkpoint)?,
-        )),
+        ReadOperation::DiffStats { target, paths, tracked_only } => {
+            Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats_with_checkpoint(
+                path,
+                &target,
+                &paths,
+                tracked_only,
+                checkpoint,
+            )?))
+        }
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),

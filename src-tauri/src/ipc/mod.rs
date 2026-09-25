@@ -266,7 +266,7 @@ pub async fn get_diff_file_stats(
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::DiffStats { target, paths },
+        ReadOperation::DiffStats { target, paths, tracked_only: false },
         ReadServices::default(),
         None,
     )

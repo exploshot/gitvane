@@ -232,7 +232,9 @@ async fn stat_entries(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Vec<DiffFileStats>, Failure> {
-    let result = target.read(ReadOperation::DiffStats { target: diff_target, paths }).await?;
+    let result = target
+        .read(ReadOperation::DiffStats { target: diff_target, paths, tracked_only: true })
+        .await?;
     let ReadResult::DiffStats(stats) = result else {
         return Err(result_mismatch(COMMAND));
     };

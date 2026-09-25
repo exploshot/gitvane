@@ -22,13 +22,14 @@ pub fn get_diff_file_stats(
     target: &DiffTarget,
     paths: &[String],
 ) -> Result<Vec<DiffFileStats>, Error> {
-    get_diff_file_stats_with_checkpoint(repo_path, target, paths, &|| Ok(()))
+    get_diff_file_stats_with_checkpoint(repo_path, target, paths, false, &|| Ok(()))
 }
 
 pub fn get_diff_file_stats_with_checkpoint(
     repo_path: &str,
     target: &DiffTarget,
     paths: &[String],
+    tracked_only: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFileStats>, Error> {
     checkpoint()?;
@@ -46,7 +47,7 @@ pub fn get_diff_file_stats_with_checkpoint(
     if paths.is_empty() {
         let diff = match target {
             DiffTarget::WorkdirToIndex => {
-                live_diff_with_untracked(&repo, false, false, None, false)?
+                live_diff_with_untracked(&repo, false, false, None, !tracked_only)?
             }
             DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
             DiffTarget::TreeToTree { old_sha, new_sha } => {
@@ -158,5 +159,7 @@ fn stat_for_delta(diff: &Diff<'_>, index: usize, path: String) -> Result<DiffFil
         deletions: u32::try_from(deletions)
             .map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?,
         binary,
+        old_bytes: delta.old_file().size(),
+        new_bytes: delta.new_file().size(),
     })
 }

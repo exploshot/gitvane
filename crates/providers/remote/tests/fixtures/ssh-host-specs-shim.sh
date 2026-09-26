@@ -1,13 +1,6 @@
 #!/bin/sh
 missing_root_exit=90
-known_hosts_prefix='UserKnownHostsFile='
-root=
-for argument do
-	case "$argument" in
-	"$known_hosts_prefix"*) root=${argument#"$known_hosts_prefix"} ;;
-	esac
-done
-root=${root%/*}
+root=${0%/*}
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
 fi

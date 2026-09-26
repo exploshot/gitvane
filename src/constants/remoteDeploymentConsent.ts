@@ -42,6 +42,7 @@ export const REMOTE_CONSENT_COPY = {
   host: 'Host',
   user: 'User',
   port: 'Port',
+  configuredPort: 'From SSH configuration',
   defaultUser: '(your SSH login)',
   stagingHeading: 'What gets written to the host',
   stagingPath: 'Staging path',
@@ -83,6 +84,7 @@ export function remoteConsentCleanupCopy(removedAfterLaunch: boolean, mayRemainA
 }
 
 export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
+  configuredPort: 'SSH config',
   heading: 'Remote deployment approvals',
   description: 'Every host you have approved GitVane to deploy its remote daemon to. Revoke a host to require approval again before GitVane deploys to it.',
   loading: 'Loading remote deployment approvals…',

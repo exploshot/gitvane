@@ -11,7 +11,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
-  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, SSH_HOST_FILTER_MIN_COUNT,
+  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
@@ -65,7 +65,7 @@ const draft = computed<RemoteConnectDraft>(() => {
     return {
       host: selectedHost.value.alias,
       user: selectedHost.value.user ?? '',
-      port: selectedHost.value.port ?? REMOTE_CONNECT_PORT.default,
+      port: selectedHost.value.port ?? SSH_CONFIG_PORT,
       path: path.value,
       label: label.value,
     }
@@ -78,7 +78,7 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
     return {
       host: selectedHost.value.alias,
       user: selectedHost.value.user,
-      port: selectedHost.value.port ?? REMOTE_CONNECT_PORT.default,
+      port: selectedHost.value.port ?? SSH_CONFIG_PORT,
     }
   }
   if (step.value === 'manual') {

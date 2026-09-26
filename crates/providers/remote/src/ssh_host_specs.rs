@@ -13,7 +13,7 @@ use tokio::process::{Child, Command};
 use crate::ssh_capture::{
     self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS,
 };
-use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -123,16 +123,10 @@ fn parse(stdout: &[u8]) -> Result<RemoteHostSpecs> {
 }
 
 fn command(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Result<Command> {
-    let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
-    command
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile={known_hosts}"))
-        .arg("-o")
-        .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"))
-        .arg("-p")
-        .arg(request.port().to_string());
+    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
+    add_port(&mut command, request.port());
     if let Some(user) = request.user() {
         command.arg("-l").arg(user);
     }
@@ -153,9 +147,6 @@ fn validate(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Re
     }
     if request.user().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
-    }
-    if request.port() == 0 {
-        return Err(invalid("port"));
     }
     if config.timeout.is_zero() || config.timeout > PROBE_LIMIT {
         return Err(invalid("timeout"));

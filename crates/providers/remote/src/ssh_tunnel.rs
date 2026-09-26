@@ -12,6 +12,8 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
+use crate::ssh_invocation::add_port;
+
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
@@ -107,45 +109,39 @@ impl SshTunnel {
             return Err(invalid("local_socket"));
         }
         let remote = config.remote_socket.to_str().ok_or_else(|| invalid("remote_socket"))?;
-        let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
         let mut command = Command::new(&config.ssh_binary);
-        command
-            .args([
-                "-N",
-                "-T",
-                "-o",
-                "UpdateHostKeys=no",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ExitOnForwardFailure=yes",
-                "-o",
-                "ControlMaster=no",
-                "-o",
-                "ControlPath=none",
-                "-o",
-                "PermitLocalCommand=no",
-                "-o",
-                "ForwardAgent=no",
-                "-o",
-                "ForwardX11=no",
-                "-o",
-                "RemoteCommand=none",
-                "-o",
-                "ForkAfterAuthentication=no",
-                "-o",
-                "StreamLocalBindMask=0177",
-                "-o",
-                "StreamLocalBindUnlink=no",
-            ])
-            .arg("-o")
-            .arg(format!("UserKnownHostsFile={known_hosts}"))
-            .arg("-p")
-            .arg(config.port.to_string())
-            .arg("-L")
-            .arg(format!("{local}:{remote}"));
+        command.args([
+            "-N",
+            "-T",
+            "-o",
+            "UpdateHostKeys=no",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "PermitLocalCommand=no",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ForwardX11=no",
+            "-o",
+            "RemoteCommand=none",
+            "-o",
+            "ForkAfterAuthentication=no",
+            "-o",
+            "StreamLocalBindMask=0177",
+            "-o",
+            "StreamLocalBindUnlink=no",
+        ]);
+        add_port(&mut command, config.port);
+        command.arg("-L").arg(format!("{local}:{remote}"));
         if let Some(user) = &config.user {
             command.arg("-l").arg(user);
         }
@@ -308,9 +304,6 @@ fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
     if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
-    if config.port == 0 {
-        return Err(invalid("port"));
-    }
     if config.startup_timeout.is_zero() || config.startup_timeout > STARTUP_LIMIT {
         return Err(invalid("startup_timeout"));
     }
@@ -318,10 +311,7 @@ fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
     if config.remote_socket.as_os_str().len() > SOCKET_PATH_LIMIT {
         return Err(invalid("remote_socket"));
     }
-    safe_path(&config.known_hosts, "known_hosts")?;
-    if !config.known_hosts.is_file() {
-        return Err(invalid("known_hosts"));
-    }
+    crate::ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
         return Err(invalid("ssh_binary"));
     }

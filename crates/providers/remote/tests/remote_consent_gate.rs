@@ -27,6 +27,19 @@ const SHIM_MARKER: &str = "ssh-was-invoked";
 const EXECUTABLE_MODE: u32 = 0o755;
 const PRIVATE_MODE: u32 = 0o700;
 
+#[test]
+fn consent_targets_distinguish_configured_and_explicit_ports() {
+    let configured = RemoteDeploymentTarget::new(
+        HOST.to_owned(),
+        Some(USER.to_owned()),
+        shared_types::remote_connect::SSH_CONFIG_PORT,
+    )
+    .unwrap();
+    let explicit =
+        RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
+    assert_ne!(configured.consent_key(), explicit.consent_key());
+}
+
 struct Refuse;
 impl DaemonDeploymentConsent for Refuse {
     fn evaluate(&self, _: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {

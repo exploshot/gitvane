@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, remoteConnectFailureMessage,
+  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, SSH_CONFIG_PORT, remoteConnectFailureMessage,
 } from '@/constants/remoteConnect'
 import { rustEnumVariants } from '@/tests/support/rustSource'
 
@@ -42,13 +42,10 @@ describe('NGG-244 remote-connect wire contract drift guard', () => {
     expect(rustIntegerConst(protocol, 'MAX_DETAIL_CHARACTERS')).toBe(REMOTE_CONNECT_LIMITS.labelCharacters)
   })
 
-  // see NGG-244/NGG-273: port.max=65535 is structural, not covered here.
-  // min=1 backs a zero-port rejection duplicated per port-bearing wire
-  // struct (WireConnectIntent, WireDirectoryRequest) - both must reject it.
-  it('matches the zero-port rejection backing REMOTE_CONNECT_PORT.min', () => {
+  it('keeps the configured-port marker separate from manually entered ports', () => {
     const connect = read(REMOTE_CONNECT_RS)
-    const matches = [...connect.matchAll(/if wire\.port == 0 \{/g)]
-    expect(matches, 'expected a zero-port rejection per port-bearing wire struct').toHaveLength(2)
+    expect(rustIntegerConst(connect, 'SSH_CONFIG_PORT')).toBe(SSH_CONFIG_PORT)
+    expect(SSH_CONFIG_PORT).toBeLessThan(REMOTE_CONNECT_PORT.min)
     expect(REMOTE_CONNECT_PORT.min).toBe(1)
   })
 

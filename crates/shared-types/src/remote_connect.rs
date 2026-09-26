@@ -16,6 +16,7 @@ pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
 pub const USER_BYTES: usize = 64;
+pub const SSH_CONFIG_PORT: u16 = 0;
 const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;
 const SINGLE_REPOSITORY: usize = 1;
 pub const SSH_CONFIG_SCHEMA_VERSION: u16 = 1;
@@ -74,9 +75,6 @@ impl TryFrom<WireConnectIntent> for RemoteConnectIntent {
         }
         if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
             return Err(invalid("user"));
-        }
-        if wire.port == 0 {
-            return Err(invalid("port"));
         }
         if !is_valid_ssh_absolute_path(&wire.repository.path) {
             return Err(invalid("repository.path"));
@@ -561,9 +559,6 @@ impl TryFrom<WireDirectoryRequest> for RemoteDirectoryRequest {
         }
         if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
             return Err(invalid_request("user"));
-        }
-        if wire.port == 0 {
-            return Err(invalid_request("port"));
         }
         if !is_browsable_remote_path(&wire.path) {
             return Err(invalid_request("path"));

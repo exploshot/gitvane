@@ -42,9 +42,6 @@ fn valid_destination(host: &str, user: Option<&str>, port: u16) -> Result<()> {
     if user.is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
-    if port == 0 {
-        return Err(invalid("port"));
-    }
     if consent_key(host, user, port).len() > MAX_REMOTE_CONSENT_KEY_BYTES {
         return Err(invalid("host"));
     }

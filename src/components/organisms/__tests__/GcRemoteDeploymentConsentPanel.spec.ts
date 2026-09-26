@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { IpcError, RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 
 const { listRemoteDeploymentConsent, revokeRemoteDeploymentConsent } = vi.hoisted(() => ({
@@ -27,6 +28,15 @@ function mountPanel() {
 }
 
 describe('GcRemoteDeploymentConsentPanel', () => {
+  it('labels a configured port in a saved approval', async () => {
+    listRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, grants: [{ ...GRANT_A, port: SSH_CONFIG_PORT }], unreadableCount: 0 },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent-grants.row.host"]').text()).toContain(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.configuredPort)
+  })
+
   it('lists approved hosts and shows an unreadable-record recovery notice without revoking anything', async () => {
     listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 1 } })
     const wrapper = mountPanel()

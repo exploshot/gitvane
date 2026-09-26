@@ -3,22 +3,17 @@ missing_root_exit=90
 missing_data_exit=91
 gate_poll_seconds=0.01
 gate_attempts=500
-known_hosts_prefix='UserKnownHostsFile='
 forwarding_flag='-L'
 
 previous=
-root=
+root=${0%/*}
 forward=
 for argument do
 	if [ "$previous" = "$forwarding_flag" ]; then
 		forward=$argument
 	fi
-	case "$argument" in
-	"$known_hosts_prefix"*) root=${argument#"$known_hosts_prefix"} ;;
-	esac
 	previous=$argument
 done
-root=${root%/*}
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
 fi

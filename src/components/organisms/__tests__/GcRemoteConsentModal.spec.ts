@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -55,6 +56,17 @@ function mountModalTeleported(props: { open: boolean; target: RemoteDeploymentTa
 }
 
 describe('GcRemoteConsentModal', () => {
+  it('shows an inherited port as an SSH configuration choice', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...REQUEST, port: SSH_CONFIG_PORT },
+    })
+    const wrapper = mountModal({
+      open: true, target: { ...TARGET, port: SSH_CONFIG_PORT }, reapproval: false,
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.port"]').text()).toBe(REMOTE_CONSENT_COPY.configuredPort)
+  })
+
   it('prepares and renders the host, remote path, version and digest from the DTO', async () => {
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()

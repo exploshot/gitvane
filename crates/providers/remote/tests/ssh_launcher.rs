@@ -25,7 +25,8 @@ struct Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let executable = PathBuf::from(SSH_SHIM);
+        let executable = root.path().join("ssh-shim.sh");
+        std::os::unix::fs::symlink(SSH_SHIM, &executable).unwrap();
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"fixture host-key population\n").unwrap();
         fs::write(
@@ -284,7 +285,6 @@ async fn invalid_launcher_configuration_never_spawns_the_fixture() {
     let cases = [
         ("host", "host"),
         ("user", "user"),
-        ("port", "port"),
         ("grace", "graceful_timeout"),
         ("missing-hosts", "known_hosts"),
         ("missing-ssh", "ssh_binary"),
@@ -298,9 +298,8 @@ async fn invalid_launcher_configuration_never_spawns_the_fixture() {
         match kind {
             "host" => config.host = "fixture;id".to_owned(),
             "user" => config.user = Some("-root".to_owned()),
-            "port" => config.port = 0,
             "grace" => config.graceful_timeout = Duration::ZERO,
-            "missing-hosts" => config.known_hosts = fixture.root.path().join("missing"),
+            "missing-hosts" => config.known_hosts = PathBuf::from("relative/known_hosts"),
             "missing-ssh" => config.ssh_binary = fixture.root.path().join("missing"),
             "mode" => config.ssh_binary = PathBuf::from(NOT_EXECUTABLE),
             _ => unreachable!(),

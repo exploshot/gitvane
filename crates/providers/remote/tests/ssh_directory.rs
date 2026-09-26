@@ -57,6 +57,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("fixture root");
+        std::os::unix::fs::symlink(SHIM, root.path().join("ssh-directory-shim.sh"))
+            .expect("fixture ssh shim");
         let known_hosts = root.path().join(KNOWN_HOSTS);
         std::fs::write(&known_hosts, b"fixture key\n").expect("fixture known hosts");
         std::fs::create_dir_all(root.path().join(HOME)).expect("fixture home");
@@ -77,7 +79,7 @@ impl Fixture {
 
     fn config(&self) -> SshDirectoryConfig {
         SshDirectoryConfig {
-            ssh_binary: PathBuf::from(SHIM),
+            ssh_binary: self.root.path().join("ssh-directory-shim.sh"),
             known_hosts: self.known_hosts.clone(),
             timeout: DEADLINE,
         }
@@ -226,8 +228,8 @@ async fn the_listing_reuses_the_hardened_ssh_invocation_and_never_accepts_a_host
     assert!(arguments.windows(2).any(|pair| pair == ["-p", PORT_TEXT]));
     assert!(arguments.windows(2).any(|pair| pair == ["-l", USER]));
     assert!(
-        arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")),
-        "the pinned known-hosts file must be passed"
+        !arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")),
+        "SSH must use the host's configured known-hosts file"
     );
     assert!(
         !arguments.iter().any(|argument| argument.starts_with("IdentityFile")),
@@ -241,6 +243,23 @@ async fn the_listing_reuses_the_hardened_ssh_invocation_and_never_accepts_a_host
     let remote = arguments.last().expect("remote command");
     assert_eq!(remote.matches("sh -c '").count(), 1, "one remote shell only: {remote}");
     assert!(remote.ends_with(&format!(" sh {}", quote(text(&base)))), "{remote}");
+}
+
+#[tokio::test]
+async fn configured_port_is_left_for_ssh_to_resolve() {
+    let fixture = Fixture::new();
+    let base = build_base(&fixture);
+    let request = RemoteDirectoryRequest::new(
+        HOST.to_owned(),
+        Some(USER.to_owned()),
+        shared_types::remote_connect::SSH_CONFIG_PORT,
+        text(&base).to_owned(),
+    )
+    .expect("configured port request");
+    list_remote_directory(fixture.config(), &request).await.expect("directory listing");
+    let arguments = fixture.argv();
+    assert!(!arguments.iter().any(|argument| argument == "-p"));
+    assert!(!arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")));
 }
 
 #[tokio::test]
@@ -619,12 +638,11 @@ async fn a_stalled_session_times_out_within_its_deadline() {
 
 #[test]
 fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
-    let refusals: [(&str, &str, Option<&str>, u16); 5] = [
+    let refusals: [(&str, &str, Option<&str>, u16); 4] = [
         ("host", "-oProxyCommand=touch /tmp/injected", Some(USER), PORT),
         ("host", "host with spaces", Some(USER), PORT),
         ("host", "", Some(USER), PORT),
         ("user", HOST, Some("bad user"), PORT),
-        ("port", HOST, Some(USER), 0),
     ];
     let mut exercised = 0usize;
     for (field, host, user, port) in refusals {
@@ -644,7 +662,7 @@ fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
         exercised += 1;
     }
     assert_eq!(exercised, refusals.len(), "every coordinate refusal was exercised");
-    assert!(exercised >= 5, "refusal population: {exercised}");
+    assert!(exercised >= 4, "refusal population: {exercised}");
 }
 
 #[tokio::test]
@@ -755,7 +773,7 @@ async fn the_system_known_hosts_store_is_never_overridden() {
     );
     let anchors =
         arguments.iter().filter(|argument| argument.starts_with("UserKnownHostsFile=")).count();
-    assert_eq!(anchors, 1, "exactly one personal anchor is passed: {arguments:?}");
+    assert_eq!(anchors, 0, "configured personal anchors must remain active: {arguments:?}");
 }
 
 #[test]

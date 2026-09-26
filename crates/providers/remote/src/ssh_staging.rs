@@ -1,5 +1,5 @@
 use crate::remote_consent::DeploymentConsentToken;
-use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -465,14 +465,15 @@ async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {
-    for (file, executable) in [(&config.ssh_binary, true), (&config.known_hosts, false)] {
-        path(file.to_str().ok_or_else(|| invalid("local_path"))?)?;
-        let metadata =
-            file.metadata().map_err(|error| io(Phase::Capability, "inspect_trust_path", error))?;
-        if !metadata.is_file() || (executable && metadata.permissions().mode() & 0o111 == 0) {
-            return Err(invalid("trust_path"));
-        }
+    path(config.ssh_binary.to_str().ok_or_else(|| invalid("local_path"))?)?;
+    let metadata = config
+        .ssh_binary
+        .metadata()
+        .map_err(|error| io(Phase::Capability, "inspect_trust_path", error))?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        return Err(invalid("trust_path"));
     }
+    crate::ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     Ok(Trust {
         executable: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
@@ -482,7 +483,6 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
     })
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
-    let known_hosts = trust.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let script = format!("{POLICY}\n{body}");
     let mut remote = format!("sh -c {} sh", quote(&script));
     for argument in arguments {
@@ -491,11 +491,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
-    command
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile={known_hosts}"))
-        .arg("-p")
-        .arg(trust.port.to_string());
+    add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {
         command.arg("-l").arg(user);
     }

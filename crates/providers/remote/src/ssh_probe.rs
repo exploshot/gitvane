@@ -12,7 +12,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
+use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
 use crate::Cancellation;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -94,11 +94,9 @@ fn command(config: &SshProbeConfig) -> ProbeResult<Command> {
         .parent()
         .and_then(Path::to_str)
         .ok_or_else(|| invalid("remote_binary"))?;
-    let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
-    command.arg("-o").arg(format!("UserKnownHostsFile={known_hosts}"));
-    command.arg("-p").arg(config.port.to_string());
+    add_port(&mut command, config.port);
     if let Some(user) = &config.user {
         command.arg("-l").arg(user);
     }
@@ -240,9 +238,6 @@ fn validate(config: &SshProbeConfig) -> ProbeResult<()> {
     if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
-    if config.port == 0 {
-        return Err(invalid("port"));
-    }
     if config.timeout.is_zero() || config.timeout > PROBE_LIMIT {
         return Err(invalid("timeout"));
     }
@@ -250,10 +245,7 @@ fn validate(config: &SshProbeConfig) -> ProbeResult<()> {
     if config.remote_binary.file_name().is_none() {
         return Err(invalid("remote_binary"));
     }
-    safe_path(&config.known_hosts, "known_hosts")?;
-    if !config.known_hosts.is_file() {
-        return Err(invalid("known_hosts"));
-    }
+    crate::ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
         return Err(invalid("ssh_binary"));
     }

@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -275,10 +275,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     }))
   })
 
-  // see NGG-62: a config host with no explicit Port line arrives with
-  // port: null, but the wire DTO's port is non-optional - this must
-  // default, never validation-reject, a host that never declared one.
-  it('defaults a selected host with no configured port instead of rejecting it', async () => {
+  it('lets SSH resolve a selected alias port from wildcard or Match settings', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'ok',
@@ -300,7 +297,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
     expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'build-host', port: REMOTE_CONNECT_PORT.default,
+      host: 'build-host', port: SSH_CONFIG_PORT,
     }))
   })
 

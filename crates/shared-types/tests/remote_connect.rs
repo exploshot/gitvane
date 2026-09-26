@@ -57,7 +57,7 @@ fn invalidation(welcome: &ServerWelcome, catalog: &RepositoryGrants) -> Reposito
 #[test]
 fn strict_intent_roundtrips_only_nonsecret_connection_intent() {
     let mut populated = Vec::new();
-    for port in [1, 2222, u16::MAX] {
+    for port in [SSH_CONFIG_PORT, 1, 2222, u16::MAX] {
         let mut wire = intent();
         wire["port"] = serde_json::json!(port);
         let decoded = decode_remote_connect_intent(&serde_json::to_vec(&wire).unwrap()).unwrap();
@@ -71,7 +71,7 @@ fn strict_intent_roundtrips_only_nonsecret_connection_intent() {
         assert_eq!(encoded, wire);
         populated.push(decoded);
     }
-    assert_eq!(populated.len(), 3);
+    assert_eq!(populated.len(), 4);
     let mut omitted_user = intent();
     omitted_user.as_object_mut().unwrap().remove("user");
     assert_eq!(
@@ -104,7 +104,6 @@ fn invalid_host_user_port_path_schema_and_secret_extensions_are_refused() {
     }
     for (field, value) in [
         ("user", serde_json::json!("-root")),
-        ("port", serde_json::json!(0)),
         ("schemaVersion", serde_json::json!(2)),
         ("token", serde_json::json!("forbidden")),
         ("sshBinary", serde_json::json!("/bin/ssh")),
@@ -114,7 +113,7 @@ fn invalid_host_user_port_path_schema_and_secret_extensions_are_refused() {
         wire[field] = value;
         cases.push(wire);
     }
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 19);
     let outcomes: Vec<_> = cases
         .into_iter()
         .map(|wire| {
@@ -122,7 +121,7 @@ fn invalid_host_user_port_path_schema_and_secret_extensions_are_refused() {
             decode_remote_connect_intent(&serde_json::to_vec(&wire).unwrap())
         })
         .collect();
-    assert_eq!(outcomes.len(), 20);
+    assert_eq!(outcomes.len(), 19);
     for outcome in outcomes {
         assert!(outcome.is_err());
     }

@@ -2,7 +2,7 @@ mod common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, json_in};
-use gitvane_cli::reply::{Failure, Output, Reply, EXIT_CREDENTIAL};
+use gitvane_cli::reply::{Failure, Output, Reply, EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED};
 use gitvane_cli::{commands::Command, Cli};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
@@ -14,6 +14,8 @@ use std::process::Command as ProcessCommand;
 use workspace_runtime::transport::TransportResult;
 
 const UNBORN_REMOTE_HEAD: &str = "refs/heads/remote-default";
+const GIT_PULL_DIVERGED_EXIT: i32 = 128;
+const GIT_PULL_REBASE_CONFLICT_EXIT: i32 = 1;
 
 #[cfg(unix)]
 static CREDENTIAL_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -471,6 +473,67 @@ fn pull_fast_forwards_the_current_branch() {
 }
 
 #[test]
+fn pull_without_upstream_refuses_with_nonzero_exit() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    assert_eq!(exit, i32::from(EXIT_REFUSED), "{reply}");
+    assert_success(&reply, "pull", "pull");
+    assert_eq!(reply["result"]["data"]["status"], "refused");
+    assert_eq!(reply["result"]["data"]["refusalReason"], "missingUpstream");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
+fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "pull-diverged-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+
+    std::fs::write(fixture.path.join(common::TRACKED), "local change\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let local_tip = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "local change", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let remote_tip = commit_in_bare(&bare, &branch, fixture.head);
+    let stock = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["pull", "--ff-only"])
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(GIT_PULL_DIVERGED_EXIT));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
+
+    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    assert_eq!(exit, i32::from(EXIT_REFUSED), "{reply}");
+    assert_success(&reply, "pull", "pull");
+    let outcome = &reply["result"]["data"];
+    assert_eq!(outcome["status"], "refused");
+    assert_eq!(outcome["refusalReason"], "diverged");
+    assert_eq!(outcome["headOid"], local_tip.to_string());
+    assert_eq!(outcome["targetOid"], remote_tip.to_string());
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
+
+    let plain = common::gv_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    assert_eq!(plain.status.code(), Some(i32::from(EXIT_REFUSED)));
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("status: refused"));
+}
+
+#[test]
 fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -515,8 +578,25 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     )
     .unwrap();
 
+    let stock = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["pull", "--rebase"])
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(GIT_PULL_REBASE_CONFLICT_EXIT));
+    assert!(fixture.repo.state() != git2::RepositoryState::Clean);
+    let abort = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["rebase", "--abort"])
+        .output()
+        .unwrap();
+    assert!(abort.status.success(), "{}", String::from_utf8_lossy(&abort.stderr));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
+
     let (pull_exit, pull_reply) = json_in(&fixture.path, ["pull", "--policy", "rebase"]);
-    assert_eq!(pull_exit, 0, "{pull_reply}");
+    assert_eq!(pull_exit, i32::from(EXIT_CONFLICT), "{pull_reply}");
     assert_success(&pull_reply, "pull", "pull");
     assert_eq!(pull_reply["result"]["data"]["status"], "paused");
     let paused_repo = git2::Repository::open(&fixture.path).unwrap();

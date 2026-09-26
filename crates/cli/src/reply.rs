@@ -160,6 +160,7 @@ pub struct Output {
     pub result: serde_json::Value,
     pub text: String,
     warning: Option<String>,
+    exit_code: u8,
 }
 
 impl Output {
@@ -168,7 +169,22 @@ impl Output {
         result: &T,
         text: String,
     ) -> Result<Self, Failure> {
-        Ok(Self { command, result: to_value(result)?, text, warning: None })
+        Ok(Self {
+            command,
+            result: to_value(result)?,
+            text,
+            warning: None,
+            exit_code: EXIT_SUCCESS,
+        })
+    }
+
+    pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
+        self.exit_code = exit_code(class);
+        self
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        self.exit_code
     }
 
     pub fn with_warning(mut self, warning: Option<String>) -> Self {

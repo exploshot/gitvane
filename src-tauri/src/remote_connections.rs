@@ -11,7 +11,7 @@ use providers_remote::{
     RemoteClient, SshTunnel,
 };
 use shared_errors::{
-    Error, ErrorClass, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
+    Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
     SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{
@@ -1180,29 +1180,16 @@ pub async fn remote_host_specs(
 
 pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
     if let Some(typed) = &failure.error.typed {
-        let code = match (typed.code(), typed.class()) {
-            (Ok("working_file_stale"), Ok(ErrorClass::Refused)) => {
-                IpcError::from(Error::WorkingFileStale { path: String::new() }).code
-            }
-            (Ok("remote_request_capacity_busy"), Ok(ErrorClass::Busy)) => {
-                IpcError::from(Error::RemoteRequestCapacityBusy).code
-            }
-            (Ok(_), Ok(ErrorClass::InvalidInput)) => IpcErrorCode::Validation,
-            (Ok(_), Ok(ErrorClass::NotFound)) => IpcErrorCode::NotFound,
-            (Ok(_), Ok(ErrorClass::Refused)) => IpcErrorCode::Refused,
-            (Ok(_), Ok(ErrorClass::Conflict)) => IpcErrorCode::Conflict,
-            (Ok(_), Ok(ErrorClass::Busy)) => IpcErrorCode::Busy,
-            (Ok(_), Ok(ErrorClass::Credential)) => IpcErrorCode::Credential,
-            (Ok(_), Ok(ErrorClass::Transport)) => IpcErrorCode::Transport,
-            (Ok(_), Ok(ErrorClass::Internal)) => IpcErrorCode::Internal,
-            _ => IpcErrorCode::RemoteProtocol,
-        };
-        return IpcError {
-            code,
-            message: failure.error.message.as_str().to_owned(),
-            remote_connect: None,
-            remote_clone: None,
-            refusal: None,
+        let code = typed.code().and_then(typed_ipc_error_code).map_err(IpcError::from);
+        return match code {
+            Ok(code) => IpcError {
+                code,
+                message: failure.error.message.as_str().to_owned(),
+                remote_connect: None,
+                remote_clone: None,
+                refusal: None,
+            },
+            Err(error) => error,
         };
     }
     let (code, message) = match (failure.error.code, failure.error.data) {
@@ -1220,9 +1207,149 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
         (RpcFailureCode::InvalidParameters, _) => {
             (IpcErrorCode::Validation, failure.error.message.as_str().to_owned())
         }
+        (RpcFailureCode::RevertMainlineRequired, _) => {
+            (IpcErrorCode::RevertMainlineRequired, failure.error.message.as_str().to_owned())
+        }
+        (RpcFailureCode::RevertMainlineInvalid, _) => {
+            (IpcErrorCode::RevertMainlineInvalid, failure.error.message.as_str().to_owned())
+        }
         _ => (IpcErrorCode::RemoteProtocol, failure.error.message.as_str().to_owned()),
     };
     IpcError { code, message, remote_connect: None, remote_clone: None, refusal: None }
+}
+
+fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
+    match code {
+        "branch_integration" => Ok(IpcErrorCode::BranchIntegration),
+        "authentication" => Ok(IpcErrorCode::Credential),
+        "transport_dns" => Ok(IpcErrorCode::Transport),
+        "transport_unreachable" => Ok(IpcErrorCode::Transport),
+        "transport_connection_refused" => Ok(IpcErrorCode::Transport),
+        "transport_timeout" => Ok(IpcErrorCode::Transport),
+        "transport_host_key" => Ok(IpcErrorCode::Transport),
+        "transport_repository_not_found" => Ok(IpcErrorCode::Transport),
+        "transport_protocol" => Ok(IpcErrorCode::Transport),
+        "transport" => Ok(IpcErrorCode::Transport),
+        "validation" => Ok(IpcErrorCode::Validation),
+        "revision_not_found" => Ok(IpcErrorCode::NotFound),
+        "revision_invalid" => Ok(IpcErrorCode::RevisionInvalid),
+        "revision_ambiguous" => Ok(IpcErrorCode::Validation),
+        "revision_not_commit" => Ok(IpcErrorCode::Validation),
+        "hunk_id_invalid" => Ok(IpcErrorCode::Validation),
+        "hunk_id_stale" => Ok(IpcErrorCode::Conflict),
+        "rate_limited" => Ok(IpcErrorCode::Provider),
+        "provider_response" => Ok(IpcErrorCode::Provider),
+        "provider" => Ok(IpcErrorCode::Provider),
+        "worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
+        "repository_lease_handoff_refused" => Ok(IpcErrorCode::Unknown),
+        "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
+        "remote_transport" => Ok(IpcErrorCode::Transport),
+        "remote_protocol" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_clone" => Ok(IpcErrorCode::RemoteClone),
+        "account_registry" => Ok(IpcErrorCode::AccountRegistry),
+        "remote_daemon_artifact_unavailable" => Ok(IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        "repo" => Ok(IpcErrorCode::Repo),
+        "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),
+        "git" => Ok(IpcErrorCode::Git),
+        "structural_helper_unavailable" => Ok(IpcErrorCode::StructuralHelperUnavailable),
+        "diff" => Ok(IpcErrorCode::Diff),
+        "worktree_wip_unrelated_histories" => Ok(IpcErrorCode::Diff),
+        "staging" => Ok(IpcErrorCode::Staging),
+        "rebase" => Ok(IpcErrorCode::Rebase),
+        "rebase_in_progress" => Ok(IpcErrorCode::Rebase),
+        "rebase_plan_empty" => Ok(IpcErrorCode::Unknown),
+        "rebase_plan_commit_outside_range" => Ok(IpcErrorCode::Unknown),
+        "rebase_plan_duplicate_commit" => Ok(IpcErrorCode::Unknown),
+        "rebase_plan_missing_commit" => Ok(IpcErrorCode::Unknown),
+        "rebase_plan_illegal_reorder" => Ok(IpcErrorCode::Unknown),
+        "rebase_conflict" => Ok(IpcErrorCode::Unknown),
+        "merge_conflict" => Ok(IpcErrorCode::Conflict),
+        "stack_restack_conflict" => Ok(IpcErrorCode::Conflict),
+        "conflict" => Ok(IpcErrorCode::Conflict),
+        "worktree" => Ok(IpcErrorCode::Worktree),
+        "worktree_locked_by_agent" => Ok(IpcErrorCode::WorktreeLockedByAgent),
+        "store" => Ok(IpcErrorCode::Store),
+        "record_not_found" => Ok(IpcErrorCode::NotFound),
+        "migration" => Ok(IpcErrorCode::Migration),
+        "agent" => Ok(IpcErrorCode::Agent),
+        "ipc" => Ok(IpcErrorCode::Ipc),
+        "checkout_refused" => Ok(IpcErrorCode::Checkout),
+        "commit" => Ok(IpcErrorCode::Commit),
+        "push_non_fast_forward" => Ok(IpcErrorCode::PushNonFastForward),
+        "push_rejected" => Ok(IpcErrorCode::PushRejected),
+        "remote_branch_delete_refused" => Ok(IpcErrorCode::RemoteBranchDeleteRefused),
+        "missing_credential" => Ok(IpcErrorCode::Credential),
+        "credential_file" => Ok(IpcErrorCode::CredentialFileRefused),
+        "repository_uri_invalid" => Ok(IpcErrorCode::RepositoryUriInvalid),
+        "repository_endpoint_unsupported" => Ok(IpcErrorCode::RepositoryEndpointUnsupported),
+        "repository_not_in_session" => Ok(IpcErrorCode::RepositoryNotInSession),
+        "repository_path_unavailable" => Ok(IpcErrorCode::RepositoryPathUnavailable),
+        "git_directory_access_refused" => Ok(IpcErrorCode::GitDirectoryAccessRefused),
+        "non_regular_file_access_refused" => Ok(IpcErrorCode::NonRegularFileAccessRefused),
+        "executable_file_access_refused" => Ok(IpcErrorCode::ExecutableFileAccessRefused),
+        "workdir_file_replaced" => Ok(IpcErrorCode::WorkdirFileReplaced),
+        "graph_cursor_rejected" => Ok(IpcErrorCode::GraphCursor),
+        "job_cancelled" => Ok(IpcErrorCode::JobCancelled),
+        "job_not_found" => Ok(IpcErrorCode::JobNotFound),
+        "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
+        "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),
+        "view_state_recovery" => Ok(IpcErrorCode::ViewStateRecovery),
+        "working_file_stale" => Ok(IpcErrorCode::WorkingFileStale),
+        "working_file_unsupported" => Ok(IpcErrorCode::WorkingFileUnsupported),
+        "working_file_published" => Ok(IpcErrorCode::WorkingFilePublished),
+        "working_file" => Ok(IpcErrorCode::WorkingFile),
+        "reset_refused" => Ok(IpcErrorCode::ResetRefused),
+        "branch_upstream_refused" => Ok(IpcErrorCode::BranchUpstreamRefused),
+        "branch_rename_refused" => Ok(IpcErrorCode::BranchRenameRefused),
+        "branch_mutation_refused" => Ok(IpcErrorCode::BranchMutationRefused),
+        "tag_exists" => Ok(IpcErrorCode::TagExists),
+        "tag_target_invalid" => Ok(IpcErrorCode::TagTargetInvalid),
+        "patch_rejected" => Ok(IpcErrorCode::PatchRejected),
+        "patch_path_refused" => Ok(IpcErrorCode::PatchPathRefused),
+        "patch_conflict" => Ok(IpcErrorCode::PatchConflict),
+        "stage_path_ignored" => Ok(IpcErrorCode::Staging),
+        "stage_pathspec_unmatched" => Ok(IpcErrorCode::StagePathspecUnmatched),
+        "worktree_lock_refused" => Ok(IpcErrorCode::WorktreeLockRefused),
+        "worktree_remove_dirty" => Ok(IpcErrorCode::WorktreeRemoveDirty),
+        "worktree_not_a_working_tree" => Ok(IpcErrorCode::WorktreeNotAWorkingTree),
+        "worktree_remove_locked" => Ok(IpcErrorCode::WorktreeRemoveLocked),
+        "worktree_branch_checked_out" => Ok(IpcErrorCode::Worktree),
+        "revert_refused" => Ok(IpcErrorCode::RevertRefused),
+        "revert_mainline_required" => Ok(IpcErrorCode::RevertMainlineRequired),
+        "revert_conflict" => Ok(IpcErrorCode::RevertConflict),
+        "revert_mainline_invalid" => Ok(IpcErrorCode::RevertMainlineInvalid),
+        "history_edit_refused" => Ok(IpcErrorCode::HistoryEditRefused),
+        "worktree_removal_partially_succeeded" => {
+            Ok(IpcErrorCode::WorktreeRemovalPartiallySucceeded)
+        }
+        "review_anchor" => Ok(IpcErrorCode::ReviewAnchorRejected),
+        "review_capture" => Ok(IpcErrorCode::ReviewCaptureRejected),
+        "review_repository" => Ok(IpcErrorCode::ReviewRepositoryRejected),
+        "local_review_refused" => Ok(IpcErrorCode::LocalReviewRefused),
+        "pull_request_start" => Ok(IpcErrorCode::PullRequestStartRefused),
+        "review_order_rules" => Ok(IpcErrorCode::ReviewOrderRulesRejected),
+        "dependency_insights" => Ok(IpcErrorCode::DependencyInsightsRejected),
+        "stack" => Ok(IpcErrorCode::Stack),
+        "structural_identity" => Ok(IpcErrorCode::Validation),
+        "stack_checkout_refresh_failed" => Ok(IpcErrorCode::Stack),
+        "branch_hygiene" => Ok(IpcErrorCode::BranchHygiene),
+        "branch_removal" => Ok(IpcErrorCode::Unknown),
+        "saved_pr_view" => Ok(IpcErrorCode::SavedPrView),
+        "lease_settlement" => Ok(IpcErrorCode::LeaseSettlement),
+        "repository_configuration" => Ok(IpcErrorCode::RepositoryConfiguration),
+        "submodule_url_unusable" => Ok(IpcErrorCode::Unknown),
+        "subtree_trailer_malformed" => Ok(IpcErrorCode::Unknown),
+        "subtree_mutation_refused" => Ok(IpcErrorCode::Unknown),
+        "subtree_merge_conflict" => Ok(IpcErrorCode::Conflict),
+        "git_ref_not_found" => Ok(IpcErrorCode::Unknown),
+        "submodule_removal_refused" => Ok(IpcErrorCode::Unknown),
+        "stash_mutation_refused" => Ok(IpcErrorCode::Unknown),
+        "subtree_rollback_failed" => Ok(IpcErrorCode::Unknown),
+        _unrecognized_code => Err(Error::RemoteProtocol {
+            reason: shared_errors::RemoteProtocolRefusal::InvalidEnvelope,
+        }),
+    }
 }
 
 pub(crate) fn outcome_unknown_ipc_error() -> IpcError {

@@ -1323,6 +1323,213 @@ fn host_credential_refusals_become_a_static_credential_error() {
 }
 
 #[test]
+fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
+    let cases = [
+        ("branch_integration", IpcErrorCode::BranchIntegration),
+        ("authentication", IpcErrorCode::Credential),
+        ("transport_dns", IpcErrorCode::Transport),
+        ("transport_unreachable", IpcErrorCode::Transport),
+        ("transport_connection_refused", IpcErrorCode::Transport),
+        ("transport_timeout", IpcErrorCode::Transport),
+        ("transport_host_key", IpcErrorCode::Transport),
+        ("transport_repository_not_found", IpcErrorCode::Transport),
+        ("transport_protocol", IpcErrorCode::Transport),
+        ("transport", IpcErrorCode::Transport),
+        ("validation", IpcErrorCode::Validation),
+        ("revision_not_found", IpcErrorCode::NotFound),
+        ("revision_invalid", IpcErrorCode::RevisionInvalid),
+        ("revision_ambiguous", IpcErrorCode::Validation),
+        ("revision_not_commit", IpcErrorCode::Validation),
+        ("hunk_id_invalid", IpcErrorCode::Validation),
+        ("hunk_id_stale", IpcErrorCode::Conflict),
+        ("rate_limited", IpcErrorCode::Provider),
+        ("provider_response", IpcErrorCode::Provider),
+        ("provider", IpcErrorCode::Provider),
+        ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
+        ("repository_lease_handoff_refused", IpcErrorCode::Unknown),
+        ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
+        ("remote_transport", IpcErrorCode::Transport),
+        ("remote_protocol", IpcErrorCode::RemoteProtocol),
+        ("remote_watch_retries_exhausted", IpcErrorCode::RemoteProtocol),
+        ("remote_clone", IpcErrorCode::RemoteClone),
+        ("account_registry", IpcErrorCode::AccountRegistry),
+        ("remote_daemon_artifact_unavailable", IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        ("repo", IpcErrorCode::Repo),
+        ("repository_not_found", IpcErrorCode::RepositoryNotFound),
+        ("git", IpcErrorCode::Git),
+        ("structural_helper_unavailable", IpcErrorCode::StructuralHelperUnavailable),
+        ("diff", IpcErrorCode::Diff),
+        ("worktree_wip_unrelated_histories", IpcErrorCode::Diff),
+        ("staging", IpcErrorCode::Staging),
+        ("rebase", IpcErrorCode::Rebase),
+        ("rebase_in_progress", IpcErrorCode::Rebase),
+        ("rebase_plan_empty", IpcErrorCode::Unknown),
+        ("rebase_plan_commit_outside_range", IpcErrorCode::Unknown),
+        ("rebase_plan_duplicate_commit", IpcErrorCode::Unknown),
+        ("rebase_plan_missing_commit", IpcErrorCode::Unknown),
+        ("rebase_plan_illegal_reorder", IpcErrorCode::Unknown),
+        ("rebase_conflict", IpcErrorCode::Unknown),
+        ("merge_conflict", IpcErrorCode::Conflict),
+        ("stack_restack_conflict", IpcErrorCode::Conflict),
+        ("conflict", IpcErrorCode::Conflict),
+        ("worktree", IpcErrorCode::Worktree),
+        ("worktree_locked_by_agent", IpcErrorCode::WorktreeLockedByAgent),
+        ("store", IpcErrorCode::Store),
+        ("record_not_found", IpcErrorCode::NotFound),
+        ("migration", IpcErrorCode::Migration),
+        ("agent", IpcErrorCode::Agent),
+        ("ipc", IpcErrorCode::Ipc),
+        ("checkout_refused", IpcErrorCode::Checkout),
+        ("commit", IpcErrorCode::Commit),
+        ("push_non_fast_forward", IpcErrorCode::PushNonFastForward),
+        ("push_rejected", IpcErrorCode::PushRejected),
+        ("remote_branch_delete_refused", IpcErrorCode::RemoteBranchDeleteRefused),
+        ("missing_credential", IpcErrorCode::Credential),
+        ("credential_file", IpcErrorCode::CredentialFileRefused),
+        ("repository_uri_invalid", IpcErrorCode::RepositoryUriInvalid),
+        ("repository_endpoint_unsupported", IpcErrorCode::RepositoryEndpointUnsupported),
+        ("repository_not_in_session", IpcErrorCode::RepositoryNotInSession),
+        ("repository_path_unavailable", IpcErrorCode::RepositoryPathUnavailable),
+        ("git_directory_access_refused", IpcErrorCode::GitDirectoryAccessRefused),
+        ("non_regular_file_access_refused", IpcErrorCode::NonRegularFileAccessRefused),
+        ("executable_file_access_refused", IpcErrorCode::ExecutableFileAccessRefused),
+        ("workdir_file_replaced", IpcErrorCode::WorkdirFileReplaced),
+        ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
+        ("job_cancelled", IpcErrorCode::JobCancelled),
+        ("job_not_found", IpcErrorCode::JobNotFound),
+        ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
+        ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
+        ("view_state_recovery", IpcErrorCode::ViewStateRecovery),
+        ("working_file_stale", IpcErrorCode::WorkingFileStale),
+        ("working_file_unsupported", IpcErrorCode::WorkingFileUnsupported),
+        ("working_file_published", IpcErrorCode::WorkingFilePublished),
+        ("working_file", IpcErrorCode::WorkingFile),
+        ("reset_refused", IpcErrorCode::ResetRefused),
+        ("branch_upstream_refused", IpcErrorCode::BranchUpstreamRefused),
+        ("branch_rename_refused", IpcErrorCode::BranchRenameRefused),
+        ("branch_mutation_refused", IpcErrorCode::BranchMutationRefused),
+        ("tag_exists", IpcErrorCode::TagExists),
+        ("tag_target_invalid", IpcErrorCode::TagTargetInvalid),
+        ("patch_rejected", IpcErrorCode::PatchRejected),
+        ("patch_path_refused", IpcErrorCode::PatchPathRefused),
+        ("patch_conflict", IpcErrorCode::PatchConflict),
+        ("stage_path_ignored", IpcErrorCode::Staging),
+        ("stage_pathspec_unmatched", IpcErrorCode::StagePathspecUnmatched),
+        ("worktree_lock_refused", IpcErrorCode::WorktreeLockRefused),
+        ("worktree_remove_dirty", IpcErrorCode::WorktreeRemoveDirty),
+        ("worktree_not_a_working_tree", IpcErrorCode::WorktreeNotAWorkingTree),
+        ("worktree_remove_locked", IpcErrorCode::WorktreeRemoveLocked),
+        ("worktree_branch_checked_out", IpcErrorCode::Worktree),
+        ("revert_refused", IpcErrorCode::RevertRefused),
+        ("revert_mainline_required", IpcErrorCode::RevertMainlineRequired),
+        ("revert_conflict", IpcErrorCode::RevertConflict),
+        ("revert_mainline_invalid", IpcErrorCode::RevertMainlineInvalid),
+        ("history_edit_refused", IpcErrorCode::HistoryEditRefused),
+        ("worktree_removal_partially_succeeded", IpcErrorCode::WorktreeRemovalPartiallySucceeded),
+        ("review_anchor", IpcErrorCode::ReviewAnchorRejected),
+        ("review_capture", IpcErrorCode::ReviewCaptureRejected),
+        ("review_repository", IpcErrorCode::ReviewRepositoryRejected),
+        ("local_review_refused", IpcErrorCode::LocalReviewRefused),
+        ("pull_request_start", IpcErrorCode::PullRequestStartRefused),
+        ("review_order_rules", IpcErrorCode::ReviewOrderRulesRejected),
+        ("dependency_insights", IpcErrorCode::DependencyInsightsRejected),
+        ("stack", IpcErrorCode::Stack),
+        ("structural_identity", IpcErrorCode::Validation),
+        ("stack_checkout_refresh_failed", IpcErrorCode::Stack),
+        ("branch_hygiene", IpcErrorCode::BranchHygiene),
+        ("branch_removal", IpcErrorCode::Unknown),
+        ("saved_pr_view", IpcErrorCode::SavedPrView),
+        ("lease_settlement", IpcErrorCode::LeaseSettlement),
+        ("repository_configuration", IpcErrorCode::RepositoryConfiguration),
+        ("submodule_url_unusable", IpcErrorCode::Unknown),
+        ("subtree_trailer_malformed", IpcErrorCode::Unknown),
+        ("subtree_mutation_refused", IpcErrorCode::Unknown),
+        ("subtree_merge_conflict", IpcErrorCode::Conflict),
+        ("git_ref_not_found", IpcErrorCode::Unknown),
+        ("submodule_removal_refused", IpcErrorCode::Unknown),
+        ("stash_mutation_refused", IpcErrorCode::Unknown),
+        ("subtree_rollback_failed", IpcErrorCode::Unknown),
+    ];
+    assert!(cases.len() >= shared_errors::ERROR_CODES.len());
+    assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());
+    for code in shared_errors::ERROR_CODES {
+        assert!(cases.iter().any(|(candidate, _)| candidate == code));
+    }
+    for (code, expected) in cases {
+        let class = shared_errors::error_class_for_code(code).unwrap();
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                typed: Some(RpcTypedFailure::new(code, class).unwrap()),
+            },
+        };
+        let result = rpc_failure_ipc_error(failure);
+        assert_eq!(result.code, expected, "{code}");
+        assert_eq!(result.message, code);
+    }
+}
+
+#[test]
+fn remote_revert_mainline_rpc_codes_keep_desktop_codes() {
+    let cases = [
+        (RpcFailureCode::RevertMainlineRequired, IpcErrorCode::RevertMainlineRequired),
+        (RpcFailureCode::RevertMainlineInvalid, IpcErrorCode::RevertMainlineInvalid),
+    ];
+    for (code, expected) in cases {
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code,
+                message: ProtocolText::try_from("revert mainline failure".to_owned()).unwrap(),
+                data: None,
+                typed: None,
+            },
+        };
+        let result = rpc_failure_ipc_error(failure);
+        assert_eq!(result.code, expected);
+        assert_eq!(result.message, "revert mainline failure");
+    }
+}
+
+#[test]
+fn typed_daemon_published_working_file_keeps_its_desktop_error_code() {
+    let message = "working file write was published but unconfirmed";
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(message.to_owned()).unwrap(),
+            data: None,
+            typed: Some(
+                RpcTypedFailure::new("working_file_published", shared_errors::ErrorClass::Refused)
+                    .unwrap(),
+            ),
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::WorkingFilePublished);
+    assert_eq!(error.message, message);
+}
+
+#[test]
 fn typed_daemon_validation_keeps_its_desktop_error_class() {
     let failure = RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

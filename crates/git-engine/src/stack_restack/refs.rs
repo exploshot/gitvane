@@ -597,7 +597,7 @@ fn refreshable_checkout(
     checkout: &StackRefreshedCheckout,
 ) -> Result<Option<(Repository, PathBuf)>, Error> {
     let repository =
-        crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)?;
+        crate::repository::open_repository_worktree(Path::new(&checkout.worktree_path), OPERATION)?;
     let target_path = canonical_input_path(&checkout.worktree_path)?;
     if !repository.is_worktree() || target_path == caller_path {
         return Ok(None);

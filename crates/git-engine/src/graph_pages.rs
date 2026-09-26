@@ -273,7 +273,7 @@ impl GraphPageSession {
             return Err(invalid("graph references exceed the session byte budget"));
         }
         let mut truncation = None;
-        let mut visited = 0;
+        let mut visited: usize = 0;
         while let Some(oid) = match &mut frontier {
             Some(frontier) => frontier.pop(),
             None => log_oids.next(),

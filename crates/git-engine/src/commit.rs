@@ -86,7 +86,7 @@ fn write_commit(
     let date = git_date(&request.author);
     let mut command = Command::new(GIT);
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT);
-    scrub_repository_location(&mut command);
+    scrub_repository_location(&mut command, &repo)?;
     command
         .env(COMMITTER_NAME_ENV, &request.author.name)
         .env(COMMITTER_EMAIL_ENV, &request.author.email)

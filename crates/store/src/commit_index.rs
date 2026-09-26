@@ -917,12 +917,33 @@ pub fn get_commit_range_with_pin(
                 .any(|parent| !row.edges.iter().any(|edge| edge.parent_sha == *parent))
         });
     }
-    while serde_json::to_vec(&range).map_err(failure)?.len() > MAX_RANGE_JSON_BYTES {
+    let envelope = CommitRange {
+        snapshot: range.snapshot.clone(),
+        start: range.start,
+        nodes: Vec::new(),
+        layout: Vec::new(),
+        indexed_count: range.indexed_count,
+        is_complete: range.is_complete,
+        layout_pending: range.layout_pending,
+    };
+    let mut json_bytes = serde_json::to_vec(&envelope).map_err(failure)?.len();
+    let mut row_bytes = Vec::with_capacity(range.nodes.len());
+    for (node, row) in range.nodes.iter().zip(&range.layout) {
+        let node_bytes = serde_json::to_vec(node).map_err(failure)?.len();
+        let layout_bytes = serde_json::to_vec(row).map_err(failure)?.len();
+        let bytes = node_bytes + layout_bytes + 2 * usize::from(!row_bytes.is_empty());
+        json_bytes += bytes;
+        row_bytes.push(bytes);
+    }
+    while json_bytes > MAX_RANGE_JSON_BYTES {
         if range.nodes.len() == 1 {
             return Err(failure("pinned commit range envelope exceeds byte budget"));
         }
-        range.nodes.truncate(range.nodes.len() - 1);
-        range.layout.truncate(range.layout.len() - 1);
+        range.nodes.pop();
+        range.layout.pop();
+        let bytes =
+            row_bytes.pop().ok_or_else(|| failure("pinned range byte accounting is missing"))?;
+        json_bytes -= bytes;
     }
     Ok(range)
 }

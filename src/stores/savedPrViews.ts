@@ -201,9 +201,10 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (ordered === null) return false
       return this.runMutation(accountId => reorderSavedPrViews(accountId, ordered))
     },
-    async save(view: SavedPrViewInput): Promise<boolean> {
+    async save(view: SavedPrViewInput, onPersisted?: (id: string) => void): Promise<boolean> {
       return this.runMutation(accountId => upsertSavedPrView(accountId, view), saved => {
         this.selectedViewId = saved.id
+        onPersisted?.(saved.id)
       })
     },
     async remove(id: string): Promise<boolean> {

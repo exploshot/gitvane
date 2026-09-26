@@ -22,6 +22,7 @@ import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types
 const props = defineProps<{
   open: boolean
   entry: SavedPrViewEvaluableEntry | null
+  savedId: string | null
   namespace: string
   nextSortOrder: number
   pending: boolean
@@ -137,7 +138,7 @@ function submit(): void {
   const filter = query.value
   if (!submittable.value || filter === null) return
   emit('submit', {
-    id: props.entry?.id ?? null,
+    id: props.savedId ?? props.entry?.id ?? null,
     name: name.value.trim(),
     filter,
     sortOrder: props.entry?.sortOrder ?? props.nextSortOrder,

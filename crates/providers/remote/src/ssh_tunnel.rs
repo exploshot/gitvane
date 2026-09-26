@@ -13,7 +13,7 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::ssh_invocation::add_port;
+use crate::ssh_invocation::{add_pinned_host, add_port};
 
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
@@ -144,7 +144,7 @@ impl SshTunnel {
         ]);
         add_port(&mut command, config.port);
         if let Some(host) = &config.pinned_host {
-            command.arg("-o").arg(format!("HostName={host}"));
+            add_pinned_host(&mut command, host);
         }
         command.arg("-L").arg(format!("{local}:{remote}"));
         if let Some(user) = &config.user {

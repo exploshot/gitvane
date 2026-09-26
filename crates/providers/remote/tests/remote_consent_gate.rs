@@ -288,10 +288,17 @@ async fn consent_for_the_offered_digest_lets_the_connect_reach_the_capability_pr
 async fn approved_alias_pins_the_destination_during_deployment() {
     let fixture = Fixture::new();
     let marker = fixture.ssh_marker();
+    let ssh_config = fixture.root.path().join("ssh-config");
+    fs::write(
+        &ssh_config,
+        "Host box\n  HostName server-b.example.test\n  HostKeyAlias server-b.example.test\n  ProxyCommand ssh -W %h:%p gateway.example.test\n",
+    )
+    .unwrap();
     fs::write(
         &fixture.ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\n'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\nexit 99\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\nexit 99\n",
+            ssh_config.display(),
             marker.display()
         ),
     )
@@ -312,11 +319,12 @@ async fn approved_alias_pins_the_destination_during_deployment() {
     assert_eq!(requests[0].host(), "server-a.example.test");
     assert_eq!(requests[0].user(), Some("alice"));
     assert_eq!(requests[0].port(), 2222);
-    let arguments = fs::read_to_string(marker).unwrap();
-    assert!(arguments.lines().any(|line| line == "HostName=server-a.example.test"));
-    assert!(arguments.lines().any(|line| line == "alice"));
-    assert!(arguments.lines().any(|line| line == "2222"));
-    assert!(arguments.lines().any(|line| line == "box"));
+    let effective = fs::read_to_string(marker).unwrap();
+    assert!(effective.lines().any(|line| line == "hostname server-a.example.test"));
+    assert!(effective.lines().any(|line| line == "hostkeyalias server-a.example.test"));
+    assert!(effective.lines().any(|line| line == "user alice"));
+    assert!(effective.lines().any(|line| line == "port 2222"));
+    assert!(effective.lines().any(|line| line.starts_with("proxycommand ssh -W ")));
 }
 
 #[tokio::test]
@@ -334,9 +342,9 @@ async fn changed_alias_requires_new_consent_before_deployment() {
     fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
     let artifact = fixture.bundle("bundle-a", "digest a");
     let approved_target = RemoteDeploymentTarget::new(
-        "box".to_owned(),
-        None,
-        shared_types::remote_connect::SSH_CONFIG_PORT,
+        "server-a.example.test".to_owned(),
+        Some("alice".to_owned()),
+        PORT,
     )
     .unwrap();
     let approved_request = providers_remote::daemon_deployment_consent_request(

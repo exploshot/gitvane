@@ -34,3 +34,8 @@ pub(crate) fn add_port(command: &mut Command, port: u16) {
         command.arg("-p").arg(port.to_string());
     }
 }
+
+pub(crate) fn add_pinned_host(command: &mut Command, host: &str) {
+    command.arg("-o").arg(format!("HostName={host}"));
+    command.arg("-o").arg(format!("HostKeyAlias={host}"));
+}

@@ -1,6 +1,6 @@
 use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_capture;
-use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_pinned_host, add_port, quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -500,7 +500,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
     if let Some(host) = &trust.pinned_host {
-        command.arg("-o").arg(format!("HostName={host}"));
+        add_pinned_host(&mut command, host);
     }
     add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {

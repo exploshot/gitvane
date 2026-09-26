@@ -1,4 +1,4 @@
-use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_pinned_host, add_port, HARDENED_SSH_ARGUMENTS};
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
@@ -262,7 +262,7 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
     if let Some(host) = &config.pinned_host {
-        command.arg("-o").arg(format!("HostName={host}"));
+        add_pinned_host(&mut command, host);
     }
     add_port(&mut command, config.port);
     if let Some(user) = &config.user {

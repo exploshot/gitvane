@@ -1519,9 +1519,6 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.remoteEntries = []
       tab.state.status = null
 
-      // Start the durable index independently of the History view and status scan.
-      // The service deduplicates starts; its latched failures are surfaced by
-      // the indexed-history status reader, which also owns explicit retry.
       void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).catch(() => undefined)
 
       const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
@@ -1533,12 +1530,6 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         return live !== null && generation === live.handles.loadGeneration
           && live.state.repoPath === repoPath ? live : null
-      }
-      const fail = (error: IpcError) => {
-        const live = current()
-        if (live === null) return
-        live.state.loadState = 'error'
-        live.state.error = error
       }
       const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).then(result => {
         const live = current()
@@ -1562,52 +1553,48 @@ export const useRepositoryStore = defineStore('repository', {
       const unpinnedGraphRead = graphPinFor(repoPath) === null
         ? Promise.resolve().then(() => fetchCommitGraph(repoPath, null)) : null
       const branchRead = Promise.resolve().then(() => fetchBranches(repoPath))
-      let graphBlockedByBranches = false
       const graphRead: Promise<Result<CommitGraph, IpcError>> = unpinnedGraphRead ?? branchRead.then(async branches => {
         if (branches.status === 'error' || !isRefreshBranches(branches.data)) {
-          graphBlockedByBranches = true
           return branches.status === 'error'
             ? { status: 'error' as const, error: branches.error }
             : { status: 'error' as const, error: { code: 'validation' as const, message: SHELL_COPY.invalidDto } }
         }
         return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
       }, (reason: unknown) => {
-        graphBlockedByBranches = true
         return { status: 'error' as const, error: toIpcError(reason, SHELL_COPY.ipcFailed) }
       })
       const graphPromise = graphRead.then(result => {
         const live = current()
         if (live === null) return
         if (result.status === 'error') {
-          if (!graphBlockedByBranches) live.state.graphLoadError = result.error
-          fail(result.error)
+          live.state.graphLoadError = result.error
+          live.state.loadState = 'ready'
           return
         }
         if (!isRefreshGraph(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.graphLoadError = error
-          fail(error)
+          live.state.loadState = 'ready'
           return
         }
         live.state.commitGraph = result.data.nodes
         live.state.commitGraphLayout = result.data.layout
         live.state.loadChangeToken = changeToken
-        if (live.state.error === null) live.state.loadState = 'ready'
+        live.state.loadState = 'ready'
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null) return
         const error = toIpcError(reason, SHELL_COPY.ipcFailed)
-        if (!graphBlockedByBranches) live.state.graphLoadError = error
-        fail(error)
+        live.state.graphLoadError = error
+        live.state.loadState = 'ready'
       })
       const branchesPromise = branchRead.then(result => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
-        if (result.status === 'error') { live.state.branchLoadError = result.error; fail(result.error); return }
+        if (result.status === 'error') { live.state.branchLoadError = result.error; return }
         if (!isBranchRefArray(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.branchLoadError = error
-          fail(error)
           return
         }
         live.state.branches = result.data
@@ -1616,7 +1603,6 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && startupRefreshGeneration === live.handles.refreshGeneration) {
           const error = toIpcError(reason, SHELL_COPY.ipcFailed)
           live.state.branchLoadError = error
-          fail(error)
         }
       })
       void this.loadRemoteEntries(scope)

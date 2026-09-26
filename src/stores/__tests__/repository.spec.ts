@@ -205,8 +205,9 @@ describe('useRepositoryStore', () => {
     const store = useRepositoryStore()
     await store.loadRepository('/bad-path')
 
-    expect(store.loadState).toBe('error')
-    expect(store.error).toEqual({ code: 'repo', message: 'not a git repository' })
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.graphLoadError).toEqual({ code: 'repo', message: 'not a git repository' })
     expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
     expect(store.commitGraph).toEqual([])
   })
@@ -219,7 +220,8 @@ describe('useRepositoryStore', () => {
     const store = useRepositoryStore()
     await store.loadRepository('/repo')
 
-    expect(store.loadState).toBe('error')
-    expect(store.error).toEqual({ code: 'ipc', message: 'backend disconnected' })
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.graphLoadError).toEqual({ code: 'ipc', message: 'backend disconnected' })
   })
 })

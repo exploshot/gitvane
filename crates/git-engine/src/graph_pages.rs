@@ -2193,25 +2193,42 @@ impl GraphPageStore {
             return Err(invalid("log cursor exceeds the revision walk"));
         }
         let mut opening_lanes = position.lanes.clone();
-        if let Some(pinned_sha) = pinned_sha {
+        if let Some(pinned_sha) = pinned_sha.filter(|_| position.index == 0) {
             let pinned_oid = Oid::from_str(pinned_sha)
                 .map_err(|_| invalid("pinned commit is not an object id"))?;
-            if oids
-                .iter()
-                .take(self.limits.max_nodes - position.index)
-                .any(|oid| *oid == pinned_oid)
-            {
-                let pinned_sha = pinned_oid.to_string();
-                if opening_lanes.first().and_then(|occupant| occupant.as_deref())
-                    != Some(pinned_sha.as_str())
-                {
-                    if let Some(lane) = opening_lanes
-                        .iter()
-                        .position(|occupant| occupant.as_deref() == Some(pinned_sha.as_str()))
-                    {
-                        opening_lanes.remove(lane);
+            let odb = walk.repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
+            if odb.exists(pinned_oid) {
+                let first_follows_pin = match oids.first() {
+                    Some(first) if *first == pinned_oid => true,
+                    Some(first) => walk
+                        .repo
+                        .graph_descendant_of(*first, pinned_oid)
+                        .map_err(|error| git_err(PAGE_OPERATION, error))?,
+                    None => false,
+                };
+                if !first_follows_pin {
+                    let mut reachable = false;
+                    let mut preceding_bound = 0_usize;
+                    for tip in snapshot.tips() {
+                        let tip_oid = Oid::from_str(tip.target_oid())
+                            .map_err(|_| invalid("graph reference is not an object id"))?;
+                        if tip_oid == pinned_oid
+                            || walk
+                                .repo
+                                .graph_descendant_of(tip_oid, pinned_oid)
+                                .map_err(|error| git_err(PAGE_OPERATION, error))?
+                        {
+                            reachable = true;
+                        }
+                        let (ahead, _) = walk
+                            .repo
+                            .graph_ahead_behind(tip_oid, pinned_oid)
+                            .map_err(|error| git_err(PAGE_OPERATION, error))?;
+                        preceding_bound = preceding_bound.saturating_add(ahead);
                     }
-                    opening_lanes.insert(0, Some(pinned_sha));
+                    if reachable && preceding_bound < self.limits.max_nodes {
+                        opening_lanes.push(Some(pinned_oid.to_string()));
+                    }
                 }
             }
         }

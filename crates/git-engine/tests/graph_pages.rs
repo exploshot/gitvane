@@ -429,6 +429,11 @@ fn desktop_graph_reserves_lane_zero_when_a_deep_branch_pin_enters_lookahead() {
     assert_eq!(pages[2].nodes[0].sha, first.to_string());
     assert_eq!(pages[3].nodes[0].sha, pinned.to_string());
     assert_eq!(pages[3].layout[0].lane, 0);
+    assert_eq!(pages[0].layout[0].lane, 1);
+    assert_eq!(pages[0].layout[0].edges[0].parent_sha, second.to_string());
+    assert_eq!(pages[0].layout[0].edges[0].parent_lane, pages[1].layout[0].lane);
+    assert_eq!(pages[1].layout[0].edges[0].parent_sha, first.to_string());
+    assert_eq!(pages[1].layout[0].edges[0].parent_lane, pages[2].layout[0].lane);
 }
 
 #[test]
@@ -501,6 +506,46 @@ fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
     }
     assert_eq!(layouts.len(), 3);
     assert!(layouts.iter().all(|row| row.lane == 0));
+}
+
+#[test]
+fn desktop_graph_does_not_reserve_a_deep_branch_pin_beyond_the_node_window() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let limits = GraphPageLimits { max_nodes: 3, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages.len(), 3);
+    assert_eq!(page_shas(&pages[0]), vec![third.to_string()]);
+    assert_eq!(page_shas(&pages[1]), vec![second.to_string()]);
+    assert_eq!(page_shas(&pages[2]), vec![first.to_string()]);
+    assert!(pages.iter().all(|page| page.layout[0].lane == 0));
 }
 
 #[test]

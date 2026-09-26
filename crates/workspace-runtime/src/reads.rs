@@ -97,8 +97,6 @@ pub enum ReadOperation {
     Tags {},
     ResolveRevision {
         revision: String,
-        #[serde(default)]
-        allow_missing_object: bool,
     },
     Status {},
     StatusSnapshot {
@@ -639,13 +637,8 @@ fn dispatch_read(
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
-        ReadOperation::ResolveRevision { revision, allow_missing_object } => {
-            if allow_missing_object {
-                git_engine::resolve_log_revision_for_resume(path, &revision)
-                    .map(ReadResult::ResolveRevision)
-            } else {
-                git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
-            }
+        ReadOperation::ResolveRevision { revision } => {
+            git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))

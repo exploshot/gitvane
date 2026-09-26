@@ -536,14 +536,46 @@ fn annotated_tag_log_resumes_with_the_peeled_commit_snapshot() {
     let tag =
         fixture.repo.tag("annotated", commit.as_object(), &signature, "release", false).unwrap();
     assert_ne!(tag, tip);
-    let args = ["log", "--limit", "1", "annotated"];
+    let args = ["log", "--graph", "--limit", "1", "annotated"];
     let (exit, first) = json_in(&fixture.path, args);
     assert_eq!(exit, 0, "{first}");
     let page = &first["result"]["data"];
     assert_eq!(page["nodes"][0]["sha"], tip.to_string());
     let cursor = next_cursor(page).unwrap();
+    let object =
+        fixture.repo.path().join("objects").join(&tip.to_string()[..2]).join(&tip.to_string()[2..]);
+    std::fs::remove_file(&object).unwrap();
+    assert!(!object.exists());
+    let (exit, resumed) = json_in(
+        &fixture.path,
+        ["log", "--graph", "--limit", "1", "--cursor", &cursor, "annotated"],
+    );
+    assert_eq!(exit, 0, "{resumed}");
+    let resumed_page = &resumed["result"]["data"];
+    assert_eq!(resumed_page["nodes"][0]["sha"], fixture.head.to_string());
+    assert!(next_cursor(resumed_page).is_none());
+}
+
+#[test]
+fn parent_expression_log_resumes_after_its_target_commit_is_deleted() {
+    let fixture = common::repository();
+    let middle = append_commit(&fixture.repo, &fixture.path, "two\n", "middle");
+    append_commit(&fixture.repo, &fixture.path, "three\n", "newest");
+    let (exit, first) = json_in(&fixture.path, ["log", "--graph", "--limit", "1", "HEAD~1"]);
+    assert_eq!(exit, 0, "{first}");
+    let page = &first["result"]["data"];
+    assert_eq!(page["nodes"][0]["sha"], middle.to_string());
+    let cursor = next_cursor(page).unwrap();
+    let object = fixture
+        .repo
+        .path()
+        .join("objects")
+        .join(&middle.to_string()[..2])
+        .join(&middle.to_string()[2..]);
+    std::fs::remove_file(&object).unwrap();
+    assert!(!object.exists());
     let (exit, resumed) =
-        json_in(&fixture.path, ["log", "--limit", "1", "--cursor", &cursor, "annotated"]);
+        json_in(&fixture.path, ["log", "--graph", "--limit", "1", "--cursor", &cursor, "HEAD~1"]);
     assert_eq!(exit, 0, "{resumed}");
     let resumed_page = &resumed["result"]["data"];
     assert_eq!(resumed_page["nodes"][0]["sha"], fixture.head.to_string());

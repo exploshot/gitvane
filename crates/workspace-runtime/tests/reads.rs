@@ -61,7 +61,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
         ReadOperation::Tags {},
-        ReadOperation::ResolveRevision { revision: "HEAD".into(), allow_missing_object: false },
+        ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::Status {},
         ReadOperation::ChangeToken {},
         ReadOperation::Diff { target: target.clone() },

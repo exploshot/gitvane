@@ -178,7 +178,7 @@ pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT,
 };
-pub use revision::{resolve_log_revision_for_resume, resolve_revision};
+pub use revision::resolve_revision;
 pub use stack_push::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
     SubmissionLeasePushOutcome,

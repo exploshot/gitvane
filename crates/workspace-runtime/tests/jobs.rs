@@ -29,7 +29,7 @@ const SEQUENCE_MARK_CAPACITY: usize = 256;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 
 #[tokio::test]
-async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
+async fn distinct_keys_beyond_old_mark_capacity_keep_evicted_replay_blocked() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
@@ -56,13 +56,17 @@ async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let overflow = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
-    let rejected = scheduler.run(GitOperationKind::Read, None, Some(overflow), |_| Ok(())).await;
-    assert!(matches!(
-        rejected,
-        Err(Error::SchedulerSaturated { queued, capacity })
-            if queued as usize == SEQUENCE_MARK_CAPACITY
-                && capacity as usize == SEQUENCE_MARK_CAPACITY
-    ));
+    scheduler.run(GitOperationKind::Read, None, Some(overflow), |_| Ok(())).await.unwrap();
+
+    let called = Arc::clone(&executions);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first.clone()), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let called = Arc::clone(&executions);
     scheduler

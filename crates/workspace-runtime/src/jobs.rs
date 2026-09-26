@@ -31,7 +31,6 @@ const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
 const JOB_CAPACITY: usize = 128;
-const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
@@ -467,15 +466,6 @@ impl GitScheduler {
                 .is_some_and(|sequence| *sequence >= job.sequence)
             {
                 return Err(invalid("job sequence must increase"));
-            }
-            let sequence_capacity = self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD;
-            if !state.latest_sequences.contains_key(&job.query_key)
-                && state.latest_sequences.len() >= sequence_capacity
-            {
-                return Err(Error::SchedulerSaturated {
-                    queued: state.latest_sequences.len() as u32,
-                    capacity: sequence_capacity as u32,
-                });
             }
             for (id, old) in &state.records {
                 if id.query_key == job.query_key {

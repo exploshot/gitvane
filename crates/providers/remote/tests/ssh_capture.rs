@@ -62,6 +62,27 @@ fn trust_anchor_refuses_symlinks_and_files_writable_by_other_users() {
 }
 
 #[test]
+fn trust_anchor_refuses_symlinked_and_writable_parent_directories() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let linked = root.path().join("linked");
+    symlink(&parent, &linked).expect("parent symlink");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&linked.join(KNOWN_HOSTS)).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_SYMLINK)
+    );
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o722))
+        .expect("parent permissions");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
+    );
+}
+
+#[test]
 fn session_failure_classification_preserves_priority() {
     let cases = [
         (b"Host key verification failed".as_slice(), SessionFailure::HostKeyUnverified),

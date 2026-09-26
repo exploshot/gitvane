@@ -22,6 +22,8 @@ pub(crate) const TRUST_UNSAFE_OWNER: &str = "it is not owned by the current user
 pub(crate) const TRUST_UNSAFE_PERMISSIONS: &str = "it is writable by other users";
 
 const UNTRUSTED_WRITE: u32 = 0o022;
+const STICKY_DIRECTORY: u32 = 0o1000;
+const ROOT_UID: u32 = 0;
 
 const HOST_KEY_MARKERS: [&str; 3] = [
     "host key verification failed",
@@ -180,6 +182,10 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
     if candidate == Path::new(EMPTY_KNOWN_HOSTS) {
         return Ok(());
     }
+    let current_uid = rustix::process::geteuid().as_raw();
+    if let Some(parent) = candidate.parent() {
+        trusted_directory(parent, current_uid)?;
+    }
     let metadata = match std::fs::symlink_metadata(candidate) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -191,7 +197,7 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
     if !metadata.is_file() {
         return Err(TrustRefusal { reason: TRUST_NOT_A_FILE });
     }
-    if metadata.uid() != rustix::process::geteuid().as_raw() {
+    if metadata.uid() != current_uid {
         return Err(TrustRefusal { reason: TRUST_UNSAFE_OWNER });
     }
     if metadata.permissions().mode() & UNTRUSTED_WRITE != 0 {
@@ -199,6 +205,34 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
     }
     if metadata.len() > MAX_KNOWN_HOSTS_BYTES {
         return Err(TrustRefusal { reason: TRUST_TOO_LARGE });
+    }
+    Ok(())
+}
+
+fn trusted_directory(directory: &Path, current_uid: u32) -> Result<(), TrustRefusal> {
+    if let Some(parent) = directory.parent() {
+        trusted_directory(parent, current_uid)?;
+    }
+    let metadata = std::fs::symlink_metadata(directory)
+        .map_err(|_| TrustRefusal { reason: TRUST_UNREADABLE })?;
+    if metadata.file_type().is_symlink() {
+        if metadata.uid() != ROOT_UID {
+            return Err(TrustRefusal { reason: TRUST_SYMLINK });
+        }
+        let resolved = std::fs::canonicalize(directory)
+            .map_err(|_| TrustRefusal { reason: TRUST_UNREADABLE })?;
+        return trusted_directory(&resolved, current_uid);
+    }
+    if !metadata.is_dir() {
+        return Err(TrustRefusal { reason: TRUST_NOT_A_FILE });
+    }
+    if metadata.uid() != current_uid && metadata.uid() != ROOT_UID {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_OWNER });
+    }
+    if metadata.permissions().mode() & UNTRUSTED_WRITE != 0
+        && metadata.permissions().mode() & STICKY_DIRECTORY == 0
+    {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_PERMISSIONS });
     }
     Ok(())
 }

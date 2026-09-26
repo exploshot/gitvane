@@ -9,7 +9,7 @@ use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -136,6 +136,19 @@ impl Fixture {
         .unwrap();
         Grant.authorize(&request).unwrap()
     }
+}
+
+#[tokio::test]
+async fn discovery_refuses_unsafe_known_hosts_before_ssh_runs() {
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    let linked = fixture.root.path().join("linked_hosts");
+    symlink(&fixture.config.known_hosts, &linked).unwrap();
+    let mut config = fixture.config.clone();
+    config.known_hosts = linked;
+    assert!(discover_ssh_host(&config, &fixture.token()).await.is_err());
+    fs::set_permissions(&fixture.config.known_hosts, fs::Permissions::from_mode(0o622)).unwrap();
+    assert!(discover_ssh_host(&fixture.config, &fixture.token()).await.is_err());
+    assert!(!fixture.root.path().join("calls").exists());
 }
 
 #[tokio::test]

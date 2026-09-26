@@ -89,7 +89,7 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledWith(
       { repoPath: REPO, review: null },
-      expect.objectContaining({ headRevision: HEAD, baseRevision: BASE }),
+      expect.objectContaining({ headRevision: 'd'.repeat(40), baseRevision: 'c'.repeat(40) }),
     )
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(1)
     expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
@@ -99,6 +99,39 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcReviewDetailPane).text()).toContain(COPY.title)
     expect(wrapper.get('article').classes()).toContain('relative')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a $target.kind comparison when diff context is unavailable', async ({ target, baseRevision }) => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = target
+    repository.diffFiles = [{ ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' }]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  })
+  it('shows a failed analysis when a context-free comparison cannot be analyzed', async () => {
+    commands.analyzeDependencies.mockRejectedValue(new Error('source exceeds analysis limit'))
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = { kind: 'treeToTree', oldSha: BASE, newSha: HEAD }
+    repository.diffFiles = [{ ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' }]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis]').text()).toContain('source exceeds analysis limit')
   })
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },

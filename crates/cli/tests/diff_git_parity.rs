@@ -15,6 +15,62 @@ fn stock_diff(repository: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn patch_with_multiple_paths_matches_stock_git() {
+    const FIRST: &str = "first.txt";
+    const SECOND: &str = "second.txt";
+    const OTHER: &str = "other.txt";
+
+    let fixture = common::repository();
+    let mut index = fixture.repo.index().unwrap();
+    for path in [FIRST, SECOND, OTHER] {
+        std::fs::write(fixture.path.join(path), "before\n").unwrap();
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
+    for path in [FIRST, SECOND, OTHER] {
+        std::fs::write(fixture.path.join(path), "after\n").unwrap();
+    }
+
+    let stock = stock_diff(&fixture.path, &["--", SECOND, FIRST]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock_text.matches("diff --git ").count(), 2);
+    let human = gv_in(&fixture.path, ["diff", "--", SECOND, FIRST]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    let stock_headers: Vec<_> =
+        stock_text.lines().filter(|line| line.starts_with("diff --git ")).collect();
+    let headers: Vec<_> = text.lines().filter(|line| line.starts_with("diff --git ")).collect();
+    assert_eq!(headers, stock_headers);
+    assert!(text.contains("+after"), "{text}");
+    assert!(!text.contains(OTHER), "{text}");
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", SECOND, FIRST]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["newPath"], FIRST);
+    assert_eq!(files[1]["newPath"], SECOND);
+
+    let stock = stock_diff(&fixture.path, &["--", FIRST, FIRST, SECOND]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    let human = gv_in(&fixture.path, ["diff", "--", FIRST, FIRST, SECOND]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    let stock_headers: Vec<_> =
+        stock_text.lines().filter(|line| line.starts_with("diff --git ")).collect();
+    let headers: Vec<_> = text.lines().filter(|line| line.starts_with("diff --git ")).collect();
+    assert_eq!(stock_headers.len(), 2);
+    assert_eq!(headers, stock_headers);
+}
+
+#[test]
 fn directory_patch_includes_all_descendants_and_excludes_siblings() {
     const DIRECTORY_PATH: &str = "nested/";
     const FIRST: &str = "nested/first.txt";

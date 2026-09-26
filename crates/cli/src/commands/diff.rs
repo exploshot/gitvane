@@ -14,8 +14,7 @@ const COMMAND: &str = "diff";
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
-const MULTIPLE_PATHS_UNSUPPORTED: &str =
-    "an explicit path filter accepts at most one path outside --stat";
+const MULTIPLE_PATHS_UNSUPPORTED: &str = "--hunks accepts at most one explicit path filter";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 
@@ -68,13 +67,10 @@ pub async fn run(
     if name_only {
         return files(target, diff_target, paths).await;
     }
-    let mut requested = paths.into_iter();
-    match (requested.next(), requested.next()) {
-        (None, _) => full(target, diff_target).await,
-        (Some(path), None) => single_file(target, diff_target, path).await,
-        (Some(_), Some(_)) => {
-            Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into())
-        }
+    match paths.as_slice() {
+        [] => full(target, diff_target).await,
+        [path] => single_file(target, diff_target, path.clone()).await,
+        _ => multiple_files(target, diff_target, paths).await,
     }
 }
 
@@ -180,6 +176,30 @@ async fn single_file(
     let file = files.remove(0);
     let text = views::diff_patch(std::slice::from_ref(&file));
     Output::new(COMMAND, &ReadResult::DiffFile(file), text)
+}
+
+async fn multiple_files(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for path in paths {
+        for file in selected_files(target, diff_target.clone(), &path).await? {
+            if seen.insert((file.old_path.clone(), file.new_path.clone())) {
+                files.push(file);
+            }
+        }
+    }
+    files.sort_by(|left, right| {
+        left.new_path
+            .as_deref()
+            .or(left.old_path.as_deref())
+            .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
+    });
+    let text = views::diff_patch(&files);
+    Output::new(COMMAND, &ReadResult::Diff(files), text)
 }
 
 async fn selected_files(

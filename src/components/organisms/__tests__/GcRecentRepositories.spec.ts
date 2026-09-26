@@ -84,4 +84,28 @@ describe('GcRecentRepositories', () => {
     const button = wrapper.getComponent(GcRepoCard).get('button')
     expect(button.attributes('disabled')).toBeDefined()
   })
+
+  it('shows bidi controls as escapes in repository names, paths, and labels', async () => {
+    const { wrapper, recent } = mountRecent()
+    const controls = ['\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
+    const path = `/qa/<img src=x onerror=alert(1)>/${controls.join('')}evil`
+    recent.recordRepository(path, 1)
+    await wrapper.vm.$nextTick()
+
+    const card = wrapper.getComponent(GcRepoCard)
+    const button = card.get('button')
+    const escapedControls = '\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
+    const displayedPath = `/qa/<img src=x onerror=alert(1)>/${escapedControls}evil`
+
+    expect(card.props('path')).toBe(path)
+    expect(card.text()).toContain(displayedPath)
+    expect(button.attributes('title')).toBe(displayedPath)
+    expect(button.attributes('aria-label')).toContain(`${escapedControls}evil`)
+    expect(card.find('img').exists()).toBe(false)
+    for (const control of controls) {
+      expect(card.text()).not.toContain(control)
+      expect(button.attributes('title')).not.toContain(control)
+      expect(button.attributes('aria-label')).not.toContain(control)
+    }
+  })
 })

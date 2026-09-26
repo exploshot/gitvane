@@ -1476,11 +1476,29 @@ fn read_matching_graph_parents(
         let (parents, _) =
             records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
         let mut cutoffs = Vec::new();
-        for parent in parents {
-            if resolved.get(parent) == Some(&None) {
-                cutoffs.push(*parent);
+        let mut visited = HashSet::new();
+        let mut pending = parents.clone();
+        while let Some(oid) = pending.pop() {
+            if !visited.insert(oid) {
                 continue;
             }
+            if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+                && Instant::now() >= deadline
+            {
+                return Err(invalid("filtered graph parent exceeds the page time budget"));
+            }
+            if resolved.get(&oid) == Some(&None) {
+                cutoffs.push(oid);
+                continue;
+            }
+            let (ancestors, matched) = records
+                .get(&oid)
+                .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+            if !matched {
+                pending.extend(ancestors);
+            }
+        }
+        for parent in parents {
             let Some(Some(candidate)) = unique_matches.get(parent) else {
                 continue;
             };
@@ -1497,7 +1515,9 @@ fn read_matching_graph_parents(
                             ) == Some(true)
                     })
             }) {
-                cutoffs.push(*parent);
+                if !cutoffs.contains(parent) {
+                    cutoffs.push(*parent);
+                }
             }
         }
         uncertain_roots.push((*root, cutoffs));

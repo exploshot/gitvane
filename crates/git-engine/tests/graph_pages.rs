@@ -4551,7 +4551,6 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     let source = include_str!("../src/graph_pages.rs");
     let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
     let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
-    assert!(!resolver.contains("let mut visited = HashSet::new()"));
     assert!(resolver.contains("cutoffs.push(*parent)"));
     let exact = source.split("fn exact_graph_parent(").nth(1).unwrap();
     let exact = exact.split("fn read_matching_graph_parents(").next().unwrap();
@@ -4592,13 +4591,16 @@ fn ambiguous_unmatched_chain_worker() {
         chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
     }
     let mut tips = Vec::new();
+    let mut merges = Vec::new();
     for index in 0..UNMATCHED_SHARED_ROOTS {
         let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
         let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
-        let merge = fixture.commit_as(3, &[left, right, chain_tip], &format!("merge {index}"), BOB);
-        tips.push(fixture.commit_as(4, &[merge], &format!("tip {index}"), ALICE));
+        let nested = fixture.commit_as(3, &[left, chain_tip], &format!("nested {index}"), BOB);
+        let merge = fixture.commit_as(4, &[nested, right], &format!("merge {index}"), BOB);
+        merges.push(merge);
+        tips.push(fixture.commit_as(5, &[merge], &format!("tip {index}"), ALICE));
     }
-    assert_eq!(tips.len(), UNMATCHED_SHARED_ROOTS);
+    assert_eq!((tips.len(), merges.len()), (UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS));
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
@@ -4612,6 +4614,34 @@ fn ambiguous_unmatched_chain_worker() {
         UNMATCHED_SHARED_ROOTS as u32,
     );
     assert_eq!(page.nodes.len(), UNMATCHED_SHARED_ROOTS);
+    let mut expected_page = page.clone();
+    for (tip, merge) in tips.iter().zip(&merges) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &merge.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![merge.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("exact-queries");
@@ -4636,7 +4666,7 @@ fn ambiguous_unmatched_chain_worker() {
     std::env::set_var("PATH", search_path);
     let rendered =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
-    assert!(!rendered.is_empty());
+    assert_eq!(rendered, expected);
     let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
     assert_eq!(queries, UNMATCHED_SHARED_ROOTS);
 }

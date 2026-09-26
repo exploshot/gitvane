@@ -82,6 +82,8 @@ const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
 const PUSH_REF_WITHOUT_TARGET: &str = "local push reference does not resolve to an object";
 const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
 const TAG_OPT_SUFFIX: &str = ".tagOpt";
+const PRUNE_CONFIG_SUFFIX: &str = ".prune";
+const FETCH_PRUNE_CONFIG: &str = "fetch.prune";
 const TAG_OPT_ALL: &str = "--tags";
 const TAG_OPT_NONE: &str = "--no-tags";
 const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
@@ -608,13 +610,16 @@ fn fetch_remote_inner(
     }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
     let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
+    let prune = request.prune || configured_fetch_prune(&repo, &remote_name)?;
     if ssh_transport::is_ssh(fetch_url(&remote)?)? {
         let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
+        let mut effective_request = request.clone();
+        effective_request.prune = prune;
         return ssh_transport::fetch(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &refspecs,
-            request,
+            &effective_request,
             tag_policy,
             cancelled,
             checkpoint,
@@ -641,7 +646,7 @@ fn fetch_remote_inner(
         let mut options = FetchOptions::new();
         options.remote_callbacks(callbacks);
         options.follow_redirects(RemoteRedirect::None);
-        options.prune(if request.prune { FetchPrune::On } else { FetchPrune::Off });
+        options.prune(if prune { FetchPrune::On } else { FetchPrune::Off });
         options.download_tags(tag_policy);
         if let Err(err) = remote.download(&refspecs, Some(&mut options)) {
             if interrupted.get() {
@@ -672,10 +677,26 @@ fn fetch_remote_inner(
     remote
         .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
-    if request.prune {
+    if prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
     }
     Ok((FetchOutcome { remote_name, updates: updates.take() }, true))
+}
+
+fn configured_fetch_prune(repo: &Repository, remote_name: &str) -> Result<bool, Error> {
+    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+    let remote_key = format!("remote.{remote_name}{PRUNE_CONFIG_SUFFIX}");
+    match config.get_bool(&remote_key) {
+        Ok(prune) => Ok(prune),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            match config.get_bool(FETCH_PRUNE_CONFIG) {
+                Ok(prune) => Ok(prune),
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+                Err(error) => Err(git_err(OP_FETCH, error)),
+            }
+        }
+        Err(error) => Err(git_err(OP_FETCH, error)),
+    }
 }
 
 fn fetch_tag_policy(

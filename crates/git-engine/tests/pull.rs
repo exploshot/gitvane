@@ -45,6 +45,45 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
 }
 
 #[test]
+fn pull_prunes_deleted_tracking_refs_when_configured_like_git() {
+    const SIDE_REF: &str = "refs/heads/side";
+    const SIDE_TRACKING: &str = "refs/remotes/origin/side";
+    const FETCH_PRUNE: &str = "fetch.prune";
+    let fixture = BareRemoteFixture::new("pull-configured-prune");
+    let stock_path = fixture.root().join("stock-pull-prune");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let main = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(SIDE_REF, main, true, "fixture").unwrap();
+    for repository in [&fixture.local, &stock] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repository.workdir().unwrap())
+            .args(["fetch", "origin"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(repository.find_reference(SIDE_TRACKING).is_ok());
+        repository.config().unwrap().set_bool(FETCH_PRUNE, true).unwrap();
+    }
+    fixture.remote.find_reference(SIDE_REF).unwrap().delete().unwrap();
+    fixture.advance_remote();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["pull", "--ff-only"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    assert!(stock.find_reference(SIDE_TRACKING).is_err());
+    assert_eq!(
+        fixture.local.find_reference(SIDE_TRACKING).is_err(),
+        stock.find_reference(SIDE_TRACKING).is_err()
+    );
+}
+
+#[test]
 fn branch_rebase_setting_overrides_pull_rebase_setting() {
     let fixture = BareRemoteFixture::new("pull-branch-policy");
     let mut config = fixture.local.config().unwrap();

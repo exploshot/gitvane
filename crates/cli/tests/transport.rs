@@ -407,6 +407,62 @@ fn fetch_updates_remote_tracking_refs() {
 }
 
 #[test]
+fn fetch_pruning_configuration_matches_git() {
+    const SIDE_REF: &str = "refs/heads/side";
+    const SIDE_TRACKING: &str = "refs/remotes/origin/side";
+    const GLOBAL_PRUNE: &str = "fetch.prune";
+    const REMOTE_PRUNE: &str = "remote.origin.prune";
+    const SCENARIOS: [(Option<bool>, Option<bool>, bool, bool); 4] = [
+        (Some(true), None, false, true),
+        (Some(false), Some(true), false, true),
+        (Some(true), Some(false), false, false),
+        (Some(false), Some(false), true, true),
+    ];
+    for (global, remote, flag, expected_pruned) in SCENARIOS {
+        let gv = common::repository();
+        let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(gv.temp.path(), "prune-remote.git");
+        add_remote(&gv.repo, "origin", &bare_path);
+        let seeded = json_in(&gv.path, ["push", "origin", &branch]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        bare.reference(SIDE_REF, gv.head, true, "fixture").unwrap();
+        let stock_path = gv.temp.path().join("stock-prune");
+        let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+        let initial = json_in(&gv.path, ["fetch", "origin"]);
+        assert_eq!(initial.0, 0, "{}", initial.1);
+        assert!(gv.repo.find_reference(SIDE_TRACKING).is_ok());
+        assert!(stock.find_reference(SIDE_TRACKING).is_ok());
+        bare.find_reference(SIDE_REF).unwrap().delete().unwrap();
+        for repository in [&gv.repo, &stock] {
+            let mut config = repository.config().unwrap();
+            if let Some(value) = global {
+                config.set_bool(GLOBAL_PRUNE, value).unwrap();
+            }
+            if let Some(value) = remote {
+                config.set_bool(REMOTE_PRUNE, value).unwrap();
+            }
+        }
+        let mut stock_command = ProcessCommand::new("git");
+        stock_command.arg("-C").arg(&stock_path).args(["fetch", "origin"]);
+        let mut gv_arguments = vec!["fetch", "origin"];
+        if flag {
+            stock_command.arg("--prune");
+            gv_arguments.push("--prune");
+        }
+        let stock_output = stock_command.output().unwrap();
+        let gv_output = common::gv_in(&gv.path, gv_arguments);
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+        let stock_pruned = stock.find_reference(SIDE_TRACKING).is_err();
+        let gv_pruned = gv.repo.find_reference(SIDE_TRACKING).is_err();
+        assert_eq!(stock_pruned, expected_pruned);
+        assert_eq!(gv_pruned, stock_pruned);
+    }
+}
+
+#[test]
 fn fetch_respects_configured_refspec_and_tag_policy_like_git() {
     const SIDE_TRACKING: &str = "refs/remotes/origin/side";
     const TAG: &str = "refs/tags/release";

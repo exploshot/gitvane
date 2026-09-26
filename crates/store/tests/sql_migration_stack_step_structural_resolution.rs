@@ -12,8 +12,9 @@ use store::{
 
 use crate::sql_support::{
     applied_migration_versions, open_in, open_with_stack_step_structural_resolution, revert_after,
-    scratch, seed_historical_stack, stack_operation, stack_step, stack_step_resolved,
-    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
+    scratch, seed_historical_stack, seed_historical_stack_without_edges, stack_operation,
+    stack_step, stack_step_resolved, STACK_BINDING_SOURCE_REPOSITORY_VERSION,
+    STACK_REPOSITORY_IDENTITY,
 };
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
@@ -172,7 +173,7 @@ fn structural_resolution_migration_preserves_every_legacy_tier_and_row() {
     revert_after(&mut connection, FROZEN_BRANCHES_VERSION);
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.last().map(String::as_str), Some(FROZEN_BRANCHES_VERSION));
-    seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
+    seed_historical_stack_without_edges(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded at 34");
 
@@ -319,7 +320,7 @@ fn structural_resolution_check_rejects_a_partial_or_mismatched_raw_row() {
 fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
     let directory = scratch();
     let mut connection = open_with_stack_step_structural_resolution(directory.path());
-    seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
+    seed_historical_stack_without_edges(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation =
         journal(vec![structural_step(0, 1, StoredStackResolutionProvenance::HumanApproved)]);
     store::begin_stack_operation(&mut connection, &operation).expect("structural journal stored");
@@ -346,7 +347,7 @@ fn structural_resolution_downgrade_refuses_a_structural_row_and_keeps_it() {
 fn structural_resolution_downgrade_carries_legacy_rows_back_to_34() {
     let directory = scratch();
     let mut connection = open_with_stack_step_structural_resolution(directory.path());
-    seed_historical_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
+    seed_historical_stack_without_edges(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
     let operation = journal(legacy_steps());
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");
     let before = step_rows(&mut connection);

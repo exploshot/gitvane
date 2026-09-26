@@ -562,7 +562,9 @@ pub fn stack(
     }
 }
 
-pub fn seed_historical_stack(
+// see NGG-593: a restack journalled before migration 38 has no restore-edge
+// table to snapshot into, so its stack must carry no edges.
+pub fn seed_historical_stack_without_edges(
     connection: &mut SqliteConnection,
     stack_id: &str,
     repository_identity: &str,
@@ -586,6 +588,14 @@ pub fn seed_historical_stack(
         .execute(connection)
         .expect("historical stack node inserted");
     }
+}
+
+pub fn seed_historical_stack(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+) {
+    seed_historical_stack_without_edges(connection, stack_id, repository_identity);
     let fork_oid = seeded_oid("30");
     diesel::sql_query(
         "INSERT INTO stack_edge (stack_id, child_branch, parent_branch, fork_oid, is_primary) \

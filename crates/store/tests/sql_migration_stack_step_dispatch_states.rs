@@ -29,7 +29,11 @@ type StepRow = (String, i32, String, String, String, Option<String>, i32);
 type ForeignKeyRow = (i32, i32, String, String, String, String, String, String);
 
 fn seed_stack(connection: &mut SqliteConnection) {
-    crate::sql_support::seed_historical_stack(connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
+    crate::sql_support::seed_historical_stack_without_edges(
+        connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+    );
 }
 
 fn step_rows(connection: &mut SqliteConnection) -> Vec<StepRow> {

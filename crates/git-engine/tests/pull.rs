@@ -185,6 +185,41 @@ fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
 }
 
 #[test]
+fn pull_ff_false_creates_a_merge_commit_for_a_fast_forwardable_upstream_like_git() {
+    const PULL_FF_CONFIG: &str = "pull.ff";
+    let fixture = BareRemoteFixture::new("pull-no-ff");
+    let stock_path = fixture.root().join("stock-pull-no-ff");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    assert_eq!(stock.refname_to_id(MAIN_REF).unwrap(), before);
+    for repository in [&fixture.local, &stock] {
+        repository.config().unwrap().set_bool(PULL_FF_CONFIG, false).unwrap();
+        configure_committer(repository);
+    }
+    let target = fixture.advance_remote();
+    let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    assert_eq!(policy, PullPolicy::Merge);
+    let outcome = pull(&fixture, policy);
+    assert_eq!(outcome.status, PullStatus::Merged);
+    assert_eq!(outcome.previous_oid, Some(before.to_string()));
+    assert_eq!(outcome.target_oid, Some(target.to_string()));
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    let stock_head = stock.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(outcome.head_oid, Some(head.id().to_string()));
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(0).unwrap(), before);
+    assert_eq!(head.parent_id(1).unwrap(), target);
+    assert_eq!(head.parent_count(), stock_head.parent_count());
+    assert_eq!(head.parent_id(0).unwrap(), stock_head.parent_id(0).unwrap());
+    assert_eq!(head.parent_id(1).unwrap(), stock_head.parent_id(1).unwrap());
+    assert_eq!(head.tree_id(), stock_head.tree_id());
+    assert_ne!(head.id(), target);
+}
+
+#[test]
 fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery() {
     let fixture = BareRemoteFixture::new("pull-diverged");
     let (before, target) = fixture.diverge();

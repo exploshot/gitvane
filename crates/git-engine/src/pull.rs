@@ -24,15 +24,37 @@ const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
 const PULL_FF_CONFIG: &str = "pull.ff";
 const FF_ONLY: &str = "only";
 
+#[derive(PartialEq, Eq)]
+enum PullFastForward {
+    Default,
+    Only,
+    Never,
+}
+
+fn configured_pull_ff(repo: &Repository) -> Result<PullFastForward, Error> {
+    let config = repo.config().map_err(|error| git_err(PULL, error))?;
+    match config.get_string(PULL_FF_CONFIG) {
+        Ok(value) if value == FF_ONLY => Ok(PullFastForward::Only),
+        Ok(_) => {
+            let enabled = config.get_bool(PULL_FF_CONFIG).map_err(|error| git_err(PULL, error))?;
+            if enabled {
+                Ok(PullFastForward::Default)
+            } else {
+                Ok(PullFastForward::Never)
+            }
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(PullFastForward::Default),
+        Err(error) => Err(git_err(PULL, error)),
+    }
+}
+
 pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Error> {
     let repo = open_repository(repo_path)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
-    let ff_merge = match config.get_string(PULL_FF_CONFIG) {
-        Ok(value) if value == FF_ONLY => return Ok(Some(PullPolicy::FastForwardOnly)),
-        Ok(_) => !config.get_bool(PULL_FF_CONFIG).map_err(|error| git_err(PULL, error))?,
-        Err(error) if error.code() == ErrorCode::NotFound => false,
-        Err(error) => return Err(git_err(PULL, error)),
-    };
+    let ff = configured_pull_ff(&repo)?;
+    if ff == PullFastForward::Only {
+        return Ok(Some(PullPolicy::FastForwardOnly));
+    }
     let head = repo.head().map_err(|error| git_err(PULL, error))?;
     if head.is_branch() {
         let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
@@ -47,7 +69,7 @@ pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Err
     match config.get_bool(PULL_REBASE_CONFIG) {
         Ok(true) => Ok(Some(PullPolicy::Rebase)),
         Ok(false) => Ok(Some(PullPolicy::Merge)),
-        Err(error) if error.code() == ErrorCode::NotFound && ff_merge => {
+        Err(error) if error.code() == ErrorCode::NotFound && ff == PullFastForward::Never => {
             Ok(Some(PullPolicy::Merge))
         }
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
@@ -199,7 +221,10 @@ fn pull_branch_with_conflict_policy(
     {
         return Ok(outcome);
     }
-    if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? {
+    let no_ff =
+        request.policy == PullPolicy::Merge && configured_pull_ff(&repo)? == PullFastForward::Never;
+    if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? && !no_ff
+    {
         if cancelled() {
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
@@ -224,7 +249,7 @@ fn pull_branch_with_conflict_policy(
         return Ok(outcome);
     }
     if request.policy == PullPolicy::Merge {
-        let merged = start_merge(repo_path, &tracking, false, None)?;
+        let merged = start_merge(repo_path, &tracking, no_ff, None)?;
         if abort_conflicts
             && matches!(
                 merged.status,

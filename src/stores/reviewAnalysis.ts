@@ -50,6 +50,8 @@ export interface ReviewAnalysisFailure {
 export interface ReviewAnalysisRecord {
   analysis: ReviewAnalysis | null
   density: ReviewDensity
+  savedDensity: ReviewDensity
+  preferencesLoading: boolean
   expandedNodes: ReviewNodeId[]
   loading: boolean
   analyzing: boolean
@@ -65,6 +67,7 @@ interface ReviewAnalysisState {
   activeScopeKey: string | null
   transient: ReviewAnalysisRecord
   requestGeneration: number
+  densityGeneration: number
   selectedDiff: DiffFile | null
   selectedAnchor: ReviewAnchor | null
   diffLoading: boolean
@@ -146,6 +149,8 @@ function emptyRecord(): ReviewAnalysisRecord {
   return {
     analysis: null,
     density: REVIEW_DEFAULT_DENSITY,
+    savedDensity: REVIEW_DEFAULT_DENSITY,
+    preferencesLoading: false,
     expandedNodes: [],
     loading: false,
     analyzing: false,
@@ -156,6 +161,8 @@ function emptyRecord(): ReviewAnalysisRecord {
   }
 }
 
+const densityWrites = new WeakMap<object, Promise<void>>()
+
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
     records: {},
@@ -163,6 +170,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     activeScopeKey: null,
     transient: emptyRecord(),
     requestGeneration: 0,
+    densityGeneration: 0,
     selectedDiff: null,
     selectedAnchor: null,
     diffLoading: false,
@@ -198,21 +206,27 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async restorePreferences(scope: ReviewAnalysisScope, key: string, generation: number): Promise<void> {
       const record = this.activate(scope)
+      record.preferencesLoading = true
       try {
         const [density, expandedNodes] = await Promise.all([
           getReviewDensity(scope.providerAccountId),
           getReviewNodeExpansions(scope),
         ])
         if (!this.isCurrent(key, generation) || this.activeScopeKey !== reviewAnalysisScopeKey(scope)) return
-        if (density !== null) record.density = density
+        if (density !== null) {
+          record.density = density
+          record.savedDensity = density
+        }
         record.expandedNodes = expandedNodes ?? []
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
+      } finally {
+        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
       }
     },
     async load(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
@@ -251,7 +265,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
@@ -287,13 +301,26 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     async updateDensity(request: SetReviewDensityRequest): Promise<void> {
       const scopeKey = this.activeScopeKey
       const record = this.active
-      if (scopeKey === null || record.analysis === null || record.analysis.scope.providerAccountId !== request.providerAccountId) return
-      try {
-        const density = await setReviewDensity(request)
-        if (this.activeScopeKey === scopeKey) record.density = density
-      } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey) fail(record, reason)
+      if (scopeKey === null || record.preferencesLoading || record.analysis === null
+        || record.analysis.scope.providerAccountId !== request.providerAccountId) return
+      const generation = ++this.densityGeneration
+      record.density = request.density
+      const write = async (): Promise<void> => {
+        try {
+          const density = await setReviewDensity(request)
+          record.savedDensity = density
+          if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
+        } catch (reason: unknown) {
+          if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) {
+            record.density = record.savedDensity
+            fail(record, reason)
+          }
+        }
       }
+      const previousWrite = densityWrites.get(this)
+      const saving = previousWrite === undefined ? write() : previousWrite.then(write)
+      densityWrites.set(this, saving)
+      await saving
     },
     async updateNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<void> {
       const scopeKey = this.activeScopeKey

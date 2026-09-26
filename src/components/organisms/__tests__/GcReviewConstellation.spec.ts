@@ -470,6 +470,14 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('setDensity')?.[0]).toEqual([{ providerAccountId: 'account-1', density: '1x' }])
   })
 
+  it('disables density selection while preferences load', async () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x', densityBusy: true } })
+    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="radio"]')
+    expect(options.every((option) => option.attributes('disabled') !== undefined)).toBe(true)
+    await options[1]?.trigger('click')
+    expect(wrapper.emitted('setDensity')).toBeUndefined()
+  })
+
   it('keeps only the selected stack files on the canvas', () => {
     const plan = analysis()
     const scoped = mount(GcReviewConstellation, {

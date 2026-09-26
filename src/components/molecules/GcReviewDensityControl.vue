@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { REVIEW_DENSITY_COPY as copy, REVIEW_DENSITY_OPTIONS } from '@/constants/reviewAnalysis'
 import type { ReviewDensity } from '@/types/generated/bindings'
@@ -8,6 +8,7 @@ const props = defineProps<{ density: ReviewDensity; shown: number; folded: numbe
 
 const emit = defineEmits<{ 'update:density': [density: ReviewDensity] }>()
 
+const group = ref<HTMLDivElement | null>(null)
 const selectedIndex = computed(() => REVIEW_DENSITY_OPTIONS.findIndex((option) => option.value === props.density))
 const selectedHint = computed(() => REVIEW_DENSITY_OPTIONS[selectedIndex.value]?.hint ?? '')
 const countLabel = computed(() => props.folded === 0 ? copy.foldedNone : copy.shownFolded(props.shown, props.folded))
@@ -16,6 +17,12 @@ function choose(density: ReviewDensity): void {
   if (props.busy || density === props.density) return
   emit('update:density', density)
 }
+
+watch(() => props.density, () => {
+  if (!group.value?.contains(document.activeElement)) return
+  const target = group.value.children.item(selectedIndex.value)
+  if (target instanceof HTMLButtonElement) target.focus()
+}, { flush: 'post' })
 
 function moveFocus(delta: 1 | -1): void {
   if (props.busy) return
@@ -30,7 +37,7 @@ function moveFocus(delta: 1 | -1): void {
 <template>
   <div class="review-density-control">
     <p class="review-density-label">{{ copy.label }}</p>
-    <div class="review-density-options" role="radiogroup" :aria-label="copy.groupLabel">
+    <div ref="group" class="review-density-options" role="radiogroup" :aria-label="copy.groupLabel">
       <button
         v-for="option in REVIEW_DENSITY_OPTIONS"
         :key="option.value"

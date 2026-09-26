@@ -44,4 +44,39 @@ describe('GcReviewDensityControl', () => {
     await options[1]?.trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.emitted('update:density')?.[0]).toEqual(['10x'])
   })
+
+  it('keeps focus with the checked radio while a request is pending or fails', async () => {
+    const wrapper = mount(GcReviewDensityControl, {
+      props: { density: '1x', shown: 12, folded: 3, busy: false },
+      attachTo: document.body,
+    })
+
+    try {
+      const selected = wrapper.get('[role="radio"][aria-checked="true"]')
+      const options = wrapper.findAll('[role="radio"]')
+      selected.element.focus()
+      expect(document.activeElement).toBe(selected.element)
+
+      await selected.trigger('keydown', { key: 'ArrowRight' })
+      expect(wrapper.emitted('update:density')?.[0]).toEqual(['10x'])
+      expect(document.activeElement).toBe(selected.element)
+      expect(wrapper.get('[role="radio"][aria-checked="true"]').element).toBe(selected.element)
+
+      await selected.trigger('keydown', { key: 'ArrowLeft' })
+      expect(wrapper.emitted('update:density')?.[1]).toEqual(['0.1x'])
+      expect(document.activeElement).toBe(selected.element)
+
+      await wrapper.setProps({ density: '10x' })
+      expect(wrapper.get('[role="radio"][aria-checked="true"]').element).toBe(document.activeElement)
+      expect(options.map((option) => option.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
+
+      await options[2]?.trigger('keydown', { key: 'ArrowLeft' })
+      expect(wrapper.emitted('update:density')?.[2]).toEqual(['1x'])
+
+      await wrapper.setProps({ density: '1x' })
+      expect(wrapper.get('[role="radio"][aria-checked="true"]').element).toBe(document.activeElement)
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

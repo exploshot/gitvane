@@ -1,5 +1,6 @@
 import type { DefinitionEntry, DefinitionSection } from '@/constants/definitionList'
 import type { SettingsSectionId } from '@/constants/settings'
+import { UI_LOCALE } from '@/constants/locale'
 import type { IconName } from '@/constants/shell'
 import type { AdvisoryBundleProvenance, DependencyInsight, DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
 
@@ -180,7 +181,7 @@ export function dependencyFetchedAt(millis: number | null): string {
   if (millis === null || !Number.isSafeInteger(millis)) return DEPENDENCY_DETAIL_COPY.timestampUnavailable
   const date = new Date(millis)
   if (!Number.isFinite(date.getTime())) return DEPENDENCY_DETAIL_COPY.timestampUnavailable
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date)
+  return new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date)
 }
 
 export function dependencyDefinitionSections(

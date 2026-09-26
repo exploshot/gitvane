@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { TrackerColor, TrackerIssueOutcome } from '@/types/generated/bindings'
 import type { IssueHoverTarget } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
+import { UI_LOCALE } from '@/constants/locale'
 
 const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: TrackerIssueOutcome | null }>()
 const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: []; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
@@ -27,7 +28,7 @@ function color(value: TrackerColor | null): string | undefined {
 function date(value: number): string {
   const date = new Date(value)
   if (!Number.isSafeInteger(value) || !Number.isFinite(date.getTime())) return copy.invalidDate
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
+  return new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
 }
 let positioning = 0
 async function position(): Promise<void> {

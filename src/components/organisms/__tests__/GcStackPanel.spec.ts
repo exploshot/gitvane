@@ -30,6 +30,7 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
+import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import {
@@ -369,7 +370,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
       .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged, STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied])
-    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString()))
+    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString(UI_LOCALE)))
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 

@@ -6,6 +6,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import { UI_LOCALE } from '@/constants/locale'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
@@ -100,7 +101,7 @@ async function onApprove(): Promise<void> {
                 </button>
                 <span role="status" class="text-gc-10 text-tx3">{{ digestFeedback[artifact.sha256] === 'copied' ? copy.digestCopied : digestFeedback[artifact.sha256] === 'failed' ? copy.digestCopyFailed : '' }}</span>
               </dd>
-              <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString() }} {{ copy.bytesSuffix }}</dd>
+              <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>
             </dl>
           </div>
         </section>

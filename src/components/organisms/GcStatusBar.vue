@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { INDEX_COPY } from '@/constants/indexedHistory'
+import { UI_LOCALE } from '@/constants/locale'
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
@@ -51,7 +52,7 @@ const indexingDescription = computed(() => {
   const progress = indexing.value
   if (progress === null) return ''
   const total = progress.totalCount
-  return `${progress.indexedCount.toLocaleString()}${total !== null && total > 0 ? ` / ${total.toLocaleString()}` : ''} ${INDEX_COPY.indexed}. ${INDEX_COPY.indexingDetail}`
+  return `${progress.indexedCount.toLocaleString(UI_LOCALE)}${total !== null && total > 0 ? ` / ${total.toLocaleString(UI_LOCALE)}` : ''} ${INDEX_COPY.indexed}. ${INDEX_COPY.indexingDetail}`
 })
 
 function openSessionSettings(): void {

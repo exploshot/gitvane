@@ -13,6 +13,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY, SHELL_COPY } from '@/constants/copy'
+import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -25,7 +26,7 @@ const showAll = ref(false)
 const query = ref('')
 const filteredRepositories = computed(() => repositories.value.filter((recent) => recent.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const visibleRepositories = computed(() => (showAll.value || query.value.length > 0) ? filteredRepositories.value : filteredRepositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
-const dateFormatter = new Intl.DateTimeFormat(undefined, OPENED_DATE_FORMAT)
+const dateFormatter = new Intl.DateTimeFormat(UI_LOCALE, OPENED_DATE_FORMAT)
 </script>
 
 <template>

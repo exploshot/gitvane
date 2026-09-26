@@ -168,7 +168,7 @@ fn stash_refusals_preserve_codes_and_serialize_only_discriminants() {
     for (reason, wire_reason) in cases {
         assert_mapping(
             Error::StashMutationRefused { operation: "apply_stash", reason },
-            IpcErrorCode::Unknown,
+            IpcErrorCode::StashMutationRefused,
             "stash",
             wire_reason,
         );
@@ -197,7 +197,7 @@ fn submodule_url_refusals_preserve_codes_and_serialize_only_discriminants() {
                 path: "private/path".into(),
                 reason,
             },
-            IpcErrorCode::Unknown,
+            IpcErrorCode::SubmoduleUrlUnusable,
             "submoduleUrl",
             wire_reason,
         );
@@ -218,7 +218,7 @@ fn submodule_removal_refusals_preserve_codes_and_serialize_only_discriminants() 
     for (reason, wire_reason) in cases {
         assert_mapping(
             Error::SubmoduleRemovalRefused { path: "private/path".into(), reason },
-            IpcErrorCode::Unknown,
+            IpcErrorCode::SubmoduleRemovalRefused,
             "submoduleRemoval",
             wire_reason,
         );
@@ -263,7 +263,7 @@ fn subtree_mutation_refusals_preserve_codes_and_serialize_only_discriminants() {
                 prefix: "vendor/lib".into(),
                 reason,
             },
-            IpcErrorCode::Unknown,
+            IpcErrorCode::SubtreeMutationRefused,
             "subtreeMutation",
             wire_reason,
         );
@@ -292,7 +292,7 @@ fn subtree_trailer_refusals_preserve_codes_and_serialize_only_discriminants() {
     for (reason, wire_reason) in cases {
         assert_mapping(
             Error::SubtreeTrailerMalformed { commit_oid: "private-oid".into(), reason },
-            IpcErrorCode::Unknown,
+            IpcErrorCode::SubtreeTrailerMalformed,
             "subtreeTrailer",
             wire_reason,
         );
@@ -351,7 +351,7 @@ fn unrelated_errors_and_rollback_wrappers_do_not_claim_a_direct_refusal() {
     assert_eq!(
         serde_json::to_value(IpcError::from(wrapped)).unwrap(),
         json!({
-            "code": "unknown", "message": message
+            "code": "subtree_rollback_failed", "message": message
         })
     );
 }

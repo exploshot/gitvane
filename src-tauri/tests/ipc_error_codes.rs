@@ -1,0 +1,96 @@
+use std::path::PathBuf;
+
+use ngg::error::{IpcError, IpcErrorCode};
+use shared_errors::{
+    BranchRemovalRejection, Error, StashMutationRefusal, SubmoduleRemovalRefusal,
+    SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
+};
+
+#[test]
+fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
+    let cases = [
+        (Error::RepositoryLeaseHandoffRefused, IpcErrorCode::RepositoryLeaseHandoffRefused),
+        (Error::RebasePlanEmpty, IpcErrorCode::RebasePlanEmpty),
+        (
+            Error::RebasePlanCommitOutsideRange { oid: "outside".into() },
+            IpcErrorCode::RebasePlanCommitOutsideRange,
+        ),
+        (
+            Error::RebasePlanDuplicateCommit { oid: "duplicate".into() },
+            IpcErrorCode::RebasePlanDuplicateCommit,
+        ),
+        (
+            Error::RebasePlanMissingCommit { oid: "missing".into() },
+            IpcErrorCode::RebasePlanMissingCommit,
+        ),
+        (
+            Error::RebasePlanIllegalReorder { merge_oid: "merge".into() },
+            IpcErrorCode::RebasePlanIllegalReorder,
+        ),
+        (
+            Error::RebaseConflict {
+                commit_oid: "commit".into(),
+                paths: vec!["conflict".into()],
+                sequencer_path: PathBuf::from("sequencer"),
+            },
+            IpcErrorCode::RebaseConflict,
+        ),
+        (
+            Error::BranchRemoval { reason: Box::new(BranchRemovalRejection::BaseRefMalformed) },
+            IpcErrorCode::BranchRemoval,
+        ),
+        (
+            Error::SubmoduleUrlUnusable {
+                operation: "init_submodule",
+                path: "submodule".into(),
+                reason: SubmoduleUrlRefusal::Missing,
+            },
+            IpcErrorCode::SubmoduleUrlUnusable,
+        ),
+        (
+            Error::SubtreeTrailerMalformed {
+                commit_oid: "commit".into(),
+                reason: SubtreeTrailerRejection::PrefixEmpty,
+            },
+            IpcErrorCode::SubtreeTrailerMalformed,
+        ),
+        (
+            Error::SubtreeMutationRefused {
+                operation: "add_subtree",
+                prefix: "vendor/lib".into(),
+                reason: SubtreeMutationRefusal::PrefixAbsolute,
+            },
+            IpcErrorCode::SubtreeMutationRefused,
+        ),
+        (
+            Error::GitRefNotFound { operation: "resolve", git_ref: "missing".into() },
+            IpcErrorCode::GitRefNotFound,
+        ),
+        (
+            Error::SubmoduleRemovalRefused {
+                path: "submodule".into(),
+                reason: SubmoduleRemovalRefusal::GitmodulesSectionMissing,
+            },
+            IpcErrorCode::SubmoduleRemovalRefused,
+        ),
+        (
+            Error::StashMutationRefused {
+                operation: "apply_stash",
+                reason: StashMutationRefusal::NoLocalChanges,
+            },
+            IpcErrorCode::StashMutationRefused,
+        ),
+        (
+            Error::SubtreeRollbackFailed {
+                operation: "add_subtree",
+                prefix: "vendor/lib".into(),
+                original: Box::new(Error::Git { operation: "merge", detail: "failed".into() }),
+                rollback_detail: "failed".into(),
+            },
+            IpcErrorCode::SubtreeRollbackFailed,
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(IpcError::from(error).code, expected);
+    }
+}

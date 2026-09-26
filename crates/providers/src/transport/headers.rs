@@ -1,10 +1,13 @@
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use reqwest::header::HeaderMap;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_inbox::MAX_CONDITIONAL_VALIDATOR_BYTES;
 
+use crate::contract::time::Timestamp;
+
 pub const MAX_HEADER_DIGITS: usize = 18;
+const MAX_RETRY_AFTER_DATE_BYTES: usize = 128;
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
@@ -21,7 +24,7 @@ pub const MAX_POLL_INTERVAL_SECONDS: u64 = 3_600;
 
 const DECIMAL_RADIX: u64 = 10;
 const ASCII_ZERO: u8 = b'0';
-const MALFORMED_NUMERIC_HEADER: &str = "provider numeric header is malformed";
+pub const MALFORMED_NUMERIC_HEADER: &str = "provider numeric header is malformed";
 const MALFORMED_POLL_INTERVAL: &str = "provider poll interval header is malformed";
 const WEAK_ETAG_PREFIX: &[u8] = b"W/";
 const ETAG_QUOTE: u8 = b'"';
@@ -82,6 +85,19 @@ pub fn numeric_header(headers: &HeaderMap, name: &str) -> Result<Option<u64>> {
 
 pub fn first_numeric_header(headers: &HeaderMap, names: &[&str]) -> Result<Option<u64>> {
     resolved(read_first_numeric_header(headers, names))
+}
+
+pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Option<u64> {
+    if raw.len() > MAX_RETRY_AFTER_DATE_BYTES {
+        return None;
+    }
+    let date =
+        std::str::from_utf8(raw).ok().and_then(|value| httpdate::parse_http_date(value).ok())?;
+    let seconds = match date.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs(),
+        Err(_) => return Some(0),
+    };
+    Some(seconds.saturating_sub(now.seconds_since_epoch()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

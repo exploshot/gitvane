@@ -90,6 +90,8 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
 }
 const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
+const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
+const RETRY_AFTER_DATE_WAIT_SECONDS: u64 = 120;
 fn retry_now() -> Timestamp {
     Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
 }
@@ -544,11 +546,11 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
         classify_status(StatusCode::FORBIDDEN, &headers),
         Some(ConnectionFailure::RateLimited)
     );
-    let rate = RateLimit::from_headers(&headers).unwrap();
+    let rate = RateLimit::from_headers(&headers, || Ok(retry_now())).unwrap();
     assert!(rate.exhausted());
     assert_eq!(rate.retry_after_seconds, Some(30));
     headers.insert("retry-after", HeaderValue::from_static("invalid"));
-    assert!(RateLimit::from_headers(&headers).is_err());
+    assert!(RateLimit::from_headers(&headers, || Ok(retry_now())).is_err());
     let mut malformed = HeaderMap::new();
     malformed.insert("x-ratelimit-remaining", HeaderValue::from_static("not-a-number"));
     assert_eq!(
@@ -573,13 +575,21 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
 }
 
 #[test]
+fn rate_limit_metadata_accepts_an_http_date_retry_after() {
+    let mut headers = HeaderMap::new();
+    headers.insert("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
+    let rate = RateLimit::from_headers(&headers, || Ok(retry_now())).unwrap();
+    assert_eq!(rate.retry_after_seconds, Some(RETRY_AFTER_DATE_WAIT_SECONDS));
+}
+
+#[test]
 fn malformed_rate_limit_headers_preserve_numeric_header_errors() {
     let cases = ["x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"];
     assert!(cases.len() >= 4);
     for name in cases {
         let mut headers = HeaderMap::new();
         headers.insert(name, HeaderValue::from_static("invalid"));
-        match RateLimit::from_headers(&headers) {
+        match RateLimit::from_headers(&headers, || Ok(retry_now())) {
             Err(Error::Validation { reason }) => {
                 assert_eq!(reason, "provider numeric header is malformed", "{name}");
             }
@@ -1419,6 +1429,20 @@ async fn pagination_fetches_each_page_with_bound_credentials() {
         assert_eq!(request.headers().get("private-token").unwrap(), SECRET);
         assert!(request.headers().get("private-token").unwrap().is_sensitive());
     }
+}
+
+#[tokio::test]
+async fn pagination_keeps_a_successful_page_with_an_http_date_retry_after() {
+    let mut reply = response(json!([{"id": 1}])).unwrap();
+    reply.headers.insert("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let page = client.page(&["projects"], &[], PageCursor::First).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0]["id"], 1);
+    assert!(page.rate_limit.retry_after_seconds.is_some());
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]

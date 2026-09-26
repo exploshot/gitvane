@@ -3,7 +3,7 @@ use super::*;
 const ID: &str = "1111111111111111111111111111111111111111";
 const PARENT: &str = "2222222222222222222222222222222222222222";
 const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
-const BODY_FILE: &str = "body";
+const BODY_FILE: &str = "fake-git.body";
 
 fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();

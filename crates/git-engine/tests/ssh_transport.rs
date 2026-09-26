@@ -5,6 +5,9 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::PermissionsExt;
+
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -198,9 +201,10 @@ fn fetch(repo: &git2::Repository) -> Result<shared_types::FetchOutcome, Error> {
 }
 
 fn script(path: &Path, body: &str) -> PathBuf {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    path.to_path_buf()
+    let executable = script_fixture::write_executable(path, body);
+    assert!(std::fs::symlink_metadata(&executable).unwrap().file_type().is_symlink());
+    assert!(script_fixture::body_path(&executable).is_file());
+    executable
 }
 
 fn local_transport(fixture: &BareRemoteFixture) -> PathBuf {
@@ -579,6 +583,8 @@ fn ssh_push_and_delete_report_ignored_hook_warnings() {
     let fixture = BareRemoteFixture::new("ssh-ignored-hook-warning");
     local_transport(&fixture);
     let hook = fixture.local.path().join("hooks/pre-push");
+    std::fs::remove_file(&hook).unwrap();
+    std::fs::write(&hook, b"").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
     let expected = vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }];
     let new = advance_local(&fixture);

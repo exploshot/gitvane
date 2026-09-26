@@ -1,2 +1,2 @@
 #!/bin/sh
-exec /bin/sh "${0%/*}/body" "$@"
+exec /bin/sh "${0}.body" "$@"

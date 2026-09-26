@@ -1,6 +1,9 @@
 #![cfg(unix)]
 
-use std::{env, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{env, path::Path, process::Command};
+
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
 
 const GIT: &str = "git";
 const EXPECTED_ADD_PATH_COUNT: usize = 3;
@@ -32,14 +35,10 @@ fn worktree_add_paths_succeed_without_hook_or_git_hook_subcommand() {
         .expect("Git executable is on PATH");
     let shim_directory = tempfile::tempdir().expect("shim directory exists");
     let shim = shim_directory.path().join(GIT);
-    std::fs::write(
+    script_fixture::write_executable(
         &shim,
         "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = hook ]; then exit 1; fi\ndone\nexec \"$REAL_GIT\" \"$@\"\n",
-    )
-    .expect("shim is writable");
-    let mut permissions = std::fs::metadata(&shim).expect("shim exists").permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&shim, permissions).expect("shim is executable");
+    );
     let paths = [shim_directory.path().to_path_buf()]
         .into_iter()
         .chain(env::split_paths(&search_path))

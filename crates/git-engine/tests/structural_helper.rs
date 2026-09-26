@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -88,9 +89,7 @@ fn framed_response(blobs: &StructuralBlobs<'_>, stale: bool) -> Vec<u8> {
 
 fn script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("executable script");
-    path
+    script_fixture::write_executable(&path, &format!("#!/bin/sh\n{body}\n"))
 }
 
 #[test]

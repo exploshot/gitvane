@@ -355,14 +355,11 @@ fn missing_identity_refuses_revert_before_changing_checkout() {
 #[cfg(unix)]
 #[test]
 fn failing_prepare_commit_msg_hook_restores_checkout_for_cli_and_gui_revert() {
-    use std::os::unix::fs::PermissionsExt;
-
     for (name, gui) in [("revert-hook-cli", false), ("revert-hook-gui", true)] {
         let fixture = fixture(name);
         let (alpha, beta) = linear_history(&fixture);
         let hook = fixture.local.path().join("hooks").join(PREPARE_COMMIT_MSG_HOOK);
-        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::script_fixture::write_executable(&hook, "#!/bin/sh\nexit 1\n");
         let workdir = fixture.local.workdir().unwrap();
         let before = snapshot(workdir);
         assert!(before.len() >= 2);

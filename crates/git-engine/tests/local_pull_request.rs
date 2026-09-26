@@ -1171,13 +1171,10 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     let hooks = local.path().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("pre-push");
-    std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    common::script_fixture::write_executable(&hook, "#!/bin/sh\nexit 0\n");
+    #[cfg(not(unix))]
+    std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
     local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     let advanced_main = commit(&local, Some(MAIN_REF), &[root], "main\n", "main");
     local.set_head(MAIN_REF).unwrap();

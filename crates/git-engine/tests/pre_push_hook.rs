@@ -180,6 +180,8 @@ fn non_executable_hook_allows_push() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
+    fs::remove_file(&hook).unwrap();
+    fs::write(&hook, b"").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
     let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
     assert_eq!(outcome.warnings.len(), 1);
@@ -213,6 +215,8 @@ fn ignored_hook_advice_can_be_disabled() {
 
     let fixture = fixture_with_topic(true, CODE_FILE);
     let hook = fixture.local.path().join("hooks/pre-push");
+    fs::remove_file(&hook).unwrap();
+    fs::write(&hook, b"").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
     fixture.local.config().unwrap().set_bool("advice.ignoredHook", false).unwrap();
     let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
@@ -292,6 +296,8 @@ fn remote_branch_delete_reports_ignored_hook() {
 
     let fixture = BareRemoteFixture::new("pre-push-delete-warning");
     let hook = fixture.local.path().join("hooks/pre-push");
+    fs::remove_file(&hook).unwrap();
+    fs::write(&hook, b"").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
     let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     let request = DeleteRemoteBranchRequest {

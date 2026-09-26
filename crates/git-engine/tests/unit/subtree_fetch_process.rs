@@ -13,7 +13,7 @@ const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
 const ACCEPT_BUDGET: Duration = Duration::from_secs(4);
 const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
-const BODY_FILE: &str = "body";
+const BODY_FILE: &str = "fake-git.body";
 const STDERR_OUTPUT_PREFIX: &str = "fixture-stderr:";
 
 fn program(directory: &Path, body: &str) -> PathBuf {

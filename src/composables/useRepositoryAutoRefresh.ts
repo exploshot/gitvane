@@ -128,6 +128,9 @@ function createTabController(
           }
           accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
+        } else if (!refreshed && alive && current === generation && path === repoPath.value) {
+          pendingInvalidation = true
+          deferred = true
         }
       }
     } catch (reason: unknown) {

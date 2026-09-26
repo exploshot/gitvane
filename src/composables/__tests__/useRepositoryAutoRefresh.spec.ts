@@ -273,7 +273,7 @@ describe('automatic repository refresh', () => {
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })
-  it('keeps a changed token pending while staging blocks refresh and retries on the next poll', async () => {
+  it('retries a changed-token refresh as soon as staging clears', async () => {
     const { store, refresh } = setup()
     await flushPromises()
     expect(store.refreshState).toBe('ready')
@@ -290,10 +290,9 @@ describe('automatic repository refresh', () => {
     expect(store.refreshError).toBeNull()
 
     delete store.stagingPending['file']
-    await nextTick()
-    expect(refresh).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(3)
+    expect(getToken).toHaveBeenCalledTimes(3)
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })

@@ -14,8 +14,7 @@ const COMMAND: &str = "diff";
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
-const MULTIPLE_PATHS_UNSUPPORTED: &str =
-    "an explicit path filter accepts at most one path outside --stat";
+const MULTIPLE_PATHS_UNSUPPORTED: &str = "--hunks accepts at most one explicit path filter";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 
@@ -68,13 +67,13 @@ pub async fn run(
     if name_only {
         return files(target, diff_target, paths).await;
     }
-    let mut requested = paths.into_iter();
-    match (requested.next(), requested.next()) {
-        (None, _) => full(target, diff_target).await,
-        (Some(path), None) => single_file(target, diff_target, path).await,
-        (Some(_), Some(_)) => {
-            Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into())
-        }
+    if paths.iter().any(String::is_empty) {
+        return full(target, diff_target, false).await;
+    }
+    match paths.as_slice() {
+        [] => full(target, diff_target, true).await,
+        [path] => single_file(target, diff_target, path.clone()).await,
+        _ => multiple_files(target, diff_target, paths).await,
     }
 }
 
@@ -156,12 +155,25 @@ async fn target_selector(
     Ok(DiffTarget::WorkdirToIndex)
 }
 
-async fn full(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
-    let ReadResult::Diff(files) = &result else {
+async fn full(
+    target: &Target,
+    diff_target: DiffTarget,
+    show_empty_message: bool,
+) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
+    let ReadResult::Diff(mut files) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::diff_patch(files))
+    if !show_empty_message {
+        let tracked = tracked_paths(target, diff_target).await?;
+        retain_tracked(&mut files, &tracked);
+    }
+    let text = if files.is_empty() && !show_empty_message {
+        String::new()
+    } else {
+        views::diff_patch(&files)
+    };
+    Output::new(COMMAND, &ReadResult::Diff(files), text)
 }
 
 async fn single_file(
@@ -182,6 +194,30 @@ async fn single_file(
     Output::new(COMMAND, &ReadResult::DiffFile(file), text)
 }
 
+async fn multiple_files(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for path in paths {
+        for file in selected_files(target, diff_target.clone(), &path).await? {
+            if seen.insert((file.old_path.clone(), file.new_path.clone())) {
+                files.push(file);
+            }
+        }
+    }
+    files.sort_by(|left, right| {
+        left.new_path
+            .as_deref()
+            .or(left.old_path.as_deref())
+            .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
+    });
+    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
+    Output::new(COMMAND, &ReadResult::Diff(files), text)
+}
+
 async fn selected_files(
     target: &Target,
     diff_target: DiffTarget,
@@ -195,28 +231,37 @@ async fn selected_files(
     };
     let mut selected: Vec<_> =
         files.into_iter().filter(|file| diff_file_matches(file, path)).collect();
-    if selected.is_empty()
-        || (!path.ends_with('/')
-            && selected.iter().any(|file| diff_file_exactly_matches(file, path)))
+    if selected.is_empty() {
+        return Ok(selected);
+    }
+    if !matches!(diff_target, DiffTarget::WorkdirToIndex)
+        && !path.ends_with('/')
+        && selected.iter().any(|file| diff_file_exactly_matches(file, path))
     {
         return Ok(selected);
     }
+    let tracked = tracked_paths(target, diff_target).await?;
+    retain_tracked(&mut selected, &tracked);
+    Ok(selected)
+}
+
+async fn tracked_paths(
+    target: &Target,
+    diff_target: DiffTarget,
+) -> Result<HashSet<String>, Failure> {
     let result =
         target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
     let ReadResult::DiffFiles(summaries) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    let tracked: HashSet<_> = summaries
-        .into_iter()
-        .filter(|file| path_entry_matches(file, path))
-        .flat_map(|file| [file.old_path, file.new_path])
-        .flatten()
-        .collect();
-    selected.retain(|file| {
+    Ok(summaries.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect())
+}
+
+fn retain_tracked(files: &mut Vec<DiffFile>, tracked: &HashSet<String>) {
+    files.retain(|file| {
         file.old_path.as_ref().is_some_and(|old| tracked.contains(old))
             || file.new_path.as_ref().is_some_and(|new| tracked.contains(new))
     });
-    Ok(selected)
 }
 
 async fn files(

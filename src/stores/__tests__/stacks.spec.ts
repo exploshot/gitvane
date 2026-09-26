@@ -292,6 +292,27 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
   })
 
+  it('reuses a submission query key with increasing sequences', async () => {
+    const stack = diamondStackFixture()
+    const preview = submissionPreviewFixture(stack.id)
+    const store = useStacksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(preview))
+    mockCommands.confirmStackSubmission.mockResolvedValue(ok(submissionReceiptFixture()))
+
+    expect(await store.previewSubmission(repoPath, stack)).toBe(true)
+    const firstPreview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
+    expect(await store.confirmSubmission(repoPath, firstPreview)).toBe(true)
+    expect(await store.previewSubmission(repoPath, stack)).toBe(true)
+    const secondPreview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
+    expect(await store.confirmSubmission(repoPath, secondPreview)).toBe(true)
+
+    const first = mockCommands.confirmStackSubmission.mock.calls[0]?.[1]
+    const second = mockCommands.confirmStackSubmission.mock.calls[1]?.[1]
+    expect(first?.queryKey).toBe(second?.queryKey)
+    expect(second?.sequence).toBe(first.sequence + 1)
+  })
+
   it('accepts rejected receipts carrying provider bindings', async () => {
     const stack = diamondStackFixture()
     const preview = submissionPreviewFixture(stack.id)

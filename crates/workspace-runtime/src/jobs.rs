@@ -31,6 +31,7 @@ const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
 const JOB_CAPACITY: usize = 128;
+const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
@@ -64,6 +65,7 @@ enum ReadClass {
 struct State {
     closed: bool,
     anonymous_sequence: u32,
+    latest_sequences: HashMap<String, u32>,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
@@ -233,6 +235,7 @@ impl GitScheduler {
                 state: Mutex::new(State {
                     closed: false,
                     anonymous_sequence: 0,
+                    latest_sequences: HashMap::new(),
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
@@ -459,11 +462,20 @@ impl GitScheduler {
         }
         if explicit {
             if state
-                .records
-                .keys()
-                .any(|id| id.query_key == job.query_key && id.sequence >= job.sequence)
+                .latest_sequences
+                .get(&job.query_key)
+                .is_some_and(|sequence| *sequence >= job.sequence)
             {
                 return Err(invalid("job sequence must increase"));
+            }
+            let sequence_capacity = self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD;
+            if !state.latest_sequences.contains_key(&job.query_key)
+                && state.latest_sequences.len() >= sequence_capacity
+            {
+                return Err(Error::SchedulerSaturated {
+                    queued: state.latest_sequences.len() as u32,
+                    capacity: sequence_capacity as u32,
+                });
             }
             for (id, old) in &state.records {
                 if id.query_key == job.query_key {
@@ -510,6 +522,9 @@ impl GitScheduler {
             }),
         });
         state.order.push_back(job.clone());
+        if explicit {
+            state.latest_sequences.insert(job.query_key.clone(), job.sequence);
+        }
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match kind {

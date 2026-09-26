@@ -4,6 +4,7 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
+use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -66,6 +67,62 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
         Ok(_) => panic!("occupied repository lease was acquired"),
         Err(error) => error,
     };
+    assert!(matches!(
+        error,
+        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+            if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
+    ));
+}
+
+#[tokio::test]
+async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let backend = RepositoryLocalLeaseBackend::new(scope.clone(), admission.clone()).unwrap();
+    let incumbent = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(INCUMBENT_LEASE_ID).unwrap(),
+        INCUMBENT_OWNER.to_owned(),
+        INCUMBENT_TASK.to_owned(),
+    )
+    .unwrap();
+    let lease_request = RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        incumbent,
+    )
+    .unwrap();
+    let _permit = backend.try_acquire(lease_request).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
+    let scheduler = GitScheduler::default();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let error = execute_guarded_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::PurgeHistory { request },
+        None,
+        gate,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(
         error,
         Error::WorktreeOccupiedByAgent { owner, task_id, .. }
@@ -588,8 +645,14 @@ fn release_preserves_repository_lease_error_codes() {
             "repository_lease_malformed_control_record",
         ),
         (LeaseError::NotFound, "repository_lease_not_found"),
+        (LeaseError::ForeignOwner, "repository_lease_foreign_owner"),
+        (LeaseError::Capacity, "repository_lease_capacity"),
+        (LeaseError::InvalidInput, "repository_lease_invalid_input"),
+        (LeaseError::InvalidClock, "repository_lease_invalid_clock"),
+        (LeaseError::GenerationExhausted, "repository_lease_generation_exhausted"),
+        (LeaseError::RandomUnavailable, "repository_lease_random_unavailable"),
     ];
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 12);
     for (failure, expected_code) in cases {
         let gate = LeaseMutationAdmission::new(scope.clone(), leases.clone()).with_test_hook(
             Arc::new(ClassifiedReleaseFailure(std::sync::Mutex::new(Some(failure)))),
@@ -597,6 +660,9 @@ fn release_preserves_repository_lease_error_codes() {
         let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
         let error = guard.execute_with_publication(&mut |_| Ok(())).unwrap_err();
         assert_eq!(error.code(), expected_code);
-        assert_ne!(error.class(), shared_errors::ErrorClass::InvalidInput);
+        assert_eq!(
+            error.class() == shared_errors::ErrorClass::InvalidInput,
+            expected_code == "repository_lease_invalid_input"
+        );
     }
 }

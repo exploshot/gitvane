@@ -18,12 +18,12 @@ const visible = computed(() => record.value !== null && remoteConnectionBannerVi
 const host = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
 const message = computed(() => {
   const health = record.value?.health
-  if (health === undefined || health.status !== 'disconnected') return ''
-  return REMOTE_CONNECTION_BANNER_COPY[health.reason](host.value)
+  if (health === undefined) return ''
+  if (health.status === 'reconnecting') return REMOTE_CONNECTION_BANNER_COPY.reconnecting(host.value)
+  if (health.status === 'disconnected') return REMOTE_CONNECTION_BANNER_COPY[health.reason](host.value)
+  return ''
 })
 
-// see NGG-264: this always opens a new remote session, not a resumed one -
-// there is no wire-level Reconnecting state or session-resume command.
 async function connectAgain(): Promise<void> {
   const current = record.value
   if (current === null || connections.connecting) return
@@ -43,6 +43,7 @@ async function connectAgain(): Promise<void> {
     <GcIcon name="remote" size="control" />
     <span class="min-w-0 flex-1 truncate">{{ message }}</span>
     <button
+      v-if="record?.health.status === 'disconnected'"
       type="button"
       data-ui="remote-connection.connect-again"
       :disabled="connections.connecting"

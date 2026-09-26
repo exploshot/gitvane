@@ -202,6 +202,27 @@ impl RepositoryLocalLeaseBackend {
         established(&lock, &state, &control)?;
         Ok(Some(frame(&control, &state.instance, state.lock)?.record))
     }
+    pub(crate) fn retire_broken(&self, lease_id: &str) -> LeaseResult<()> {
+        self.validate()?;
+        let _arbiter = arbiter(self)?;
+        let (lock, state) = existing_lock(self)?;
+        let mut control = existing_control(self)?;
+        established(&lock, &state, &control)?;
+        flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+        let old = frame(&control, &state.instance, state.lock)?;
+        if old.record.holder().lease_id().to_hex() == lease_id
+            && old.record.status() == RepositoryLeaseStatus::Broken
+        {
+            let record = RepositoryLeaseControlRecord::new(
+                old.record.holder().clone(),
+                old.record.worktree_path().to_path_buf(),
+                old.record.fence(),
+                RepositoryLeaseStatus::Released,
+            )?;
+            write_frame(&mut control, old, record, self)?;
+        }
+        flock(&control, FlockOperation::Unlock).map_err(io)
+    }
     fn validate(&self) -> LeaseResult<()> {
         self.scope
             .validate_repository_admission(&self.admission)
@@ -366,9 +387,15 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             return Ok(());
         }
         let validation = self.backend.validate();
-        self.close_record(true)?;
-        flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
-        validation
+        let close = self.close_record(true);
+        let release = match close {
+            Ok(()) => flock(&self.lock, FlockOperation::Unlock).map_err(io),
+            Err(error) => Err(error),
+        };
+        match validation {
+            Ok(()) => release,
+            Err(error) => Err(error),
+        }
     }
 }
 impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {

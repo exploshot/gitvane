@@ -1,7 +1,8 @@
-use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
     CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
@@ -33,6 +34,7 @@ const RESULT_MISMATCH: &str = "repository mutation response does not match its o
 const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
     "unresolved local review thread count exceeds this platform";
 const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
+const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -135,6 +137,15 @@ pub enum MutationOperation {
     AbortRevert {},
     HistoryEdit {
         edit: HistoryEdit,
+    },
+    PurgeHistory {
+        request: PurgeRequest,
+    },
+    UndoHistoryPurge {
+        purge_id: String,
+    },
+    FinalizeHistoryPurge {
+        purge_id: String,
     },
 
     StageFile {
@@ -265,6 +276,9 @@ pub enum MutationResult {
     ContinueRevert(CommitOutcome),
     AbortRevert(CommitOutcome),
     HistoryEdit(RebaseExecution),
+    PurgeHistory(PurgeReport),
+    UndoHistoryPurge(PurgeReport),
+    FinalizeHistoryPurge(()),
 
     StageFile(()),
     UnstageFile(()),
@@ -338,6 +352,9 @@ impl MutationOperation {
             Self::ContinueRevert { .. } => "continue_revert",
             Self::AbortRevert { .. } => "abort_revert",
             Self::HistoryEdit { .. } => "apply_history_edit",
+            Self::PurgeHistory { .. } => "purge_history",
+            Self::UndoHistoryPurge { .. } => "undo_history_purge",
+            Self::FinalizeHistoryPurge { .. } => "finalize_history_purge",
             Self::StageFile { .. } => "stage_file",
             Self::UnstageFile { .. } => "unstage_file",
             Self::UnstagePaths { .. } => "unstage_paths",
@@ -397,6 +414,9 @@ impl MutationResult {
         into_continue_revert => ContinueRevert: CommitOutcome,
         into_abort_revert => AbortRevert: CommitOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
+        into_purge_history => PurgeHistory: PurgeReport,
+        into_undo_history_purge => UndoHistoryPurge: PurgeReport,
+        into_finalize_history_purge => FinalizeHistoryPurge: (),
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),
@@ -466,6 +486,9 @@ impl MutationResult {
                 | (Self::ContinueRevert(_), MutationOperation::ContinueRevert { .. })
                 | (Self::AbortRevert(_), MutationOperation::AbortRevert { .. })
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
+                | (Self::PurgeHistory(_), MutationOperation::PurgeHistory { .. })
+                | (Self::UndoHistoryPurge(_), MutationOperation::UndoHistoryPurge { .. })
+                | (Self::FinalizeHistoryPurge(_), MutationOperation::FinalizeHistoryPurge { .. })
                 | (Self::StageFile(_), MutationOperation::StageFile { .. })
                 | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
                 | (Self::UnstagePaths(_), MutationOperation::UnstagePaths { .. })
@@ -573,8 +596,13 @@ where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
     let common = admission.common().to_path_buf();
+    let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
+        MutationInterruption::ResumableAtSafePoint
+    } else {
+        MutationInterruption::Unsupported
+    };
     scheduler
-        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
+        .run_mutation(interruption, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint()?;
@@ -588,10 +616,30 @@ where
                     external_checkpoint()?;
                     publication()
                 };
-                result =
-                    Some(admission.with_binding(|| {
-                        dispatch_mutation(path, operation.clone(), &checkpoint)
-                    })?);
+                let progress = |completed: usize, total: usize| {
+                    context.checkpoint_mutation_safe_point()?;
+                    let completed = u32::try_from(completed).map_err(|_| Error::Validation {
+                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                    })?;
+                    let total = u32::try_from(total).map_err(|_| Error::Validation {
+                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                    })?;
+                    context.report(completed, Some(total))?;
+                    checkpoint()
+                };
+                let begin_publication = || {
+                    checkpoint()?;
+                    context.begin_mutation_publication()
+                };
+                result = Some(admission.with_binding(|| {
+                    dispatch_mutation(
+                        path,
+                        operation.clone(),
+                        &checkpoint,
+                        &progress,
+                        &begin_publication,
+                    )
+                })?);
                 Ok(())
             })?;
             result.ok_or_else(|| Error::Validation {
@@ -605,6 +653,8 @@ fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(usize, usize) -> Result<(), Error>,
+    begin_publication: &dyn Fn() -> Result<(), Error>,
 ) -> Result<MutationResult, Error> {
     checkpoint()?;
     match operation {
@@ -720,6 +770,23 @@ fn dispatch_mutation(
         }
         MutationOperation::HistoryEdit { edit } => {
             git_engine::apply_history_edit(path, &edit).map(MutationResult::HistoryEdit)
+        }
+        MutationOperation::PurgeHistory { request } => {
+            git_engine::history_purge::purge_history_with_publication(
+                Path::new(path),
+                &request,
+                progress,
+                begin_publication,
+            )
+            .map(MutationResult::PurgeHistory)
+        }
+        MutationOperation::UndoHistoryPurge { purge_id } => {
+            git_engine::history_purge::undo_history_purge(Path::new(path), &purge_id)
+                .map(MutationResult::UndoHistoryPurge)
+        }
+        MutationOperation::FinalizeHistoryPurge { purge_id } => {
+            git_engine::history_purge::finalize_history_purge(Path::new(path), &purge_id)
+                .map(MutationResult::FinalizeHistoryPurge)
         }
 
         MutationOperation::StageFile { path: file } => git_engine::stage_file_with_retry(

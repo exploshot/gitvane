@@ -15,6 +15,8 @@ pub enum DaemonArtifactTarget {
     Aarch64UnknownLinuxMusl,
     #[serde(rename = "x86_64-unknown-linux-musl")]
     X86_64UnknownLinuxMusl,
+    #[serde(rename = "aarch64-apple-darwin")]
+    Aarch64AppleDarwin,
 }
 
 impl DaemonArtifactTarget {
@@ -22,6 +24,7 @@ impl DaemonArtifactTarget {
         match value {
             "aarch64-unknown-linux-musl" => Ok(Self::Aarch64UnknownLinuxMusl),
             "x86_64-unknown-linux-musl" => Ok(Self::X86_64UnknownLinuxMusl),
+            "aarch64-apple-darwin" => Ok(Self::Aarch64AppleDarwin),
             _ => Err(DaemonArtifactError::InvalidManifest),
         }
     }
@@ -30,16 +33,20 @@ impl DaemonArtifactTarget {
         match self {
             Self::Aarch64UnknownLinuxMusl => "aarch64-unknown-linux-musl",
             Self::X86_64UnknownLinuxMusl => "x86_64-unknown-linux-musl",
+            Self::Aarch64AppleDarwin => "aarch64-apple-darwin",
         }
     }
 
     pub fn os(self) -> &'static str {
-        "linux"
+        match self {
+            Self::Aarch64UnknownLinuxMusl | Self::X86_64UnknownLinuxMusl => "linux",
+            Self::Aarch64AppleDarwin => "macos",
+        }
     }
 
     pub fn arch(self) -> &'static str {
         match self {
-            Self::Aarch64UnknownLinuxMusl => "aarch64",
+            Self::Aarch64UnknownLinuxMusl | Self::Aarch64AppleDarwin => "aarch64",
             Self::X86_64UnknownLinuxMusl => "x86_64",
         }
     }

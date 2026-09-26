@@ -98,7 +98,7 @@ enum ChildStream {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum LeaseResult {
     Leases(Vec<RepositoryLeaseView>),
-    Lease(LeaseRecord),
+    Lease(Box<LeaseRecord>),
 }
 
 pub async fn run(
@@ -128,12 +128,12 @@ async fn break_lease(target: &Target, lease_id: &str) -> Result<Output, Failure>
     let local = target.local()?;
     let admission = local.admission()?;
     let view = break_repository_lease(local.scope(), admission, lease_id)?;
-    let result = LeaseResult::Lease(LeaseRecord {
+    let result = LeaseResult::Lease(Box::new(LeaseRecord {
         lease: view.clone(),
         command_reply: None,
         child: None,
         release_failure: None,
-    });
+    }));
     Output::new(BREAK_COMMAND, &result, views::leases(std::slice::from_ref(&view)))
 }
 
@@ -149,12 +149,12 @@ async fn take(
     let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
     let view = hold.view().clone();
     if command.is_empty() {
-        let result = LeaseResult::Lease(LeaseRecord {
+        let result = LeaseResult::Lease(Box::new(LeaseRecord {
             lease: view.clone(),
             command_reply: None,
             child: None,
             release_failure: None,
-        });
+        }));
         let output =
             Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
         let waited = match write_early(&output, global.json) {
@@ -252,7 +252,7 @@ fn lease_output(
     let text = views::leases(std::slice::from_ref(&lease));
     Output::new(
         RELEASE_COMMAND,
-        &LeaseResult::Lease(LeaseRecord { lease, command_reply, child, release_failure }),
+        &LeaseResult::Lease(Box::new(LeaseRecord { lease, command_reply, child, release_failure })),
         text,
     )
 }

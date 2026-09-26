@@ -1,12 +1,13 @@
-use crate::remote_consent::{intent_consent_request, DaemonDeploymentConsent};
+use crate::remote_consent::DaemonDeploymentConsent;
 use crate::{
-    discover_ssh_host, prepare_and_launch, stage_daemon, Cancellation, OwnedRemoteDaemon,
-    RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    discover_ssh_host, prepare_and_launch, resolve_ssh_deployment_target, stage_daemon,
+    Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
+    TransportLimits, VerifiedDaemonArtifact,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
+use shared_types::remote_consent::{RemoteDeploymentTarget, MAX_REMOTE_CONSENT_ARTIFACTS};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcOperation, REMOTE_PROTOCOL_VERSION,
 };
@@ -15,7 +16,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
-const MAX_ARTIFACTS: usize = 2;
 const NONCE_BYTES: usize = 16;
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(360);
 const TUNNEL_START: Duration = Duration::from_secs(30);
@@ -24,7 +24,6 @@ const CLIENT_GRACE: Duration = Duration::from_secs(5);
 const CLEANUP_OBSERVATION: Duration = Duration::from_secs(45);
 type Result<T> = std::result::Result<T, Error>;
 
-/// Backend-resolved SSH trust and verified artifacts; never deserialize renderer paths.
 pub struct SshConnectConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
@@ -124,13 +123,31 @@ where
 {
     validate_artifacts(&config.artifacts)?;
     config.limits.validate()?;
-    let consent_token =
-        config.consent.authorize(&intent_consent_request(&intent, &config.artifacts)?)?;
+    let target = RemoteDeploymentTarget::new(
+        intent.host().to_owned(),
+        intent.user().map(str::to_owned),
+        intent.port(),
+    )?;
+    let ssh_binary = config.ssh_binary.clone();
+    let resolved =
+        tokio::task::spawn_blocking(move || resolve_ssh_deployment_target(&ssh_binary, &target))
+            .await
+            .map_err(|_| Error::ConsentUnreadable)??;
+    let deployment_intent = intent.with_destination(
+        intent.host().to_owned(),
+        resolved.user().ok_or(Error::ConsentUnreadable)?.to_owned(),
+        resolved.port(),
+    )?;
+    let request = crate::daemon_deployment_consent_request(resolved.clone(), &config.artifacts)?;
+    let consent_token = config.consent.authorize(&request)?;
     cancelled(&stop)?;
     let staging = SshStagingConfig {
         ssh_binary: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
-        intent: intent.clone(),
+        intent: deployment_intent.clone(),
+        pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
     };
     let capabilities = discover_ssh_host(&staging, &consent_token).await?;
     cancelled(&stop)?;
@@ -147,7 +164,7 @@ where
             Err(cleanup) => Err(combine(Error::Cancelled, cleanup)),
         };
     }
-    let daemon = prepare_and_launch(staged, intent.clone()).await?;
+    let daemon = prepare_and_launch(staged, deployment_intent.clone()).await?;
     if stop.requested() {
         return Err(stop_daemon(daemon, Error::Cancelled).await);
     }
@@ -155,8 +172,11 @@ where
         ssh_binary: config.ssh_binary,
         known_hosts: config.known_hosts,
         host: intent.host().to_owned(),
-        user: intent.user().map(str::to_owned),
-        port: intent.port(),
+        user: deployment_intent.user().map(str::to_owned),
+        port: deployment_intent.port(),
+        pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
         remote_socket: PathBuf::from(daemon.socket_path()),
         startup_timeout: TUNNEL_START,
     };
@@ -223,7 +243,7 @@ where
     Ok(OwnedRemoteConnection { parts: Some(parts), catalog, runtime: Handle::current() })
 }
 fn validate_artifacts(artifacts: &[Arc<VerifiedDaemonArtifact>]) -> Result<()> {
-    if artifacts.is_empty() || artifacts.len() > MAX_ARTIFACTS {
+    if artifacts.is_empty() || artifacts.len() > MAX_REMOTE_CONSENT_ARTIFACTS {
         return Err(Error::InvalidIntent { field: "artifacts" });
     }
     for (index, artifact) in artifacts.iter().enumerate() {

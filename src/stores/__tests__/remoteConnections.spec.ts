@@ -10,9 +10,12 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
+const { useWorkspaceStore } = await import('@/stores/workspace')
+const { useRepositoryStore } = await import('@/stores/repository')
 
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
-const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const SESSION = 'session_a_1234567'
+const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
 
 function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog {
   return {
@@ -111,6 +114,36 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     await store.connect(DRAFT)
     return store
   }
+
+  it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue(undefined)
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    const old = { schemaVersion: 1 as const, endpoint: ENDPOINT,
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345' }
+    store.applyEvent({ ...old, event: { type: 'reconnecting' } })
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'reconnecting' })
+    expect(workspace.commitDraftFor(tab, ENDPOINT)?.summary).toBe('Unsent summary')
+    const nextSession = 'session_b_1234567'
+    const newEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_67890/grant_12345678901`
+    store.applyEvent({ ...old, event: { type: 'reconnected', catalog: catalog({
+      sessionId: 'session_b_1234567', incarnation: 'incarnation_67890',
+      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901', label: 'gitvane' }],
+    }) } })
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(store.recordFor(newEndpoint)?.health).toEqual({ status: 'connected' })
+    expect(workspace.tabFor(tab)?.repoPath).toBe(newEndpoint)
+    expect(workspace.commitDraftFor(tab, newEndpoint)?.summary).toBe('Unsent summary')
+    expect(workspace.commitDraftFor(tab, newEndpoint)?.revision).toBe(revision)
+    expect(load).toHaveBeenCalledWith(newEndpoint, tab)
+  })
 
   it('transitions a connected record to invalidated on an Invalidated event', async () => {
     const store = await connected()

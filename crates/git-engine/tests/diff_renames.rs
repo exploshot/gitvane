@@ -1,5 +1,5 @@
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git2::{Oid, Repository, Signature};
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
@@ -19,6 +19,18 @@ const SECOND_OLD_PATH: &str = "other_old.txt";
 const SECOND_NEW_PATH: &str = "other_new.txt";
 const SECOND_ORIGINAL: &str = "another1\nanother2\nanother3\nother line\n";
 const SECOND_EDITED: &str = "another1\nanother2\nanother3\nother line\nmore text\n";
+
+const SCOPED_PATH: &str = "selected.txt";
+const CORRUPT_OLD_PATH: &str = "rename-source.txt";
+const CORRUPT_NEW_PATH: &str = "rename-destination.txt";
+const CORRUPT_BODY: &str = "rename candidate body\nwith another line\n";
+const CORRUPT_EDITED_BODY: &str = "rename candidate body\nwith another line\nand an edit\n";
+const OBJECT_DIRECTORY: &str = "objects";
+const OBJECT_PREFIX_HEX_LEN: usize = 2;
+const SCOPED_ADDED_PATH: &str = "selected-added.txt";
+const SCOPED_DELETED_PATH: &str = "selected-deleted.txt";
+const SECOND_SCOPED_ADDED_PATH: &str = "second-selected-added.txt";
+const UNRELATED_UNREADABLE_PATH: &str = "unrelated-unreadable.txt";
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -73,15 +85,7 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
     for selected in [OLD_PATH, NEW_PATH] {
         let files =
             git_engine::get_diff_path_with_checkpoint(path, target, selected, &|| Ok(())).unwrap();
-        assert_eq!(files.len(), EXPECTED_RENAME_FILES);
-        if matches!(target, DiffTarget::TreeToWorkdir { .. }) {
-            assert_rename(&files);
-        } else {
-            assert_eq!(
-                files[0].status,
-                if selected == OLD_PATH { DiffFileStatus::Deleted } else { DiffFileStatus::Added }
-            );
-        }
+        assert_rename(&files);
         let file = git_engine::get_diff_file(path, target, selected).unwrap();
         assert_rename(&[file]);
         let stats = git_engine::get_diff_file_stats(path, target, &[selected.to_string()]).unwrap();
@@ -99,7 +103,7 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
 }
 
 #[test]
-fn selected_paths_match_path_limited_git_diff_while_full_files_detect_renames() {
+fn selected_rename_matches_both_paths_after_similarity_detection() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
@@ -118,6 +122,112 @@ fn selected_paths_match_path_limited_git_diff_while_full_files_detect_renames() 
         path,
         &DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() },
     );
+}
+
+#[test]
+fn selected_modified_file_does_not_read_unrelated_rename_candidate() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(SCOPED_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, SCOPED_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    std::fs::write(temp.path().join(SCOPED_PATH), EDITED).unwrap();
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    index.add_path(Path::new(SCOPED_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    assert!(git_engine::get_diff(repo_path, &target).is_err());
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SCOPED_PATH, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), EXPECTED_RENAME_FILES);
+    assert_eq!(selected[0].new_path.as_deref(), Some(SCOPED_PATH));
+    let file = git_engine::get_diff_file(repo_path, &target, SCOPED_PATH).unwrap();
+    assert_eq!(file.new_path.as_deref(), Some(SCOPED_PATH));
+}
+
+#[test]
+fn selected_addition_and_deletion_reuse_rename_lookup_for_the_same_tree_pair() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(SCOPED_DELETED_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, SCOPED_DELETED_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    std::fs::remove_file(temp.path().join(SCOPED_DELETED_PATH)).unwrap();
+    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), EDITED).unwrap();
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(SCOPED_DELETED_PATH)).unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(SCOPED_ADDED_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    let first = git_engine::get_diff_file(repo_path, &target, SCOPED_ADDED_PATH).unwrap();
+    assert_eq!(first.status, DiffFileStatus::Added);
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    assert!(git_engine::get_diff(repo_path, &target).is_err());
+    let added = git_engine::get_diff_file(repo_path, &target, SCOPED_ADDED_PATH).unwrap();
+    let deleted = git_engine::get_diff_file(repo_path, &target, SCOPED_DELETED_PATH).unwrap();
+    assert_eq!(added.status, DiffFileStatus::Added);
+    assert_eq!(deleted.status, DiffFileStatus::Deleted);
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_tree_to_workdir_addition_does_not_read_unrelated_file_content() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let head = commit(&repo, None);
+    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), EDITED).unwrap();
+    stage(&repo, SCOPED_ADDED_PATH);
+    std::fs::write(temp.path().join(SECOND_SCOPED_ADDED_PATH), EDITED).unwrap();
+    stage(&repo, SECOND_SCOPED_ADDED_PATH);
+    let unrelated = temp.path().join(UNRELATED_UNREADABLE_PATH);
+    std::fs::write(&unrelated, CORRUPT_BODY).unwrap();
+    std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let path = temp.path().to_str().unwrap();
+    let target = DiffTarget::TreeToWorkdir { sha: head.to_string() };
+    for selected_path in [SCOPED_ADDED_PATH, SECOND_SCOPED_ADDED_PATH] {
+        let selected = git_engine::get_diff_file(path, &target, selected_path).unwrap();
+        assert_eq!(selected.status, DiffFileStatus::Added);
+        assert_eq!(selected.new_path.as_deref(), Some(selected_path));
+    }
+    std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]
@@ -464,4 +574,184 @@ fn path_selection_includes_file_and_new_descendant_in_a_range() {
     assert!(files.iter().any(|file| {
         file.status == DiffFileStatus::Added && file.new_path.as_deref() == Some(CHILD)
     }));
+}
+
+#[test]
+fn directory_selection_preserves_rename_with_non_utf8_filename() {
+    const OLD_DIRECTORY: &str = "old";
+    const OLD_DIRECTORY_SELECTION: &str = "old/";
+    const NEW_DIRECTORY: &str = "new";
+    const RAW_NAME: &[u8] = b"non-utf8-\xff.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir(temp.path().join(OLD_DIRECTORY)).unwrap();
+    let old_path = Path::new(OLD_DIRECTORY).join(std::ffi::OsStr::from_bytes(RAW_NAME));
+    std::fs::write(temp.path().join(&old_path), ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(&old_path).unwrap();
+    index.write().unwrap();
+    let old = commit(&repo, None);
+
+    std::fs::create_dir(temp.path().join(NEW_DIRECTORY)).unwrap();
+    let new_path = Path::new(NEW_DIRECTORY).join(std::ffi::OsStr::from_bytes(RAW_NAME));
+    std::fs::rename(temp.path().join(&old_path), temp.path().join(&new_path)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(&old_path).unwrap();
+    index.add_path(&new_path).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let files = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        OLD_DIRECTORY_SELECTION,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(files.len(), EXPECTED_RENAME_FILES);
+    assert_eq!(files[0].status, DiffFileStatus::Renamed);
+}
+
+#[test]
+fn cached_renames_keep_unrelated_missing_blob_out_of_selected_diff() {
+    const SELECTED: &str = "selected.txt";
+    const VANISHED: &str = "vanished.txt";
+    const RENAMED: &str = "renamed.txt";
+    const INDEX_STAGE: i32 = 0;
+    const EXPECTED_CACHED_DIFF_FILES: usize = 2;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(VANISHED), ORIGINAL).unwrap();
+    stage(&repo, VANISHED);
+    let old = commit(&repo, None);
+    let blob = repo.index().unwrap().get_path(Path::new(VANISHED), INDEX_STAGE).unwrap().id;
+    std::fs::rename(temp.path().join(VANISHED), temp.path().join(RENAMED)).unwrap();
+    std::fs::write(temp.path().join(RENAMED), EDITED).unwrap();
+    std::fs::write(temp.path().join(SELECTED), OTHER_ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(VANISHED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.add_path(Path::new(SELECTED)).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    let listed = git_engine::list_diff_files(repo_path, &target).unwrap();
+    assert_eq!(listed.len(), EXPECTED_CACHED_DIFF_FILES);
+    assert_eq!(
+        listed.iter().filter(|file| file.status == DiffFileStatus::Renamed).count(),
+        EXPECTED_RENAME_FILES
+    );
+    let seeded =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SELECTED, &|| Ok(()))
+            .unwrap();
+    assert_eq!(seeded.len(), EXPECTED_RENAME_FILES);
+    let object_id = blob.to_string();
+    let object = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    assert!(object.exists());
+    std::fs::remove_file(object).unwrap();
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SELECTED, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), EXPECTED_RENAME_FILES);
+    assert_eq!(selected[0].new_path.as_deref(), Some(SELECTED));
+}
+
+#[test]
+fn uncached_rename_lookup_reports_unrelated_missing_blob() {
+    const SELECTED: &str = "selected-addition.txt";
+    const VANISHED: &str = "unrelated-source.txt";
+    const RENAMED: &str = "unrelated-destination.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(VANISHED), ORIGINAL).unwrap();
+    stage(&repo, VANISHED);
+    let old = commit(&repo, None);
+    let blob = repo.index().unwrap().get_path(Path::new(VANISHED), 0).unwrap().id;
+    std::fs::rename(temp.path().join(VANISHED), temp.path().join(RENAMED)).unwrap();
+    std::fs::write(temp.path().join(SELECTED), OTHER_ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(VANISHED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.add_path(Path::new(SELECTED)).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&blob.to_string()[..OBJECT_PREFIX_HEX_LEN])
+        .join(&blob.to_string()[OBJECT_PREFIX_HEX_LEN..]);
+    assert!(object.exists());
+    std::fs::remove_file(object).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    assert!(matches!(
+        git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, SELECTED),
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
+}
+
+#[test]
+fn selected_rename_reports_similarity_failure_instead_of_showing_an_addition() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, OLD_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    rename_without_edit(&repo, temp.path());
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
+}
+
+#[test]
+fn selected_rename_reports_missing_similarity_object() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    let missing = repo.index().unwrap().get_path(Path::new(OLD_PATH), 0).unwrap().id;
+    rename(&repo, temp.path());
+    let new = commit(&repo, Some(old));
+    let object_id = missing.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
 }

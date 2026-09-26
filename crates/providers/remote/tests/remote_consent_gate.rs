@@ -10,7 +10,7 @@ use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{decode_remote_connect_intent, RemoteConnectIntent};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
-    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_RUNTIME_PATH, REMOTE_CONSENT_STAGING_PATH,
+    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_STAGING_PATH,
 };
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use std::fs;
@@ -44,6 +44,15 @@ struct Refuse;
 impl DaemonDeploymentConsent for Refuse {
     fn evaluate(&self, _: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         Err(RemoteConnectError::ConsentMissing)
+    }
+}
+
+#[derive(Default)]
+struct Permit(Mutex<Vec<RemoteDeploymentConsentRequest>>);
+impl DaemonDeploymentConsent for Permit {
+    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
+        self.0.lock().unwrap().push(request.clone());
+        Ok(())
     }
 }
 
@@ -96,7 +105,7 @@ impl Fixture {
         let marker = root.path().join(SHIM_MARKER);
         fs::write(
             &staged_ssh_binary,
-            format!("#!/bin/sh\nprintf 'invoked\\n' > '{}'\nexit 99\n", marker.to_str().unwrap()),
+            format!("#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n", marker.to_str().unwrap()),
         )
         .unwrap();
         fs::set_permissions(&staged_ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE))
@@ -141,6 +150,17 @@ impl Fixture {
             "host": HOST,
             "user": USER,
             "port": PORT,
+            "repository": {"label": "Fixture", "path": self.repository()},
+        });
+        decode_remote_connect_intent(&serde_json::to_vec(&wire).unwrap()).unwrap()
+    }
+
+    fn alias_intent(&self) -> RemoteConnectIntent {
+        let wire = serde_json::json!({
+            "schemaVersion": 1,
+            "host": "box",
+            "user": null,
+            "port": 0,
             "repository": {"label": "Fixture", "path": self.repository()},
         });
         decode_remote_connect_intent(&serde_json::to_vec(&wire).unwrap()).unwrap()
@@ -265,6 +285,116 @@ async fn consent_for_the_offered_digest_lets_the_connect_reach_the_capability_pr
 }
 
 #[tokio::test]
+async fn approved_alias_pins_the_destination_during_deployment() {
+    let fixture = Fixture::new();
+    let marker = fixture.ssh_marker();
+    let ssh_config = fixture.root.path().join("ssh-config");
+    fs::write(
+        &ssh_config,
+        "Host box\n  HostName server-b.example.test\n  HostKeyAlias server-b.example.test\n  ProxyCommand ssh -W %h:%p gateway.example.test\n",
+    )
+    .unwrap();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\nproxycommand ssh -W %%h:%%p gateway.example.test\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\nexit 99\n",
+            ssh_config.display(),
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let permit = Arc::new(Permit::default());
+    let config = fixture.config(vec![artifact], permit.clone());
+
+    let result = connect_owned_remote::<RepositoryOperation, RepositoryResult>(
+        config,
+        fixture.alias_intent(),
+    )
+    .await;
+    assert!(result.is_err());
+    let requests = permit.0.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].host(), "server-a.example.test");
+    assert_eq!(requests[0].user(), Some("alice"));
+    assert_eq!(requests[0].port(), 2222);
+    assert_eq!(requests[0].proxy_command(), Some("ssh -W %h:%p gateway.example.test"));
+    let effective = fs::read_to_string(marker).unwrap();
+    assert!(effective.lines().any(|line| line == "hostname server-a.example.test"));
+    assert!(effective.lines().any(|line| line == "hostkeyalias server-b.example.test"));
+    assert!(effective.lines().any(|line| line == "user alice"));
+    assert!(effective.lines().any(|line| line == "port 2222"));
+    assert!(effective.lines().any(|line| line.starts_with("proxycommand ssh -W ")));
+}
+
+#[tokio::test]
+async fn changed_alias_requires_new_consent_before_deployment() {
+    let fixture = Fixture::new();
+    let marker = fixture.ssh_marker();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-b.example.test\\nuser bob\\nport 2222\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let approved_target = RemoteDeploymentTarget::new(
+        "server-a.example.test".to_owned(),
+        Some("alice".to_owned()),
+        PORT,
+    )
+    .unwrap();
+    let approved_request = providers_remote::daemon_deployment_consent_request(
+        approved_target,
+        std::slice::from_ref(&artifact),
+    )
+    .unwrap();
+    let grant = RemoteDeploymentConsentGrant::approve(&approved_request, GRANTED_AT).unwrap();
+    let config = fixture.config(vec![artifact], Arc::new(Recorded(grant)));
+
+    let result = connect_owned_remote::<RepositoryOperation, RepositoryResult>(
+        config,
+        fixture.alias_intent(),
+    )
+    .await;
+    assert!(matches!(result, Err(RemoteConnectError::ConsentMissing)));
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn changed_proxy_route_requires_new_consent_before_deployment() {
+    let fixture = Fixture::new();
+    let marker = fixture.ssh_marker();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\nproxycommand ssh -W %%h:%%p gateway-b\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let approved_target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT)
+        .unwrap()
+        .with_proxy_command(Some("ssh -W %h:%p gateway-a".to_owned()))
+        .unwrap();
+    let approved_request = providers_remote::daemon_deployment_consent_request(
+        approved_target,
+        std::slice::from_ref(&artifact),
+    )
+    .unwrap();
+    let grant = RemoteDeploymentConsentGrant::approve(&approved_request, GRANTED_AT).unwrap();
+    let error = attempt(&fixture, vec![artifact], Arc::new(Recorded(grant))).await;
+    assert!(matches!(error, RemoteConnectError::ConsentMissing));
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
 async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the_remote_path() {
     let fixture = Fixture::new();
     let artifact = fixture.bundle("bundle-a", "digest a");
@@ -289,7 +419,7 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     assert_eq!(request.artifacts()[0].binary_version, env!("CARGO_PKG_VERSION"));
     let rendered = serde_json::to_value(request).unwrap();
     assert_eq!(rendered["remoteExecutableName"], REMOTE_CONSENT_EXECUTABLE_NAME);
-    assert_eq!(rendered["remoteRuntimePath"], REMOTE_CONSENT_RUNTIME_PATH);
+    assert!(rendered["remoteRuntimePath"].is_null());
     assert_eq!(rendered["runsAsInvokingSshUser"], true);
     assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
     assert_eq!(rendered["stagingMayRemainAfterInterruptedUpload"], true);
@@ -326,6 +456,9 @@ async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts(
         ssh_binary: fixture.ssh_binary.clone(),
         known_hosts: fixture.known_hosts.clone(),
         intent: fixture.intent(),
+        pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
     };
     let outcome = discover_ssh_host(&staging, &token).await;
     match &outcome {

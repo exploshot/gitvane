@@ -491,6 +491,36 @@ fn changed_control_character_names_list_and_refresh_stats() {
         );
     }
 }
+
+#[test]
+fn changed_control_character_names_can_be_selected() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for path in CONTROL_NAME_PATHS {
+        write_file(directory.path(), path, INITIAL_CONTENT);
+    }
+    let mut index = repo.index().expect("index");
+    for path in CONTROL_NAME_PATHS {
+        index.add_path(std::path::Path::new(path)).expect("stage original file");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    for path in CONTROL_NAME_PATHS {
+        write_file(directory.path(), path, CHANGED_CONTENT);
+    }
+    let repo_path = directory.path().to_str().expect("UTF-8 repository path");
+    for path in CONTROL_NAME_PATHS {
+        let files = git_engine::get_diff_path_with_checkpoint(
+            repo_path,
+            &DiffTarget::WorkdirToIndex,
+            path,
+            &|| Ok(()),
+        )
+        .expect("select changed path");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].new_path.as_deref(), Some(path));
+    }
+}
 #[test]
 fn path_diff_returns_no_files_for_a_clean_tracked_path() {
     let directory = tempfile::tempdir().expect("temporary directory");

@@ -17,7 +17,7 @@ const emit = defineEmits<{ committed: [] }>()
 const repository = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, notice, stagedCount } = actions
+const { pending, busy, error, notice, commitOutput, stagedCount } = actions
 const identity = useCommitIdentity()
 const { name, email, editing, loading: identityLoading, missing, error: identityError, overridden } = identity
 const summary = ref('')
@@ -167,6 +167,7 @@ defineExpose({ focus })
     <p v-if="stagedCount === 0">{{ copy.noStaged }}</p>
     <p v-if="error" role="alert" class="command-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
+    <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
     <label>{{ copy.description }}<textarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcSettingsCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
@@ -200,6 +201,7 @@ textarea { resize: vertical; }
 .checkbox { flex-direction: row; align-items: center; }
 .checkbox input { width: auto; }
 p { color: var(--gc-tx2); overflow-wrap: anywhere; font-size: var(--gc-size-11); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gc-tx2); }
 .command-error { color: var(--gc-red); }
 button, summary { cursor: pointer; }
 button { padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); font-size: var(--gc-size-12); }

@@ -10,7 +10,7 @@ const AGENT_LEASE_REMAINING_OVERFLOW: &str = "agent lease remaining duration ove
 
 /// Reads the in-process `LeaseService`; the advisory file is diagnostic
 /// only, never authority, so this never parses it. See NGG-243.
-pub fn list_active_leases(
+pub fn list_repository_leases(
     repo_path: &str,
     leases: &LeaseService,
 ) -> Result<Vec<AgentWorktreeLease>, Error> {
@@ -19,7 +19,7 @@ pub fn list_active_leases(
         .snapshot()
         .map_err(map_lease_error)?
         .into_iter()
-        .filter(|entry| entry.common == common && entry.status == LeaseStatus::Active)
+        .filter(|entry| entry.common == common)
         .map(to_dto)
         .collect()
 }

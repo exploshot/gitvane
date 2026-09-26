@@ -53,12 +53,12 @@ pub use filter::{
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_LABEL_BYTES, MAX_PR_INBOX_ACCOUNTS,
     MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
-    MAX_SERIALIZED_LABELS_JSON_BYTES, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT,
-    PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT, REPOSITORY_LIST_LIMIT,
-    REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_INBOX_FILTER_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT,
-    STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
-    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
-    STACK_OPERATION_RETENTION_LIMIT, WORKTREE_LIST_LIMIT,
+    MAX_SERIALIZED_LABELS_JSON_BYTES, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+    PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
+    REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
+    STACK_MAX_BINDINGS, STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
+    STACK_MAX_STEPS_PER_OPERATION, STACK_OPERATION_RETENTION_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use local_checks::{
     latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
@@ -157,6 +157,7 @@ pub use store::{
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_pull_request, find_pull_request_by_provider_repository_and_number,
     find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, get_local_pull_request_projection,
     get_review_analysis, get_review_analysis_for_rule_table, ingest_pull_request_page,

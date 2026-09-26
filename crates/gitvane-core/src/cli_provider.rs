@@ -62,6 +62,7 @@ pub async fn resolve_linked_account(
     sql: &SqlStore,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<LinkedAccount> {
+    let canonical_git_dir = discovery.canonical_git_dir.clone();
     let linked = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => repository,
         ForwardRepositoryLinkResolution::NoRemote
@@ -72,7 +73,9 @@ pub async fn resolve_linked_account(
         ForwardRepositoryLinkResolution::Unverified { .. } => {
             return Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED))
         }
-        ForwardRepositoryLinkResolution::Ambiguous { .. } => return Err(invalid(AMBIGUOUS_LINK)),
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            resolve_existing_link(sql, &canonical_git_dir, candidates).await?
+        }
         ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { .. } => {
             return Err(invalid(LINKED_ELSEWHERE))
         }
@@ -97,6 +100,37 @@ pub async fn resolve_linked_account(
         _ => return Err(invalid(AMBIGUOUS_PROFILE)),
     };
     Ok(LinkedAccount { profile, account, full_path: linked.full_path })
+}
+
+async fn resolve_existing_link(
+    sql: &SqlStore,
+    canonical_git_dir: &str,
+    candidates: Vec<shared_types::LinkedProviderRepository>,
+) -> Result<shared_types::LinkedProviderRepository> {
+    let path = LocalDirectoryPath::parse(canonical_git_dir)?;
+    let repository = sql.find_repository_by_canonical_git_dir(path).await?;
+    let Some(repository) = repository else {
+        return Err(invalid(AMBIGUOUS_LINK));
+    };
+    let link = sql.find_repository_provider_link_by_local_repository(repository.id).await?;
+    let Some(link) = link else {
+        return Err(invalid(AMBIGUOUS_LINK));
+    };
+    let linked_repository = sql.find_provider_repository(link.provider_repository_id).await?;
+    let Some(linked_repository) = linked_repository else {
+        return Err(invalid(AMBIGUOUS_LINK));
+    };
+    let mut matching = candidates.into_iter().filter(|candidate| {
+        candidate.provider_account_id == linked_repository.provider_account_id.as_str()
+            && candidate.full_path == linked_repository.full_path
+    });
+    let Some(selected) = matching.next() else {
+        return Err(invalid(AMBIGUOUS_LINK));
+    };
+    if matching.next().is_some() {
+        return Err(invalid(AMBIGUOUS_LINK));
+    }
+    Ok(selected)
 }
 
 fn same_account(identity: &ConnectedAccountIdentity, account: &ProviderAccountRecord) -> bool {

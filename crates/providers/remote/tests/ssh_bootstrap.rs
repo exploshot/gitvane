@@ -6,12 +6,60 @@ use providers_remote::{
 };
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;
+use std::os::fd::AsRawFd;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 #[path = "support/bootstrap.rs"]
 mod support;
 use support::Fixture;
 const HELPER: &str = "bootstrap_process_helper";
 const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
+const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
+const PIPE_LIBRARY: &str = "minimum-pipe.so";
+const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
+const F_GETPIPE_SZ: i32 = 1032;
+
+unsafe extern "C" {
+    fn fcntl(fd: i32, operation: i32, ...) -> i32;
+}
+
+fn default_pipe_capacity() -> i32 {
+    let mut child =
+        Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let input = child.stdin.take().unwrap();
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert!(capacity > 0);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    capacity
+}
+
+fn with_minimum_pipe(test_name: &str) -> bool {
+    if std::env::var_os(PIPE_TEST_CHILD).is_some() {
+        return false;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join(PIPE_LIBRARY);
+    let compiled = Command::new("cc")
+        .args(["-shared", "-fPIC", PIPE_SOURCE, "-o"])
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut preload = library.into_os_string();
+    if let Some(existing) = std::env::var_os("LD_PRELOAD") {
+        preload.push(":");
+        preload.push(existing);
+    }
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture"])
+        .env(PIPE_TEST_CHILD, "1")
+        .env("LD_PRELOAD", preload)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    true
+}
 
 #[test]
 #[ignore]
@@ -229,7 +277,7 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
 
 #[tokio::test]
 async fn bootstrap_uses_kernel_default_pipe_capacity() {
-    let expected = support::default_pipe_capacity();
+    let expected = default_pipe_capacity();
     let fixture = Fixture::new("pipe-default", HELPER);
     let staged = fixture.staged().await;
     let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
@@ -244,9 +292,7 @@ async fn bootstrap_uses_kernel_default_pipe_capacity() {
 
 #[tokio::test]
 async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete() {
-    if support::with_minimum_pipe(
-        "early_receipt_arrives_while_production_bootstrap_writer_is_incomplete",
-    ) {
+    if with_minimum_pipe("early_receipt_arrives_while_production_bootstrap_writer_is_incomplete") {
         return;
     }
     let fixture = Fixture::new("early", HELPER);

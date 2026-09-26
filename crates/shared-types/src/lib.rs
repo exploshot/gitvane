@@ -36,6 +36,7 @@ mod validated_string;
 mod validation_helpers_tests;
 
 pub mod endpoint;
+pub mod history_purge;
 pub mod local_checks;
 pub mod local_merge;
 pub mod local_review;
@@ -672,6 +673,10 @@ pub struct CommitRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CommitOutcome {
     pub commit_oid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -917,7 +922,7 @@ pub struct PushRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
     pub remote_name: String,

@@ -120,7 +120,7 @@ fn dropping_service_stops_active_worker_and_releases_callback() {
 
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::channel::<()>();
     let service = RepositoryWatchService::new(move |_| {
         let _ = &sender;
         Ok(())

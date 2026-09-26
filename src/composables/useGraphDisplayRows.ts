@@ -1,4 +1,3 @@
-import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { COMMIT_GRAPH_INVALID_LAYOUT } from '@/constants/graph'
@@ -24,7 +23,6 @@ export function graphDisplayRows(
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => values.some((value) => value.toLocaleLowerCase().includes(needle))
   if (!graphLayoutMatches(commits, layout)) throw new RangeError(COMMIT_GRAPH_INVALID_LAYOUT)
-  const worktreeLaneStart = countCommitGraphLanes(layout)
   const worktreesByHead = new Map<string, GraphWorktree[]>()
   for (const worktree of worktrees) {
     if (worktree.changeCount === 0) continue
@@ -45,7 +43,7 @@ export function graphDisplayRows(
     if (!commitMatches && matchingWorktrees.length === 0) return
     for (const worktree of matchingWorktrees) {
       const key = `worktree:${worktree.path}`
-      rows.push({ kind: 'worktree', key, worktree, graph: { sha: key, row: rows.length, lane: worktreeLaneStart + worktrees.indexOf(worktree), edges: [], worktree: true } })
+      rows.push({ kind: 'worktree', key, worktree, graph: { sha: key, row: rows.length, lane: graph.lane, edges: [], worktree: true } })
     }
     visibleCommitRows.set(commit.sha, rows.length)
     rows.push({ kind: 'commit', key: commit.sha, commit, graph: { ...graph, row: rows.length } })

@@ -5,7 +5,7 @@ use rustix::io::Errno;
 use rustix::process::{
     kill_process_group, test_kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions,
 };
-use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_types::remote_workers::{
     WorkerDroppedBytes, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerSignal,
     WorkerStream, WorkerTaskInput,
@@ -129,9 +129,16 @@ impl OwnedProcess {
     pub fn cancel(&self) {
         self.worker.cancel();
     }
-    pub async fn wait(&self) -> WorkerResult<WorkerOutcome> {
-        self.worker.wait().await?;
-        self.outcome.get().copied().ok_or(WorkerError::JoinFailed)
+    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
+        let completion = self.worker.wait().await;
+        let outcome = self.outcome.get().copied();
+        match (completion, outcome) {
+            (Ok(()), Some(outcome)) => Ok(outcome),
+            (Ok(()), None) => {
+                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            }
+            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        }
     }
 }
 

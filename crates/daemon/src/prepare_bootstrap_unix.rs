@@ -40,6 +40,7 @@ const BIN_DIRECTORY: &str = "bin";
 const INSTALL_LOCK: &str = ".bootstrap.lock";
 const CONFIG_FILE: &str = "config.json";
 const TOKEN_FILE: &str = "token";
+#[cfg(target_os = "linux")]
 const SELF_EXECUTABLE: &str = "/proc/self/exe";
 
 type Result<T> = std::result::Result<T, Error>;
@@ -71,18 +72,43 @@ pub async fn run() -> Result<()> {
 }
 
 fn compiled_target() -> Result<DaemonArtifactTarget> {
-    #[cfg(all(target_env = "musl", target_arch = "aarch64"))]
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "aarch64"))]
     {
         Ok(DaemonArtifactTarget::Aarch64UnknownLinuxMusl)
     }
-    #[cfg(all(target_env = "musl", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "x86_64"))]
     {
         Ok(DaemonArtifactTarget::X86_64UnknownLinuxMusl)
     }
-    #[cfg(not(all(target_env = "musl", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Ok(DaemonArtifactTarget::Aarch64AppleDarwin)
+    }
+    #[cfg(not(any(
+        all(target_os = "linux", target_env = "musl", target_arch = "aarch64"),
+        all(target_os = "linux", target_env = "musl", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    )))]
     {
         Err(Error::ExecutableMismatch)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn open_self_image() -> Result<File> {
+    Ok(File::from(
+        open(SELF_EXECUTABLE, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|error| io("open_self", error.into()))?,
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn open_self_image() -> Result<File> {
+    let path = std::env::current_exe().map_err(|error| io("current_exe", error))?;
+    Ok(File::from(
+        open(path.as_path(), OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|error| io("open_self", error.into()))?,
+    ))
 }
 
 fn execute(target: DaemonArtifactTarget, cancelled: &AtomicBool) -> Result<()> {
@@ -91,10 +117,7 @@ fn execute(target: DaemonArtifactTarget, cancelled: &AtomicBool) -> Result<()> {
     if request.artifact().target() != target {
         return Err(Error::ExecutableMismatch);
     }
-    let source = File::from(
-        open(SELF_EXECUTABLE, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|error| io("open_self", error.into()))?,
-    );
+    let source = open_self_image()?;
     let image = verified_image(source, request.artifact())?;
     rustix::process::umask(Mode::RWXG | Mode::RWXO);
     prepare(&request, &token, &image, cancelled, |receipt| write_receipt(receipt, cancelled))

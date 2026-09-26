@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
 import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
+import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
@@ -90,5 +91,6 @@ onBeforeUnmount(() => {
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
   <GcToastHost />
+  <GcHistoryPurgeWizard />
   <GcKeyboardShortcutsModal :open="shortcutsModalOpen" @close="closeShortcutsModal" />
 </template>

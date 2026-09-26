@@ -203,7 +203,7 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
 
     let touched = git_engine::stage_pathspec_with_retry(
         repo_path,
-        &[identity.clone()],
+        std::slice::from_ref(&identity),
         false,
         &mut git_engine::SystemIndexLockWait,
         || Ok(()),
@@ -226,7 +226,7 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
     assert!(status.entries.iter().any(|entry| entry.path == glob_identity));
     let touched = git_engine::stage_pathspec_with_retry(
         repo_path,
-        &[glob_identity.clone()],
+        std::slice::from_ref(&glob_identity),
         false,
         &mut git_engine::SystemIndexLockWait,
         || Ok(()),
@@ -236,4 +236,47 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
     let index = repo.index().unwrap();
     assert!(index.get_path(glob, 0).is_some());
     assert!(index.get_path(neighbor, 0).is_none());
+}
+
+#[test]
+fn encoded_directory_selection_includes_renamed_child() {
+    const DIRECTORY: &[u8] = b"raw-\xff";
+    const OLD_CHILD: &[u8] = b"raw-\xff/old.txt";
+    const NEW_CHILD: &[u8] = b"moved.txt";
+    const OLD_IDENTITY: &str = "git-raw-path:7261772dff2f6f6c642e747874";
+    const NEW_IDENTITY: &str = "moved.txt";
+    const DIRECTORY_IDENTITY: &str = "git-raw-path:7261772dff";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir(temp.path().join(std::ffi::OsStr::from_bytes(DIRECTORY))).unwrap();
+    let old_path = Path::new(std::ffi::OsStr::from_bytes(OLD_CHILD));
+    let new_path = Path::new(std::ffi::OsStr::from_bytes(NEW_CHILD));
+    std::fs::write(temp.path().join(old_path), ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(old_path).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Raw path test", "raw@example.invalid").unwrap();
+    let old = repo.commit(Some("HEAD"), &signature, &signature, "old", &tree, &[]).unwrap();
+    std::fs::rename(temp.path().join(old_path), temp.path().join(new_path)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(old_path).unwrap();
+    index.add_path(new_path).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.find_commit(old).unwrap();
+    let new = repo.commit(Some("HEAD"), &signature, &signature, "new", &tree, &[&parent]).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let selected = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        DIRECTORY_IDENTITY,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].status, shared_types::DiffFileStatus::Renamed);
+    assert_eq!(selected[0].old_path.as_deref(), Some(OLD_IDENTITY));
+    assert_eq!(selected[0].new_path.as_deref(), Some(NEW_IDENTITY));
 }

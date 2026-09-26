@@ -146,8 +146,8 @@ const SSH_IDENTITY_KEY: &str = "identityfile ";
 const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -F /dev/null -o IdentityFile=none -o IdentityAgent=";
-const SSH_AGENT_COMMAND_SUFFIX: &str = " -o IdentitiesOnly=no -o BatchMode=yes";
+const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -o IdentityAgent=";
+const SSH_AGENT_COMMAND_SUFFIX: &str = " -o BatchMode=yes";
 const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
 const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
@@ -198,6 +198,13 @@ pub(super) struct TransportTarget<'a> {
     pub(super) url: &'a str,
 }
 
+pub(super) struct FetchControl<'a> {
+    pub(super) tag_policy: AutotagOption,
+    pub(super) cancelled: &'a dyn Fn() -> bool,
+    pub(super) checkpoint: Option<&'a dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
+    pub(super) source: &'a dyn CredentialSource,
+}
+
 pub(super) fn effective_fetch_url(repo_path: &str, remote_name: &str) -> Result<String, Error> {
     let urls = configured_urls(repo_path, remote_name, false)?;
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
@@ -242,11 +249,9 @@ pub(super) fn fetch(
     target: TransportTarget<'_>,
     refspecs: &[String],
     request: &FetchRequest,
-    tag_policy: AutotagOption,
-    cancelled: &dyn Fn() -> bool,
-    checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
-    source: &dyn CredentialSource,
+    control: FetchControl<'_>,
 ) -> Result<(FetchOutcome, bool), Error> {
+    let FetchControl { tag_policy, cancelled, checkpoint, source } = control;
     let TransportTarget { repo_path, url } = target;
     let remote_name = &request.remote_name;
     let outcome = || FetchOutcome { remote_name: remote_name.to_owned(), updates: Vec::new() };

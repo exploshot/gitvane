@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref } from 'vue'
+import { effectScope, markRaw, nextTick, ref } from 'vue'
 
 import { makeSignature } from '@/components/molecules/__tests__/repositoryFixtures'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
@@ -43,6 +43,46 @@ function fixture(options: {
 async function settle(): Promise<void> { for (let i = 0; i < 8; i += 1) await nextTick() }
 
 describe('worktree row groups', () => {
+  it('keeps only dirty siblings at a shared HEAD', () => {
+    const dirty = worktree('/dirty', 'head-a')
+    const clean = { ...worktree('/clean', 'head-a'), changeCount: 0 }
+    const state = fixture({ worktrees: [clean, dirty], seedCommits: [commit('head-a')] })
+    expect(state.groups.value).toEqual([{ commitPosition: 0, worktrees: [dirty] }])
+    state.scope.stop()
+  })
+
+  it('requests only dirty HEAD positions and drops a group when it becomes clean', async () => {
+    commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: 7 })
+    const dirty = worktree('/dirty', 'head-a')
+    const clean = { ...worktree('/clean', 'head-b'), changeCount: 0 }
+    const state = fixture({ indexedCount: 10, worktrees: [clean, dirty] })
+    await settle()
+    expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
+    expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'snap-1', dirty.headOid)
+    expect(state.groups.value).toEqual([{ commitPosition: 7, worktrees: [dirty] }])
+    state.worktrees.value = [clean, { ...dirty, changeCount: 0 }]
+    await settle()
+    expect(state.groups.value).toEqual([])
+    state.scope.stop()
+  })
+
+  it('reuses the dirty HEAD set when only index progress changes', async () => {
+    let changeCountReads = 0
+    const dirty = markRaw({ ...worktree('/dirty', 'head'), get changeCount() { changeCountReads += 1; return 1 } })
+    const state = fixture({ worktrees: [dirty], seedCommits: [commit('head')] })
+    await settle()
+    expect(state.groups.value).toHaveLength(1)
+    expect(changeCountReads).toBeGreaterThan(0)
+    const readsBeforeProgress = changeCountReads
+    commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: 0 })
+    state.indexedCount.value = 1
+    await settle()
+    expect(state.groups.value).toHaveLength(1)
+    expect(changeCountReads).toBe(readsBeforeProgress + 1)
+    state.scope.stop()
+  })
+
+
   it('resolves cold-seed positions synchronously with zero RPC calls before indexing starts', async () => {
     const state = fixture({
       indexedCount: 0,

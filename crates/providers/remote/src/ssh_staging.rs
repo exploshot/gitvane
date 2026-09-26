@@ -1,6 +1,6 @@
 use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_capture;
-use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_pinned_host, add_port, quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -9,7 +9,11 @@ use shared_types::daemon_bootstrap::{
     DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::daemon_probe::DaemonProbeIdentity;
+use shared_types::remote_connect::valid_ssh_host;
 use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_consent::{
+    RemoteDeploymentTarget, LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT,
+};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -34,7 +38,8 @@ const UPLOAD: &str = include_str!("staging_upload.sh");
 const CLEANUP: &str = include_str!("staging_cleanup.sh");
 const PREPARE: &str = include_str!("staging_prepare.sh");
 const OWNER_GRACE: Duration = Duration::from_secs(5);
-const HOST_HEADER: &str = "GITVANE_HOST_V1";
+const HOST_HEADER: &str = "GITVANE_HOST_V2";
+const HOST_FIELDS: usize = 7;
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
 #[derive(Clone)]
@@ -42,6 +47,9 @@ pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
+    pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -50,6 +58,9 @@ struct Trust {
     host: String,
     user: Option<String>,
     port: u16,
+    pinned_host: Option<String>,
+    pinned_proxy_command: Option<String>,
+    pinned_proxy_jump: Option<String>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -67,6 +78,9 @@ impl SshHostCapabilities {
     }
     pub fn runtime_base(&self) -> &str {
         &self.runtime
+    }
+    pub fn uid(&self) -> u32 {
+        self.uid
     }
     fn arguments(&self) -> Vec<String> {
         vec![
@@ -120,15 +134,38 @@ pub async fn discover_ssh_host(
     config: &SshStagingConfig,
     _consent: &DeploymentConsentToken,
 ) -> Result<SshHostCapabilities> {
+    discover_with_trust(validate(config)?).await
+}
+
+pub async fn discover_ssh_host_for_consent(
+    target: &RemoteDeploymentTarget,
+    resolved: &RemoteDeploymentTarget,
+    ssh_binary: PathBuf,
+    known_hosts: PathBuf,
+) -> Result<SshHostCapabilities> {
+    let trust = Trust {
+        executable: ssh_binary,
+        known_hosts,
+        host: target.host().to_owned(),
+        user: resolved.user().map(str::to_owned),
+        port: resolved.port(),
+        pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
+    };
+    validate_pinned_host(&trust)?;
+    validate_trust_paths(&trust)?;
+    discover_with_trust(trust).await
+}
+
+async fn discover_with_trust(trust: Trust) -> Result<SshHostCapabilities> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
-    let trust = validate(config)?;
-    let config = config.clone();
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let task = tokio::spawn(async move {
         let capture = execute(&trust, DISCOVER, &[], Input::Empty, stop, Phase::Capability).await?;
         capture.status?;
-        decode_host_capabilities(&capture.stdout, &config)
+        decode_capabilities(&capture.stdout, trust)
     });
     observe(task, Phase::Capability).await
 }
@@ -262,26 +299,31 @@ pub fn decode_host_capabilities(
 fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::UnsupportedHost)?;
     let fields: Vec<_> = text.split('\n').collect();
-    if fields.len() != 6 || fields[0] != HOST_HEADER || !fields[5].is_empty() {
+    if fields.len() != HOST_FIELDS
+        || fields[0] != HOST_HEADER
+        || !fields[HOST_FIELDS - 1].is_empty()
+    {
         return Err(Error::UnsupportedHost);
     }
-    let target = match fields[1] {
-        "aarch64" => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
-        "x86_64" => DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+    let (target, runtime_root) = match (fields[1], fields[2]) {
+        ("linux", "aarch64") => (DaemonArtifactTarget::Aarch64UnknownLinuxMusl, LINUX_RUNTIME_ROOT),
+        ("linux", "x86_64") => (DaemonArtifactTarget::X86_64UnknownLinuxMusl, LINUX_RUNTIME_ROOT),
+        ("macos", "aarch64") => (DaemonArtifactTarget::Aarch64AppleDarwin, MACOS_RUNTIME_ROOT),
         _ => return Err(Error::UnsupportedHost),
     };
-    let uid = fields[2].parse::<u32>().map_err(|_| Error::UnsupportedHost)?;
-    if uid.to_string() != fields[2] || fields[4] != format!("/tmp/gv-{uid}") {
+    let uid = fields[3].parse::<u32>().map_err(|_| Error::UnsupportedHost)?;
+    let expected_runtime = format!("{runtime_root}/gv-{uid}");
+    if uid.to_string() != fields[3] || fields[5] != expected_runtime {
         return Err(Error::UnsupportedHost);
     }
-    path(fields[3])?;
     path(fields[4])?;
+    path(fields[5])?;
     Ok(SshHostCapabilities {
         trust,
         target,
         uid,
-        home: fields[3].to_owned(),
-        runtime: fields[4].to_owned(),
+        home: fields[4].to_owned(),
+        runtime: fields[5].to_owned(),
     })
 }
 pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeIdentity>)> {
@@ -467,22 +509,37 @@ async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {
-    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
-    path(config.ssh_binary.to_str().ok_or_else(|| invalid("local_path"))?)?;
-    let metadata = config
-        .ssh_binary
-        .metadata()
-        .map_err(|error| io(Phase::Capability, "inspect_trust_path", error))?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
-        return Err(invalid("trust_path"));
-    }
-    Ok(Trust {
+    let trust = Trust {
         executable: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
         host: config.intent.host().to_owned(),
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
-    })
+        pinned_host: config.pinned_host.clone(),
+        pinned_proxy_command: config.pinned_proxy_command.clone(),
+        pinned_proxy_jump: config.pinned_proxy_jump.clone(),
+    };
+    validate_pinned_host(&trust)?;
+    validate_trust_paths(&trust)?;
+    Ok(trust)
+}
+fn validate_pinned_host(trust: &Trust) -> Result<()> {
+    if trust.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
+    Ok(())
+}
+fn validate_trust_paths(trust: &Trust) -> Result<()> {
+    ssh_capture::trusted_anchor(&trust.known_hosts).map_err(|_| invalid("known_hosts"))?;
+    path(trust.executable.to_str().ok_or_else(|| invalid("local_path"))?)?;
+    let metadata = trust
+        .executable
+        .metadata()
+        .map_err(|error| io(Phase::Capability, "inspect_trust_path", error))?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        return Err(invalid("trust_path"));
+    }
+    Ok(())
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     let script = format!("{POLICY}\n{body}");
@@ -493,6 +550,14 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
+    if let Some(host) = &trust.pinned_host {
+        add_pinned_host(
+            &mut command,
+            host,
+            trust.pinned_proxy_command.as_deref(),
+            trust.pinned_proxy_jump.as_deref(),
+        );
+    }
     add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {
         command.arg("-l").arg(user);
@@ -594,6 +659,9 @@ impl StagedDaemon {
             host: trust.host.clone(),
             user: trust.user.clone(),
             port: trust.port,
+            pinned_host: trust.pinned_host.clone(),
+            pinned_proxy_command: trust.pinned_proxy_command.clone(),
+            pinned_proxy_jump: trust.pinned_proxy_jump.clone(),
             graceful_timeout: OWNER_GRACE,
         })
     }

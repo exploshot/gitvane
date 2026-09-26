@@ -31,6 +31,16 @@ struct LogSelection {
     positive_refs: Vec<String>,
 }
 
+struct WalkOptions {
+    limit: Option<u32>,
+    cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    render_text: bool,
+}
+
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
         value.parse().map_err(|_| Error::Validation { reason: LIMIT_NOT_A_NUMBER.to_owned() })?;
@@ -63,7 +73,8 @@ pub async fn run(
     let complete_history = limit.is_none() && cursor.is_none();
     let mut combined: Option<GraphPage> = None;
     let mut text = String::new();
-    walk(target, limit, cursor, graph, filter, oneline, refs, true, |page, rendered| {
+    let options = WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text: true };
+    walk(target, options, |page, rendered| {
         text.push_str(&rendered);
         if complete_history {
             match &mut combined {
@@ -94,8 +105,9 @@ pub async fn stream(
     refs: Vec<String>,
     mut emit: impl FnMut(&str) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    walk(target, None, None, graph, filter, oneline, refs, true, |_, rendered| emit(&rendered))
-        .await
+    let options =
+        WalkOptions { limit: None, cursor: None, graph, filter, oneline, refs, render_text: true };
+    walk(target, options, |_, rendered| emit(&rendered)).await
 }
 
 pub async fn stream_json(
@@ -106,7 +118,9 @@ pub async fn stream_json(
     refs: Vec<String>,
     mut emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    walk(target, None, None, graph, filter, oneline, refs, false, |page, _| {
+    let options =
+        WalkOptions { limit: None, cursor: None, graph, filter, oneline, refs, render_text: false };
+    walk(target, options, |page, _| {
         let output = Output::new(COMMAND, &ReadResult::GraphPage(page), String::new())?;
         emit(&output)
     })
@@ -115,15 +129,10 @@ pub async fn stream_json(
 
 async fn walk(
     target: &Target,
-    limit: Option<u32>,
-    cursor: Option<GraphCursor>,
-    graph: bool,
-    filter: git_engine::LogFilter,
-    oneline: bool,
-    refs: Vec<String>,
-    render_text: bool,
+    options: WalkOptions,
     mut emit: impl FnMut(GraphPage, String) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
+    let WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text } = options;
     let complete_history = limit.is_none() && cursor.is_none();
     let limit = match limit {
         Some(limit) => limit,

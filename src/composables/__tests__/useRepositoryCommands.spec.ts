@@ -57,6 +57,28 @@ describe('repository commands', () => {
     expect(refresh).not.toHaveBeenCalled()
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
+  it('preserves successful commit hook output and clears it for the next commit', async () => {
+    const { actions } = setup()
+    mocks.createCommit.mockResolvedValueOnce({ status: 'ok', data: {
+      commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',
+    } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.commitOutput.value).toEqual(['stdout warning\n', 'stderr warning\n'])
+    mocks.createCommit.mockResolvedValueOnce({ status: 'error', error: { code: 'commit', message: 'refused' } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
+    expect(actions.commitOutput.value).toEqual([])
+  })
+  it('does not show hook output from a commit completed after leaving its tab', async () => {
+    const { actions, repository } = setup()
+    let finish!: (value: unknown) => void
+    mocks.createCommit.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    repository.activeTabId = 'other-tab'
+    await nextTick()
+    finish({ status: 'ok', data: { commitOid: sha, stdout: 'old tab hook output' } })
+    expect(await pending).toBe(false)
+    expect(actions.commitOutput.value).toEqual([])
+  })
   it('does not refresh or show old completion on another repository', async () => {
     const { actions, repository, refresh } = setup()
     let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void

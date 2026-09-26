@@ -57,7 +57,7 @@ fn repeated_symbol_sections(definitions: bool) -> Vec<SectionFacts> {
 
 #[test]
 fn permitted_symbol_fanout_is_bounded_and_reports_truncation() {
-    assert!(SECTION_FANOUT * SECTION_FANOUT > MAX_REVIEW_RELATIONS);
+    const { assert!(SECTION_FANOUT * SECTION_FANOUT > MAX_REVIEW_RELATIONS) };
     let files = vec![
         FileFacts {
             id: "definitions".to_string(),
@@ -85,11 +85,13 @@ fn permitted_symbol_fanout_is_bounded_and_reports_truncation() {
 
 #[test]
 fn repeated_symbols_bound_candidates_even_when_relations_repeat() {
-    assert!(
-        REPEATED_SYMBOL_COUNT * REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT
-            > MAX_REVIEW_RELATIONS
-    );
-    assert!(REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT < MAX_REVIEW_RELATIONS);
+    const {
+        assert!(
+            REPEATED_SYMBOL_COUNT * REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT
+                > MAX_REVIEW_RELATIONS
+        )
+    };
+    const { assert!(REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT < MAX_REVIEW_RELATIONS) };
     let files = vec![
         FileFacts {
             id: "definitions".to_string(),

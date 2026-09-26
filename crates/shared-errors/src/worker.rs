@@ -1,3 +1,5 @@
+pub const AGENT_LEASE_ADVISORY_OPERATION: &str = "agent_lease_advisory";
+
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
     #[error("owned worker lease failed: {0}")]
@@ -18,6 +20,20 @@ pub enum WorkerError {
         cause: Box<WorkerError>,
         completion: Box<WorkerError>,
     },
+    #[error("owned worker failed ({cause}); advisory release also failed ({release})")]
+    ReleaseFailed {
+        #[source]
+        cause: Box<WorkerError>,
+        release: Box<WorkerError>,
+    },
 }
 
 pub type WorkerResult<T> = core::result::Result<T, WorkerError>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("worker process wait failed after {outcome:?}: {error}")]
+pub struct WorkerProcessWaitError<T: std::fmt::Debug> {
+    pub outcome: Option<T>,
+    #[source]
+    pub error: WorkerError,
+}

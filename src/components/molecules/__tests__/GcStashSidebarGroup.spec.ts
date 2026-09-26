@@ -69,6 +69,22 @@ describe('GcStashSidebarGroup', () => {
     expect(hook(wrapper, 'error').text()).toBe('stash list failed')
   })
 
+  it.each(['loading', 'error'] as const)('hides retained stash actions when a refresh is %s', async state => {
+    const wrapper = mountGroup({ stashes: [stashEntry()] })
+    await hook(wrapper, 'toggle').trigger('click')
+    await hook(wrapper, 'row.drop').trigger('click')
+    const staleConfirmation = hook(wrapper, 'row.drop-confirm-yes')
+    await wrapper.setProps({ stashState: state, stashError: state === 'error' ? { code: 'git', message: 'stash list failed' } : null })
+    expect(hook(wrapper, 'row').exists()).toBe(false)
+    expect(hook(wrapper, 'row.apply').exists()).toBe(false)
+    expect(hook(wrapper, 'row.drop-confirm').exists()).toBe(false)
+    await staleConfirmation.trigger('click')
+    expect(wrapper.emitted('drop')).toBeUndefined()
+    await wrapper.setProps({ stashState: 'ready', stashError: null })
+    expect(hook(wrapper, 'row').exists()).toBe(true)
+    expect(hook(wrapper, 'row.drop-confirm').exists()).toBe(false)
+  })
+
   it('renders one row per entry with message, branch and relative time', async () => {
     const entries = [stashEntry({ index: 0, message: 'wip: a', branchName: 'feature/x' }), stashEntry({ index: 1, oid: 'b'.repeat(40), message: '', branchName: null, createdAt: null })]
     const wrapper = mountGroup({ stashes: entries })

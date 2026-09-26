@@ -1541,6 +1541,10 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || startupStatusGeneration !== live.handles.statusGeneration) return
         if (result.status === 'error') {
           live.state.stagingError = result.error
+          if (result.error.code === 'repository_not_in_session') {
+            live.state.error = result.error
+            live.state.loadState = 'error'
+          }
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
         } else {
@@ -1568,35 +1572,43 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (result === null) {
-          live.state.loadState = 'ready'
+          if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
           return
         }
         if (result.status === 'error') {
           live.state.graphLoadError = result.error
-          live.state.loadState = 'ready'
+          if (result.error.code === 'repository_not_in_session') live.state.error = result.error
+          live.state.loadState = live.state.error?.code === 'repository_not_in_session' ? 'error' : 'ready'
           return
         }
         if (!isRefreshGraph(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.graphLoadError = error
-          live.state.loadState = 'ready'
+          if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
           return
         }
         live.state.commitGraph = result.data.nodes
         live.state.commitGraphLayout = result.data.layout
         live.state.loadChangeToken = changeToken
-        live.state.loadState = 'ready'
+        if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null) return
         const error = toIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
-        live.state.loadState = 'ready'
+        if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
       })
       const branchesPromise = branchRead.then(result => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
-        if (result.status === 'error') { live.state.branchLoadError = result.error; return }
+        if (result.status === 'error') {
+          live.state.branchLoadError = result.error
+          if (result.error.code === 'repository_not_in_session') {
+            live.state.error = result.error
+            live.state.loadState = 'error'
+          }
+          return
+        }
         if (!isBranchRefArray(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.branchLoadError = error

@@ -655,12 +655,12 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   })
 
   it('surfaces the admission refusal and never opens a tab for the linked worktree', async () => {
-    navigation.openWorktree.mockResolvedValueOnce({ code: 'repo', message: 'validate_repository_directory: No such file or directory' })
+    navigation.openWorktree.mockResolvedValueOnce({ code: 'repository_not_in_session', message: 'Repository is not open in this session.' })
     const { wrapper } = await mountLoaded()
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.openWorktreeInNewTab).trigger('click')
     await flushPromises()
-    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('validate_repository_directory: No such file or directory')
+    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('Repository is not open in this session.')
   })
 
   it('shows sidebar removal confirmation and cancels without invoking removal', async () => {
@@ -938,13 +938,13 @@ describe('GcWorkspaceSidebar remote host footer', () => {
   })
 
   it('shows the refusal message and does not clear it on the next click when the sibling grant is refused', async () => {
-    navigation.openWorktree.mockResolvedValueOnce({ code: 'repo', message: 'validate_repository_directory: No such file or directory' })
+    navigation.openWorktree.mockResolvedValueOnce({ code: 'repository_not_in_session', message: 'Repository is not open in this session.' })
     const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
     seedRemoteConnections(pinia)
     await flushPromises()
     await wrapper.findAll(ui('explorer-remote-switch'))[0]!.trigger('click')
     await flushPromises()
-    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('validate_repository_directory: No such file or directory')
+    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('Repository is not open in this session.')
   })
 })
 

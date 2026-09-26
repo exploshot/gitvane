@@ -46,6 +46,7 @@ const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed wit
 const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
+const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 pub(crate) async fn blocking_store<T: Send + 'static>(
@@ -2013,6 +2014,25 @@ pub async fn open_repository(
     .await?;
     dispatch::grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog)?;
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcError> {
+    let canonical = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|error| shared_errors::Error::Repo {
+            operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
+            path: Some(path.into()),
+            detail: error.to_string(),
+        })?;
+    canonical
+        .into_os_string()
+        .into_string()
+        .map_err(|_| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

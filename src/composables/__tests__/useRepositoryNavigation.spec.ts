@@ -7,6 +7,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useToastStore } from '@/stores/toasts'
 import type { RepositoryTabViewRecord } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeState } from '@/types/generated/bindings'
@@ -181,6 +182,30 @@ describe('useRepositoryNavigation', () => {
     expect(workspace.tabCount).toBe(1)
     expect(repository.tabStates[closing]).toBeUndefined()
     expect(repository.repoPath).toBe('/second')
+  })
+
+  it('removes repository open errors when their tab closes', async () => {
+    const navigation = useRepositoryNavigation()
+    const workspace = useWorkspaceStore()
+    const toasts = useToastStore()
+    const tab = workspace.openRepositoryTab('/ungranted')
+    toasts.show({ key: 'worktree-open:/ungranted', kind: 'error', message: 'Repository is not open in this session.' })
+    navigation.closeTab(tab)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('removes the closed repository history index error without clearing another tab', () => {
+    const navigation = useRepositoryNavigation()
+    const workspace = useWorkspaceStore()
+    const toasts = useToastStore()
+    const closing = workspace.openRepositoryTab('/ungranted')
+    workspace.openRepositoryTab('/granted')
+    toasts.show({ key: 'history-index:/ungranted', kind: 'error', message: 'Repository is not open in this session.' })
+    toasts.show({ key: 'history-index:/granted', kind: 'error', message: 'Index request failed.' })
+
+    navigation.closeTab(closing)
+
+    expect(toasts.items.map(toast => toast.key)).toEqual(['history-index:/granted'])
   })
 
   it('brings the repository view forward when activating a tab from another view', async () => {
@@ -399,13 +424,13 @@ describe('child repository tabs', () => {
       const repository = useRepositoryStore()
       vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({
         status: 'error',
-        error: { code: 'repo', message: 'repository validate_repository_directory failed: No such file or directory (os error 2)' },
+        error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' },
       })
       const load = vi.spyOn(repository, 'loadRepository')
 
       const failure = await useRepositoryNavigation().openWorktree(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
 
-      expect(failure?.message).toContain('validate_repository_directory')
+      expect(failure?.message).toContain('not open in this session')
       expect(load).not.toHaveBeenCalled()
       expect(workspace.repositoryTabFor(LINKED_WORKTREE_PATH)).toBeNull()
     })

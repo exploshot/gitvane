@@ -11,6 +11,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
@@ -29,12 +30,14 @@ import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
+  openRepository: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
   getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
@@ -68,6 +71,53 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('offers a session grant without showing conflict recovery for an ungranted repository', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain('not open in this session')
+    expect(wrapper.findComponent(GcConflictResolutionPanel).exists()).toBe(false)
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith('/ungranted')
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the blocked tab visible when the grant picker selects another repository', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/different' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.repositoryTabFor('/different')).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain(REPOSITORY_COPY.grantPathMismatch)
+  })
+
+  it('reloads the blocked tab after its path is granted', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/ungranted/' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.tabCount).toBe(1)
+    expect(load).toHaveBeenCalledWith('/ungranted', tabId)
+  })
+
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
     const { store, wrapper } = mountView()
     const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
@@ -445,7 +495,7 @@ describe('GcRepositoryView', () => {
     const workspace = useWorkspaceStore()
     store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
-    const failure = { code: 'repo', message: 'repository validate_repository_directory failed' }
+    const failure = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
     const load = vi.spyOn(store, 'loadRepository')
     await flushPromises()

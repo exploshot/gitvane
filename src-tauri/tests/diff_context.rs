@@ -50,5 +50,5 @@ async fn context_command_rejects_a_file_instead_of_discovering_its_parent_reposi
     };
     let error =
         get_diff_context(file.path().to_str().unwrap().to_string(), request).await.unwrap_err();
-    assert!(matches!(error.code, IpcErrorCode::Repo));
+    assert!(matches!(error.code, IpcErrorCode::RepositoryNotInSession));
 }

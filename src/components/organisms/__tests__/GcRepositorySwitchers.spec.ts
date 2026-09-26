@@ -177,7 +177,7 @@ describe('GcRepositorySwitchers', () => {
   it('surfaces the grant failure and never opens a tab when the linked worktree is refused', async () => {
     const { wrapper, store, feature, workspace } = mountSwitchers()
     store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
-    vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'error', error: { code: 'repo', message: 'repository validate_repository_directory failed: No such file or directory (os error 2)' } })
+    vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     const load = vi.spyOn(store, 'loadRepository')
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
     await search('feature')
@@ -185,7 +185,7 @@ describe('GcRepositorySwitchers', () => {
     await flushPromises()
     expect(load).not.toHaveBeenCalled()
     expect(workspace.repositoryTabFor('/linked worktree')).toBeNull()
-    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('validate_repository_directory')
+    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('not open in this session')
   })
 
   it('retains a refused checkout error and does not announce a switch', async () => {

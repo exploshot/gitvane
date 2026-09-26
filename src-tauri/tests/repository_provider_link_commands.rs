@@ -1364,7 +1364,7 @@ async fn linked_review_repository_without_a_live_grant_is_refused() {
             .await
             .expect_err("unadmitted repository refused");
 
-    assert_eq!(error.code, IpcErrorCode::Repo);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 
 #[tokio::test]

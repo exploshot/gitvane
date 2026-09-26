@@ -141,6 +141,6 @@ async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
             Ok(23_u32)
         })
         .await;
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::Repo);
+    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
     assert!(!called.load(Ordering::SeqCst));
 }

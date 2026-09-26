@@ -756,7 +756,7 @@ async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback
     let local = tempfile::NamedTempFile::new().unwrap();
     let local = local.path().to_str().unwrap().to_owned();
     let error = dispatched(harness.route(MAIN), &local, ReadOperation::Branches {}).await;
-    assert!(matches!(error.unwrap_err().code, IpcErrorCode::Repo));
+    assert!(matches!(error.unwrap_err().code, IpcErrorCode::RepositoryNotInSession));
     assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
 
     let route = harness.route(MAIN);

@@ -51,7 +51,10 @@ fn entity_text<'a>(
     let Some(region) = index.entity(key, base)? else {
         return Ok(None);
     };
-    Ok(source.get(region.byte_span().range()))
+    source
+        .get(region.byte_span().range())
+        .map(Some)
+        .ok_or_else(|| Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() })
 }
 
 pub fn inspect_dropped_entities(

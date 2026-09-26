@@ -1,3 +1,4 @@
+use diesel::prelude::*;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
 
@@ -11,6 +12,11 @@ const RESOLVED: &str = "2222222222222222222222222222222222222222";
 const TEXT: &str = "fn example() { upstream(); }";
 const RECORDED_AT: i64 = 1_700_000_000_000;
 const REVIEWED_AT: i64 = RECORDED_AT + 1;
+const SEED_OPERATION: &str = "INSERT INTO stack_operation (id, stack_id, repository_identity, kind, state, created_at, updated_at) VALUES (?, ?, ?, 'restack', 'running', ?, ?)";
+const COMPLETE_OPERATION: &str = "UPDATE stack_operation SET state = 'completed' WHERE id = ?";
+const PENDING_BRANCH_NAME: &str = "module::pending_branch";
+const PENDING_OPERATION_NAME: &str = "module::pending_operation";
+const FIRST_ROW_ID: i64 = 1;
 
 fn record() -> NewDroppedEntityChange {
     NewDroppedEntityChange {
@@ -152,6 +158,10 @@ async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(rows.len(), 3);
+    let mut pending_branch = record();
+    pending_branch.branch_name = SECOND_BRANCH.to_string();
+    pending_branch.qualified_name = PENDING_BRANCH_NAME.to_string();
+    store.insert_dropped_entity_changes(vec![pending_branch]).await.unwrap();
     store
         .delete_dropped_entity_changes_for_branch(
             REPOSITORY.to_string(),
@@ -162,16 +172,75 @@ async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
         .unwrap();
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row.branch_name != SECOND_BRANCH));
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().any(|row| row.branch_name == SECOND_BRANCH));
+    let mut pending_operation = record();
+    pending_operation.qualified_name = PENDING_OPERATION_NAME.to_string();
+    store.insert_dropped_entity_changes(vec![pending_operation]).await.unwrap();
     store
         .delete_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
         .await
         .unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].operation_id, SECOND_OPERATION);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().filter(|row| row.operation_id == OPERATION).count(), 2);
+}
+
+#[tokio::test]
+async fn committed_rows_wait_for_completed_journal_state() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path())).unwrap();
+    diesel::sql_query(SEED_OPERATION)
+        .bind::<diesel::sql_types::Text, _>(OPERATION)
+        .bind::<diesel::sql_types::Text, _>(STACK)
+        .bind::<diesel::sql_types::Text, _>(REPOSITORY)
+        .bind::<diesel::sql_types::BigInt, _>(RECORDED_AT)
+        .bind::<diesel::sql_types::BigInt, _>(RECORDED_AT)
+        .execute(&mut connection)
+        .unwrap();
+    store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string())
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+    assert!(!store
+        .mark_dropped_entity_change_reviewed(
+            REPOSITORY.to_string(),
+            STACK.to_string(),
+            FIRST_ROW_ID,
+            REVIEWED_AT,
+        )
+        .await
+        .unwrap());
+    diesel::sql_query(COMPLETE_OPERATION)
+        .bind::<diesel::sql_types::Text, _>(OPERATION)
+        .execute(&mut connection)
+        .unwrap();
+    let completed =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(completed.len(), 1);
+    store
+        .delete_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    let retained =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].id, completed[0].id);
 }
 
 #[tokio::test]

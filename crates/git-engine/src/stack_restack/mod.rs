@@ -102,25 +102,22 @@ pub(super) fn record_dropped_entities(
     });
 }
 
-fn capture_dropped_entities(
-    action: impl FnOnce() -> Result<StackOperation, Error>,
-) -> RestackResult {
+fn capture_dropped_entities<T>(
+    action: impl FnOnce() -> Result<T, Error>,
+) -> (Result<T, Error>, Vec<RestackDroppedEntity>) {
     DROPPED_CAPTURE.with_borrow_mut(|capture| *capture = Some(Vec::new()));
     let result = action();
     let dropped_entities = DROPPED_CAPTURE.with_borrow_mut(|capture| capture.take());
     match dropped_entities {
-        Some(dropped_entities) => RestackResult { operation: result, dropped_entities },
-        None => RestackResult {
-            operation: Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }),
-            dropped_entities: Vec::new(),
-        },
+        Some(dropped_entities) => (result, dropped_entities),
+        None => (Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }), Vec::new()),
     }
 }
 
-fn captured_dropped_entities() -> Vec<RestackDroppedEntity> {
+fn captured_dropped_entities() -> Result<Vec<RestackDroppedEntity>, Error> {
     DROPPED_CAPTURE.with_borrow_mut(|capture| match capture {
-        Some(entities) => entities.clone(),
-        None => Vec::new(),
+        Some(entities) => Ok(entities.clone()),
+        None => Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }),
     })
 }
 
@@ -132,9 +129,10 @@ pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     cancellation: &dyn StackRestackCancellation,
     journal: &mut J,
 ) -> RestackResult {
-    capture_dropped_entities(|| {
-        apply_restack(context, operation_id, validated, preview, cancellation, journal)
-    })
+    let (operation, dropped_entities) = capture_dropped_entities(|| {
+        apply_restack_inner(context, operation_id, validated, preview, cancellation, journal)
+    });
+    RestackResult { operation, dropped_entities }
 }
 
 pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
@@ -144,9 +142,23 @@ pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    capture_dropped_entities(|| {
-        continue_restack(context, validated, operation, branch_name, journal)
-    })
+    let (operation, dropped_entities) = capture_dropped_entities(|| {
+        continue_restack_inner(context, validated, operation, branch_name, journal)
+    });
+    RestackResult { operation, dropped_entities }
+}
+
+pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> RestackResult {
+    let (operation, dropped_entities) = capture_dropped_entities(|| {
+        skip_restack_node_inner(context, validated, operation, branch_name, journal)
+    });
+    RestackResult { operation, dropped_entities }
 }
 
 pub trait StackRestackCancellation {
@@ -274,6 +286,17 @@ pub fn preview_restack(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
 ) -> Result<StackPreview, Error> {
+    capture_dropped_entities(|| {
+        preview_restack_inner(repo_path, validated, synthetic_anchor_max_commits)
+    })
+    .0
+}
+
+fn preview_restack_inner(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    synthetic_anchor_max_commits: usize,
+) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
     let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
     let scratch = odb
@@ -294,6 +317,18 @@ pub fn preview_restack(
 }
 
 pub fn apply_restack<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    operation_id: &StackOperationId,
+    validated: &ValidatedStack,
+    preview: &StackPreview,
+    cancellation: &dyn StackRestackCancellation,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    apply_restack_with_drops(context, operation_id, validated, preview, cancellation, journal)
+        .operation
+}
+
+fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     context: StackRestackContext<'_>,
     operation_id: &StackOperationId,
     validated: &ValidatedStack,
@@ -378,11 +413,15 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
     }
+    let captured = match captured_dropped_entities() {
+        Ok(captured) => captured,
+        Err(error) => return session.fail(error),
+    };
     if let Err(error) = session.journal.record_dropped_entities(
         &validated.stack().id,
         operation_id,
         context.now_unix_ms,
-        &captured_dropped_entities(),
+        &captured,
     ) {
         return session.fail(error);
     }
@@ -401,6 +440,16 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
 }
 
 pub fn continue_restack<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    continue_restack_with_drops(context, validated, operation, branch_name, journal).operation
+}
+
+fn continue_restack_inner<J: StackOperationJournal + ?Sized>(
     context: StackRestackContext<'_>,
     validated: &ValidatedStack,
     operation: &StackOperation,
@@ -442,6 +491,16 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
 }
 
 pub fn skip_restack_node<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    skip_restack_node_with_drops(context, validated, operation, branch_name, journal).operation
+}
+
+fn skip_restack_node_inner<J: StackOperationJournal + ?Sized>(
     context: StackRestackContext<'_>,
     validated: &ValidatedStack,
     operation: &StackOperation,
@@ -1221,11 +1280,15 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 }
             }
         }
+        let captured = match captured_dropped_entities() {
+            Ok(captured) => captured,
+            Err(error) => return self.fail(error),
+        };
         if let Err(error) = self.journal.record_dropped_entities(
             &self.validated.stack().id,
             &self.operation.id,
             self.context.now_unix_ms,
-            &captured_dropped_entities(),
+            &captured,
         ) {
             return self.fail(error);
         }

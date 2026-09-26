@@ -508,13 +508,14 @@ pub fn skip_stack_restack_node_impl(
     };
     let mut journal =
         (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
-    let outcome = git_engine::skip_restack_node(
+    let result = git_engine::skip_restack_node_with_drops(
         context,
         &validated,
         &operation,
         &branch_name,
         journal.as_mut(),
-    )?;
+    );
+    let outcome = result.operation?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {

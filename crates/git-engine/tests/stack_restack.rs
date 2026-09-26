@@ -21,9 +21,9 @@ use git_engine::{
     has_abort_residue, inspect_stack_restore_point, list_restore_point_operations,
     list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
-    skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
-    StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
-    StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
+    skip_restack_node, skip_restack_node_with_drops, validate_stack, StackMergeDetector,
+    StackOperationJournal, StackOperationsInFlight, StackRepository, StackResolutionKey,
+    StackRestackCancellation, StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
     STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
     STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CANCELLED_REF_PREFIX,
     STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS,
@@ -268,7 +268,7 @@ enum Fault {
 struct RecordingJournal {
     operation: Option<StackOperation>,
     dropped: Vec<git_engine::RestackDroppedEntity>,
-    drops_committed: bool,
+    committed_drop_count: usize,
     drop_commit_calls: usize,
     drop_record_calls: usize,
     transitions: Vec<StackOperationState>,
@@ -279,8 +279,13 @@ struct RecordingJournal {
 
 impl RecordingJournal {
     fn listed_drops(&self) -> &[git_engine::RestackDroppedEntity] {
-        if self.drops_committed {
-            &self.dropped
+        if self.committed_drop_count != 0
+            && self
+                .operation
+                .as_ref()
+                .is_some_and(|operation| operation.state == StackOperationState::Completed)
+        {
+            &self.dropped[..self.committed_drop_count]
         } else {
             &[]
         }
@@ -325,7 +330,7 @@ fn terminal(state: &StackOperationState) -> bool {
 impl StackOperationJournal for RecordingJournal {
     fn commit_dropped_entities(&mut self, _: &StackOperationId) -> Result<(), Error> {
         self.drop_commit_calls += 1;
-        self.drops_committed = true;
+        self.committed_drop_count = self.dropped.len();
         Ok(())
     }
 
@@ -347,8 +352,18 @@ impl StackOperationJournal for RecordingJournal {
         branch_name: Option<&str>,
     ) -> Result<(), Error> {
         match branch_name {
-            Some(branch_name) => self.dropped.retain(|entry| entry.branch_name != branch_name),
-            None => self.dropped.clear(),
+            Some(branch_name) => {
+                let committed = self.committed_drop_count;
+                self.dropped = self
+                    .dropped
+                    .drain(..)
+                    .enumerate()
+                    .filter_map(|(index, entry)| {
+                        (index < committed || entry.branch_name != branch_name).then_some(entry)
+                    })
+                    .collect();
+            }
+            None => self.dropped.truncate(self.committed_drop_count),
         }
         Ok(())
     }
@@ -3348,12 +3363,36 @@ fn a_crash_after_drop_flip_recovers_without_duplicate_rows() {
     assert!(crash.is_err());
     assert_eq!(journal.recorded().state, StackOperationState::Running);
     assert_eq!(journal.drop_commit_calls, 1);
-    assert_eq!(journal.listed_drops().len(), 1);
+    assert_eq!(journal.dropped.len(), 1);
+    assert!(journal.listed_drops().is_empty());
 
     let interrupted = journal.recorded().clone();
     let completed = run_continue(&scenario, &interrupted, BRANCH_B, &mut journal).unwrap();
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.drop_commit_calls, 2);
+    assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 1);
+}
+
+#[test]
+fn completed_write_failure_preserves_committed_drops_for_recovery() {
+    let scenario = conflicted_tree_scenario("restack-drop-completion-write-failure");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    journal.dropped.push(seeded_drop(BRANCH_A));
+    assert_eq!(journal.dropped.len(), 1);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::Completion);
+
+    assert_injected(run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err());
+    assert_eq!(journal.drop_commit_calls, 1);
+    assert_eq!(journal.dropped.len(), 1);
+    assert!(journal.listed_drops().is_empty());
+    assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
+
+    let failed = journal.recorded().clone();
+    let completed = run_continue(&scenario, &failed, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.listed_drops().len(), 1);
 }
@@ -3370,7 +3409,7 @@ fn completed_restack_repairs_pending_drop_rows() {
     let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.listed_drops().len(), 1);
-    journal.drops_committed = false;
+    journal.committed_drop_count = 0;
     assert!(journal.listed_drops().is_empty());
 
     let repaired = run_continue(&scenario, &completed, BRANCH_B, &mut journal).unwrap();
@@ -7933,6 +7972,63 @@ fn skipping_a_paused_node_discards_its_drops() {
     let skipped = run_skip(&scenario, &paused_operation, BRANCH_B, &mut journal).unwrap();
     assert_eq!(skipped.state, StackOperationState::Completed);
     assert!(journal.dropped.is_empty());
+}
+
+#[test]
+fn skipping_a_paused_node_commits_a_drop_from_replayed_descendants() {
+    const CASE_DIRECTORY: &str = "rs_rename_vs_edit";
+    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+    const SOURCE_PATH: &str = "module.rs";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let base = fs::read_to_string(directory.join("base.rs")).unwrap();
+    let ours = fs::read_to_string(directory.join("ours.rs")).unwrap();
+    let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
+    let expected = fs::read_to_string(directory.join("expected.rs")).unwrap();
+    let fixture = BareRemoteFixture::new("restack-skip-descendant-drop");
+    let repo = &fixture.local;
+    let initial = repo.refname_to_id(MAIN_REF).unwrap();
+    let fork = commit_file(repo, initial, SOURCE_PATH, &base, ROOT_MESSAGE);
+    repo.reference(MAIN_REF, fork, true, REF_LOG).unwrap();
+    let a = branch_commit(repo, BRANCH_A, fork);
+    let b = branch_file_commit(repo, BRANCH_B, a, SOURCE_PATH, &ours);
+    let c = branch_file_commit(repo, BRANCH_C, a, SOURCE_PATH, &theirs);
+    let primary = repo.find_commit(b).unwrap();
+    let secondary = repo.find_commit(c).unwrap();
+    let mut builder = repo.treebuilder(Some(&primary.tree().unwrap())).unwrap();
+    builder.insert(SOURCE_PATH, repo.blob(expected.as_bytes()).unwrap(), FILE_MODE).unwrap();
+    builder.insert(TRACKED_FILE, repo.blob(TRUNK_CONTENT.as_bytes()).unwrap(), FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let d = repo
+        .commit(None, &signature, &signature, JOIN_MESSAGE, &tree, &[&primary, &secondary])
+        .unwrap();
+    repo.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    drop(tree);
+    drop(builder);
+    drop(primary);
+    drop(secondary);
+    let scenario = diamond_scenario(fixture, fork, a, b, c, d);
+    scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
+    let mut journal = RecordingJournal::default();
+    let paused_operation = cancelled_operation(&scenario, ONE_BOUNDARY, &mut journal);
+    assert_eq!(paused_branches(&paused_operation), vec![BRANCH_B]);
+    assert!(journal.dropped.is_empty());
+    let root = scenario.pause_root();
+
+    let result = skip_restack_node_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &paused_operation,
+        BRANCH_B,
+        &mut journal,
+    );
+    let completed = result.operation.unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(!result.dropped_entities.is_empty());
+    assert!(result.dropped_entities.iter().any(|drop| drop.branch_name == BRANCH_D));
+    assert_eq!(journal.dropped.len(), result.dropped_entities.len());
+    assert_eq!(journal.listed_drops().len(), result.dropped_entities.len());
 }
 
 fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenario, String) {

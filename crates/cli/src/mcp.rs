@@ -1,11 +1,14 @@
-use crate::reply::{Failure, Reply};
-use crate::{commands, Cli, GlobalArgs};
+use crate::commands::lease::{self, LeaseCommand};
+use crate::reply::{Failure, Output, Reply};
+use crate::{commands, Cli, Command, GlobalArgs, Target};
 use clap::{CommandFactory, Parser};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use shared_errors::Error;
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
+use std::sync::Arc;
+use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 pub const MAX_LINE_BYTES: usize = 65_536;
 pub const MAX_ARGUMENTS: usize = 64;
@@ -28,6 +31,13 @@ const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+const TOOL_PATH_SEPARATOR: char = '.';
+const EXCLUDED_TOOL: &str = "mcp";
+const LEASE_TAKE_TOOL: &str = "lease.take";
+const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
+const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
+const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
+const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,8 +103,7 @@ fn tools() -> Vec<Tool> {
 fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
-        let excluded = (path.len() == 1 && path[0] == "mcp")
-            || (path.len() == 2 && path[0] == "lease" && path[1] == "take");
+        let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
                 collect_tools(child, path, result);
@@ -174,6 +183,62 @@ async fn call(
     if !tools.iter().any(|tool| tool.name == call.name) {
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
     }
+    let (reply, is_error) = match run_tool(&call.name, call.arguments.argv, global, tools).await {
+        Ok(output) => (Reply::success(&output), false),
+        Err(failure) => (Reply::failure(&failure), true),
+    };
+    let text = reply.to_json()?;
+    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": is_error
+        }
+    }))
+}
+
+async fn run_tool(
+    name: &str,
+    arguments: Vec<String>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Output, Failure> {
+    let cli = parse_tool(name, arguments, global)?;
+    match cli.command {
+        Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
+            let nested = parse_nested(command, global, tools)?;
+            let target = Target::open(&cli.global).await?;
+            let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
+                run_contained(nested.command, &nested.global, Some(handoff)).await
+            })
+            .await;
+            let closed = target.close().await;
+            let output = output?;
+            closed?;
+            Ok(output)
+        }
+        command => run_contained(command, &cli.global, None).await,
+    }
+}
+
+async fn run_contained(
+    command: Command,
+    global: &GlobalArgs,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
+) -> Result<Output, Failure> {
+    commands::run_with_placement(
+        command,
+        global,
+        git_engine::WorktreePlacement::ContainedInRepository,
+        lease,
+    )
+    .await
+}
+
+fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result<Cli, Failure> {
     let mut argv = vec![OsString::from(SERVER_NAME)];
     if let Some(path) = &global.repo {
         argv.push(OsString::from("--repo"));
@@ -187,43 +252,55 @@ async fn call(
         argv.push(OsString::from("--grant"));
         argv.push(OsString::from(grant));
     }
-    argv.extend(call.name.split('.').map(OsString::from));
-    argv.extend(call.arguments.argv.into_iter().map(OsString::from));
-    let (reply, is_error) = match Cli::try_parse_from(&argv) {
-        Ok(cli) if overrides_global(&cli.global, global) => {
-            let failure = Failure::Local(Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() });
-            (Reply::failure(&failure), true)
-        }
+    argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
+    argv.extend(arguments.into_iter().map(OsString::from));
+    match Cli::try_parse_from(&argv) {
+        Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
         Ok(mut cli) => {
             cli.preserve_diff_path_separator(&argv);
-            match commands::run_with_placement(
-                cli.command,
-                &cli.global,
-                git_engine::WorktreePlacement::ContainedInRepository,
-            )
-            .await
-            {
-                Ok(output) => (Reply::success(&output), false),
-                Err(failure) => (Reply::failure(&failure), true),
-            }
+            Ok(cli)
         }
         Err(error) => {
-            let failure =
-                Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") });
-            (Reply::failure(&failure), true)
+            Err(Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") }))
         }
-    };
-    let text = reply.to_json()?;
-    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
-    Ok(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "content": [{"type": "text", "text": text}],
-            "structuredContent": structured,
-            "isError": is_error
-        }
-    }))
+    }
+}
+
+fn parse_nested(
+    command: Vec<OsString>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Cli, Failure> {
+    let words = command
+        .into_iter()
+        .map(OsString::into_string)
+        .collect::<Result<Vec<String>, OsString>>()
+        .map_err(|_| validation(NESTED_NOT_UTF8))?;
+    let (name, consumed) = nested_tool(&words, tools)?;
+    if name == LEASE_TAKE_TOOL {
+        return Err(validation(NESTED_TAKE));
+    }
+    parse_tool(name, words.into_iter().skip(consumed).collect(), global)
+}
+
+fn nested_tool<'t>(words: &[String], tools: &'t [Tool]) -> Result<(&'t str, usize), Failure> {
+    let first = words.first().ok_or_else(|| validation(NESTED_MISSING))?;
+    tools
+        .iter()
+        .find_map(|tool| {
+            if tool.name == *first {
+                return Some((tool.name.as_str(), 1));
+            }
+            let path: Vec<&str> = tool.name.split(TOOL_PATH_SEPARATOR).collect();
+            let matches = words.len() >= path.len()
+                && path.iter().zip(words).all(|(segment, word)| *segment == word.as_str());
+            matches.then_some((tool.name.as_str(), path.len()))
+        })
+        .ok_or_else(|| validation(NESTED_UNKNOWN))
+}
+
+fn validation(reason: &str) -> Failure {
+    Failure::Local(Error::Validation { reason: reason.to_owned() })
 }
 
 fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {

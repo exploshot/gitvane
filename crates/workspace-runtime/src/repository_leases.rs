@@ -245,9 +245,13 @@ pub struct RepositoryLocalLeasePermit {
 }
 impl RepositoryLocalLeasePermit {
     pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
+        let handoff = self.in_process_handoff()?;
+        rustix::io::fcntl_setfd(&handoff.descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
+        Ok(handoff)
+    }
+    pub fn in_process_handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
         self.backend.validate()?;
         let descriptor = self.lock.try_clone().map_err(state)?;
-        rustix::io::fcntl_setfd(&descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
         Ok(RepositoryLeaseHandoff {
             descriptor,
             fence: self.grant.record().fence().get(),

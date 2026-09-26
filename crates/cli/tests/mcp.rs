@@ -1,7 +1,7 @@
 mod common;
 
 use clap::CommandFactory;
-use common::{assert_failure, close_and_wait, json_in, spawn_take};
+use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES},
     Cli,
@@ -82,7 +82,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp", "lease.take"];
+    let exclusions = ["mcp"];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
@@ -228,4 +228,185 @@ fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     assert!(!outside.exists());
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("mcp-outside").is_err());
+}
+
+// NGG-598
+#[test]
+fn tools_list_includes_lease_take() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 20, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "expected at least 1 tool, got {}", tools.len());
+    assert!(tools.iter().any(|tool| tool["name"] == "lease.take"), "{tools:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let (_, expected) = json_in(&fixture.path, ["status"]);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "status", "--json"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let envelope = &reply["result"]["structuredContent"];
+    assert_success(envelope, "lease.release", "lease");
+    assert_eq!(envelope["result"]["data"]["owner"], "marc");
+    assert_eq!(envelope["result"]["data"]["state"], "released");
+    assert_eq!(
+        envelope["result"]["data"]["commandReply"], expected,
+        "trailing command reply missing from the mcp result"
+    );
+    let followup = server.send(&json!({"jsonrpc": "2.0", "id": 23, "method": "tools/list"}));
+    assert!(
+        followup["result"]["tools"].as_array().unwrap().len() > 0,
+        "json-rpc stream desynchronised after lease.take: {followup}"
+    );
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_a_non_gv_first_word() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 24, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "sh", "-c", "echo hi"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_mcp_as_the_first_word() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "mcp"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_without_a_trailing_command_is_refused_not_hung() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+}
+
+fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {
+    let mut argv = vec!["--owner", "marc", "--task", "ngg-598", "--"];
+    argv.extend_from_slice(trailing);
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": argv}}
+    }))
+}
+
+fn assert_no_lease(repository: &std::path::Path) {
+    let (list_exit, listed) = json_in(repository, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_keeps_worktree_add_contained_in_the_repository() {
+    let fixture = common::repository();
+    let outside = fixture.temp.path().join("mcp-lease-outside");
+    let mut server = Server::start(&fixture.path);
+    let reply = take(&mut server, 30, &["worktree", "add", outside.to_str().unwrap()]);
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "worktree", "internal");
+    assert!(!outside.exists());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("mcp-lease-outside").is_err());
+    let dotted = take(&mut server, 31, &["worktree.add", outside.to_str().unwrap()]);
+    assert_eq!(dotted["result"]["isError"], true, "{dotted}");
+    assert_failure(&dotted["result"]["structuredContent"], "worktree", "internal");
+    assert!(!outside.exists());
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_a_client_repo_or_grant_in_the_trailing_command() {
+    let fixture = common::repository();
+    let other = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let repo = take(&mut server, 32, &["status", "--repo", other.path.to_str().unwrap()]);
+    assert_eq!(repo["result"]["isError"], true, "{repo}");
+    assert_failure(&repo["result"]["structuredContent"], "validation", "invalid_input");
+    let grant = take(&mut server, 33, &["status", "--grant", "label"]);
+    assert_eq!(grant["result"]["isError"], true, "{grant}");
+    assert_failure(&grant["result"]["structuredContent"], "validation", "invalid_input");
+    assert_no_lease(&fixture.path);
+    assert_no_lease(&other.path);
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_reports_a_failed_trailing_command_as_an_error_and_releases() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let failed = take(&mut server, 34, &["show", "refs/heads/does-not-exist"]);
+    assert_eq!(failed["result"]["isError"], true, "{failed}");
+    assert_eq!(failed["result"]["structuredContent"]["status"], "failure", "{failed}");
+    let retried = take(&mut server, 35, &["status"]);
+    assert_eq!(retried["result"]["isError"], false, "lease was not released: {retried}");
+    assert_eq!(retried["result"]["structuredContent"]["result"]["data"]["state"], "released");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_a_nested_lease_take() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    for (id, trailing) in [
+        (36, ["lease", "take", "--owner", "x", "--task", "y", "--", "status"].as_slice()),
+        (37, ["lease.take", "--owner", "x", "--task", "y", "--", "status"].as_slice()),
+    ] {
+        let reply = take(&mut server, id, trailing);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let envelope = &reply["result"]["structuredContent"];
+        assert_failure(envelope, "validation", "invalid_input");
+        let message = envelope["message"].as_str().unwrap();
+        assert!(message.contains("must not nest"), "{message}");
+    }
+    assert_no_lease(&fixture.path);
 }

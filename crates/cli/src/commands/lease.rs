@@ -1,17 +1,20 @@
-use crate::reply::{Failure, Output, Reply};
+use crate::reply::{to_value, Failure, Output, Reply};
 use crate::target::Target;
 use crate::views;
 use crate::GlobalArgs;
 use clap::Subcommand;
 use serde::Serialize;
+use serde_json::Value;
 use shared_errors::Error;
 use std::ffi::OsString;
+use std::future::Future;
 use std::io::Write;
 use std::process::Command;
+use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
-    RepositoryLeaseView,
+    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseHold,
+    RepositoryLeaseState, RepositoryLeaseView,
 };
 use workspace_runtime::repository_leases::{
     RepositoryLeaseHandoff, HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV,
@@ -52,10 +55,19 @@ pub enum LeaseCommand {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LeaseRecord {
+    #[serde(flatten)]
+    lease: RepositoryLeaseView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command_reply: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum LeaseResult {
     Leases(Vec<RepositoryLeaseView>),
-    Lease(RepositoryLeaseView),
+    Lease(LeaseRecord),
 }
 
 pub async fn run(
@@ -85,7 +97,7 @@ async fn break_lease(target: &Target, lease_id: &str) -> Result<Output, Failure>
     let local = target.local()?;
     let admission = local.admission()?;
     let view = break_repository_lease(local.scope(), admission, lease_id)?;
-    let result = LeaseResult::Lease(view.clone());
+    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
     Output::new(BREAK_COMMAND, &result, views::leases(std::slice::from_ref(&view)))
 }
 
@@ -100,33 +112,70 @@ async fn take(
     let admission = local.admission()?;
     let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
     let view = hold.view().clone();
-    let result = LeaseResult::Lease(view.clone());
+    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
     let output = Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
     let waited = announce_and_wait(&output, global.json, command, &hold).await;
-    let released = hold.release();
-    match (waited, released) {
-        (Ok(()), Ok(())) => {}
-        (Err(primary), Ok(())) => return Err(primary.into()),
-        (Ok(()), Err(cleanup)) => return Err(cleanup.into()),
-        (Err(primary), Err(cleanup)) => {
-            return Err(Error::LeaseSettlement {
-                operation: TAKE_OPERATION,
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            }
-            .into())
+    settle(waited.map_err(Failure::from), hold.release())?;
+    released(view, None)
+}
+
+pub(crate) async fn take_in_process<F, Fut>(
+    target: &Target,
+    owner: &str,
+    task: &str,
+    nested: F,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(Arc<RepositoryLeaseHandoff>) -> Fut,
+    Fut: Future<Output = Result<Output, Failure>>,
+{
+    let local = target.local()?;
+    let admission = local.admission()?;
+    let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
+    let view = hold.view().clone();
+    let outcome = match hold.in_process_handoff() {
+        Ok(handoff) => nested(Arc::new(handoff)).await,
+        Err(error) => Err(error.into()),
+    };
+    let output = settle(outcome, hold.release())?;
+    released(view, Some(to_value(&Reply::success(&output))?))
+}
+
+fn settle<T>(outcome: Result<T, Failure>, released: Result<(), Error>) -> Result<T, Failure> {
+    match (outcome, released) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(_), Err(cleanup)) => Err(cleanup.into()),
+        (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
+            operation: TAKE_OPERATION,
+            primary: Box::new(failure_error(primary)),
+            cleanup: Box::new(cleanup),
+        }
+        .into()),
+    }
+}
+
+fn failure_error(failure: Failure) -> Error {
+    match failure {
+        Failure::Local(error) => error,
+        Failure::LocalWithWarning { error, .. } => *error,
+        Failure::Remote { code, message, .. } => {
+            Error::Repo { operation: code, path: None, detail: message }
         }
     }
-    let released = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
-    let result = LeaseResult::Lease(released.clone());
-    Output::new(RELEASE_COMMAND, &result, views::leases(std::slice::from_ref(&released)))
+}
+
+fn released(view: RepositoryLeaseView, command_reply: Option<Value>) -> Result<Output, Failure> {
+    let lease = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
+    let text = views::leases(std::slice::from_ref(&lease));
+    Output::new(RELEASE_COMMAND, &LeaseResult::Lease(LeaseRecord { lease, command_reply }), text)
 }
 
 async fn announce_and_wait(
     output: &Output,
     json: bool,
     command: Vec<OsString>,
-    hold: &workspace_runtime::repository_lease_admin::RepositoryLeaseHold,
+    hold: &RepositoryLeaseHold,
 ) -> Result<(), Error> {
     write_early(output, json)?;
     if command.is_empty() {

@@ -28,6 +28,8 @@ use crate::target::Target;
 use crate::GlobalArgs;
 use clap::Subcommand;
 use shared_types::GraphCursor;
+use std::sync::Arc;
+use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
@@ -259,13 +261,14 @@ pub enum Command {
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath).await
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
 }
 
 pub(crate) async fn run_with_placement(
     command: Command,
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp) {
         return Err(
@@ -275,7 +278,7 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
-    let target = Target::open(global).await?;
+    let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
     let output = output?;

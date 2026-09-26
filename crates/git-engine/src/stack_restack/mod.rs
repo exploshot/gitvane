@@ -1258,6 +1258,11 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         )?;
         self.append_steps(steps)?;
         let captured = captured_dropped_entities()?;
+        let replaced: BTreeSet<&str> =
+            moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect();
+        for branch_name in replaced {
+            self.journal.delete_dropped_entities(&self.operation.id, Some(branch_name))?;
+        }
         self.journal.record_dropped_entities(
             &self.validated.stack().id,
             &self.operation.id,

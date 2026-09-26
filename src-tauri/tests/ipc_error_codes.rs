@@ -94,3 +94,22 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
         assert_eq!(IpcError::from(error).code, expected);
     }
 }
+
+#[test]
+fn repository_lease_failures_keep_distinct_ipc_codes() {
+    let cases = [
+        (Error::RepositoryLeaseForeignOwner, IpcErrorCode::RepositoryLeaseForeignOwner),
+        (Error::RepositoryLeaseCapacity, IpcErrorCode::RepositoryLeaseCapacity),
+        (Error::RepositoryLeaseInvalidInput, IpcErrorCode::RepositoryLeaseInvalidInput),
+        (Error::RepositoryLeaseInvalidClock, IpcErrorCode::RepositoryLeaseInvalidClock),
+        (
+            Error::RepositoryLeaseGenerationExhausted,
+            IpcErrorCode::RepositoryLeaseGenerationExhausted,
+        ),
+        (Error::RepositoryLeaseRandomUnavailable, IpcErrorCode::RepositoryLeaseRandomUnavailable),
+    ];
+    assert_eq!(cases.len(), 6);
+    for (error, expected) in cases {
+        assert_eq!(IpcError::from(error).code, expected);
+    }
+}

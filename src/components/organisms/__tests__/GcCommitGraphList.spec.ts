@@ -17,6 +17,7 @@ enableAutoUnmount(afterEach)
 const VIEWPORT_HEIGHT_PX = 280
 const FIXTURE_SIZE = 100
 const FORMER_LANE_LIMIT = 24
+const FORMER_RAIL_CAP_PX = 144
 const FIXTURE_NOW_MS = 1_700_000_000_000
 const observers: RecordingResizeObserver[] = []
 
@@ -502,7 +503,7 @@ describe('GcCommitGraphList', () => {
     await overflowNode.trigger('click')
     expect(wrapper.emitted('select')).toEqual([[original!.sha]])
   })
-  it.each([3, FORMER_LANE_LIMIT + 2])('emits a rail width driven by the actual lane count, keeping the header aligned (NGG-159, %i lanes)', async (parentCount) => {
+  it.each([3, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, FORMER_LANE_LIMIT + 2])('emits a rail width driven by the actual lane count, keeping the header aligned (NGG-159, %i lanes)', async (parentCount) => {
     const parents = Array.from({ length: parentCount }, (_, index) => makeCommit(index + 1))
     const merge = makeCommit(0)
     merge.parents = parents.map((parent) => parent.sha)
@@ -512,6 +513,7 @@ describe('GcCommitGraphList', () => {
     const laneCount = canvas.props('laneCount')
     expect(laneCount).toBe(parentCount)
     const expectedRailWidth = Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount) * COMMIT_GRAPH_LANE_WIDTH_PX)
+    if (parentCount === COMMIT_GRAPH_VISIBLE_LANE_LIMIT) expect(expectedRailWidth).toBeGreaterThan(FORMER_RAIL_CAP_PX)
     const emittedRailWidths = wrapper.emitted('railWidth')
     expect(emittedRailWidths).toBeDefined()
     expect(emittedRailWidths?.at(-1)).toEqual([expectedRailWidth])
@@ -675,6 +677,19 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.findAllComponents(GcCommitGraphRow)).toHaveLength(1)
     expect(wrapper.findAllComponents(GcUncommittedRow)).toHaveLength(0)
     expect(wrapper.get('[data-worktree-marker]').attributes('title')).toBe('/work/clean')
+  })
+
+  it('shows a linked worktree inside one branch pill', async () => {
+    const commits = [makeCommit(0)]
+    const branch = makeBranch('topic', commits[0]!.sha)
+    const other = makeBranch('other', commits[0]!.sha)
+    const wrapper = mountList(commits, new Map([[commits[0]!.sha, [other, branch]]]))
+    await wrapper.setProps({ worktrees: [{ path: '/work/checkout-one', headOid: commits[0]!.sha, branchName: 'topic', changeCount: 1, isCurrent: false }],
+      worktreeBranches: [{ path: '/work/checkout-one', branchName: 'topic' }] })
+    expect(wrapper.findAllComponents(GcUncommittedRow)).toHaveLength(1)
+    expect(wrapper.getComponent(GcRefChip).props('label')).toBe('topic')
+    expect(wrapper.get('[data-worktree-marker]').element.closest('[data-ref-tone]')).not.toBeNull()
+    expect(wrapper.getComponent(GcUncommittedRow).text()).not.toContain('topic')
   })
 
   it('loads near the end once per population and resumes paging for a query', async () => {

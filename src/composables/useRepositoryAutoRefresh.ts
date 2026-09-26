@@ -190,6 +190,13 @@ function createTabController(
   function remoteEvent(value: RemoteRepositoryEvent): void {
     const path = repoPath.value
     if (!alive || path !== value.endpoint) return
+    if (value.event.type === 'reconnecting') {
+      pendingInvalidation = false
+      generation += 1
+      store.cancelRepositoryRefresh(tabId)
+      return
+    }
+    if (value.event.type === 'reconnected') return
     if (value.event.type === 'disconnected') {
       pendingInvalidation = false
       generation += 1

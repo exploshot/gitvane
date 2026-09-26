@@ -5,6 +5,7 @@ compile_error!("The mcp-bridge feature is restricted to debug builds.");
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers_remote::TransportLimits;
 use shared_types::remote_protocol::ProtocolText;
@@ -76,16 +77,24 @@ const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
 const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
+const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED: &str = "repository watcher window cleanup failed";
 
-async fn release_remote_window(app: tauri::AppHandle, label: String) {
+fn release_remote_window(app: tauri::AppHandle, label: String) {
     let service = app.try_state::<ngg::remote_connections::service::RemoteConnectionService>();
     let registry = app.try_state::<ngg::remote_connections::RemoteWindowRegistry>();
     if let (Some(service), Some(registry)) = (service, registry) {
-        if let Err(error) =
-            ngg::remote_connections::release_window(service.inner(), registry.inner(), &label).await
-        {
-            eprintln!("{REMOTE_WINDOW_RELEASE_FAILED}: {error}");
+        match registry.inner().take_for_release(&label) {
+            Ok(Some(registered)) => {
+                let service = service.inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = service.close_window(&registered).await {
+                        eprintln!("{REMOTE_WINDOW_RELEASE_FAILED}: {error}");
+                    }
+                });
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("{REMOTE_WINDOW_RELEASE_FAILED}: {error}"),
         }
     }
 }
@@ -155,9 +164,6 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Dev: bundles resolve next to the checkout (`make daemon-bundle`
-    // output). Packaged: NGG-38/264 must stage the same layout under
-    // the Tauri resource dir (see NGG-269 evidence for the exact path).
     #[cfg(debug_assertions)]
     let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -338,7 +344,7 @@ fn handle_run_event(
                     eprintln!("{REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED}: {error}");
                 }
             }
-            tauri::async_runtime::spawn(release_remote_window(app.clone(), label));
+            release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
             if let Err(error) =
@@ -350,7 +356,14 @@ fn handle_run_event(
                 app.try_state::<ngg::remote_connections::service::RemoteConnectionService>()
             {
                 let service = service.inner().clone();
-                if let Err(error) = tauri::async_runtime::block_on(service.shutdown()) {
+                let result = tauri::async_runtime::block_on(async {
+                    tokio::time::timeout(REMOTE_CONNECTION_SHUTDOWN_DEADLINE, service.shutdown())
+                        .await
+                        .map_err(|_| shared_errors::RemoteConnectError::Timeout {
+                            phase: shared_errors::RemoteConnectPhase::Shutdown,
+                        })?
+                });
+                if let Err(error) = result {
                     eprintln!("{REMOTE_CONNECTION_SHUTDOWN_FAILED}: {error}");
                 }
             }
@@ -424,7 +437,7 @@ fn main() {
                     }
                 }
                 let app_handle = webview.app_handle().clone();
-                tauri::async_runtime::spawn(release_remote_window(app_handle, label));
+                release_remote_window(app_handle, label);
             }
         })
         .manage(runtime)

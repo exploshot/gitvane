@@ -11,10 +11,6 @@ const SECOND_FILE: &str = "second.txt";
 const SECOND_CONTENT: &str = "second commit\n";
 const SECOND_MESSAGE: &str = "second commit";
 const ENV_MESSAGE: &str = "identity override";
-#[cfg(unix)]
-const HOOK_STDOUT: &str = "pre-commit stdout warning";
-#[cfg(unix)]
-const HOOK_STDERR: &str = "pre-commit stderr warning";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
@@ -29,6 +25,8 @@ const LOCAL_OFFSET_MINUTES: i32 = 3 * 60;
 const HOOK_STDOUT: &str = "pre-commit stdout\n";
 #[cfg(unix)]
 const HOOK_STDERR: &str = "commit-msg stderr\n";
+#[cfg(unix)]
+const EXPECTED_HOOK_OUTPUT_COUNT: usize = 1;
 #[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
 
@@ -117,6 +115,22 @@ fn successful_commit_hook_output_reaches_cli_like_git() {
     assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDERR));
     assert!(String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
     assert!(String::from_utf8_lossy(&gv_output.stderr).contains(HOOK_STDERR), "{gv_output:?}");
+    assert_eq!(
+        gv_output
+            .stdout
+            .windows(HOOK_STDOUT.len())
+            .filter(|part| *part == HOOK_STDOUT.as_bytes())
+            .count(),
+        EXPECTED_HOOK_OUTPUT_COUNT
+    );
+    assert_eq!(
+        gv_output
+            .stderr
+            .windows(HOOK_STDERR.len())
+            .filter(|part| *part == HOOK_STDERR.as_bytes())
+            .count(),
+        EXPECTED_HOOK_OUTPUT_COUNT
+    );
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {

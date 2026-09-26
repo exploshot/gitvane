@@ -110,6 +110,41 @@ describe('review analysis store', () => {
     expect(store.active.error).toContain('save failed')
   })
 
+  it('restores the confirmed density after two pending selections both fail', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.setReviewDensity.mockRejectedValue(new Error('save failed'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    const first = store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    const second = store.updateDensity({ providerAccountId: 'account-1', density: '0.1x' })
+    expect(store.active.density).toBe('0.1x')
+
+    await Promise.all([first, second])
+    expect(store.active.density).toBe('1x')
+    expect(store.active.error).toContain('save failed')
+  })
+
+  it('waits for the earlier density write before persisting a later selection', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    let finishFirst!: (value: unknown) => void
+    mockCommands.setReviewDensity
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+      .mockResolvedValueOnce(ok('0.1x'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    const first = store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    const second = store.updateDensity({ providerAccountId: 'account-1', density: '0.1x' })
+    expect(store.active.density).toBe('0.1x')
+    expect(mockCommands.setReviewDensity).toHaveBeenCalledTimes(1)
+
+    finishFirst(ok('10x'))
+    await Promise.all([first, second])
+    expect(mockCommands.setReviewDensity.mock.calls.map(([request]) => request.density)).toEqual(['10x', '0.1x'])
+    expect(store.active.density).toBe('0.1x')
+  })
+
   it('uses the stored expansion list after false removes an override', async () => {
     mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.setReviewNodeExpanded.mockResolvedValue(ok([]))

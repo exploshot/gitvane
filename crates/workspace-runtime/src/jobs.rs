@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,6 +9,7 @@ use shared_errors::Error;
 use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
 };
+use store::JobSequenceLedger;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,17 +66,13 @@ enum ReadClass {
 struct State {
     closed: bool,
     anonymous_sequence: u32,
-    latest_sequences: HashMap<String, SequenceMark>,
-    single_sequence_order: VecDeque<String>,
+    latest_sequences: HashSet<String>,
+    sequence_order: VecDeque<String>,
+    sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
-}
-
-struct SequenceMark {
-    sequence: u32,
-    replay_sensitive: bool,
 }
 
 struct Inner {
@@ -241,8 +238,9 @@ impl GitScheduler {
                 state: Mutex::new(State {
                     closed: false,
                     anonymous_sequence: 0,
-                    latest_sequences: HashMap::new(),
-                    single_sequence_order: VecDeque::new(),
+                    latest_sequences: HashSet::new(),
+                    sequence_order: VecDeque::new(),
+                    sequence_ledger: None,
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
@@ -472,11 +470,17 @@ impl GitScheduler {
             return Err(invalid("job identity has already been submitted"));
         }
         if explicit {
-            if state
-                .latest_sequences
-                .get(&job.query_key)
-                .is_some_and(|mark| mark.sequence >= job.sequence)
-            {
+            let ledger = match state.sequence_ledger.as_ref() {
+                Some(ledger) => ledger,
+                None => {
+                    state.sequence_ledger = Some(JobSequenceLedger::new()?);
+                    state
+                        .sequence_ledger
+                        .as_ref()
+                        .ok_or_else(|| invalid("job sequence ledger is missing"))?
+                }
+            };
+            if ledger.get(&job.query_key)?.is_some_and(|sequence| sequence >= job.sequence) {
                 return Err(invalid("job sequence must increase"));
             }
             for (id, old) in &state.records {
@@ -509,15 +513,18 @@ impl GitScheduler {
                 .ok_or_else(|| invalid("job registry order is inconsistent"))?;
             state.records.remove(&id);
         }
-        let replay_sensitive = job.sequence > 1
-            || matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation);
         if explicit
-            && !replay_sensitive
-            && !state.latest_sequences.contains_key(&job.query_key)
-            && state.single_sequence_order.len()
-                >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
+            && !state.latest_sequences.contains(&job.query_key)
+            && state.sequence_order.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
         {
-            evict_single_sequence_mark(&mut state)?;
+            evict_sequence_mark(&mut state)?;
+        }
+        if explicit {
+            state
+                .sequence_ledger
+                .as_ref()
+                .ok_or_else(|| invalid("job sequence ledger is missing"))?
+                .put(&job.query_key, job.sequence)?;
         }
         let record = Arc::new(Record {
             kind,
@@ -535,28 +542,8 @@ impl GitScheduler {
         });
         state.order.push_back(job.clone());
         if explicit {
-            match state.latest_sequences.get_mut(&job.query_key) {
-                Some(mark) => {
-                    mark.sequence = job.sequence;
-                    if replay_sensitive && !mark.replay_sensitive {
-                        mark.replay_sensitive = true;
-                        let index = state
-                            .single_sequence_order
-                            .iter()
-                            .position(|key| key == &job.query_key)
-                            .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
-                        state.single_sequence_order.remove(index);
-                    }
-                }
-                None => {
-                    state.latest_sequences.insert(
-                        job.query_key.clone(),
-                        SequenceMark { sequence: job.sequence, replay_sensitive },
-                    );
-                    if !replay_sensitive {
-                        state.single_sequence_order.push_back(job.query_key.clone());
-                    }
-                }
+            if state.latest_sequences.insert(job.query_key.clone()) {
+                state.sequence_order.push_back(job.query_key.clone());
             }
         }
         state.records.insert(job, Arc::clone(&record));
@@ -611,21 +598,20 @@ impl GitScheduler {
     }
 }
 
-fn evict_single_sequence_mark(state: &mut State) -> Result<(), Error> {
-    let candidates = state.single_sequence_order.len();
+fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
+    let candidates = state.sequence_order.len();
     for _ in 0..candidates {
         let key = state
-            .single_sequence_order
+            .sequence_order
             .pop_front()
             .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
         if state.records.keys().any(|id| id.query_key == key) {
-            state.single_sequence_order.push_back(key);
+            state.sequence_order.push_back(key);
             continue;
         }
-        state
-            .latest_sequences
-            .remove(&key)
-            .ok_or_else(|| invalid("job sequence mark is missing"))?;
+        if !state.latest_sequences.remove(&key) {
+            return Err(invalid("job sequence mark is missing"));
+        }
         return Ok(());
     }
     Err(invalid("job sequence registry has no evictable mark"))

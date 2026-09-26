@@ -22,6 +22,7 @@ mod commit_nodes;
 mod db;
 mod durable;
 mod error;
+mod job_sequence_ledger;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
@@ -116,6 +117,7 @@ pub use account_registry::{
 };
 pub use schema::ACCOUNT_REGISTRY_TABLE;
 
+pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::review_marks::{
     clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,

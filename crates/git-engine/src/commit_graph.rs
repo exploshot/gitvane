@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -15,11 +16,16 @@ const GRAPH_SHA1_HEX_BYTES: usize = 40;
 const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
 const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
+const CHECK_WORKTREE_PRUNABLE_OPERATION: &str = "check_worktree_prunable";
+const CHECK_WORKTREE_PATH_OPERATION: &str = "check_worktree_path";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
 const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
+const WORKTREE_GITLINK_FILENAME: &str = ".git";
+const WORKTREE_GITDIR_PREFIX: &str = "gitdir: ";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const WORKTREE_NAME_OPERATION: &str = "worktree_name";
 const WORKTREE_OPEN_OPERATION: &str = "open_worktree";
 const REFERENCE_NAME_OPERATION: &str = "reference_name";
@@ -548,6 +554,14 @@ fn collect_seed_tips(
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
+        let gitlink_path = worktree.path().join(WORKTREE_GITLINK_FILENAME);
+        if worktree
+            .is_prunable(None)
+            .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
+            || !worktree_gitlink_matches(repo, worktree_name, &gitlink_path)?
+        {
+            continue;
+        }
         let worktree_repo =
             crate::repository::open_repository_from_worktree(&worktree, WORKTREE_OPEN_OPERATION)?;
         let seed_name = format!("worktree:{worktree_name}:{HEAD_REF_NAME}");
@@ -577,6 +591,74 @@ fn collect_seed_tips(
         (&left.name, left.target_oid).cmp(&(&right.name, right.target_oid))
     });
     Ok(seed_tips)
+}
+
+fn worktree_gitlink_matches(
+    repo: &Repository,
+    worktree_name: &str,
+    gitlink_path: &Path,
+) -> Result<bool, Error> {
+    let metadata = match std::fs::metadata(gitlink_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: CHECK_WORKTREE_PATH_OPERATION,
+                path: Some(gitlink_path.to_path_buf()),
+                detail: error.to_string(),
+            });
+        }
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let contents = std::fs::read(gitlink_path).map_err(|error| Error::Repo {
+        operation: CHECK_WORKTREE_PATH_OPERATION,
+        path: Some(gitlink_path.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    let contents = String::from_utf8_lossy(&contents);
+    let Some(target) =
+        contents.trim_end_matches('\n').trim_end_matches('\r').strip_prefix(WORKTREE_GITDIR_PREFIX)
+    else {
+        return Ok(false);
+    };
+    if target.is_empty() {
+        return Ok(false);
+    }
+    let expected = repo
+        .commondir()
+        .join(WORKTREE_ADMIN_DIRECTORY)
+        .join(worktree_name)
+        .canonicalize()
+        .map_err(|error| Error::Repo {
+            operation: CHECK_WORKTREE_PATH_OPERATION,
+            path: Some(gitlink_path.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+    let target = Path::new(target);
+    let target = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        worktree_path_parent(gitlink_path)?.join(target)
+    };
+    match target.canonicalize() {
+        Ok(actual) => Ok(actual == expected),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: CHECK_WORKTREE_PATH_OPERATION,
+            path: Some(target),
+            detail: error.to_string(),
+        }),
+    }
+}
+
+fn worktree_path_parent(gitlink_path: &Path) -> Result<&Path, Error> {
+    gitlink_path.parent().ok_or_else(|| Error::Repo {
+        operation: CHECK_WORKTREE_PATH_OPERATION,
+        path: Some(gitlink_path.to_path_buf()),
+        detail: "worktree gitlink has no parent directory".to_string(),
+    })
 }
 
 fn collect_repository_head_seed(

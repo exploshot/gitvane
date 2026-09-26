@@ -106,6 +106,12 @@ impl MutationGuard for Guard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
     }
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let Guard { admission, reservation, permit } = *self;
+        let result = permit.release().map_err(|error| map_lease_error(&admission, error));
+        drop(reservation);
+        result
+    }
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut super::mutations::MutationPublicationOperation<'_>,

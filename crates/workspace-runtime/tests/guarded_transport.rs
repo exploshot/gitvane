@@ -263,6 +263,12 @@ impl MutationGuard for ObservedGuard {
         }
         Ok(())
     }
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let ObservedGuard { inner, hold } = *self;
+        let result = inner.release();
+        hold.dropped.fetch_add(1, Ordering::SeqCst);
+        result
+    }
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut MutationPublicationOperation<'_>,

@@ -14,6 +14,8 @@ use std::sync::Arc;
 use workspace_runtime::jobs::MutationInterruption;
 
 const LIST_ABOUT: &str = "List stacks in the repository";
+const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
+const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
 const DELETE_ABOUT: &str = "Delete a stack";
@@ -30,6 +32,8 @@ const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 
 const LIST_COMMAND: &str = "stack.list";
+const DISCOVER_LOCAL_COMMAND: &str = "stack.discover-local";
+const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
 const CREATE_COMMAND: &str = "stack.create";
 const DELETE_COMMAND: &str = "stack.delete";
@@ -43,12 +47,25 @@ const RESTORE_COMMAND: &str = "stack.restore";
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
+const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
 const BLOCKING_TASK_FAILED: &str = "background stack task did not complete";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StackCommand {
     #[command(about = LIST_ABOUT)]
     List,
+    #[command(about = DISCOVER_LOCAL_ABOUT)]
+    DiscoverLocal {
+        #[arg(long, value_parser = crate::parse_text)]
+        trunk_branch: String,
+    },
+    #[command(about = DISCOVER_PROVIDER_ABOUT)]
+    DiscoverProvider {
+        #[arg(long, value_parser = crate::parse_text)]
+        trunk_branch: String,
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        links: String,
+    },
     #[command(about = SHOW_ABOUT)]
     Show {
         #[arg(help = "Stack to show", value_parser = crate::parse_text)]
@@ -113,6 +130,7 @@ pub enum StackCommand {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum StackResult {
     List(Vec<Stack>),
+    Discover { stacks: Vec<Stack>, rejected: Vec<DiscoveryRejection> },
     Show(Stack),
     Create(Stack),
     Delete(()),
@@ -125,10 +143,26 @@ enum StackResult {
     Restore(StackBackupRestore),
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscoveryRejection {
+    branch_names: Vec<String>,
+    reason: String,
+}
+
 pub async fn run(command: StackCommand, target: &crate::target::Target) -> Result<Output, Failure> {
     let local = target.local()?;
     match command {
         StackCommand::List => list(local).await,
+        StackCommand::DiscoverLocal { trunk_branch } => {
+            discover(local, trunk_branch, None, DISCOVER_LOCAL_COMMAND).await
+        }
+        StackCommand::DiscoverProvider { trunk_branch, links } => {
+            let links = serde_json::from_str(&links).map_err(|error| Error::Validation {
+                reason: format!("{INVALID_PROVIDER_LINKS_JSON}: {error}"),
+            })?;
+            discover(local, trunk_branch, Some(links), DISCOVER_PROVIDER_COMMAND).await
+        }
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
@@ -146,6 +180,39 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::RestorePoints { stack_id } => restore_points(local, stack_id).await,
         StackCommand::Restore { operation_id } => restore(local, operation_id).await,
     }
+}
+
+async fn discover(
+    local: &Local,
+    trunk_branch: String,
+    links: Option<Vec<git_engine::ProviderBaseLink>>,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
+    let repository_identity = stack_commands::path_to_utf8_owned(&identity)?;
+    let discovery = blocking(move || {
+        let repository =
+            git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        match links {
+            Some(links) => {
+                repository.discover_provider_stacks(&repository_identity, &trunk_branch, &links)
+            }
+            None => repository.discover_local_stacks(&repository_identity, &trunk_branch),
+        }
+    })
+    .await?;
+    let stacks: Vec<Stack> = discovery.stacks.iter().map(|stack| stack.stack().clone()).collect();
+    let rejected = discovery
+        .rejected
+        .into_iter()
+        .map(|candidate| DiscoveryRejection {
+            branch_names: candidate.branch_names,
+            reason: format!("{:?}", candidate.reason),
+        })
+        .collect();
+    let text = views::stack::list(&stacks);
+    Output::new(command, &StackResult::Discover { stacks, rejected }, text)
 }
 
 fn stack_job_id() -> JobId {

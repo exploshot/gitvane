@@ -2193,11 +2193,27 @@ impl GraphPageStore {
             return Err(invalid("log cursor exceeds the revision walk"));
         }
         let mut opening_lanes = position.lanes.clone();
-        if let Some(pinned_sha) = pinned_sha.filter(|sha| {
-            position.index == 0
-                && oids.iter().take(self.limits.max_nodes).any(|oid| oid.to_string() == *sha)
-        }) {
-            opening_lanes.push(Some(pinned_sha.to_owned()));
+        if let Some(pinned_sha) = pinned_sha {
+            let pinned_oid = Oid::from_str(pinned_sha)
+                .map_err(|_| invalid("pinned commit is not an object id"))?;
+            if oids
+                .iter()
+                .take(self.limits.max_nodes - position.index)
+                .any(|oid| *oid == pinned_oid)
+            {
+                let pinned_sha = pinned_oid.to_string();
+                if opening_lanes.first().and_then(|occupant| occupant.as_deref())
+                    != Some(pinned_sha.as_str())
+                {
+                    if let Some(lane) = opening_lanes
+                        .iter()
+                        .position(|occupant| occupant.as_deref() == Some(pinned_sha.as_str()))
+                    {
+                        opening_lanes.remove(lane);
+                    }
+                    opening_lanes.insert(0, Some(pinned_sha));
+                }
+            }
         }
         checkpoint()?;
         let available = oids.len().min(limit as usize);

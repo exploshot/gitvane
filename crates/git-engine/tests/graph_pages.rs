@@ -392,6 +392,86 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
 }
 
 #[test]
+fn desktop_graph_reserves_lane_zero_when_a_deep_branch_pin_enters_lookahead() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages.len(), 5);
+    assert_eq!(pages[0].nodes[0].sha, third.to_string());
+    assert_eq!(pages[1].nodes[0].sha, second.to_string());
+    assert_eq!(pages[2].nodes[0].sha, first.to_string());
+    assert_eq!(pages[3].nodes[0].sha, pinned.to_string());
+    assert_eq!(pages[3].layout[0].lane, 0);
+}
+
+#[test]
+fn desktop_graph_pins_an_uppercase_full_oid() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let newer = fixture.commit(3, &[root], "newer");
+    fixture.tip("refs/heads/pinned", pinned);
+    fixture.tip("refs/heads/newer", newer);
+    let uppercase_pin = pinned.to_string().to_uppercase();
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let first = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(uppercase_pin.clone()),
+                cursor: None,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(first.nodes[0].sha, newer.to_string());
+    assert_ne!(first.layout[0].lane, 0);
+    let second = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(uppercase_pin),
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(second.nodes[0].sha, pinned.to_string());
+    assert_eq!(second.layout[0].lane, 0);
+}
+
+#[test]
 fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
     let fixture = Fixture::new();
     let commits = fixture.chain(5);

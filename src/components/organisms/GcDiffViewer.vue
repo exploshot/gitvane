@@ -28,7 +28,7 @@ const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const file = selectedFile.value
   if (file === null) return null
-  const target = diffTarget.value
+  const target = file.context?.target ?? diffTarget.value
   const path = diffFilePath(file)
   if ((target.kind !== 'treeToTree' && target.kind !== 'emptyTreeToTree') || path === null) return null
   return {

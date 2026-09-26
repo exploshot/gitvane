@@ -54,7 +54,7 @@ fn invalid_stash_drop_index_is_refused_without_internal_operation_name() {
         .output()
         .unwrap();
     assert!(!stock_result.status.success());
-    let (exit, reply) = json_in(&gv.path, ["stash", "drop", "99"]);
+    let (exit, reply) = json_in(&gv.path, ["stash", "drop", "stash@{99}"]);
     assert_eq!(exit, 4);
     assert_failure(&reply, "stash_mutation_refused", "refused");
     let message = reply["message"].as_str().unwrap();
@@ -199,6 +199,62 @@ fn stash_pop_reapplies_the_change_and_removes_the_stash() {
 }
 
 #[test]
+fn stash_mutations_default_to_latest_like_stock_git() {
+    for (command, operation) in
+        [("apply", "applyStash"), ("pop", "popStash"), ("drop", "dropStash")]
+    {
+        let stock = configured();
+        let fixture = configured();
+        for repository in [&stock, &fixture] {
+            dirty(repository, DIRTY_CONTENT);
+            save(repository, "wip");
+        }
+        let stock_result =
+            Command::new("git").args(["stash", command]).current_dir(&stock.path).output().unwrap();
+        assert!(stock_result.status.success(), "{command}: {stock_result:?}");
+        let (exit, reply) = json_in(&fixture.path, ["stash", command]);
+        assert_eq!(exit, 0, "{command}: {reply}");
+        assert_success(&reply, &format!("stash.{command}"), operation);
+        assert_eq!(
+            std::fs::read(fixture.path.join(TRACKED)).unwrap(),
+            std::fs::read(stock.path.join(TRACKED)).unwrap()
+        );
+        assert_eq!(stash_count(&fixture), stash_count(&stock));
+    }
+}
+
+#[test]
+fn stash_mutations_accept_numbered_refs_like_stock_git() {
+    for (command, operation) in
+        [("apply", "applyStash"), ("pop", "popStash"), ("drop", "dropStash")]
+    {
+        let stock = configured();
+        let fixture = configured();
+        for repository in [&stock, &fixture] {
+            dirty(repository, "older\n");
+            save(repository, "older");
+            dirty(repository, "newer\n");
+            save(repository, "newer");
+            assert_eq!(stash_count(repository), 2);
+        }
+        let stock_result = Command::new("git")
+            .args(["stash", command, "stash@{1}"])
+            .current_dir(&stock.path)
+            .output()
+            .unwrap();
+        assert!(stock_result.status.success(), "{command}: {stock_result:?}");
+        let (exit, reply) = json_in(&fixture.path, ["stash", command, "stash@{1}"]);
+        assert_eq!(exit, 0, "{command}: {reply}");
+        assert_success(&reply, &format!("stash.{command}"), operation);
+        assert_eq!(
+            std::fs::read(fixture.path.join(TRACKED)).unwrap(),
+            std::fs::read(stock.path.join(TRACKED)).unwrap()
+        );
+        assert_eq!(stash_count(&fixture), stash_count(&stock));
+    }
+}
+
+#[test]
 fn stash_apply_reports_tracked_and_untracked_paths_in_human_and_json_output() {
     let fixture = configured();
     dirty(&fixture, DIRTY_CONTENT);
@@ -252,6 +308,9 @@ fn stash_show_stat_and_patch_match_stock_git_without_changing_worktree() {
     assert_eq!(save_exit, 0);
     let oid = save_reply["result"]["data"]["oid"].as_str().unwrap();
     let stock_stat = stock_show(&fixture, &["stash@{0}"]);
+    let referenced_stat = gv_in(&fixture.path, ["stash", "show", "stash@{0}"]);
+    assert_eq!(referenced_stat.status.code(), Some(0));
+    assert_eq!(referenced_stat.stdout, stock_stat.as_bytes());
     let human_stat = gv_in(&fixture.path, ["stash", "show", "0"]);
     assert_eq!(human_stat.status.code(), Some(0));
     assert_eq!(String::from_utf8(human_stat.stdout).unwrap(), stock_stat);

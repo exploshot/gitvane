@@ -71,18 +71,18 @@ pub enum StashCommand {
     },
     #[command(about = APPLY_ABOUT)]
     Apply {
-        #[arg(help = "Index of the stash to apply")]
-        index: usize,
+        #[arg(help = "Stash index or reference (defaults to latest)", value_parser = crate::parse_text)]
+        entry: Option<String>,
     },
     #[command(about = POP_ABOUT)]
     Pop {
-        #[arg(help = "Index of the stash to apply and remove")]
-        index: usize,
+        #[arg(help = "Stash index or reference (defaults to latest)", value_parser = crate::parse_text)]
+        entry: Option<String>,
     },
     #[command(about = DROP_ABOUT)]
     Drop {
-        #[arg(help = "Index of the stash to remove")]
-        index: usize,
+        #[arg(help = "Stash index or reference (defaults to latest)", value_parser = crate::parse_text)]
+        entry: Option<String>,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -103,9 +103,9 @@ pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failu
         StashCommand::Save { message, include_untracked } => {
             save(target, message, include_untracked).await
         }
-        StashCommand::Apply { index } => apply(target, index).await,
-        StashCommand::Pop { index } => pop(target, index).await,
-        StashCommand::Drop { index } => drop_stash(target, index).await,
+        StashCommand::Apply { entry } => apply(target, entry.as_deref()).await,
+        StashCommand::Pop { entry } => pop(target, entry.as_deref()).await,
+        StashCommand::Drop { entry } => drop_stash(target, entry.as_deref()).await,
         StashCommand::Show { entry, patch, stat, include_untracked } => {
             show(target, entry.as_deref(), patch, stat, include_untracked).await
         }
@@ -133,11 +133,11 @@ async fn save(
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))
 }
 
-async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
-    let entry = resolve_entry(target, &index.to_string(), APPLY_OPERATION).await?;
+async fn apply(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {
+    let entry = resolve_entry(target, reference, APPLY_OPERATION).await?;
     let paths = stash_paths(target, &entry, APPLY_COMMAND).await?;
     let before = status_snapshot(target, &paths, APPLY_COMMAND).await?;
-    let request = StashApplyRequest { index, oid: entry.oid, reinstate_index: false };
+    let request = StashApplyRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
     let MutationResult::ApplyStash(_) = &result else {
         return Err(result_mismatch(APPLY_COMMAND));
@@ -145,11 +145,11 @@ async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
     applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before, &paths).await
 }
 
-async fn pop(target: &Target, index: usize) -> Result<Output, Failure> {
-    let entry = resolve_entry(target, &index.to_string(), POP_OPERATION).await?;
+async fn pop(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {
+    let entry = resolve_entry(target, reference, POP_OPERATION).await?;
     let paths = stash_paths(target, &entry, POP_COMMAND).await?;
     let before = status_snapshot(target, &paths, POP_COMMAND).await?;
-    let request = StashPopRequest { index, oid: entry.oid, reinstate_index: false };
+    let request = StashPopRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
     let MutationResult::PopStash(_) = &result else {
         return Err(result_mismatch(POP_COMMAND));
@@ -198,10 +198,6 @@ async fn show(
     let config_result = target.read(ReadOperation::StashShowConfig {}).await?;
     let ReadResult::StashShowConfig(config) = config_result else {
         return Err(result_mismatch(SHOW_COMMAND));
-    };
-    let reference = match reference {
-        Some(value) => value,
-        None => LATEST_STASH_INDEX,
     };
     let entry = resolve_entry(target, reference, SHOW_OPERATION).await?;
     let (show_stat, show_patch) =
@@ -362,9 +358,9 @@ fn same_status(before: &StatusEntry, after: &StatusEntry) -> bool {
             == std::mem::discriminant(&after.worktree_status)
 }
 
-async fn drop_stash(target: &Target, index: usize) -> Result<Output, Failure> {
-    let entry = resolve_entry(target, &index.to_string(), DROP_OPERATION).await?;
-    let request = StashDropRequest { index, oid: entry.oid };
+async fn drop_stash(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {
+    let entry = resolve_entry(target, reference, DROP_OPERATION).await?;
+    let request = StashDropRequest { index: entry.index, oid: entry.oid };
     let result = target.mutate(MutationOperation::DropStash { request }).await?;
     let MutationResult::DropStash(listing) = &result else {
         return Err(result_mismatch(DROP_COMMAND));
@@ -374,17 +370,29 @@ async fn drop_stash(target: &Target, index: usize) -> Result<Output, Failure> {
 
 async fn resolve_entry(
     target: &Target,
-    reference: &str,
+    reference: Option<&str>,
     operation: &'static str,
 ) -> Result<StashEntry, Failure> {
+    let reference = match reference {
+        Some(value) => value,
+        None => LATEST_STASH_INDEX,
+    };
     let result = target.read(ReadOperation::Stashes {}).await?;
     let ReadResult::Stashes(listing) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };
+    let index_reference = match reference.strip_prefix("stash@{") {
+        Some(suffix) => suffix
+            .strip_suffix('}')
+            .ok_or(Error::Validation { reason: UNKNOWN_STASH_ID.to_owned() })?,
+        None => reference,
+    };
     let entry = if let Some(entry) = listing.entries.iter().find(|entry| entry.oid == reference) {
         entry
-    } else if reference.bytes().all(|byte| byte.is_ascii_digit()) {
-        let index = reference
+    } else if !index_reference.is_empty()
+        && index_reference.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        let index = index_reference
             .parse::<usize>()
             .map_err(|_| Error::Validation { reason: INVALID_STASH_INDEX.to_owned() })?;
         listing.entries.iter().find(|entry| entry.index == index).ok_or(

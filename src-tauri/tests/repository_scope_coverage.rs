@@ -461,7 +461,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
         "RepositoryScope::grant_linked_worktrees",
     ),
     // see NGG-243
-    ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::register"),
+    ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::admit_worktree"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),

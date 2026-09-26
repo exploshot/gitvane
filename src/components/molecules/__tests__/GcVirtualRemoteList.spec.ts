@@ -10,6 +10,17 @@ import { EXPLORER_LIST_OVERSCAN_ROWS } from '@/constants/explorer'
 enableAutoUnmount(afterEach)
 
 describe('virtual remote navigation', () => {
+  it('omits missing remote details without showing a core placeholder', () => {
+    const wrapper = mount(GcVirtualRemoteList, {
+      props: { remotes: [{ name: 'origin', url: null, branches: [] }] },
+      global: { plugins: [createPinia()] },
+    })
+    const remote = wrapper.get('[data-ui="explorer-remote-group"]')
+    expect(remote.text()).toContain('origin')
+    expect(remote.findAll('p')).toHaveLength(1)
+    expect(remote.text()).not.toMatch(/core|not available/i)
+  })
+
   it('mounts and focuses the last remote branch and skips headers when crossing groups', async () => {
     const remotes = Array.from({ length: 100 }, (_, index) => ({ name: `remote-${index}`, url: null, branches: [makeBranch(`remote-${index}/main`, String(index), 'remoteBranch')] }))
     const wrapper = mount(GcVirtualRemoteList, { props: { remotes }, attachTo: document.body, global: { plugins: [createPinia()] } })

@@ -4,9 +4,6 @@ import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { SETTINGS_COPY } from '@/constants/settings'
-import { RAIL_DESTINATIONS } from '@/constants/shell'
-
-const agentsBlockedBy = RAIL_DESTINATIONS.find(destination => destination.view === 'agents')?.blockedBy ?? null
 </script>
 
 <template>
@@ -15,7 +12,7 @@ const agentsBlockedBy = RAIL_DESTINATIONS.find(destination => destination.view =
     <GcEmptyState
       icon="agents"
       :line="DASHBOARD_COPY.activityEmpty"
-      :detail="agentsBlockedBy === null ? undefined : `${SETTINGS_COPY.unavailableReason} ${agentsBlockedBy}.`"
+      :detail="SETTINGS_COPY.unavailableReason"
     />
   </GcCard>
 </template>

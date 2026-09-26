@@ -98,10 +98,10 @@ describe('GcSettingsView', () => {
     expect(wrapper.findAll('[data-settings-section]')).toHaveLength(SETTINGS_SECTIONS.length)
   })
 
-  it('exposes a git-host accounts section outside the orchestration group that renders the connection form without a blockedBy gate', async () => {
+  it('exposes a git-host accounts section outside the orchestration group with a working connection form', async () => {
     const accounts = SETTINGS_SECTIONS.find(section => section.id === 'accounts')
     expect(accounts).toBeDefined()
-    expect(accounts?.blockedBy).toBeNull()
+    expect(accounts?.comingSoon).toBe(false)
     expect(accounts?.group).not.toBe('orchestration')
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="accounts"]').trigger('click')
@@ -145,19 +145,41 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('Disk is full')
   })
 
-  it('keeps every blocked section inspectable and shows its own unavailable reason without fake metrics', async () => {
+  it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
     const { wrapper } = await panel()
-    const blocked = SETTINGS_SECTIONS.filter(section => section.blockedBy !== null)
+    const blocked = SETTINGS_SECTIONS.filter(section => section.comingSoon)
     expect(blocked).toHaveLength(6)
     expect(blocked.map(section => section.id)).not.toContain('engine')
     for (const section of blocked) {
       await wrapper.get(`[data-settings-section="${section.id}"]`).trigger('click')
-      expect(wrapper.get('.gc-settings-detail').text()).toContain(section.blockedBy)
+      expect(wrapper.get('.gc-settings-detail').text()).toContain('Coming soon')
+      expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/NGG-\d+/)
+      expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/not implemented/i)
       expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(true)
       expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.telemetry)
-      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(section.blockedBy)
+      expect(wrapper.get('[data-settings-live-effect]').text()).not.toMatch(/NGG-\d+/)
       expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
     }
+  })
+
+  it('keeps keyboard and engine details free of implementation and tracker copy', async () => {
+    const { wrapper } = await panel(true)
+    await wrapper.get('[data-settings-section="keyboard"]').trigger('click')
+    expect(wrapper.get('.gc-settings-detail').text()).toContain('Coming soon')
+    expect(wrapper.text()).not.toMatch(/NGG-\d+|not implemented/i)
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toMatch(/NGG-\d+|not implemented/i)
+  })
+
+  it('explains how to manage remotes when none are configured', async () => {
+    commands.listRemotes.mockResolvedValueOnce({ status: 'ok', data: [] })
+    const { wrapper } = await panel(true)
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_ENGINE_COPY.noRemotes)
+    expect(wrapper.get('.gc-settings-detail').text()).toContain('Use Git to add, edit or remove remotes.')
+    expect(wrapper.text()).not.toMatch(/NGG-\d+|not implemented/i)
   })
 
   it('refreshes real store counts and keeps unavailable disk usage explicit', async () => {

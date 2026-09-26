@@ -35,9 +35,9 @@ function navigate(view: ShellView): void {
   if (view === 'home' || view === 'pullRequests' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
 }
 function railLabel(destination: RailDestination): string {
-  return destination.blockedBy === null
-    ? SHELL_COPY[destination.view]
-    : `${SHELL_COPY[destination.view]} — ${SETTINGS_COPY.unavailableReason} ${destination.blockedBy}.`
+  return destination.comingSoon
+    ? `${SHELL_COPY[destination.view]} — ${SETTINGS_COPY.comingSoonTitle}`
+    : SHELL_COPY[destination.view]
 }
 </script>
 
@@ -58,10 +58,10 @@ function railLabel(destination: RailDestination): string {
           @select="navigate(destination.view)"
         />
         <span
-          v-if="destination.blockedBy !== null"
+          v-if="destination.comingSoon"
           data-ui="rail-item.blocked-badge"
           class="pointer-events-none absolute right-gc-8 top-gc-2 rounded-gc-4 bg-elev2 px-gc-4 py-gc-1 text-gc-9 font-semibold leading-none text-tx3"
-        >{{ destination.blockedBy }}</span>
+        >{{ SETTINGS_COPY.soonBadge }}</span>
       </div>
     </div>
     <div class="mt-auto flex flex-col items-center gap-[var(--gc-shell-rail-bottom-gap)] pb-gc-4">

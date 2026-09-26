@@ -83,7 +83,7 @@ const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_EN
       <section v-else class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.telemetry }}</h3>
         <p class="gc-settings-description">{{ section.label }}: {{ SETTINGS_DETAIL_COPY.telemetryReason }}</p>
-        <p v-if="section.blockedBy" class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }} {{ section.blockedBy }}.</p>
+        <p v-if="section.comingSoon" class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }}</p>
       </section>
     </div>
   </aside>

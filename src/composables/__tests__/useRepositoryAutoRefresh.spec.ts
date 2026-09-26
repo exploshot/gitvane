@@ -296,6 +296,29 @@ describe('automatic repository refresh', () => {
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })
+  it('retries when staging clears before an in-flight refresh reports it was blocked', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    store.stagingPending['file'] = true
+    let resolveBlocked!: (refreshed: boolean) => void
+    refresh.mockImplementationOnce(() => new Promise(resolve => { resolveBlocked = resolve }))
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
+
+    delete store.stagingPending['file']
+    await nextTick()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    resolveBlocked(false)
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(getToken).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+  })
   it('skips the duplicate open refresh when loadRepository seeded the same change token', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)

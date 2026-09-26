@@ -70,6 +70,9 @@ const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
+const RUST_TEST_USER = 'rust-test'
+const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} --`
+const RUST_TEST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
@@ -388,6 +391,14 @@ export class Ci {
     return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
+  private rustTestContainer(container: Container): Container {
+    let tests = container.withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])
+    for (const target of RUST_TEST_TARGETS) {
+      tests = tests.withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)
+    }
+    return tests
+  }
+
   private gitCredentialBinary(): Directory {
     return dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
@@ -527,7 +538,9 @@ export class Ci {
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source)).withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast']).stdout()
+    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
+      .stdout()
   }
 
   @func()
@@ -793,7 +806,7 @@ export class Ci {
 
     if (tests) {
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
+      rust = this.rustTestContainer(rust).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])

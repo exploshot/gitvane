@@ -30,5 +30,6 @@ tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
 [dev-dependencies]
 git2 = { workspace = true }
 openssl = { workspace = true }
+syn = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
 tempfile = { workspace = true }

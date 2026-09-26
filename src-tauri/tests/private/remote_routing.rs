@@ -259,7 +259,7 @@ impl Script {
                 })
             }
             ReadOperation::ChangeToken {} => ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
-            ReadOperation::CommitGraph { .. } => ReadResult::CommitGraph(vec![commit()]),
+            ReadOperation::CommitGraph { .. } => ReadResult::CommitGraph(Arc::new(vec![commit()])),
             ReadOperation::Branches {} | ReadOperation::MergeConflicts {} => {
                 ReadResult::Branches(vec![branch()])
             }

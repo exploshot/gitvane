@@ -85,7 +85,7 @@ impl GraphCacheService {
     pub fn load(
         &self,
         snapshot: &git_engine::CommitGraphRefSnapshot,
-    ) -> Result<Vec<CommitNode>, Error> {
+    ) -> Result<Arc<Vec<CommitNode>>, Error> {
         let mut tips: Vec<_> =
             snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
         tips.extend(snapshot.shallow_boundaries().map(|oid| (SHALLOW_CACHE_DISCRIMINATOR, oid)));
@@ -102,7 +102,7 @@ impl GraphCacheService {
         repository_id: &str,
         cache_key: &[u8],
         compute: impl FnOnce(Vec<CommitNode>) -> Result<git_engine::CommitGraphBuild, Error>,
-    ) -> Result<Vec<CommitNode>, Error> {
+    ) -> Result<Arc<Vec<CommitNode>>, Error> {
         let (sequence, previous_nodes, memo_hit) = {
             let mut state =
                 self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
@@ -126,7 +126,7 @@ impl GraphCacheService {
         };
         if memo_hit {
             if let Some(nodes) = previous_nodes {
-                return Ok(nodes.as_ref().clone());
+                return Ok(nodes);
             }
             return Err(cache_error("cache_memo_invariant", "memo hit has no nodes"));
         }
@@ -134,7 +134,7 @@ impl GraphCacheService {
             Ok(Some(nodes)) => {
                 let nodes = Arc::new(nodes);
                 self.publish(repository_id, cache_key, sequence, Arc::clone(&nodes), None)?;
-                return Ok(nodes.as_ref().clone());
+                return Ok(nodes);
             }
             Ok(None) => {}
             Err(error) => (self.diagnostic)(&error)?,
@@ -160,7 +160,7 @@ impl GraphCacheService {
             Arc::clone(&nodes),
             Some(build.new_nodes),
         )?;
-        Ok(nodes.as_ref().clone())
+        Ok(nodes)
     }
 
     pub fn shutdown(&self) -> Result<(), Error> {

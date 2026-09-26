@@ -34,6 +34,25 @@ fn snapshot_key(repository: &str, tip: usize) -> Vec<u8> {
 }
 
 #[test]
+fn memo_hit_serializes_shared_nodes_without_copying_the_window() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = GraphCacheService::new(database).unwrap();
+    let key = snapshot_key("repository", 1);
+    let first = service.load_with("repository", &key, |_| Ok(build(1))).unwrap();
+    let second =
+        service.load_with("repository", &key, |_| panic!("memo hit must not recompute")).unwrap();
+
+    assert!(Arc::ptr_eq(&first, &second));
+    let graph = workspace_runtime::graph_layout::commit_graph(second, None);
+    assert!(Arc::ptr_eq(&first, &graph.nodes));
+    assert_eq!(
+        serde_json::to_value(&graph.nodes).unwrap(),
+        serde_json::to_value(vec![node(1)]).unwrap()
+    );
+    service.shutdown().unwrap();
+}
+
+#[test]
 fn load_returns_while_persistence_is_blocked_and_memo_survives_between_calls() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_or_create(&directory.path().join("state.redb")).unwrap());
@@ -89,7 +108,7 @@ fn moved_non_head_ref_reuses_previous_memo_nodes_before_disk_persistence() {
             assert_eq!(cached.len(), first.len());
             assert_eq!(cached[0].sha, first[0].sha);
             let mut nodes = vec![node(2)];
-            nodes.extend(cached);
+            nodes.extend(cached.iter().cloned());
             Ok(CommitGraphBuild { nodes, new_nodes: vec![node(2)] })
         })
         .unwrap();

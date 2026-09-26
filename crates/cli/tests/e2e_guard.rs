@@ -36,7 +36,7 @@ impl Fixture {
     }
 
     fn command(&self, target: &Path) -> Command {
-        let mut command = Command::new("bash");
+        let mut command = Command::new("python3");
         command
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/e2e/run-forge"))
             .args(["--scratch-root", self.root.to_str().unwrap()])

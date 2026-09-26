@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,7 +41,7 @@ class GuardTests(unittest.TestCase):
 
     def run_guard(self, *args):
         return subprocess.run(
-            ['bash', str(RUN_FORGE), '--scratch-root', str(self.root), '--repo',
+            [sys.executable, str(RUN_FORGE), '--scratch-root', str(self.root), '--repo',
              str(self.clone), '--development-checkout', str(self.development),
              *args], env=self.environment, capture_output=True, text=True,
             check=False,
@@ -83,6 +84,27 @@ class GuardTests(unittest.TestCase):
             ['git', '-C', str(self.clone), 'remote', 'get-url', 'origin'],
             capture_output=True, text=True, check=True,
         ).stdout.strip(), CHANGED_SCRATCH_ORIGIN)
+
+    def test_argument_string_does_not_execute_shell_commands(self):
+        marker = self.base / 'shell-command-ran'
+        environment = dict(self.environment, FORGE_E2E_ARGS=(
+            f'--help; touch {marker}'
+        ))
+        result = subprocess.run(
+            [sys.executable, str(RUN_FORGE)], env=environment,
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
+
+    def test_rewritten_push_destination_preserves_scratch_origin(self):
+        self.git('config', '--file', str(self.global_config),
+                 f'url.{FOREIGN_ORIGIN}.pushInsteadOf', CHANGED_SCRATCH_ORIGIN)
+        config = self.clone / '.git' / 'config'
+        before = config.read_bytes()
+        result = self.run_guard('--git-remote-set-url', CHANGED_SCRATCH_ORIGIN)
+        self.assertEqual(result.returncode, REFUSAL_EXIT, result.stderr)
+        self.assertEqual(config.read_bytes(), before)
 
 
 if __name__ == '__main__':

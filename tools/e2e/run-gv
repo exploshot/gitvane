@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 
@@ -23,6 +24,7 @@ REPOSITORY_ENVIRONMENT = (
     'GIT_PREFIX',
 )
 SCRATCH_REMOTE_PREFIX = 'gv-e2e-'
+PREFLIGHT_REMOTE_PREFIX = 'gv-e2e-preflight-'
 SINGLE_URL_COUNT = 1
 MISSING_CONFIG_EXIT = 1
 REFUSAL_EXIT = 2
@@ -158,7 +160,11 @@ def main(arguments):
     if options.git_remote_set_url is not None:
         url = options.git_remote_set_url
         resolved = git(checkout, 'ls-remote', '--get-url', url)
-        if not scratch_project(url) or not scratch_project(resolved):
+        preflight = f'{PREFLIGHT_REMOTE_PREFIX}{uuid.uuid4().hex}'
+        push = git(checkout, '-c', f'remote.{preflight}.url={url}',
+                   'remote', 'get-url', '--push', '--all', preflight).splitlines()
+        if (not scratch_project(url) or not scratch_project(resolved)
+                or not push or not all(scratch_project(destination) for destination in push)):
             raise Refusal(f'{checkout}: new origin must be a gv-e2e-* project')
         result = subprocess.run(
             ['git', '-C', str(checkout), 'remote', 'set-url', 'origin', url],

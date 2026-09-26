@@ -8,6 +8,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcInboxScoreChip from '@/components/molecules/GcInboxScoreChip.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
+import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import {
@@ -123,7 +124,7 @@ async function saveFilter(): Promise<void> {
   <section class="pr-inbox" data-ui="pr-inbox">
     <div class="pr-inbox-toolbar">
       <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
-      <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs">
+      <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs" @keydown="onTablistKeydown">
         <button
           v-for="entry in PR_INBOX_BUCKETS"
           :key="entry"
@@ -132,6 +133,7 @@ async function saveFilter(): Promise<void> {
           data-ui="pr-inbox.bucket"
           :data-bucket="entry"
           :aria-selected="entry === bucket"
+          :tabindex="entry === bucket ? 0 : -1"
           class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
           :class="entry === bucket ? 'bg-acbg' : ''"
           @click="store.selectBucket(entry)"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
+import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 
 const props = withDefaults(defineProps<{ mode: ReviewMode; planReady?: boolean; working?: boolean }>(), {
@@ -16,7 +17,7 @@ function hint(mode: ReviewMode): string | null {
 </script>
 
 <template>
-  <div class="review-mode-tabs" role="tablist" :aria-label="REVIEW_MODE_TABS_COPY.label">
+  <div class="review-mode-tabs" role="tablist" :aria-label="REVIEW_MODE_TABS_COPY.label" @keydown="onTablistKeydown">
     <button
       v-for="option in REVIEW_MODES"
       :key="option"

@@ -64,6 +64,28 @@ describe('GcCloneModal', () => {
     expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
   })
 
+  it('selects and focuses both clone tabs with arrow keys', async () => {
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    const tabs = wrapper.findAll('[role="tablist"] [role="tab"]')
+    expect(tabs).toHaveLength(2)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
+    tabs[0]!.element.focus()
+
+    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[1]!.element)
+    expect(tabs[1]!.attributes('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
+    expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
+
+    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tabs[0]!.element)
+    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-ui="clone-modal.panel-local"]').exists()).toBe(true)
+  })
+
   it('disables the local start action until both fields are valid', async () => {
     const { wrapper } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }

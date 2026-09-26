@@ -4,6 +4,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { MARKDOWN_TOOLBAR_ACTIONS, REVIEW_DRAFT_COPY as copy } from '@/constants/reviewDrafts'
 
 const props = withDefaults(defineProps<{ initialBody?: string; savedBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; disabledReason?: string | null; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
@@ -89,9 +90,9 @@ defineExpose({ focus: () => textarea.value?.focus() })
         <span v-if="contextPath" class="rv-composer-inline-path" :title="contextPath">{{ contextPath }}</span>
         <span class="rv-composer-inline-hint"><GcKeyCap :token="copy.escapeKey" /> {{ copy.escapeHint }}</span>
       </header>
-      <div v-if="!inline" class="rv-composer-tabs" role="tablist">
-        <button type="button" role="tab" :aria-selected="mode === 'write'" :class="{ active: mode === 'write' }" @click="mode = 'write'">{{ copy.write }}</button>
-        <button type="button" role="tab" :aria-selected="mode === 'preview'" :class="{ active: mode === 'preview' }" @click="mode = 'preview'">{{ copy.preview }}</button>
+      <div v-if="!inline" class="rv-composer-tabs" role="tablist" @keydown="onTablistKeydown">
+        <button type="button" role="tab" :aria-selected="mode === 'write'" :tabindex="mode === 'write' ? 0 : -1" :class="{ active: mode === 'write' }" @click="mode = 'write'">{{ copy.write }}</button>
+        <button type="button" role="tab" :aria-selected="mode === 'preview'" :tabindex="mode === 'preview' ? 0 : -1" :class="{ active: mode === 'preview' }" @click="mode = 'preview'">{{ copy.preview }}</button>
       </div>
       <div v-if="!inline && mode === 'write'" class="rv-composer-toolbar" role="toolbar">
         <button v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">

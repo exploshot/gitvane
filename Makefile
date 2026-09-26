@@ -279,6 +279,23 @@ test-cargo-snapshot: gate-lock-acquire
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
+.PHONY: test-e2e-auto-fast-fixtures
+test-e2e-auto-fast-fixtures: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
+	$(DAGGER_RUN) e2e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
+
+.PHONY: test-e2e-auto-scale-ui
+test-e2e-auto-scale-ui:
+	@test -n "$(E2E_APP_BINARY)" && test -x "$(E2E_APP_BINARY)" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }
+	python3 tools/e2e/auto_scale_ui.py
+
+.PHONY: test-e2e-auto-scale-fixture
+test-e2e-auto-scale-fixture: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -n "$(INCUS_ENDPOINT)" && test -f "$(E2E_PUBLIC_KEY)" && test -f "$(INCUS_CA)" && test -f "$(INCUS_CERT)" && test -f "$(INCUS_KEY)" && test -n "$(E2E_INCUS_SOURCE)" && test -n "$(E2E_INCUS_FIXTURE_BINARY)" || { echo 'Set Incus credentials, E2E_INCUS_SOURCE and E2E_INCUS_FIXTURE_BINARY' >&2; exit 1; }; \
+	$(DAGGER_RUN) e2e-auto-scale-fixture --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)" --source-path="$(E2E_INCUS_SOURCE)" --fixture-binary="$(E2E_INCUS_FIXTURE_BINARY)"
+
 .PHONY: test-e2e-driver-fast test-e2e-driver-incus
 test-e2e-driver-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

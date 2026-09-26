@@ -182,6 +182,26 @@ pub async fn checkout_branch(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn checkout_commit(
+    repo_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CheckoutOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CheckoutCommit { commit_oid },
+        None,
+    )
+    .await?
+    .into_checkout_commit()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_repository_status(
     repo_path: String,
     window: tauri::Window,
@@ -561,6 +581,27 @@ pub async fn apply_patch(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn create_patch_from_commit(
+    repo_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<String, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::CommitPatch { commit_oid },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_create_patch_from_commit()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn build_rebase_plan(
     repo_path: String,
     upstream_oid: String,
@@ -721,6 +762,28 @@ pub async fn add_worktree(
     )
     .await?
     .into_add_worktree()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_detached_worktree(
+    repo_path: String,
+    name: String,
+    worktree_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<WorktreeState, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid },
+        None,
+    )
+    .await?
+    .into_add_detached_worktree()
     .map_err(IpcError::from)
 }
 
@@ -2049,6 +2112,38 @@ pub async fn open_repository(
     app: tauri::AppHandle,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<RepositoryEndpoint>, IpcError> {
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let fixture_path = std::env::var_os("GITVANE_E2E_REPOSITORY_PATH");
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let path = if let Some(path) = fixture_path {
+        Some(std::path::PathBuf::from(path))
+    } else {
+        pick_repository_directory(&app).await?
+    };
+    #[cfg(not(all(feature = "wdio-webdriver", debug_assertions)))]
+    let path = pick_repository_directory(&app).await?;
+    let path = match path {
+        Some(path) => path,
+        None => return Ok(None),
+    };
+    let sql_store = Arc::clone(sql_store.inner());
+    let canonical = blocking_ipc(move || {
+        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+            operation: OPEN_REPOSITORY_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+        let identity = dispatch::repository_identity_from_directory(&canonical)?;
+        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
+        Ok(canonical)
+    })
+    .await?;
+    Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+}
+
+async fn pick_repository_directory(
+    app: &tauri::AppHandle,
+) -> Result<Option<std::path::PathBuf>, IpcError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
         let _ = sender.send(selection);
@@ -2063,19 +2158,7 @@ pub async fn open_repository(
     let path = selected.into_path().map_err(|_| shared_errors::Error::Validation {
         reason: REPOSITORY_SELECTION_NOT_A_PATH.to_string(),
     })?;
-    let sql_store = Arc::clone(sql_store.inner());
-    let canonical = blocking_ipc(move || {
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: OPEN_REPOSITORY_OPERATION,
-            path: Some(path),
-            detail: error.to_string(),
-        })?;
-        let identity = dispatch::repository_identity_from_directory(&canonical)?;
-        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
-        Ok(canonical)
-    })
-    .await?;
-    Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+    Ok(Some(path))
 }
 
 #[tauri::command]

@@ -20,6 +20,7 @@ DEFAULT_INCUS_IMAGE = 'ubuntu/24.04/cloud'
 DEFAULT_DOCKER_IMAGE = 'gitvane-e2e-ssh:ubuntu24.04'
 DEFAULT_PROJECT = 'default'
 OPERATION_TIMEOUT_SECONDS = 120
+SCALE_EXEC_TIMEOUT_SECONDS = 3600
 BOOT_TIMEOUT_SECONDS = 90
 POLL_INTERVAL_SECONDS = 1
 HTTP_TIMEOUT_SECONDS = 130
@@ -30,6 +31,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 SUCCESS_STATUS = 200
 ASYNC_STATUS = 202
 RUNNING_STATUS = 101
+RUNNING_OPERATION_STATUS = 103
 STOPPED_STATUS = 102
 STARTING_STATUS = 106
 INSTANCE_NAME_PATTERN = re.compile(r'^gitvane-e2e-[a-f0-9]{12}$')
@@ -204,7 +206,7 @@ class IncusClient:
             raise DriverError(f'Incus {method} {path} failed: {result.get("error", response.status)}')
         return result
 
-    def wait(self, response):
+    def wait(self, response, total_timeout=OPERATION_TIMEOUT_SECONDS):
         if response.get('type') != 'async':
             if response.get('type') != 'sync' or response.get('status_code') != SUCCESS_STATUS:
                 raise DriverError('unexpected Incus operation response')
@@ -212,24 +214,48 @@ class IncusClient:
         operation = response.get('operation')
         if not isinstance(operation, str) or not OPERATION_PATH_PATTERN.fullmatch(operation):
             raise DriverError('Incus returned an invalid operation path')
-        result = self.request('GET', f'{operation}/wait', timeout=OPERATION_TIMEOUT_SECONDS)
-        metadata = result.get('metadata')
-        if not isinstance(metadata, dict) or metadata.get('status_code') != SUCCESS_STATUS:
-            error = metadata.get('err') if isinstance(metadata, dict) else 'missing operation metadata'
-            raise DriverError(f'Incus operation failed: {error}')
-        return metadata.get('metadata')
+        if total_timeout not in (OPERATION_TIMEOUT_SECONDS, SCALE_EXEC_TIMEOUT_SECONDS):
+            raise DriverError('invalid Incus total operation timeout')
+        deadline = time.monotonic() + total_timeout
+        while True:
+            result = self.request('GET', f'{operation}/wait', timeout=OPERATION_TIMEOUT_SECONDS)
+            metadata = result.get('metadata')
+            if not isinstance(metadata, dict):
+                raise DriverError('Incus operation returned no metadata')
+            status = metadata.get('status_code')
+            if status == SUCCESS_STATUS:
+                return metadata.get('metadata')
+            if status != RUNNING_OPERATION_STATUS:
+                raise DriverError(f'Incus operation failed: {metadata.get("err")}')
+            if time.monotonic() >= deadline:
+                raise DriverError('Incus operation exceeded its total timeout')
 
-    def create(self, name, public_key, image=DEFAULT_INCUS_IMAGE):
+    def create(self, name, public_key, image=DEFAULT_INCUS_IMAGE, mounts=None):
         validate_instance_name(name)
         key = validate_ssh_key(public_key)
+        devices = {}
+        if mounts is not None:
+            for mount_name, paths in mounts.items():
+                if not re.fullmatch(r'[a-z][a-z0-9_-]*', mount_name) or len(paths) != 2:
+                    raise DriverError('invalid Incus scale mount')
+                source, destination = paths
+                if (not isinstance(source, str) or not isinstance(destination, str)
+                        or not source.startswith('/') or not destination.startswith('/')
+                        or '..' in Path(source).parts or '..' in Path(destination).parts
+                        or source == '/' or destination == '/'):
+                    raise DriverError('Incus scale mounts require absolute paths')
+                devices[mount_name] = {'type': 'disk', 'source': source,
+                                       'path': destination, 'readonly': 'true'}
         cloud_init = '\n'.join(('#cloud-config', 'users:', '  - name: gitvane',
                                  '    lock_passwd: true', '    ssh_authorized_keys:',
-                                 f'      - {json.dumps(key)}', 'packages:', '  - openssh-server', ''))
+                                 f'      - {json.dumps(key)}', 'packages:',
+                                 '  - openssh-server', '  - python3', ''))
         payload = {
             'name': name,
             'type': 'virtual-machine',
             'profiles': ['default'],
             'config': {'cloud-init.user-data': cloud_init},
+            'devices': devices,
             'source': {'type': 'image', 'mode': 'pull',
                        'server': 'https://images.linuxcontainers.org',
                        'protocol': 'simplestreams', 'alias': image},
@@ -248,13 +274,14 @@ class IncusClient:
         self.wait(self.request('PUT', f'{API_VERSION}/instances/{name}/state',
                                {'action': 'start', 'timeout': BOOT_TIMEOUT_SECONDS}))
 
-    def exec(self, name, argv):
+    def exec(self, name, argv, timeout=OPERATION_TIMEOUT_SECONDS):
         validate_instance_name(name)
         if not argv or any(not isinstance(part, str) or not part for part in argv):
             raise DriverError('invalid guest command')
         metadata = self.wait(self.request('POST', f'{API_VERSION}/instances/{name}/exec',
                                           {'command': argv, 'wait-for-websocket': False,
-                                           'record-output': False, 'interactive': False}))
+                                           'record-output': False, 'interactive': False}),
+                             total_timeout=timeout)
         if not isinstance(metadata, dict) or metadata.get('return') != 0:
             raise DriverError(f'Incus guest command failed: {metadata!r}')
 

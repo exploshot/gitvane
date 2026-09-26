@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-mod sql_support;
 
 use std::path::Path;
 

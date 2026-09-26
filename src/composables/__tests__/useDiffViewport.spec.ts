@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
-import { splitDiffLines } from '@/composables/useSplitDiff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import type { DiffLine } from '@/types/generated/bindings'
 
@@ -12,6 +11,14 @@ function index(mode: 'unified' | 'split', lines = mixedHunk.lines): DiffSpan[] {
 }
 
 describe('diff viewport indexing', () => {
+  it('pairs an unequal replacement without shifting the next split row', () => {
+    const deletion = mixedHunk.lines.find(line => line.origin === 'deletion')!
+    const addition = mixedHunk.lines.find(line => line.origin === 'addition')!
+    const spans = index('split', [deletion, deletion, addition])
+    const rows = visibleDiffRows(spans, DIFF_VIEWPORT.headerRows, DIFF_VIEWPORT.headerRows + 2)
+    expect(rows.map(row => [row.old, row.next])).toEqual([[deletion, addition], [deletion, null]])
+  })
+
   it.each(['unified', 'split'] as const)('indexes added context without replacing original hunk selection in %s', mode => {
     const line = { ...mixedHunk.lines[0]!, oldLineno: 7, newLineno: 7, content: 'preceding\n' }
     const gaps = [{ id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [line], loading: false, error: null, allowUp: true, allowDown: false }]
@@ -44,7 +51,15 @@ describe('diff viewport indexing', () => {
     const spans = index('split', lines)
     const actual = visibleDiffRows(spans, 0, lines.length + DIFF_VIEWPORT.headerRows).filter(row => row.kind === 'split')
     expect(actual.length).toBeGreaterThan(0)
-    expect(actual.map(row => ({ old: row.old, next: row.next }))).toEqual(splitDiffLines(lines))
+    expect(actual.map(row => [row.old, row.next])).toEqual([
+      [lines[0], lines[0]],
+      [lines[1], lines[2]],
+      [lines[3], lines[3]],
+      [lines[4], lines[6]],
+      [lines[5], null],
+      [lines[7], lines[8]],
+      [null, lines[9]],
+    ])
   })
 
   it('locates the end of a large hunk by span offsets and returns only requested rows', () => {

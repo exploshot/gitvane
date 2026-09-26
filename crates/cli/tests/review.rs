@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::assert_failure;
 use serde_json::{json, Value};

@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, ErrorCode, FileMode, Repository,
+    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, Email, EmailCreateOptions, ErrorCode,
+    FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
-use crate::repository::open_repository;
-use crate::validation::{nearest_existing_ancestor, validated_repo_path};
+use crate::repository::{git_err, open_repository};
+use crate::validation::{nearest_existing_ancestor, validated_oid, validated_repo_path};
 
 const BYTES_PER_MEBIBYTE: usize = 1024 * 1024;
 const MAX_PATCH_MEBIBYTES: usize = 4;
@@ -31,6 +32,47 @@ const GITLINK_DELTA: &str = "patch changes a submodule gitlink";
 const DIRECTORY_DELTA: &str = "patch changes a directory entry";
 const UNRESOLVABLE_ANCESTOR: &str = "patch path has no resolvable repository ancestor";
 const UNRESOLVABLE_GIT_DIRECTORY: &str = "repository git directory cannot be canonicalized";
+const CREATE_PATCH: &str = "create_patch_from_commit";
+const MERGE_PATCH_UNSUPPORTED: &str = "merge commits require a selected mainline parent";
+const EMPTY_COMMIT_PATCH: &str = "commit contains no file changes";
+const PATCH_NOT_UTF8: &str = "generated patch is not UTF-8";
+
+pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let oid = validated_oid(commit_oid)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE_PATCH, err))?;
+    if commit.parent_count() > 1 {
+        return Err(Error::Validation { reason: MERGE_PATCH_UNSUPPORTED.into() });
+    }
+    let tree = commit.tree().map_err(|err| git_err(CREATE_PATCH, err))?;
+    let parent_tree = if commit.parent_count() == 0 {
+        None
+    } else {
+        Some(
+            commit
+                .parent(0)
+                .map_err(|err| git_err(CREATE_PATCH, err))?
+                .tree()
+                .map_err(|err| git_err(CREATE_PATCH, err))?,
+        )
+    };
+    let diff = repo
+        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
+        .map_err(|err| git_err(CREATE_PATCH, err))?;
+    if diff.deltas().next().is_none() {
+        return Err(Error::Validation { reason: EMPTY_COMMIT_PATCH.into() });
+    }
+    let email = Email::from_commit(&commit, &mut EmailCreateOptions::new())
+        .map_err(|err| git_err(CREATE_PATCH, err))?;
+    if email.as_slice().len() > MAX_PATCH_BYTES {
+        return Err(Error::Validation {
+            reason: format!("{OVERSIZED_PATCH} of {MAX_PATCH_BYTES} bytes"),
+        });
+    }
+    let patch = std::str::from_utf8(email.as_slice())
+        .map_err(|err| Error::Validation { reason: format!("{PATCH_NOT_UTF8}: {err}") })?;
+    Ok(patch.to_string())
+}
 
 pub fn apply_patch(
     repo_path: &str,

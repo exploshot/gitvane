@@ -1,6 +1,6 @@
-pub mod common;
-mod stack_acceptance_fixtures;
-pub mod stack_interop_support;
+use crate::common;
+use crate::stack_acceptance_fixtures;
+use crate::stack_interop_support;
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};

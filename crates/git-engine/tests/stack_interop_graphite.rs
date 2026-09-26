@@ -1,5 +1,5 @@
-pub mod common;
-pub mod stack_interop_support;
+use crate::common;
+use crate::stack_interop_support;
 
 use std::path::PathBuf;
 

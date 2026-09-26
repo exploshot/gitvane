@@ -22,7 +22,7 @@ const rebase = useRebaseStore()
 const conflict = useConflictStore()
 const session = computed(() => repoPath.value === null ? null : rebase.sessionFor(repoPath.value))
 const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
-const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== repoPath.value
+const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== sequencerPath.value
   || conflict.loadState !== 'ready' || conflict.conflicts.length > 0))
 watch([repoPath, loadState], ([path, state]) => {
   if (path !== null && state === 'ready') void rebase.loadRecoveries(path)
@@ -78,7 +78,7 @@ const rows = computed(() => {
             <GcButton v-if="session.recovery?.phase === 'aborted'" :disabled="session.busy" @click="rebase.closeAbortedRecovery(repoPath)">{{ REBASE_COPY.closeRecovery }}</GcButton>
           </template>
         </div>
-        <GcConflictResolutionPanel v-if="sequencerPath !== null" :repo-path="repoPath" class="min-h-0" />
+        <GcConflictResolutionPanel v-if="sequencerPath !== null" :repo-path="sequencerPath" class="min-h-0" />
         <GcCard v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
           <p class="text-gc-13 text-tx">{{ REBASE_COPY.abortWarning }}</p>
           <p class="break-all font-mono text-gc-12 text-tx2">{{ session.abortConfirmation.pause.sequencerPath }}</p>

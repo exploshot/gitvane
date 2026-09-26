@@ -23,7 +23,7 @@ import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HA
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useToastStore } from '@/stores/toasts'
-import { useIndexedHistory, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
+import { useIndexedHistory, anchoredPhysicalScroll, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
 import type { BranchRef, CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -139,7 +139,9 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
     const topNext = mappingChanged ? relocate(topRow) ?? topRow : topRow
     if (topNext === topRow && nextCount === previousCount && nextViewport === previousViewport) return
     const fraction = oldLogical - topRow * INDEX_ROW_HEIGHT
-    scroll.value = physicalScroll(topNext * INDEX_ROW_HEIGHT + fraction, nextCount, nextViewport)
+    scroll.value = mappingChanged
+      ? physicalScroll(topNext * INDEX_ROW_HEIGHT + fraction, nextCount, nextViewport)
+      : anchoredPhysicalScroll(scroll.value, previousCount, previousViewport, nextCount, nextViewport)
     if (container.value !== null) container.value.scrollTop = scroll.value
   }, { flush: 'sync' })
 const track = computed(() => Math.min(count.value * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT))

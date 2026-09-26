@@ -19,8 +19,8 @@ use git_engine::{
     managed_review::{
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
         managed_review_copy_commit_with_budget, managed_review_full_scan_count,
-        managed_review_matching_fallback_refs, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
-        MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
+        managed_review_matching_fallback_refs, managed_review_waiter_count, FETCH_DEPTH,
+        MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -268,29 +268,41 @@ fn copy_path_refuses_object_over_quota() {
 
 #[test]
 fn concurrent_requests_share_one_fetch() {
+    const CONTENDERS: usize = 3;
+    const WAITERS: usize = CONTENDERS - 1;
+    const WAITER_HANG_GUARD: Duration = Duration::from_secs(30);
     let fixture = Arc::new(Fixture::new());
-    let barrier = Arc::new(Barrier::new(4));
+    let (entered_sender, entered_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let release_receiver = Arc::new(Mutex::new(release_receiver));
     let mut handles = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..CONTENDERS {
         let fixture = Arc::clone(&fixture);
-        let barrier = Arc::clone(&barrier);
+        let entered_sender = entered_sender.clone();
+        let release_receiver = Arc::clone(&release_receiver);
         handles.push(std::thread::spawn(move || {
-            barrier.wait();
             ensure(
                 &fixture.root,
                 &fixture.request,
                 &ManagedReviewControl::new(),
                 &|repo, wanted, control| {
-                    std::thread::sleep(Duration::from_millis(50));
+                    entered_sender.send(()).unwrap();
+                    release_receiver.lock().unwrap().recv_timeout(WAITER_HANG_GUARD).unwrap();
                     fixture.fetch(repo, wanted, control)
                 },
             )
             .unwrap()
         }));
     }
-    barrier.wait();
+    entered_receiver.recv_timeout(WAITER_HANG_GUARD).unwrap();
+    let deadline = Instant::now() + WAITER_HANG_GUARD;
+    while managed_review_waiter_count(&fixture.root, &fixture.request).unwrap() != WAITERS {
+        assert!(Instant::now() < deadline, "managed-review contenders did not enter the flight");
+        std::thread::yield_now();
+    }
+    release_sender.send(()).unwrap();
     let leases: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
-    assert!(leases.len() >= 3);
+    assert_eq!(leases.len(), CONTENDERS);
     assert!(leases.iter().all(|lease| lease.path() == fixture.path()));
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
 }

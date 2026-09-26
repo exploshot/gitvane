@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use std::path::Path;
 

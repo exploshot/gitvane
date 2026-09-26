@@ -25,7 +25,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     notice.value = null
   }
 
-  async function run<T>(operation: (repo: string) => Promise<Result<T, IpcError>>, succeeded: (value: T) => string): Promise<boolean> {
+  async function run<T>(operation: (repo: string) => Promise<Result<T, IpcError>>, succeeded: (value: T) => string, refreshAfterError = false): Promise<boolean> {
     const repo = repoPath.value
     if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
     if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
@@ -36,13 +36,17 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     try {
       const result = await operation(repo)
       if (attempt !== epoch) return false
-      if (result.status === 'error') { error.value = result.error.message; return false }
+      if (result.status === 'error') {
+        error.value = result.error.message
+        if (refreshAfterError && (result.error.code === 'worktree' || result.error.code === 'worktree_rollback_failed')) await refresh()
+        return false
+      }
       notice.value = succeeded(result.data)
       await refresh()
       return true
     } catch (reason: unknown) {
       if (attempt !== epoch) return false
-      error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
+      if (error.value === null) error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
       return false
     } finally {
       if (attempt === epoch) pending.value = false
@@ -76,6 +80,42 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     return run(repo => commands.createBranch(repo, { branchName, startPoint }), () => COMMIT_ACTION_COPY.outcomes.branchCreated(branchName))
   }
 
+  async function checkoutCommit(commitOid: string): Promise<boolean> {
+    return run(repo => commands.checkoutCommit(repo, commitOid), () => COMMIT_ACTION_COPY.outcomes.detachedCheckout, true)
+  }
+
+  async function createWorktreeAt(name: string, path: string, commitOid: string): Promise<boolean> {
+    return run(repo => commands.addDetachedWorktree(repo, name, path, commitOid), () => COMMIT_ACTION_COPY.outcomes.worktreeCreated(name), true)
+  }
+
+  async function applyPatch(patchText: string): Promise<boolean> {
+    return run(repo => commands.applyPatch(repo, { patchText }), () => COMMIT_ACTION_COPY.outcomes.patchApplied)
+  }
+
+  async function copyPatch(commitOid: string): Promise<boolean> {
+    const repo = repoPath.value
+    if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
+    if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
+    const attempt = ++epoch
+    pending.value = true
+    error.value = null
+    notice.value = null
+    try {
+      const result = await commands.createPatchFromCommit(repo, commitOid)
+      if (attempt !== epoch) return false
+      if (result.status === 'error') { error.value = result.error.message; return false }
+      await navigator.clipboard.writeText(result.data)
+      if (attempt !== epoch) return false
+      notice.value = COMMIT_ACTION_COPY.outcomes.patchCopied
+      return true
+    } catch (reason: unknown) {
+      if (attempt === epoch) error.value = reason instanceof Error ? reason.message : COMMIT_ACTION_COPY.failed
+      return false
+    } finally {
+      if (attempt === epoch) pending.value = false
+    }
+  }
+
   async function createTagAt(tagName: string, targetOid: string, annotation: TagAnnotation | null): Promise<boolean> {
     return run(repo => commands.createTag(repo, { tagName, targetOid, annotation }), outcome => HISTORY_ACTION_COPY.outcomes.tagCreated(outcome.tagName))
   }
@@ -87,6 +127,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   return {
     pending, error, notice, reset, dismiss,
     resetBranchTo, revertCommit, dropCommit, rewordCommit, moveCommitDown,
-    createBranchAt, createTagAt, createAnnotatedTagAt,
+    createBranchAt, checkoutCommit, createWorktreeAt, applyPatch, copyPatch,
+    createTagAt, createAnnotatedTagAt,
   }
 }

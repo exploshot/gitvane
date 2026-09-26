@@ -104,14 +104,15 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 43;
-const TYPED_READ_COMMANDS: usize = 27;
+const READ_REGISTRY_COMMANDS: usize = 44;
+const TYPED_READ_COMMANDS: usize = 28;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
     "ChangeToken",
     "CommitGraph",
     "CommitIdentity",
+    "CommitPatch",
     "DestructivePreview",
     "Diff",
     "DiffContext",
@@ -138,6 +139,18 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const CLI_TYPED_READ_COMMANDS: usize = 12;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
+    (
+        "ConfiguredFetchRefspecs",
+        "configured_fetch_refspecs",
+        "../crates/cli/src/commands/transport.rs",
+        "fetch",
+    ),
+    (
+        "ConfiguredPullPolicy",
+        "configured_pull_policy",
+        "../crates/cli/src/commands/transport.rs",
+        "pull",
+    ),
     (
         "ResolveRevision",
         "resolve_revision",
@@ -168,21 +181,9 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/conflicts.rs",
         "list",
     ),
-    (
-        "ConfiguredFetchRefspecs",
-        "configured_fetch_refspecs",
-        "../crates/cli/src/commands/transport.rs",
-        "fetch",
-    ),
-    (
-        "ConfiguredPullPolicy",
-        "configured_pull_policy",
-        "../crates/cli/src/commands/transport.rs",
-        "pull",
-    ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 41;
-const MUTATION_REGISTRY_VARIANTS: usize = 61;
+const MUTATION_REGISTRY_COMMANDS: usize = 43;
+const MUTATION_REGISTRY_VARIANTS: usize = 63;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -202,6 +203,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AddWorktree",
     "AddWorktreeFromStart",
     "AddWorktreeAtRevision",
+    "AddDetachedWorktree",
     "RemoveWorktree",
     "WorktreeLock",
     "RemoveWorktreeWithBranch",
@@ -227,6 +229,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "CreateCommit",
     "AmendCommit",
     "Checkout",
+    "CheckoutCommit",
     "CreateBranch",
     "DeleteBranch",
     "RenameBranch",

@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-mod common;
+use crate::common;
 
 use common::{gv_in, json_in, AUTHOR, EMAIL};
 use std::fs;

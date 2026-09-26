@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::{ObjectType, Oid, Repository};
@@ -259,7 +259,7 @@ fn malformed_configured_tagger_is_a_typed_refusal() {
 fn missing_repository_identity_refuses_annotations_but_allows_lightweight_tags() {
     for key in ["user.name", "user.email"] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "missing_tag_identity_child", "--nocapture"])
+            .args(["--ignored", "--exact", "tags::missing_tag_identity_child", "--nocapture"])
             .env(MISSING_IDENTITY_CASE, key)
             .output()
             .unwrap();

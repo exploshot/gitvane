@@ -385,6 +385,20 @@ describe('GcVirtualDiff', () => {
     expect(wrapper.get('.diff-content').attributes('style')).not.toContain('min-width')
   })
 
+  it('renders unequal replacement runs on aligned split rows', () => {
+    const deletion = mixedHunk.lines.find(line => line.origin === 'deletion')!
+    const addition = mixedHunk.lines.find(line => line.origin === 'addition')!
+    const hunk = { ...mixedHunk, lines: [deletion, deletion, addition] }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [hunk], mode: 'split' } })
+    const rows = wrapper.findAll('[data-split-row]')
+    expect(rows).toHaveLength(2)
+    expect(rows.map(row => [...row.element.children].slice(0, 2).map(cell => cell.getAttribute('data-origin')))).toEqual([
+      ['deletion', 'addition'],
+      ['deletion', null],
+    ])
+    expect(rows[0]!.text()).toContain(addition.content.trim())
+  })
+
   it('requests real context above and below while keeping changed lines and original staging selection visible', async () => {
     const action = vi.fn()
     const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [], tail: [], loading: false, error: null, allowUp: true, allowDown: true }

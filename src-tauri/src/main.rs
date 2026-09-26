@@ -2,6 +2,8 @@
 
 #[cfg(all(feature = "mcp-bridge", not(debug_assertions)))]
 compile_error!("The mcp-bridge feature is restricted to debug builds.");
+#[cfg(all(feature = "wdio-webdriver", not(debug_assertions)))]
+compile_error!("The wdio-webdriver feature is restricted to debug builds.");
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -444,6 +446,9 @@ fn main() {
         .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
             as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
         .setup(register_services);
+
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
     #[cfg(all(feature = "mcp-bridge", debug_assertions))]
     let builder = match mcp::configure(builder, context.config().app.with_global_tauri) {

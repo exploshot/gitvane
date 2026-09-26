@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::{
     bare_remote::{BareRemoteFixture, FETCH_REFSPEC, MAIN_BRANCH, MAIN_REF, ORIGIN, TRACKING_REF},

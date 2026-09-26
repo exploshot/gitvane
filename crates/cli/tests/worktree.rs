@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
 use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};

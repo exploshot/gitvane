@@ -31,6 +31,8 @@ export function useRepositoryCommands() {
   const fetchOutcome = ref<FetchOutcome | null>(null)
   const pushOutcome = ref<PushOutcome | null>(null)
   const pushWarnings = ref<string[]>([])
+  const pullQueryKey = `pull:${crypto.randomUUID()}`
+  let pullSequence = 0
   let epoch = 0
   let remoteRequest = 0
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
@@ -163,7 +165,7 @@ export function useRepositoryCommands() {
     if (policy !== 'fastForwardOnly' && policy !== 'merge' && policy !== 'rebase') return invalid()
     if (busy.value) return false
     const requestEpoch = epoch
-    const job: JobId = { queryKey: `pull:${crypto.randomUUID()}`, sequence: 1 }
+    const job: JobId = { queryKey: pullQueryKey, sequence: ++pullSequence }
     pullJob.value = job; pullOutcome.value = null
     try {
       const completed = await execute(path => commands.pullBranch(path, { policy }, job), data => {

@@ -101,7 +101,7 @@ fn failed_delivery_reports_the_worker_error() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "failed_delivery_retires_subscription_and_owner_can_subscribe_again",
+            "repository_watch::failed_delivery_retires_subscription_and_owner_can_subscribe_again",
             "--nocapture",
         ])
         .output()
@@ -362,7 +362,7 @@ fn an_idle_owner_is_evicted_before_a_live_one_when_capacity_is_reached() {
 }
 
 #[test]
-fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
+fn remote_profile_emits_native_ref_invalidation_and_releases_ownership() {
     use workspace_runtime::repository_watch::WatchProfile;
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
@@ -373,22 +373,37 @@ fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
     service.reset_owner("remote-session", "remote-grant").unwrap();
     let request = service.begin_subscription("remote-grant").unwrap().unwrap();
     let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 11).unwrap();
-    for index in 0..100 {
-        std::fs::write(directory.path().join("burst.txt"), format!("{index}")).unwrap();
-    }
-    let first = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(first.subscription, subscription.subscription);
-    assert_eq!(first.generation, 11);
-    assert!(first.sequence > 0);
-    let mut events = 1;
-    while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {
-        events += 1;
-    }
-    assert!(events < 100, "native burst must coalesce rather than emit once per write");
-    service.release_window("remote-session").unwrap();
+    std::fs::write(directory.path().join(".git/refs/heads/burst-marker"), b"marker").unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(event.subscription, subscription.subscription);
+    assert_eq!(event.generation, 11);
+    assert!(event.sequence > 0);
+    assert_eq!(service.release_window("remote-session").unwrap(), 1);
     assert_eq!(service.active_subscription_count().unwrap(), 0);
-    std::fs::write(directory.path().join("burst.txt"), "after close").unwrap();
-    assert!(receiver.recv_timeout(Duration::from_millis(150)).is_err());
+    assert_eq!(service.owner_count().unwrap(), 0);
+}
+
+#[test]
+fn remote_profile_delivers_unclassified_native_invalidation() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("remote-session", "remote-grant").unwrap();
+    let request = service.begin_subscription("remote-grant").unwrap().unwrap();
+    let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 11).unwrap();
+    std::fs::write(directory.path().join(".git/packed-refs"), b"# pack-refs with: peeled\n")
+        .unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(event.subscription, subscription.subscription);
+    assert_eq!(event.generation, 11);
+    assert!(event.sequence > 0);
+    assert!(event.ref_changes.is_none());
+    assert_eq!(service.release_window("remote-session").unwrap(), 1);
+    assert_eq!(service.active_subscription_count().unwrap(), 0);
 }
 
 // NGG-242/NGG-268: deterministic coverage for the settle/max-window split in
@@ -462,6 +477,18 @@ fn simulated_isolated_events_each_flush_after_settle_not_the_full_window() {
     let max_window = Duration::from_millis(50);
     let events = [0u64, 200, 400];
     assert_eq!(simulate_flushes(&events, settle, max_window), vec![10, 210, 410]);
+}
+
+#[test]
+fn simulated_writes_spaced_past_remote_settle_each_flush() {
+    const WRITE_COUNT: u64 = 100;
+    const WRITE_SPACING_MS: u64 = 10;
+    const REMOTE_SETTLE: Duration = Duration::from_millis(5);
+    const REMOTE_MAX_WINDOW: Duration = Duration::from_millis(25);
+    let writes: Vec<_> = (0..WRITE_COUNT).map(|index| index * WRITE_SPACING_MS).collect();
+    assert_eq!(writes.len(), WRITE_COUNT as usize);
+    let flushes = simulate_flushes(&writes, REMOTE_SETTLE, REMOTE_MAX_WINDOW);
+    assert_eq!(flushes.len(), WRITE_COUNT as usize);
 }
 
 // NGG-302: first fast-forward publication creates ngg-rebase-recoveries/

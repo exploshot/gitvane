@@ -283,68 +283,78 @@ fn collect_reachability(
         }
     }
 
-    while let Some(oid) = ready.pop_front() {
-        queued.remove(&oid);
-        let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing ready commit {oid}"),
-        })?;
-        let (active_mask, _) = reachability_masks(&state.mask, connections);
-        if active_mask.iter().all(|word| *word == 0) {
+    loop {
+        while let Some(oid) = ready.pop_front() {
+            queued.remove(&oid);
+            let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
+                detail: format!("missing ready commit {oid}"),
+            })?;
+            let (active_mask, _) = reachability_masks(&state.mask, connections);
+            if active_mask.iter().all(|word| *word == 0) {
+                if !state.loaded {
+                    match repo.find_commit(oid) {
+                        Ok(commit) => state.parents = commit.parent_ids().collect(),
+                        Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
+                        Err(err) => return Err(git_err("branches_find_commit", err)),
+                    }
+                    state.loaded = true;
+                }
+                continue;
+            }
             if !state.loaded {
                 match repo.find_commit(oid) {
                     Ok(commit) => state.parents = commit.parent_ids().collect(),
-                    Err(err) => state.missing = Some(err),
+                    Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
+                    Err(err) => return Err(git_err("branches_find_commit", err)),
                 }
                 state.loaded = true;
             }
-            continue;
-        }
-        if !state.loaded {
-            match repo.find_commit(oid) {
-                Ok(commit) => state.parents = commit.parent_ids().collect(),
-                Err(err) => state.missing = Some(err),
-            }
-            state.loaded = true;
-        }
-        let parents = state.parents.clone();
-        for parent in parents {
-            let state = states.entry(parent).or_insert_with(|| Reachability {
-                mask: vec![0_u64; word_count],
-                parents: Vec::new(),
-                missing: None,
-                loaded: false,
-            });
-            let mut changed = false;
-            for (parent_word, word) in state.mask.iter_mut().zip(&active_mask) {
-                changed |= *parent_word & *word != *word;
-                *parent_word |= *word;
-            }
-            if changed && queued.insert(parent) {
-                ready.push_back(parent);
-            }
-        }
-    }
-
-    let mut shared: Vec<_> = states.keys().copied().collect();
-    while let Some(oid) = shared.pop() {
-        let state = states.get(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing shared commit {oid}"),
-        })?;
-        let (_, shared_mask) = reachability_masks(&state.mask, connections);
-        let parents = state.parents.clone();
-        for parent in parents {
-            if let Some(state) = states.get_mut(&parent) {
+            let parents = state.parents.clone();
+            for parent in parents {
+                let state = states.entry(parent).or_insert_with(|| Reachability {
+                    mask: vec![0_u64; word_count],
+                    parents: Vec::new(),
+                    missing: None,
+                    loaded: false,
+                });
                 let mut changed = false;
-                for (word, shared_word) in state.mask.iter_mut().zip(&shared_mask) {
-                    changed |= *word & *shared_word != *shared_word;
-                    *word |= *shared_word;
+                for (parent_word, word) in state.mask.iter_mut().zip(&active_mask) {
+                    changed |= *parent_word & *word != *word;
+                    *parent_word |= *word;
                 }
-                if changed {
-                    shared.push(parent);
+                if changed && queued.insert(parent) {
+                    ready.push_back(parent);
                 }
             }
+        }
+
+        let mut shared: Vec<_> = states.keys().copied().collect();
+        while let Some(oid) = shared.pop() {
+            let state = states.get(&oid).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
+                detail: format!("missing shared commit {oid}"),
+            })?;
+            let (_, shared_mask) = reachability_masks(&state.mask, connections);
+            let parents = state.parents.clone();
+            for parent in parents {
+                if let Some(state) = states.get_mut(&parent) {
+                    let mut changed = false;
+                    for (word, shared_word) in state.mask.iter_mut().zip(&shared_mask) {
+                        changed |= *word & *shared_word != *shared_word;
+                        *word |= *shared_word;
+                    }
+                    if changed {
+                        shared.push(parent);
+                        if queued.insert(parent) {
+                            ready.push_back(parent);
+                        }
+                    }
+                }
+            }
+        }
+        if ready.is_empty() {
+            break;
         }
     }
 

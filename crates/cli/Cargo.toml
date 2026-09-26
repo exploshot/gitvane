@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "gitvane-cli"
 version.workspace = true
 edition.workspace = true
@@ -36,3 +37,7 @@ git2 = { workspace = true }
 libc = { workspace = true }
 tempfile = { workspace = true }
 workspace-runtime = { workspace = true, features = ["lease-test-support"] }
+
+[[test]]
+name = "gitvane_cli_integration"
+path = "tests/cli/main.rs"

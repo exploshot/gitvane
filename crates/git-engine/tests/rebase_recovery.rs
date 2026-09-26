@@ -1067,7 +1067,7 @@ fn durable_recovery_subprocess() {
 
 fn run_recovery_subprocess(repo: &str, temporary: &Path, pause: &Path, operation: &str) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "durable_recovery_subprocess", "--nocapture"])
+        .args(["--exact", "rebase_recovery::durable_recovery_subprocess", "--nocapture"])
         .env(CHILD_REPOSITORY_ENV, repo)
         .env(CHILD_OPERATION_ENV, operation)
         .env(CHILD_PAUSE_ENV, pause)

@@ -74,7 +74,7 @@ pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::list_branches;
 pub use change_token::get_repository_change_token;
-pub use checkout::{checkout_branch, create_branch, delete_branch};
+pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 #[cfg(unix)]
 pub use clone_process::{
     classify_clone_failure, parse_clone_progress_record, CloneCancelHandle, CloneProcess,
@@ -150,7 +150,7 @@ pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     skip_native_rebase,
 };
-pub use patch::{apply_patch, MAX_PATCH_BYTES};
+pub use patch::{apply_patch, create_patch_from_commit, MAX_PATCH_BYTES};
 pub use pull::{
     configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
 };
@@ -213,11 +213,11 @@ pub use watch_paths::{
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
-    add_worktree, add_worktree_at_revision, add_worktree_at_revision_with_placement,
-    add_worktree_from_start, add_worktree_from_start_with_placement, add_worktree_with_placement,
-    get_worktree_state, get_worktree_states, list_worktrees, preview_worktree_removal_with_branch,
-    prune_worktrees, remove_worktree, remove_worktree_with_branch, set_worktree_lock,
-    WorktreePlacement,
+    add_detached_worktree, add_worktree, add_worktree_at_revision,
+    add_worktree_at_revision_with_placement, add_worktree_from_start,
+    add_worktree_from_start_with_placement, add_worktree_with_placement, get_worktree_state,
+    get_worktree_states, list_worktrees, preview_worktree_removal_with_branch, prune_worktrees,
+    remove_worktree, remove_worktree_with_branch, set_worktree_lock, WorktreePlacement,
 };
 
 mod history_stream;

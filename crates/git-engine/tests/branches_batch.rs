@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -12,6 +12,7 @@ const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
 const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
 const EXPECTED_EARLY_FORK_BRANCHES: usize = 3;
+const EXPECTED_INDEPENDENT_PAIR_BRANCHES: usize = 4;
 const EXPECTED_INDEPENDENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
@@ -316,7 +317,7 @@ fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
 }
 
 #[test]
-fn independent_pairs_stop_at_their_own_shared_history() {
+fn independent_pairs_with_one_remote_stop_at_shared_history() {
     let fixture = Fixture::new();
     let first_root = fixture.commit("first-root", &[]);
     let first_base = fixture.commit("first-base", &[&first_root]);
@@ -411,6 +412,56 @@ fn listing_counts_both_sides_without_a_shared_deep_ancestor_object() {
     assert_eq!(branches.len(), 2);
     let local = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((local.ahead, local.behind), (1, 1));
+}
+
+#[test]
+fn independent_pairs_stop_at_their_own_shared_history() {
+    let fixture = Fixture::new();
+    let first_root = fixture.commit("first-root", &[]);
+    let first_base = fixture.commit("first-base", &[&first_root]);
+    let first_local = fixture.commit("first-local", &[&first_base]);
+    let first_upstream = fixture.commit("first-upstream", &[&first_base]);
+    let second_root = fixture.commit("second-root", &[]);
+    let second_base = fixture.commit("second-base", &[&second_root]);
+    let second_local = fixture.commit("second-local", &[&second_base]);
+    let second_upstream = fixture.commit("second-upstream", &[&second_base]);
+
+    fixture
+        .repo
+        .remote("first", "https://example.test/first.git")
+        .expect("first remote must be configured");
+    fixture
+        .repo
+        .remote("second", "https://example.test/second.git")
+        .expect("second remote must be configured");
+    for (name, oid) in [("first", first_upstream.id()), ("second", second_upstream.id())] {
+        fixture
+            .repo
+            .reference(&format!("refs/remotes/{name}/main"), oid, false, "test upstream")
+            .expect("remote branch must be created");
+    }
+    for (name, commit) in [("first", &first_local), ("second", &second_local)] {
+        let mut branch = fixture.repo.branch(name, commit, false).expect("branch must be created");
+        branch.set_upstream(Some(&format!("{name}/main"))).expect("upstream must be set");
+    }
+
+    for root in [&first_root, &second_root] {
+        let root_name = root.id().to_string();
+        let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+        std::fs::write(
+            fixture.repo.path().join("objects").join(prefix).join(suffix),
+            b"invalid git object",
+        )
+        .expect("deep ancestor must be corruptible");
+    }
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("each pair must stop at its own base");
+    assert_eq!(branches.len(), EXPECTED_INDEPENDENT_PAIR_BRANCHES);
+    for name in ["first", "second"] {
+        let branch = branches.iter().find(|branch| branch.name == name).expect("local branch");
+        assert_eq!((branch.ahead, branch.behind), (1, 1), "{name}");
+    }
 }
 
 #[test]

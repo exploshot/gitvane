@@ -137,6 +137,29 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
 
+    def test_architecture_docs_suite_is_mounted_and_discovered(self):
+        source = CI_SOURCE.read_text()
+        includes = self.ci_array('CI_TEST_SOURCE')
+        required = {
+            'CLAUDE.md',
+            'docs/architecture-plan.md',
+            'docs/tests/**',
+            'src-tauri/src/lib.rs',
+            'crates/store/src/schema.rs',
+            'crates/store/migrations/**',
+            'crates/agents/src/lib.rs',
+            'crates/cli/src/commands/mod.rs',
+            'src/**',
+            'Cargo.toml',
+        }
+        self.assertGreater(len(required), 0)
+        self.assertTrue(required <= set(includes), required - set(includes))
+        lane = re.search(r'  async ciTests\([^\n]*\n(.*?)\n  \}', source, re.DOTALL)
+        self.assertIsNotNone(lane)
+        self.assertIn("const DOC_TESTS = 'docs/tests'", source)
+        self.assertIn("discoveryProbe(DOC_TESTS, 'architecture docs')", lane.group(1))
+        self.assertIn("'python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS", lane.group(1))
+
     def test_missing_or_empty_ignore_lists_fail_the_regression(self):
         samples = ['', 'const SOURCE_IGNORE = []']
         self.assertGreater(len(samples), 0)

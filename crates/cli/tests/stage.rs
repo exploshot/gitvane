@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{gv_in, json_in, repository, TRACKED};
 use serde_json::Value;

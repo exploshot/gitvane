@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::commit_all;
 use git2::Repository;

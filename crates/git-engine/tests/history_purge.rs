@@ -701,6 +701,76 @@ fn remote_ref_report_includes_literal_redaction_only_history() {
 }
 
 #[test]
+fn remote_ref_report_excludes_symbolic_remote_head_from_push_targets() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret"), b"secret").unwrap();
+    git(path, &["add", "secret"]);
+    git(path, &["commit", "-qm", "secret"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(path, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    let repository = Repository::open(path).unwrap();
+    let population = repository
+        .references_glob("refs/remotes/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .len();
+    assert_eq!(population, 2);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.remotes_containing.len(), 1);
+    let remote = &report.remotes_containing[0];
+    assert_eq!(remote.ref_name, "refs/remotes/origin/main");
+    assert_eq!(remote.remote, "origin");
+    assert_eq!(remote.branch, "main");
+    assert_eq!(remote.old_remote_oid, git(path, &["rev-parse", "refs/remotes/origin/main"]));
+}
+
+#[test]
+fn remote_ref_report_rejects_malformed_remote_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret"), b"secret").unwrap();
+    git(path, &["add", "secret"]);
+    git(path, &["commit", "-qm", "secret"]);
+    git(path, &["update-ref", "refs/remotes/bad", "HEAD"]);
+    let repository = Repository::open(path).unwrap();
+    let population = repository
+        .references_glob("refs/remotes/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .len();
+    assert_eq!(population, 1);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let error = purge_history(path, &request).unwrap_err();
+    assert!(
+        matches!(error, Error::HistoryPurgeMalformedRemoteRef { ref_name } if ref_name == "refs/remotes/bad")
+    );
+}
+
+#[test]
 fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("primary");

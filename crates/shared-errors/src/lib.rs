@@ -111,11 +111,18 @@ pub enum Error {
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]
     HistoryPurgeRefMoved { ref_name: String },
+    #[error("history purge remote ref is malformed: {ref_name}")]
+    HistoryPurgeMalformedRemoteRef { ref_name: String },
     #[error("branch integration refused: {reason}")]
     BranchIntegration { reason: BranchIntegrationRejection },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("review was partially submitted: {source}")]
+    ReviewPartiallySubmitted {
         #[source]
         source: Box<Error>,
     },
@@ -172,6 +179,13 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("branch removal backup ref is malformed: {ref_name}: {source}")]
+    BranchRemovalBackupRefMalformed {
+        ref_name: String,
+        #[source]
+        source: std::num::ParseIntError,
+    },
+
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 
@@ -227,6 +241,13 @@ pub enum Error {
 
     #[error("worktree operation '{operation}' failed: {detail}")]
     Worktree { operation: &'static str, detail: String },
+
+    #[error("worktree creation failed ({original}); rollback also failed: {rollback_detail}")]
+    WorktreeRollbackFailed {
+        #[source]
+        original: Box<Error>,
+        rollback_detail: String,
+    },
 
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },

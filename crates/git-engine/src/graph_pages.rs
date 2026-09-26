@@ -885,6 +885,14 @@ pub fn render_graph_page(
             }
             transition.push_str("  ");
             transitions.push_back(transition);
+        } else if parents.is_empty() && step.lane + 1 < step.before_count {
+            let mut transition = "| ".repeat(step.lane);
+            transition.extend(std::iter::repeat_n(" /", step.before_count - step.lane - 1));
+            transition.extend(std::iter::repeat_n(
+                ' ',
+                (step.before_count * 2).saturating_sub(transition.len()),
+            ));
+            transitions.push_back(transition);
         } else if step.contraction {
             let target = step
                 .contraction_target

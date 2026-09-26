@@ -7,7 +7,7 @@ const CHILD_CASE: &str = "GITVANE_COMMIT_IDENTITY_CASE";
 
 fn isolated_case(case: &str) {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "identity_fixture_child", "--nocapture"])
+        .args(["--ignored", "--exact", "commit_identity::identity_fixture_child", "--nocapture"])
         .env(CHILD_CASE, case)
         .output()
         .unwrap();

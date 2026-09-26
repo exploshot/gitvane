@@ -71,7 +71,7 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
     let path = std::env::join_paths(paths).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg("subprocess_binding_child")
+        .arg("git_subprocess_binding::subprocess_binding_child")
         .env("PATH", path)
         .env(CHILD_CHECKOUT, &checkout)
         .env(CHILD_METADATA, &metadata)

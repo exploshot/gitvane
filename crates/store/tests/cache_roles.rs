@@ -141,7 +141,7 @@ fn run_child_if_requested() -> bool {
 fn run_cold_child(root: &std::path::Path) -> String {
     let output = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg("cache_roles_are_process_scoped_and_cleanup_retains_live_owner")
+        .arg("cache_roles::cache_roles_are_process_scoped_and_cleanup_retains_live_owner")
         .arg("--nocapture")
         .env(CHILD_ROOT, root)
         .env(CHILD_ROLE, "daemon")
@@ -155,7 +155,7 @@ fn run_cold_child(root: &std::path::Path) -> String {
 fn spawn_child(root: &std::path::Path, role: &str) -> ChildGuard {
     let child = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg("cache_roles_are_process_scoped_and_cleanup_retains_live_owner")
+        .arg("cache_roles::cache_roles_are_process_scoped_and_cleanup_retains_live_owner")
         .arg("--nocapture")
         .env(CHILD_ROOT, root)
         .env(CHILD_ROLE, role)

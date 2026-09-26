@@ -72,8 +72,10 @@ const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
+const TAURI_WDIO_TARGET = 'x86_64-unknown-linux-gnu'
+const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
-const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
+const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -98,10 +100,11 @@ const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.cla
 const HOOK_SOURCE = ['.claude/hooks/**', 'tools/shims/**', 'Makefile']
 const HOOK_TESTS = '.claude/hooks/tests'
 const SHIM_TESTS = 'tools/shims/tests'
+const DOC_TESTS = 'docs/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/tests/sql_permissions.rs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'docs/remote-host-transport.md', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/Cargo.toml', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -171,9 +174,23 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 @object()
 export class Ci {
 
+  private e2eDockerContainer(source: Directory): Container {
+    return source.directory(E2E_SOURCE).dockerBuild()
+  }
+
+  @func()
+  async e2eAutoFastFixtures(@argument({ ignore: SOURCE_IGNORE }) source: Directory, fixtureBin: File): Promise<string> {
+    return this.e2eDockerContainer(source)
+      .withFile(`/usr/local/bin/${E2E_FIXTURE_BINARY}`, fixtureBin)
+      .withFile('/auto_fast.py', source.file(`${E2E_SOURCE}/auto_fast.py`))
+      .withFile('/ssh_smoke.py', source.file(`${E2E_SOURCE}/ssh_smoke.py`))
+      .withExec(['python3', '/auto_fast.py'])
+      .stdout()
+  }
+
   @func()
   async e2eDockerDriver(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return source.directory(E2E_SOURCE).dockerBuild()
+    return this.e2eDockerContainer(source)
       .withFile('/ssh_smoke.py', source.file(`${E2E_SOURCE}/ssh_smoke.py`))
       .withExec(['python3', '/ssh_smoke.py'])
       .stdout()
@@ -198,6 +215,36 @@ export class Ci {
       .withMountedSecret(E2E_KEY_PATH, key)
       .withExec([
         'python3', '/driver.py', 'incus', '--public-key', E2E_PUBLIC_KEY_PATH,
+        '--incus-endpoint', endpoint, '--incus-ca', E2E_CA_PATH,
+        '--incus-cert', E2E_CERT_PATH, '--incus-key', E2E_KEY_PATH,
+        '--incus-project', project,
+      ])
+      .stdout()
+  }
+
+  @func()
+  async e2eAutoScaleFixture(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    endpoint: string,
+    publicKey: File,
+    ca: Secret,
+    certificate: Secret,
+    key: Secret,
+    sourcePath: string,
+    fixtureBinary: string,
+    project: string = E2E_INCUS_PROJECT,
+  ): Promise<string> {
+    if (!/^https:\/\/[^/]+$/.test(endpoint)) throw new Error('Incus endpoint must be an HTTPS origin')
+    return dag.container().from(YOUTRACK_IMAGE)
+      .withFile('/driver.py', source.file(`${E2E_SOURCE}/drivers.py`))
+      .withFile('/auto_scale_incus.py', source.file(`${E2E_SOURCE}/auto_scale_incus.py`))
+      .withMountedFile(E2E_PUBLIC_KEY_PATH, publicKey)
+      .withMountedSecret(E2E_CA_PATH, ca)
+      .withMountedSecret(E2E_CERT_PATH, certificate)
+      .withMountedSecret(E2E_KEY_PATH, key)
+      .withExec([
+        'python3', '/auto_scale_incus.py', '--public-key', E2E_PUBLIC_KEY_PATH,
+        '--source', sourcePath, '--fixture-binary', fixtureBinary,
         '--incus-endpoint', endpoint, '--incus-ca', E2E_CA_PATH,
         '--incus-cert', E2E_CERT_PATH, '--incus-key', E2E_KEY_PATH,
         '--incus-project', project,
@@ -572,6 +619,7 @@ export class Ci {
     return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
+      .withExec([...LANE_POPULATION, 'consolidated'])
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       .stdout()
   }
@@ -819,8 +867,11 @@ export class Ci {
       runId,
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
+      .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
-      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; suite = unittest.TestSuite([loader.discover('tools/e2e/tests', pattern='test_drivers.py'), loader.discover('tools/e2e/tests', pattern='test_run_gv.py')]); assert suite.countTestCases() >= 8, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
+      .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
+      .withExec(['python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS])
+      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py', 'test_auto_scale_incus.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 19, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
   }
 
@@ -847,6 +898,7 @@ export class Ci {
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
+        .withExec([...LANE_POPULATION, 'consolidated'])
         .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
@@ -874,6 +926,7 @@ export class Ci {
       hookTests: () => this.hookTests(source, runId),
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
+      tauriWdio: () => this.tauriWdio(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
@@ -1049,6 +1102,24 @@ export class Ci {
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
     return builder.file(`/cli-output/${CLI_BINARY}`)
+  }
+
+  @func()
+  async tauriWdio(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const target = TAURI_WDIO_TARGET
+    const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
+      'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
+    const runtime = this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
+      .withDirectory('/bundle', builder.directory(`${CARGO_TARGET_PATH}/${target}/debug/bundle/deb`))
+      .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
+      .withWorkdir('/src/tools/tauri-wdio')
+      .withExec(['apt-get', 'update'])
+      .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_WDIO_PACKAGES.join(' ')} /bundle/*.deb`])
+      .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
+      .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
+      .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
+      .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$"); test "$#" -eq 1; export GITVANE_E2E_APP_BINARY="$1"; dbus-run-session -- xvfb-run -a node run.mjs'])
+    return runtime.stdout()
   }
 
   @func()

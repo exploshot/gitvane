@@ -1,4 +1,3 @@
-mod sql_support;
 
 use diesel::migration::MigrationSource;
 use diesel_migrations::MigrationHarness;

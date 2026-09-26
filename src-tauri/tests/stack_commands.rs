@@ -1,5 +1,5 @@
 // see NGG-374: typed IPC commands and background jobs for stack operations.
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

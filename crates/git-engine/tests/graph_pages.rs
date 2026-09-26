@@ -106,6 +106,118 @@ impl Fixture {
     }
 }
 
+fn next_graph_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_mul(RANDOM_GRAPH_MULTIPLIER).wrapping_add(RANDOM_GRAPH_INCREMENT);
+    *state
+}
+
+#[test]
+fn random_graph_text_matches_stock_git() {
+    let mut histories = 0;
+    let mut merges = 0;
+    let mut octopus_merges = 0;
+    let mut multi_tip_histories = 0;
+    let mut skewed_dates = 0;
+    for seed in RANDOM_GRAPH_FIRST_SEED..RANDOM_GRAPH_FIRST_SEED + RANDOM_GRAPH_HISTORY_COUNT as u64
+    {
+        let fixture = Fixture::new();
+        let mut state = seed;
+        let mut commits = Vec::new();
+        for index in 0..RANDOM_GRAPH_COMMITS {
+            let mut parents = Vec::new();
+            if index == RANDOM_GRAPH_MERGE_STEP {
+                parents.extend([commits[index - 1], commits[0]]);
+            } else if index == RANDOM_GRAPH_OCTOPUS_STEP {
+                parents.extend([commits[index - 1], commits[index / 2], commits[0]]);
+            } else if !commits.is_empty() {
+                parents.push(commits[(next_graph_random(&mut state) as usize) % commits.len()]);
+                if next_graph_random(&mut state) % RANDOM_GRAPH_EXTRA_PARENT_MODULUS == 0 {
+                    let candidate =
+                        commits[(next_graph_random(&mut state) as usize) % commits.len()];
+                    if !parents.contains(&candidate) {
+                        parents.push(candidate);
+                    }
+                }
+            }
+            merges += usize::from(parents.len() >= RANDOM_GRAPH_MERGE_PARENTS);
+            octopus_merges += usize::from(parents.len() >= RANDOM_GRAPH_OCTOPUS_PARENTS);
+            let time = if index.is_multiple_of(RANDOM_GRAPH_DATE_SKEW_INTERVAL) {
+                skewed_dates += 1;
+                index as i64 - RANDOM_GRAPH_DATE_OFFSET
+            } else {
+                index as i64
+            };
+            commits.push(fixture.commit(time, &parents, &format!("random {seed} {index}")));
+        }
+        let main = commits[RANDOM_GRAPH_COMMITS - 1];
+        let side_parent =
+            commits[(next_graph_random(&mut state) as usize) % (RANDOM_GRAPH_COMMITS - 1)];
+        let side = fixture.commit(
+            RANDOM_GRAPH_COMMITS as i64 - RANDOM_GRAPH_DATE_OFFSET,
+            &[side_parent],
+            &format!("side {seed}"),
+        );
+        fixture.tip("refs/heads/main", main);
+        fixture.tip("refs/heads/side", side);
+        let case = LogCase::tips(&[main, side], &[], None, 0);
+        multi_tip_histories += 1;
+        let expected_commits =
+            git_log_output(&fixture, &["--format=%H", "--topo-order"], &case).lines().count();
+        assert!(expected_commits > 0);
+        let case = LogCase { commits: expected_commits, ..case };
+        for oneline in [false, true] {
+            let mut flags = vec!["--graph", "--no-decorate", "--topo-order"];
+            if oneline {
+                flags.push("--oneline");
+            }
+            let expected = git_log_output(&fixture, &flags, &case);
+            let (shas, actual) =
+                page_log(&fixture, &case, true, oneline, expected_commits as u32, true);
+            assert_eq!(shas.len(), expected_commits);
+            assert_eq!(actual, expected, "seed={seed} oneline={oneline}");
+        }
+        histories += 1;
+    }
+    assert_eq!(histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(octopus_merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert_eq!(multi_tip_histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(skewed_dates >= RANDOM_GRAPH_HISTORY_COUNT);
+}
+
+#[test]
+fn graph_root_on_left_collapses_the_right_lane_like_stock_git() {
+    const EXPECTED_COMMITS: usize = 3;
+    let fixture = Fixture::new();
+    let left_root = fixture.commit(4, &[], "left root");
+    let right_root = fixture.commit(2, &[], "right root");
+    let right_tip = fixture.commit(3, &[right_root], "right tip");
+    fixture.tip("refs/heads/left", left_root);
+    fixture.tip("refs/heads/right", right_tip);
+    assert_paged_log_matches_unpaged(
+        &fixture,
+        &LogCase::tips(&[left_root, right_tip], &[], None, EXPECTED_COMMITS),
+    );
+}
+
+#[test]
+fn graph_root_on_right_does_not_collapse_the_left_lane() {
+    const EXPECTED_COMMITS: usize = 3;
+    let fixture = Fixture::new();
+    let left_root = fixture.commit(2, &[], "left root");
+    let left_tip = fixture.commit(5, &[left_root], "left tip");
+    let right_root = fixture.commit(4, &[], "right root");
+    fixture.tip("refs/heads/left", left_tip);
+    fixture.tip("refs/heads/right", right_root);
+    let case = LogCase::tips(&[left_tip, right_root], &[], None, EXPECTED_COMMITS);
+    let order = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case);
+    assert_eq!(
+        order.lines().map(str::to_owned).collect::<Vec<_>>(),
+        vec![left_tip.to_string(), right_root.to_string(), left_root.to_string()]
+    );
+    assert_paged_log_matches_unpaged(&fixture, &case);
+}
+
 fn collect_pages(
     store: &mut GraphPageStore,
     fixture: &Fixture,
@@ -276,7 +388,12 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
 #[test]
 fn desktop_graph_deep_pin_counts_first_page_walk() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "desktop_graph_deep_pin_count_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::desktop_graph_deep_pin_count_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -286,6 +403,7 @@ fn desktop_graph_deep_pin_counts_first_page_walk() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -3399,7 +3517,12 @@ fn deep_dated_and_topo_pages_match_stock_git_without_reading_emitted_commits() {
 #[test]
 fn dated_page_reads_no_more_than_the_page_and_frontier() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "counted_dated_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_dated_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -3409,13 +3532,19 @@ fn dated_page_reads_no_more_than_the_page_and_frontier() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn filtered_graph_page_batches_git_processes() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -3425,13 +3554,19 @@ fn filtered_graph_page_batches_git_processes() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn hidden_ref_graph_page_batches_git_processes() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_HIDDEN_WORKER", "1")
         .output()
@@ -3442,13 +3577,19 @@ fn hidden_ref_graph_page_batches_git_processes() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn hidden_ref_and_author_graph_page_batches_ancestry_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_HIDDEN_WORKER", "1")
         .env("GV_GRAPH_AUTHOR_WORKER", "1")
@@ -3460,13 +3601,19 @@ fn hidden_ref_and_author_graph_page_batches_ancestry_queries() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn merge_parent_author_graph_page_batches_ancestry_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_MERGE_WORKER", "1")
         .output()
@@ -3477,6 +3624,7 @@ fn merge_parent_author_graph_page_batches_ancestry_queries() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 fn stock_graph_rows(fixture: &Fixture, case: &LogCase) -> Vec<(String, Vec<String>)> {

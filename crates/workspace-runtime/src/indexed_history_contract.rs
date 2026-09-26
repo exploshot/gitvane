@@ -72,6 +72,7 @@ impl ReadOperation {
             | Self::SubmoduleInspection { .. }
             | Self::Subtrees { .. }
             | Self::CommitIdentity { .. }
+            | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
@@ -174,6 +175,7 @@ impl ReadResult {
                 | Self::SubmoduleInspection(_)
                 | Self::Subtrees(_)
                 | Self::CommitIdentity(_)
+                | Self::CommitPatch(_)
                 | Self::DestructivePreview(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)

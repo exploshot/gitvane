@@ -1,0 +1,64 @@
+#[path = "../admitted_reads.rs"]
+mod admitted_reads;
+#[path = "../agent_leases.rs"]
+mod agent_leases;
+#[path = "../clone_operation.rs"]
+mod clone_operation;
+#[path = "../credential_settlement.rs"]
+mod credential_settlement;
+#[path = "../dependency_boundary.rs"]
+mod dependency_boundary;
+#[path = "../graph_cache.rs"]
+mod graph_cache;
+#[path = "../guarded_transport.rs"]
+mod guarded_transport;
+#[path = "../history_registry.rs"]
+mod history_registry;
+#[path = "../indexed_history_contract.rs"]
+mod indexed_history_contract;
+#[path = "../indexed_history_reads.rs"]
+mod indexed_history_reads;
+#[path = "../jobs.rs"]
+mod jobs;
+#[path = "../lease_gate.rs"]
+mod lease_gate;
+#[path = "../local_checks.rs"]
+mod local_checks;
+#[path = "../mutations.rs"]
+mod mutations;
+#[path = "../native_mutation_protocol.rs"]
+mod native_mutation_protocol;
+#[path = "../read_lane_isolation.rs"]
+mod read_lane_isolation;
+#[path = "../reads.rs"]
+mod reads;
+#[path = "../remote_codec.rs"]
+mod remote_codec;
+#[path = "../remote_control_wrapper.rs"]
+mod remote_control_wrapper;
+#[path = "../remote_transport_contract.rs"]
+mod remote_transport_contract;
+#[path = "../remote_watch.rs"]
+mod remote_watch;
+#[path = "../repository_admission_worktrees.rs"]
+mod repository_admission_worktrees;
+#[path = "../repository_lease_admin.rs"]
+mod repository_lease_admin;
+#[path = "../repository_leases.rs"]
+mod repository_leases;
+#[path = "../repository_scope.rs"]
+mod repository_scope;
+#[path = "../repository_watch.rs"]
+mod repository_watch;
+#[path = "../repository_watch_topology.rs"]
+mod repository_watch_topology;
+#[path = "../result_accessors.rs"]
+mod result_accessors;
+#[path = "../source_registry.rs"]
+mod source_registry;
+#[path = "../stack_mutation.rs"]
+mod stack_mutation;
+#[path = "../transport.rs"]
+mod transport;
+#[path = "../worktree_registry.rs"]
+mod worktree_registry;

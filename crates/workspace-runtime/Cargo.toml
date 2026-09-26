@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "workspace-runtime"
 version.workspace = true
 edition.workspace = true
@@ -30,3 +31,7 @@ git2 = { workspace = true }
 store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "workspace_runtime_integration"
+path = "tests/workspace-runtime/main.rs"

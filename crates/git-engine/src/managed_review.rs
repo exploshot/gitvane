@@ -559,6 +559,17 @@ fn flight(path: PathBuf) -> Result<Arc<Flight>> {
     Ok(flight)
 }
 
+#[cfg(debug_assertions)]
+pub fn managed_review_waiter_count(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+) -> Result<usize> {
+    let path = root.path.join(request.key.host()).join(request.key.remote_id());
+    let flight = flight(path)?;
+    let state = flight.state.lock().map_err(storage)?;
+    Ok(state.waiters)
+}
+
 pub fn ensure_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,

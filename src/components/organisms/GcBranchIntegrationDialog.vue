@@ -90,7 +90,7 @@ function close(): void {
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
       <p role="alert" data-integration-conflict>{{ copy.conflicted(integration.outcome.worktreePath) }}</p>
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
-      <button type="button" class="gc-settings-button mt-gc-12" @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
+      <button type="button" class="gc-settings-button mt-gc-12" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
     </template>
     <template v-else-if="integration.error !== null">
       <p role="alert" class="text-red">{{ integration.error }}</p>

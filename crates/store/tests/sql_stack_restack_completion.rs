@@ -1,5 +1,4 @@
 // see NGG-593
-mod sql_support;
 
 use store::{StackOperationStateRecord, StackRecord, StackRestackCompletion, StoredStackStepState};
 

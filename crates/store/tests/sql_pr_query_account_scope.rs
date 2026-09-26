@@ -1,5 +1,4 @@
 // see NGG-338
-mod sql_support;
 
 use diesel::prelude::*;
 use shared_types::{PrQuery, PrQueryState};

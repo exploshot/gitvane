@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use clap::{error::ErrorKind, Parser};
 use common::{assert_failure, gv};

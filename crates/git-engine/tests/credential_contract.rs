@@ -1,5 +1,4 @@
-#[path = "../src/credentials.rs"]
-pub mod credentials;
+use crate::credentials;
 
 use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,

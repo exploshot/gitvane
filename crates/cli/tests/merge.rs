@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{assert_failure, assert_success, json_in, AUTHOR, EMAIL, TRACKED};
 use git2::{build::CheckoutBuilder, Repository, RepositoryState};

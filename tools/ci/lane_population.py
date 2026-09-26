@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-SNAPSHOT = 'tools/ci/cargo_snapshot.py'
+SNAPSHOT = 'tools/ci/cargo_test_targets.py'
 HEADERS = 'headers'
 GATED = 'gated'
 LIB_SELECTOR = '--lib'
@@ -15,6 +16,57 @@ HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 COMPILER_ARTIFACT = 'compiler-artifact'
+DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
+DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
+CONSOLIDATED_TESTS = {
+    'git-engine': ('git_engine_integration', 1727),
+    'store': ('store_integration', 516),
+    'ngg': ('ngg_integration', 387),
+    'providers': ('providers_integration', 573),
+    'shared-types': ('shared_types_integration', 277),
+    'workspace-runtime': ('workspace_runtime_integration', 231),
+    'gitvane-cli': ('gitvane_cli_integration', 513),
+}
+RESTORED_COMMIT_ROW_TESTS = (
+    'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
+    'checkout_arbitrary_commit_detaches_head_without_moving_branch',
+    'checkout_branch_runs_post_checkout_hook_with_attached_head',
+    'checkout_commit_ignores_a_branch_named_like_the_oid',
+    'checkout_commit_reports_failed_hook_after_updating_head',
+    'checkout_commit_runs_configured_post_checkout_hook_after_detaching_head',
+    'dirty_checkout_refuses_without_changing_head_or_bytes',
+    'empty_commit_does_not_export_a_header_only_patch',
+    'failed_partial_worktree_add_removes_filter_created_content',
+    'failed_worktree_add_preserves_a_replacement_target',
+    'failed_worktree_add_preserves_content_created_by_an_external_filter',
+    'failed_worktree_checkout_removes_directory_registration_and_branch',
+    'failed_worktree_rollback_preserves_original_and_cleanup_errors',
+    'generated_commit_patch_contains_a_real_diff',
+    'preexisting_worktree_admin_directory_is_preserved',
+    'preexisting_worktree_target_is_preserved',
+)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 243)
+EXPECTED_NAME_DIGESTS = {
+    'git-engine': '6bc677aa24276d4ffbbbbfe348d1a32ae5bcdfc6eeb097783647716ce3343275',
+    'store': '94a71175f9100284651322ca33dbaa01af3b36f0518438f4f385a676a46188af',
+    'ngg': '84e578afb1dbec39e3397fea3d855907d5b34419b0a6a1c1287431c96744c2d8',
+    'providers': 'd05fb2e76436835087f079d841cd511b09a2c0be6080a12460103ddcb86fa9aa',
+    'shared-types': '67c3ca4d398096c7ff93137727ee93cc69788585f72e7e613d29fd85c8014b4f',
+    'workspace-runtime': '63cb1cfce55f128406ca93e0acd0bf971992ff3869396c03e88bb5580245a95d',
+    'workspace-runtime+lease-test-support': 'bb66ff5cdf6588a3254c57ca4a13937e5c2ace3bec8ab40079e088a89196821b',
+    'gitvane-cli': '42f61a258859cf96cf397a33cdffebd3473ccf1ef4d7a1a8743b8c83de1c8445',
+}
+FILTERED_TESTS = {
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1726),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 515),
+}
+REQUIRED_TEST_NAMES = {
+    'git-engine': (
+        'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
+        'branches_batch::independent_pairs_stop_at_their_own_shared_history',
+        'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
+    ),
+}
 
 
 def selected_unit_names(arguments):
@@ -117,6 +169,60 @@ def gated(source, arguments, launcher=None):
     print(f'lane population: {declared} declared tests compiled from {source} ({compiled[0]})')
 
 
+def assert_restored_commit_row_tests(names):
+    restored = {name.rsplit('::', 1)[-1] for name in names if name.startswith('commit_row_actions::')}
+    expected = set(RESTORED_COMMIT_ROW_TESTS)
+    if restored != expected:
+        missing = sorted(expected - restored)
+        extra = sorted(restored - expected)
+        raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
+
+
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
+    arguments = ['--locked', '-p', package]
+    if features is not None:
+        arguments.extend(['--features', features])
+    arguments.extend(['--test', target, '--', '--list'])
+    if skip is not None:
+        arguments.extend(['--skip', skip])
+    output = cargo(arguments, launcher)
+    names = DISCOVERED_TEST.findall(output)
+    summaries = DISCOVERED_SUMMARY.findall(output)
+    if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
+        raise ValueError(
+            f'{package}: expected {expected} discovered tests, '
+            f'found {len(names)} names and {summaries} summaries'
+        )
+    if len(set(names)) != expected:
+        raise ValueError(f'{package}: discovered test names are not unique')
+    if package == 'git-engine':
+        assert_restored_commit_row_tests(names)
+    missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
+    if missing:
+        raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
+    if skip is None:
+        identity = package if features is None else f'{package}+{features}'
+        expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        if expected_digest is None:
+            raise ValueError(f'{identity}: no approved test inventory')
+        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
+        actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
+        if actual_digest != expected_digest:
+            raise ValueError(f'{identity}: discovered test names differ from approved inventory')
+    print(f'lane population: {package} discovered {expected} tests')
+
+
+def consolidated(launcher=None):
+    for package, (target, expected) in CONSOLIDATED_TESTS.items():
+        assert_discovered(package, target, expected, launcher=launcher)
+        if package in FILTERED_TESTS:
+            skip, filtered_expected = FILTERED_TESTS[package]
+            assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
+    package, target, features, expected = FEATURE_TESTS
+    assert_discovered(package, target, expected, features=features, launcher=launcher)
+
+
 def main(argv, launcher=None):
     if not argv:
         raise ValueError('lane population requires a mode')
@@ -127,6 +233,10 @@ def main(argv, launcher=None):
         if not rest:
             raise ValueError('gated mode requires the cfg-gated source path')
         gated(rest[0], rest[1:], launcher)
+    elif mode == 'consolidated':
+        if rest:
+            raise ValueError('consolidated mode takes no arguments')
+        consolidated(launcher)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

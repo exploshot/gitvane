@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::bare_remote::BareRemoteFixture;
 use git2::Oid;

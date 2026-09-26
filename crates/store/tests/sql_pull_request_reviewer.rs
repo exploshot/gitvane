@@ -1,5 +1,4 @@
 // see NGG-339
-mod sql_support;
 
 use shared_errors::Error;
 use shared_types::{PrQuery, PrQueryState};

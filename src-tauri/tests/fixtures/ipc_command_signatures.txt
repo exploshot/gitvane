@@ -149,7 +149,7 @@ async getMergeConflicts(repoPath: string) : Promise<Result<MergeConflict[], IpcE
 async resolveMergeConflicts(repoPath: string, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
 async listWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {
 async addWorktree(repoPath: string, name: string, worktreePath: string, branchName: string) : Promise<Result<WorktreeState, IpcError>> {
-async removeWorktree(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
+async removeWorktree(repoPath: string, worktreePath: string, force: boolean) : Promise<Result<WorktreeState, IpcError>> {
 async removeWorktreeWithBranch(repoPath: string, request: WorktreeRemoveWithBranchRequest) : Promise<Result<WorktreeState, IpcError>> {
 async setWorktreeLock(repoPath: string, request: WorktreeLockRequest) : Promise<Result<WorktreeState, IpcError>> {
 async pruneWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {

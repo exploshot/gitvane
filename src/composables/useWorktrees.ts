@@ -18,7 +18,7 @@ export const IPC_ERROR_CODES = [
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
   'reset_refused', 'branch_rename_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
-  'revert_refused', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
+  'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',
   'dependency_insights_rejected', 'pull_request_start_refused', 'branch_integration',
   'credential_file_refused',

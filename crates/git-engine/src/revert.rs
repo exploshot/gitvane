@@ -41,12 +41,23 @@ const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
+const UNSPECIFIED_MAINLINE: u32 = u32::MAX;
 
 pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
-    let mainline = validated_mainline(&target, &request.commit_oid, request.mainline_parent_index)?;
+    if request.mainline_parent_index == UNSPECIFIED_MAINLINE
+        && target.parent_count() > MERGE_PARENT_THRESHOLD
+    {
+        return Err(Error::RevertMainlineRequired { commit_oid: target.id().to_string() });
+    }
+    let requested_mainline = if request.mainline_parent_index == UNSPECIFIED_MAINLINE {
+        FIRST_MAINLINE_INDEX
+    } else {
+        request.mainline_parent_index
+    };
+    let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     let head = head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
     require_identity(repo_path, &request.commit_oid)?;

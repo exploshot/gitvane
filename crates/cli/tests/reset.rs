@@ -12,6 +12,10 @@ const SECOND_CONTENT: &str = "two\n";
 const THIRD_CONTENT: &str = "three\n";
 const RESOLVED_CONTENT: &str = "resolved\n";
 const THIRD_MESSAGE: &str = "third";
+const MERGE_MESSAGE: &str = "merge other";
+const OTHER_FILE: &str = "other.txt";
+const OTHER_CONTENT: &str = "other\n";
+const GIT_MERGE_EXIT: i32 = 128;
 
 fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
     let mut index = repo.index().unwrap();
@@ -148,6 +152,55 @@ fn revert_creates_inverse_commit() {
     assert_eq!(commit.parent_id(0).unwrap(), second);
     let content = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
     assert_eq!(content, "one\n");
+}
+
+#[test]
+fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(OTHER_BRANCH, &base, false).unwrap();
+    let main = commit_second(&fixture);
+    fs::write(fixture.path.join(OTHER_FILE), OTHER_CONTENT).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(OTHER_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let merge = fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            MERGE_MESSAGE,
+            &tree,
+            &[&fixture.repo.find_commit(main).unwrap(), &base],
+        )
+        .unwrap();
+    drop(index);
+    drop(tree);
+    drop(base);
+    let before = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
+    let other_before = fs::read_to_string(fixture.path.join(OTHER_FILE)).unwrap();
+
+    let git = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["revert", "--no-edit", &merge.to_string()])
+        .output()
+        .unwrap();
+    let gv = gv_in(&fixture.path, ["revert", &merge.to_string()]);
+
+    assert_eq!(git.status.code(), Some(GIT_MERGE_EXIT));
+    assert_eq!(gv.status.code(), git.status.code());
+    assert!(gv.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&git.stderr).contains("is a merge but no -m option was given"));
+    assert!(String::from_utf8_lossy(&gv.stderr).contains("is a merge but no -m option was given"));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(merge));
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), before);
+    assert_eq!(fs::read_to_string(fixture.path.join(OTHER_FILE)).unwrap(), other_before);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
 }
 
 #[test]

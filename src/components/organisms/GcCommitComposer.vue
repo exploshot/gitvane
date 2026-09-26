@@ -205,5 +205,5 @@ button, summary { cursor: pointer; }
 button { padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); font-size: var(--gc-size-12); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.command-submit { position: sticky; bottom: 0; align-self: stretch; border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-elev); }
+.command-submit { align-self: stretch; border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-elev); }
 </style>

@@ -2,9 +2,11 @@
 
 The scripted WebdriverIO suite drives a debug GitVane binary through the
 embedded WebDriver server. It opens a disposable Git repository through the
-normal Open repository button, stages and unstages a hunk, commits, adds and
-removes a worktree, and clones the local repository. It checks the index,
-worktree registration, commit, and clone with stock `git`. The fixture runner
+normal Open repository button, then covers hunk staging and unstaging, commits,
+stash mutations, branch operations, push and pull against a local bare remote,
+worktree creation and removal, and cloning the local repository. Stock `git`
+checks the index, worktree registration, commit, clone, refs, and remote state,
+including non-fast-forward push and divergent pull refusals. The fixture runner
 isolates application data and removes the repositories after the run. A missing
 initial commit or fewer than two changed hunks fails before any UI action.
 

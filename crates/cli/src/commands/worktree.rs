@@ -41,8 +41,8 @@ pub enum WorktreeCommand {
         branch: Option<String>,
         #[arg(short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
-        #[arg(value_parser = crate::parse_text, default_value = DEFAULT_START)]
-        start: String,
+        #[arg(value_parser = crate::parse_text)]
+        start: Option<String>,
         #[arg(long, value_parser = crate::parse_text)]
         name: Option<String>,
     },
@@ -103,7 +103,7 @@ async fn add(
     path: String,
     branch: Option<String>,
     new_branch: Option<String>,
-    start: String,
+    start: Option<String>,
     name: Option<String>,
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
@@ -111,10 +111,14 @@ async fn add(
         Some(name) => name,
         None => derive_name(&path)?,
     };
-    if new_branch.is_none() && branch.is_some() && start != DEFAULT_START {
+    if new_branch.is_none() && branch.is_some() && start.is_some() {
         return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
     }
-    let at_revision = new_branch.is_none() && branch.is_none() && start != DEFAULT_START;
+    let at_revision = new_branch.is_none() && branch.is_none() && start.is_some();
+    let start = match start {
+        Some(start) => start,
+        None => DEFAULT_START.to_owned(),
+    };
     let branch_name = match branch.or_else(|| new_branch.clone()) {
         Some(branch) => branch,
         None => name.clone(),

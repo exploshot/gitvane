@@ -15,7 +15,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
@@ -201,6 +201,9 @@ pub fn add_worktree_with_placement(
         }
     };
     rollback.created_branch = created_branch;
+    if let Err(err) = require_worktree_branch_available(&repo, branch_name) {
+        return Err(with_rollback(err, rollback_add(&repo, &rollback)));
+    }
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = match repo.worktree(name, &target_path, Some(&options)) {
@@ -246,15 +249,28 @@ pub fn add_worktree_from_start_with_placement(
     validate_branch_name(branch_name)?;
     resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
-    let request = shared_types::BranchCreateRequest {
-        branch_name: branch_name.to_owned(),
-        start_point: start_point.to_owned(),
-    };
-    crate::checkout::create_branch(repo_path, &request)?;
+    create_worktree_branch(repo_path, &repo, branch_name, start_point)?;
     match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(err, delete_created_branch(&repo, branch_name))),
     }
+}
+
+// NGG-590: creates the branch directly, unlike checkout::create_branch, so a
+// worktree add is never blocked by an unrelated in-progress operation in the
+// current checkout (a merge/rebase/cherry-pick has no bearing on a new tree).
+fn create_worktree_branch(
+    repo_path: &str,
+    repo: &Repository,
+    branch_name: &str,
+    start_point: &str,
+) -> Result<Oid, Error> {
+    validate_branch_name(branch_name)?;
+    let start_oid = crate::revision::resolve_revision(repo_path, start_point)?;
+    let oid = validated_oid(&start_oid)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    Ok(oid)
 }
 
 pub fn add_worktree_at_revision(
@@ -297,8 +313,89 @@ pub fn add_worktree_at_revision_with_placement(
             Err(err) if err.code() == ErrorCode::NotFound => {}
             Err(err) => return Err(git_err(ADD_OPERATION, err)),
         }
+        // NGG-590: mirrors stock git's unique_tracking_name DWIM — a bare
+        // start point with no local branch, but exactly one remote-tracking
+        // branch of that short name, creates and tracks it.
+        if let Some((tracking, upstream)) = unique_tracking_branch(&repo, start_point)? {
+            return add_worktree_from_tracking_branch(
+                repo_path,
+                &repo,
+                name,
+                worktree_path,
+                start_point,
+                &tracking,
+                &upstream,
+                placement,
+            );
+        }
     }
     add_worktree_detached_at_revision(repo_path, &repo, name, worktree_path, start_point, placement)
+}
+
+fn unique_tracking_branch<'repo>(
+    repo: &'repo Repository,
+    short_name: &str,
+) -> Result<Option<(Branch<'repo>, String)>, Error> {
+    let mut found: Option<(Branch<'repo>, String)> = None;
+    let branches =
+        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(ADD_OPERATION, err))?;
+    for entry in branches {
+        let (branch, _) = entry.map_err(|err| git_err(ADD_OPERATION, err))?;
+        if branch.get().symbolic_target().map_err(|err| git_err(ADD_OPERATION, err))?.is_some() {
+            continue;
+        }
+        let Some(reference_name) = branch.get().name() else {
+            continue;
+        };
+        let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
+            continue;
+        };
+        let Ok(remote_buf) = repo.branch_remote_name(reference_name) else {
+            continue;
+        };
+        let Some(remote) = remote_buf.as_str() else {
+            continue;
+        };
+        let prefix = format!("{remote}/");
+        let Some(local_short) = remote_qualified.strip_prefix(&prefix) else {
+            continue;
+        };
+        if local_short != short_name {
+            continue;
+        }
+        if found.is_some() {
+            return Ok(None);
+        }
+        found = Some((branch, remote_qualified.to_string()));
+    }
+    Ok(found)
+}
+
+fn add_worktree_from_tracking_branch(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    tracking: &Branch<'_>,
+    upstream: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    ensure_worktree_name_available(repo, name)?;
+    let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let mut local =
+        repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    if let Err(err) = local.set_upstream(Some(upstream)) {
+        local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup))?;
+        return Err(git_err(ADD_OPERATION, err));
+    }
+    match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
+        Ok(state) => Ok(state),
+        Err(err) => Err(with_rollback(err, delete_created_branch(repo, branch_name))),
+    }
 }
 
 fn add_worktree_detached_at_revision(
@@ -311,15 +408,19 @@ fn add_worktree_detached_at_revision(
 ) -> Result<WorktreeState, Error> {
     let target_oid = crate::revision::resolve_revision(repo_path, start_point)?;
     let commit_oid = validated_oid(&target_oid)?;
+    let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     let temp_branch_name = temporary_detach_branch_name()?;
-    let state = add_worktree_from_start_with_placement(
+    repo.branch(&temp_branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let state = match add_worktree_with_placement(
         repo_path,
         name,
         worktree_path,
         &temp_branch_name,
-        start_point,
         placement,
-    )?;
+    ) {
+        Ok(state) => state,
+        Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
+    };
     if let Err(error) =
         detach_worktree_head(repo, &state.worktree.path, commit_oid, &temp_branch_name)
     {
@@ -706,6 +807,21 @@ fn find_or_create_branch<'repo>(
         }
         Err(err) => Err(git_err(BRANCH_OPERATION, err)),
     }
+}
+
+// NGG-590: `worktree add` always targets a brand-new path, so any worktree
+// (including the current/main one) already holding this branch is a genuine
+// conflict — unlike `checkout`, there is no already-current case to exempt.
+fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    for worktree in worktree_records(repo)? {
+        if worktree.branch_name.as_deref() == Some(branch_name) {
+            return Err(Error::WorktreeBranchCheckedOut {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn ensure_worktree_name_available(repo: &Repository, name: &str) -> Result<(), Error> {

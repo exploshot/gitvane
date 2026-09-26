@@ -346,7 +346,6 @@ impl MutationResult {
         into_resolve_merge_conflicts => ResolveConflicts: (),
         into_abort_rebase => AbortRebase: RebaseRecovery,
         into_add_worktree => AddWorktree: WorktreeState,
-        into_add_worktree_at_revision => AddWorktreeAtRevision: WorktreeState,
         into_remove_worktree => RemoveWorktree: WorktreeState,
         into_set_worktree_lock => WorktreeLock: WorktreeState,
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,

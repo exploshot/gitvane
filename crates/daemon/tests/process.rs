@@ -235,7 +235,7 @@ async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_a
     let push = gv_remote(root.path(), &["push", "origin", &branch]).await;
     assert_eq!(push["status"], "success");
     assert_eq!(push["command"], "push");
-    assert_eq!(push["result"]["operation"], "push");
+    assert_eq!(push["result"]["operation"], "pushRefspec");
     assert_eq!(
         bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
         Some(published)

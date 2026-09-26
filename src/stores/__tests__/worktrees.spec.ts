@@ -2,12 +2,12 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT, WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), addWorktree: vi.fn(),
   removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
 }))
@@ -20,6 +20,7 @@ const stale: Worktree = { ...linked, path: '/repo/stale', prunable: true }
 const records = [current, linked, stale]
 const failure: IpcError = { code: 'worktree', message: 'Worktree is dirty' }
 const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status })
+const MANY_LINKED_WORKTREES = 96
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -30,6 +31,13 @@ beforeEach(() => {
     if (worktree === undefined) throw new Error('Missing test worktree')
     return { status: 'ok', data: state(worktree) }
   })
+  commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+    status: 'ok', data: paths.map(path => {
+      const worktree = records.find(record => record.path === path)
+      if (worktree === undefined) throw new Error('Missing test worktree')
+      return { path, state: state(worktree), error: null }
+    }),
+  }))
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
@@ -46,7 +54,7 @@ async function readyStore() {
   await store.loadWorktrees()
   expect(store.worktreeRows.length).toBeGreaterThan(0)
   expect(store.worktreeRows).toHaveLength(records.length)
-  expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length)
+  expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
   return store
 }
 
@@ -67,60 +75,87 @@ describe('repository worktree slice', () => {
     await store.loadWorktrees(null, true)
     expect(store.worktreeRows).toHaveLength(records.length)
     expect(store.worktreeRows.length).toBeGreaterThan(1)
-    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    expect(commands.getWorktreeStates).not.toHaveBeenCalled()
     expect(store.worktreeRows.find(row => row.worktree.path === current.path)?.state?.status).toEqual(status)
     const inactive = store.worktreeRows.filter(row => row.worktree.path !== current.path)
     expect(inactive.length).toBeGreaterThan(0)
     expect(inactive.every(row => row.state === null && row.error === null)).toBe(true)
     await store.loadWorktrees()
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(records.length)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
     expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
   })
-  it('drains all lazy status batches with at most one request in flight', async () => {
+  it('loads all lazy statuses with one request', async () => {
     const store = useRepositoryStore()
-    const pending = Array.from({ length: WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT + 2 }, (_, index) => ({
+    const pending = Array.from({ length: MANY_LINKED_WORKTREES }, (_, index) => ({
       ...linked, path: `/repo/linked-${index}`, branchName: `branch-${index}`,
     }))
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [current, ...pending] })
     let inFlight = 0
     let peak = 0
-    commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => {
       inFlight += 1
       peak = Math.max(peak, inFlight)
       await Promise.resolve()
       inFlight -= 1
-      const worktree = pending.find(row => row.path === path)
-      if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
-      return { status: 'ok', data: state(worktree) }
+      return { status: 'ok', data: paths.map(path => {
+        const worktree = pending.find(row => row.path === path)
+        if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
+        return { path, state: state(worktree), error: null }
+      }) }
     })
     store.$patch({ repoPath: current.path, loadState: 'ready', status })
     await store.loadWorktrees(null, true)
-    expect(store.worktreeRows.length).toBeGreaterThan(33)
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(pending.length)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, pending.map(row => row.path))
     expect(peak).toBe(1)
     expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
     expect(store.worktreeRows.at(-1)?.state?.worktree.path).toBe(pending.at(-1)?.path)
   })
 
-  it('continues past failed and invalid statuses into later batches', async () => {
+  it('collects many linked states in one request and preserves row order', async () => {
     const store = useRepositoryStore()
-    const pending = Array.from({ length: WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT + 2 }, (_, index) => ({
+    const linkedRows = Array.from({ length: MANY_LINKED_WORKTREES }, (_, index) => ({
+      ...linked, path: `/repo/batch-${index}`, branchName: `branch-${index}`,
+    }))
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [current, ...linkedRows] })
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+      status: 'ok', data: paths.slice().reverse().map(path => {
+        const worktree = linkedRows.find(row => row.path === path)
+        if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
+        return { path, state: state(worktree), error: null }
+      }),
+    }))
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    await store.loadLazyWorktreeStatuses()
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    expect(store.worktreeRows.slice(1).map(row => row.state?.worktree.path)).toEqual(linkedRows.map(row => row.path))
+  })
+
+  it('preserves failed and invalid statuses in a full lazy load', async () => {
+    const store = useRepositoryStore()
+    const pending = Array.from({ length: MANY_LINKED_WORKTREES }, (_, index) => ({
       ...linked, path: `/repo/pending-${index}`,
     }))
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: pending })
-    commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
-      if (path === pending[0]!.path) return { status: 'error', error: failure }
-      if (path === pending[1]!.path) return { status: 'ok', data: {} }
-      const worktree = pending.find(row => row.path === path)
-      if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
-      return { status: 'ok', data: state(worktree) }
-    })
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+      status: 'ok', data: paths.map(path => {
+        if (path === pending[0]!.path) return { path, state: null, error: failure.message }
+        if (path === pending[1]!.path) return { path, state: {}, error: null }
+        const worktree = pending.find(row => row.path === path)
+        if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
+        return { path, state: state(worktree), error: null }
+      }),
+    }))
     store.$patch({ repoPath: current.path, loadState: 'ready', status })
     await store.loadWorktrees(null, true)
-    expect(store.worktreeRows.length).toBeGreaterThan(WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT)
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(pending.length)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
     expect(store.worktreeRows[0]?.error).toEqual(failure)
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows.slice(2).every(row => row.state !== null)).toBe(true)
@@ -132,10 +167,10 @@ describe('repository worktree slice', () => {
       store.registerTab('lazy-owner')
       store.$patch({ repoPath: current.path, loadState: 'ready', status })
       await store.loadWorktrees(null, true)
-      const pending = deferred<Result<WorktreeState, IpcError>>()
-      commands.getWorktreeState.mockReturnValue(pending.promise)
+      const pending = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()
+      commands.getWorktreeStates.mockReturnValue(pending.promise)
       const fill = store.loadLazyWorktreeStatuses()
-      expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
       if (change === 'reload') store.loadGeneration += 1
       if (change === 'worktrees') store.worktreeGeneration += 1
       if (change === 'path') store.repoPath = '/replacement'
@@ -143,9 +178,9 @@ describe('repository worktree slice', () => {
         store.registerTab('other-owner')
         store.activateTab('other-owner')
       }
-      pending.resolve({ status: 'ok', data: state(linked) })
+      pending.resolve({ status: 'ok', data: [{ path: linked.path, state: state(linked), error: null }, { path: stale.path, state: state(stale), error: null }] })
       await fill
-      expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
       const original = store.resolveTab('lazy-owner')
       expect(original).not.toBeNull()
       expect(original!.state.worktreeRows.length).toBeGreaterThan(1)
@@ -198,10 +233,8 @@ describe('repository worktree slice', () => {
   it('loads every worktree and its current status through IPC', async () => {
     const store = await readyStore()
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
-    for (const row of store.worktreeRows) {
-      expect(commands.getWorktreeState).toHaveBeenCalledWith(current.path, row.worktree.path)
-      expect(row.state).toEqual(state(row.worktree))
-    }
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, records.map(record => record.path))
+    for (const row of store.worktreeRows) expect(row.state).toEqual(state(row.worktree))
   })
 
   it('sends name, relative path and branch to add_worktree', async () => {
@@ -261,7 +294,7 @@ describe('repository worktree slice', () => {
     expect(succeeded).toBe(true)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(before + 1)
     expect(store.worktreeRows.length).toBeGreaterThan(0)
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length * (before + 1))
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(before + 1)
     if (kind === 'remove') {
       expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
       expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path, false)
@@ -302,7 +335,7 @@ describe('repository worktree slice', () => {
   })
 
   it('keeps prunable records visible when their missing directory prevents status loading', async () => {
-    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
+    commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: failure })
     const store = await readyStore()
     for (const row of store.worktreeRows) {
       expect(row.error).toEqual(failure)
@@ -320,13 +353,13 @@ describe('repository worktree slice', () => {
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
     expect(store.worktreeLoadState).toBe('error')
     expect(store.worktreeError?.code).toBe('validation')
-    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    expect(commands.getWorktreeStates).not.toHaveBeenCalled()
   })
 
   it('rejects a state for a different path and malformed status entries', async () => {
-    commands.getWorktreeState.mockResolvedValue({
-      status: 'ok', data: { ...state(current), status: { ...status, entries: [{ path: 'broken' }] } },
-    })
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+      status: 'ok', data: paths.map(path => ({ path, state: { ...state(current), status: { ...status, entries: [{ path: 'broken' }] } }, error: null })),
+    }))
     const store = await readyStore()
     for (const row of store.worktreeRows) {
       expect(row.state).toBeNull()
@@ -352,8 +385,8 @@ describe('repository worktree slice', () => {
   })
 
   it('ignores superseded per-worktree state responses', async () => {
-    const slow = deferred<Result<WorktreeState, IpcError>>()
-    commands.getWorktreeState.mockReturnValueOnce(slow.promise)
+    const slow = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()
+    commands.getWorktreeStates.mockReturnValueOnce(slow.promise)
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const oldLoad = store.loadWorktrees()

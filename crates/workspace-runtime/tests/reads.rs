@@ -65,6 +65,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::Status {},
+        ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
         ReadOperation::ChangeToken {},
         ReadOperation::Diff { target: target.clone() },
         ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
@@ -150,6 +151,12 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
+            ReadResult::WorktreeStates(states) => {
+                assert!(!states.is_empty());
+                assert_eq!(states.len(), 1);
+                assert!(states[0].state.is_some());
+                assert!(states[0].error.is_none());
+            }
             ReadResult::ChangeToken(token) => assert!(!token.is_empty()),
             ReadResult::Diff(files) => assert_eq!(files.len(), 1),
             ReadResult::DiffFiles(files) => assert_eq!(files.len(), 1),

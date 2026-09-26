@@ -13,7 +13,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/gener
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -44,6 +44,13 @@ beforeEach(() => {
     if (worktree === undefined) throw new Error('Unknown fixture worktree')
     return { status: 'ok', data: { worktree, isCurrent: path === repoPath, status: clean } }
   })
+  commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+    status: 'ok', data: paths.map(path => {
+      const worktree = [current, linked].find(value => value.path === path)
+      if (worktree === undefined) throw new Error('Unknown fixture worktree')
+      return { path, state: { worktree, isCurrent: path === repoPath, status: clean }, error: null }
+    }),
+  }))
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
 
@@ -102,8 +109,8 @@ describe('repository refresh reconciliation', () => {
     expect(oldStatus!.entries.length).toBeGreaterThan(0)
     expect(store.status).toEqual(clean)
     expect(store.worktreeRows).toHaveLength(2)
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.filter(row => !row.state?.isCurrent).length)
-    expect(commands.getWorktreeState).not.toHaveBeenCalledWith(repoPath, repoPath)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(repoPath, [linked.path])
     expect(store.worktreeRows.every(row => row.state?.status.entries.length === 0)).toBe(true)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
@@ -245,7 +252,7 @@ describe('repository refresh reconciliation', () => {
 
   it('records unavailable worktree status explicitly instead of inventing a clean snapshot', async () => {
     const store = ready()
-    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Missing worktree' } })
+    commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path: linked.path, state: null, error: 'Missing worktree' }] })
     expect(await store.refreshRepository()).toBe(true)
     expect(store.worktreeRows).toHaveLength(2)
     const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)

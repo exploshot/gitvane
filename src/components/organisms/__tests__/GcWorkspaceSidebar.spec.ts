@@ -18,7 +18,7 @@ import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBM
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), removeWorktree: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
@@ -98,6 +98,14 @@ function seedWorktrees(records: readonly Worktree[]): void {
     }
     return { status: 'ok', data: state }
   })
+  commands.getWorktreeStates.mockImplementation(async (repo: string, paths: string[]) => ({
+    status: 'ok', data: await Promise.all(paths.map(async path => {
+      const result = await commands.getWorktreeState(repo, path)
+      return result.status === 'error'
+        ? { path, state: null, error: result.error.message }
+        : { path, state: result.data, error: null }
+    })),
+  }))
 }
 
 beforeEach(() => {

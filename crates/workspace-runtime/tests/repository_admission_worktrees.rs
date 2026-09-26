@@ -7,6 +7,35 @@ use workspace_runtime::repository_scope::{
 
 const EXPECTED_WORKTREES: usize = 2;
 
+#[test]
+fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
+    let (root, main, linked) = fixture();
+    let repository = git2::Repository::open(&main).expect("main repository");
+    let second = root.path().join("second");
+    repository.worktree("second", &second, None).expect("second linked checkout");
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    let paths = [linked.as_path(), second.as_path()];
+    scope.grant_linked_worktrees(&main, &common, &paths).expect("batch grant");
+    for path in paths {
+        let identity = repository_identity_from_directory(path).expect("linked identity");
+        assert_eq!(
+            scope.lookup(&identity).expect("linked lookup").expect("linked grant").granted,
+            GrantSource::LinkedWorktree
+        );
+        assert!(scope.admit(path).is_ok());
+    }
+    assert!(matches!(
+        scope.grant_linked_worktrees(&main, &common, &[unrelated.as_path()]),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(scope.list().expect("grants").len(), paths.len() + 1);
+}
+
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("temporary root");
     let main = root.path().join("main");

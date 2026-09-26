@@ -9,7 +9,7 @@ import type { BranchRef, CommitNode, DiffFile, RepositoryStatus, Worktree } from
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -96,6 +96,15 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     const worktree = plan?.worktrees.find((candidate) => candidate.path === path)
     if (plan === undefined || worktree === undefined) return { status: 'error', error: { code: 'worktree', message: path } }
     return { status: 'ok', data: { worktree, isCurrent: worktree.path === repoPath, status: plan.status } }
+  })
+  commands.getWorktreeStates.mockImplementation(async (repoPath: string, paths: string[]) => {
+    const plan = plans[repoPath]
+    if (plan === undefined) return { status: 'error', error: { code: 'repo', message: repoPath } }
+    return { status: 'ok', data: paths.map(path => {
+      const worktree = plan.worktrees.find(candidate => candidate.path === path)
+      if (worktree === undefined) return { path, state: null, error: path }
+      return { path, state: { worktree, isCurrent: path === repoPath, status: plan.status }, error: null }
+    }) }
   })
   return gate
 }

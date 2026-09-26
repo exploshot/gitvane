@@ -3,7 +3,9 @@ use shared_types::SubtreeListing;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
-use shared_types::{SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState};
+use shared_types::{
+    SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -76,6 +78,9 @@ pub enum ReadOperation {
     Worktrees {},
     WorktreeState {
         worktree_path: String,
+    },
+    WorktreeStates {
+        paths: Vec<String>,
     },
     Submodules {},
     SubmoduleInspection {
@@ -172,6 +177,7 @@ pub enum ReadResult {
 
     Worktrees(Vec<Worktree>),
     WorktreeState(WorktreeState),
+    WorktreeStates(Vec<WorktreeStateRead>),
     Submodules(SubmoduleListing),
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
@@ -225,6 +231,7 @@ impl ReadOperation {
             Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
             Self::Worktrees { .. } => "list_worktrees",
             Self::WorktreeState { .. } => "get_worktree_state",
+            Self::WorktreeStates { .. } => "get_worktree_states",
             Self::Submodules { .. } => "list_submodules",
             Self::SubmoduleInspection { .. } => "inspect_submodule",
             Self::Subtrees { .. } => "list_subtrees",
@@ -269,6 +276,7 @@ impl ReadOperation {
             Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
             Self::Worktrees { .. } => GitOperationKind::Read,
             Self::WorktreeState { .. } => GitOperationKind::Read,
+            Self::WorktreeStates { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
@@ -314,6 +322,7 @@ impl ReadResult {
         into_native_rebase_in_progress => NativeRebaseInProgress: bool,
         into_list_worktrees => Worktrees: Vec<Worktree>,
         into_get_worktree_state => WorktreeState: WorktreeState,
+        into_get_worktree_states => WorktreeStates: Vec<WorktreeStateRead>,
         into_list_submodules => Submodules: SubmoduleListing,
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
@@ -357,6 +366,7 @@ impl ReadResult {
                 | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
                 | (Self::Worktrees(_), ReadOperation::Worktrees { .. })
                 | (Self::WorktreeState(_), ReadOperation::WorktreeState { .. })
+                | (Self::WorktreeStates(_), ReadOperation::WorktreeStates { .. })
                 | (Self::Submodules(_), ReadOperation::Submodules { .. })
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
@@ -614,6 +624,22 @@ fn dispatch_read(
                 }
             }
             Ok(ReadResult::WorktreeState(state))
+        }
+        ReadOperation::WorktreeStates { paths } => {
+            let states = git_engine::get_worktree_states(path, &paths)?;
+            let linked: Vec<&Path> = states
+                .iter()
+                .filter_map(|read| read.state.as_ref())
+                .filter(|state| !state.worktree.prunable)
+                .map(|state| Path::new(&state.worktree.path))
+                .filter(|resolved| *resolved != authority.admission.canonical())
+                .collect();
+            authority.scope.grant_linked_worktrees(
+                authority.admission.canonical(),
+                authority.admission.common(),
+                &linked,
+            )?;
+            Ok(ReadResult::WorktreeStates(states))
         }
         ReadOperation::Submodules {} => {
             git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)

@@ -13,7 +13,7 @@ import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -41,6 +41,7 @@ beforeEach(() => {
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...status, head: 'topic', headSha: childCommit.sha } })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [worktree] })
   commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } } })
+  commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({ status: 'ok', data: paths.map(path => ({ path, state: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } }, error: null })) }))
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
 
@@ -75,7 +76,7 @@ describe('branch checkout store action', () => {
     expect(store.commitDiffFiles).toHaveLength(0)
     expect(store.worktreeRows).toHaveLength(1)
     expect(store.worktreeRows[0]!.state?.worktree.branchName).toBe('topic')
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
     expect(store.branchCheckoutError).toBeNull()
     expect(store.branchCheckoutPending).toBe(false)
   })
@@ -150,6 +151,7 @@ describe('branch checkout store action', () => {
     commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: featureStatus })
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [featureWorktree] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: featureWorktree, isCurrent: true, status: featureStatus } })
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({ status: 'ok', data: paths.map(path => ({ path, state: { worktree: featureWorktree, isCurrent: true, status: featureStatus }, error: null })) }))
     expect(await store.checkoutBranch(remote.fullName)).toBe(true)
     expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: 'refs/remotes/origin/feature' })
     expect(store.localBranches.map(branch => branch.fullName)).toContain('refs/heads/feature')

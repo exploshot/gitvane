@@ -153,6 +153,24 @@ fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
 }
 
 #[test]
+fn signed_tag_collision_is_a_typed_refusal_without_replacing_the_existing_tag() {
+    let fixture = Fixture::new("tag-signed-collision");
+    create_tag(fixture.path(), &lightweight_request(&fixture, COLLIDING_TAG)).unwrap();
+    let mut request = annotated_request(&fixture, COLLIDING_TAG);
+    request.sign = true;
+
+    let failure = create_tag(fixture.path(), &request).unwrap_err();
+
+    assert!(
+        matches!(failure, Error::TagExists { ref tag_name } if tag_name == COLLIDING_TAG),
+        "{failure:?}"
+    );
+    let reference = fixture.repo.find_reference(&format!("refs/tags/{COLLIDING_TAG}")).unwrap();
+    assert_eq!(reference.target().unwrap(), fixture.head_oid);
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), SINGLE_TAG_POPULATION);
+}
+
+#[test]
 fn unresolvable_target_oid_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-missing-target");
     let missing = Oid::from_str(MISSING_OID).unwrap();

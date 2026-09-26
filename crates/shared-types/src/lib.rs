@@ -1081,6 +1081,7 @@ pub struct TagCreateRequest {
     pub target_oid: String,
     pub annotation: Option<TagAnnotation>,
     #[serde(default)]
+    #[specta(optional)]
     pub sign: bool,
 }
 

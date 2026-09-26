@@ -157,6 +157,17 @@ fn context_menu_payload_types_are_exported_to_the_frontend() {
 }
 
 #[test]
+fn tag_signing_is_optional_in_the_exported_frontend_request() {
+    let bindings = exported_bindings();
+    let declarations: Vec<_> = bindings
+        .lines()
+        .filter(|line| line.starts_with("export type TagCreateRequest = "))
+        .collect();
+    assert_eq!(declarations.len(), 1);
+    assert!(declarations[0].contains("sign?: boolean"), "{}", declarations[0]);
+}
+
+#[test]
 fn worktree_view_state_carries_the_pinned_ref_through_the_existing_commands() {
     let bindings = exported_bindings();
     let declaration = bindings

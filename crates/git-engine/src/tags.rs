@@ -134,11 +134,15 @@ fn create_signed_tag(
     target_commit: &Commit<'_>,
     message: &str,
 ) -> Result<TagCreateOutcome, Error> {
+    ensure_tag_absent(repo, tag_name)?;
     let output = git_command(repo_path, repo)?
         .args([GIT_TAG, GIT_SIGN, GIT_MESSAGE, message, GIT_END_OPTIONS, tag_name])
         .arg(target_commit.id().to_string())
         .output()
         .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+    if !output.status.success() {
+        ensure_tag_absent(repo, tag_name)?;
+    }
     successful_output(&output, CREATE_TAG)?;
     let reference = repo
         .find_reference(&format!("refs/tags/{tag_name}"))
@@ -153,6 +157,14 @@ fn create_signed_tag(
         target_oid: target_commit.id().to_string(),
         annotated: true,
     })
+}
+
+fn ensure_tag_absent(repo: &Repository, tag_name: &str) -> Result<(), Error> {
+    match repo.find_reference(&format!("refs/tags/{tag_name}")) {
+        Ok(_) => Err(Error::TagExists { tag_name: tag_name.to_string() }),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(CREATE_TAG, err)),
+    }
 }
 
 fn validated_tag_name(tag_name: &str) -> Result<(), Error> {

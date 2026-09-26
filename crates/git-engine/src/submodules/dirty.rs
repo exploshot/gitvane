@@ -7,6 +7,7 @@ use git2::{Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkMode, T
 use shared_errors::Error;
 use shared_types::{SubmoduleDirty, SubmoduleDirtyUnknown};
 
+use crate::repository::git_err;
 use crate::submodules::limits::{
     CANCEL_CHECK_INTERVAL, DIRTY_TIME_BUDGET, EXECUTABLE_FILE_MODE, GITLINK_MODE,
     MAX_CHILD_HEAD_TREE_ENTRIES, MAX_CHILD_INDEX_ENTRIES, MAX_CHILD_WALK_DEPTH,
@@ -27,6 +28,7 @@ const AUTOCRLF_KEY: &str = "core.autocrlf";
 const EOL_KEY: &str = "core.eol";
 const FILEMODE_KEY: &str = "core.filemode";
 const AUTOCRLF_DISABLED: &str = "false";
+const CONTENT_FILTER_CONFIG_OPERATION: &str = "submodule_content_filter_config";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 
@@ -132,7 +134,7 @@ pub(super) fn scan_child_dirty(
     let mut scan = Scan::new();
     let policy = WorktreePolicy {
         index_seconds: modified_seconds,
-        filtered: content_filters_possible(child, &index),
+        filtered: content_filters_possible(child, &index)?,
         filemode: filemode_policy(child),
     };
 
@@ -701,24 +703,28 @@ fn index_has_prefix(index: &Index, directory: &str) -> bool {
     }
 }
 
-fn content_filters_possible(child: &Repository, index: &Index) -> bool {
+fn content_filters_possible(child: &Repository, index: &Index) -> Result<bool, Error> {
     for position in 0..index.len() {
         let Some(entry) = index.get(position) else {
-            return true;
+            return Ok(true);
         };
         if is_gitattributes(&entry.path) {
-            return true;
+            return Ok(true);
         }
     }
-    let Ok(config) = child.config() else {
-        return true;
+    let config = child.config().map_err(|error| git_err(CONTENT_FILTER_CONFIG_OPERATION, error))?;
+    let autocrlf = match config.get_string(AUTOCRLF_KEY) {
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        result => Some(result.map_err(|error| git_err(CONTENT_FILTER_CONFIG_OPERATION, error))?),
     };
-    if let Ok(value) = config.get_string(AUTOCRLF_KEY) {
-        if !value.eq_ignore_ascii_case(AUTOCRLF_DISABLED) {
-            return true;
-        }
+    if autocrlf.is_some_and(|value| !value.eq_ignore_ascii_case(AUTOCRLF_DISABLED)) {
+        return Ok(true);
     }
-    config.get_string(EOL_KEY).is_ok()
+    let eol = match config.get_string(EOL_KEY) {
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        result => Some(result.map_err(|error| git_err(CONTENT_FILTER_CONFIG_OPERATION, error))?),
+    };
+    Ok(eol.is_some())
 }
 
 fn filemode_policy(child: &Repository) -> FilemodePolicy {

@@ -510,13 +510,13 @@ pub fn capture_remote_tracking_snapshot(
         return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
     };
     let remote_name = match repository.branch_remote_name(remote_ref_name) {
-        Ok(remote_name) => remote_name,
-        Err(_) => return Ok(RemoteTrackingSnapshotOutcome::MissingRemote),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(RemoteTrackingSnapshotOutcome::MissingRemote);
+        }
+        result => result.map_err(|error| git_err(OP_REMOTE_TRACKING_SNAPSHOT, error))?,
     };
-    let remote_name = match remote_name.as_str() {
-        Ok(remote_name) => remote_name,
-        Err(_) => return Ok(RemoteTrackingSnapshotOutcome::MissingRemote),
-    };
+    let remote_name =
+        remote_name.as_str().map_err(|error| git_err(OP_REMOTE_TRACKING_SNAPSHOT, error))?;
     let remote = match repository.find_remote(remote_name) {
         Ok(remote) => remote,
         Err(error) if error.code() == ErrorCode::NotFound => {

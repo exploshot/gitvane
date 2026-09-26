@@ -172,6 +172,13 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("branch removal backup ref is malformed: {ref_name}: {source}")]
+    BranchRemovalBackupRefMalformed {
+        ref_name: String,
+        #[source]
+        source: std::num::ParseIntError,
+    },
+
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 

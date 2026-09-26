@@ -105,9 +105,36 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
 const READ_REGISTRY_COMMANDS: usize = 39;
-const TYPED_READ_COMMANDS: usize = 26;
+const TYPED_READ_COMMANDS: usize = 25;
+const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
+    "Branches",
+    "BuildRebase",
+    "ChangeToken",
+    "CommitGraph",
+    "CommitIdentity",
+    "DestructivePreview",
+    "Diff",
+    "DiffContext",
+    "DiffFile",
+    "DiffFiles",
+    "DiffStats",
+    "GraphPage",
+    "MergeConflicts",
+    "ParseRebase",
+    "RebaseRecoveries",
+    "Remotes",
+    "Stashes",
+    "Status",
+    "SubmoduleInspection",
+    "Submodules",
+    "Subtrees",
+    "WorkingFile",
+    "WorktreeState",
+    "WorktreeWipDiff",
+    "Worktrees",
+];
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 9;
+const CLI_TYPED_READ_COMMANDS: usize = 10;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ResolveRevision",
@@ -133,8 +160,74 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
     ("RemoteShow", "show_remote", "../crates/cli/src/commands/remote.rs", "show"),
     ("Tags", "list_tags", "../crates/cli/src/commands/tag.rs", "run"),
+    (
+        "StructuralMergePaths",
+        "structurally_resolved_merge_paths",
+        "../crates/cli/src/commands/conflicts.rs",
+        "list",
+    ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 39;
+const MUTATION_REGISTRY_COMMANDS: usize = 38;
+const MUTATION_REGISTRY_VARIANTS: usize = 57;
+const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
+    "SaveWorkingFile",
+    "IgnoreFile",
+    "DiscardHunk",
+    "ApplyPatch",
+    "ExecuteRebase",
+    "RunNativeRebase",
+    "ContinueNativeRebase",
+    "SkipNativeRebase",
+    "AbortNativeRebase",
+    "ContinueRebase",
+    "ResolveConflicts",
+    "AbortRebase",
+    "StartMerge",
+    "ContinueMerge",
+    "AbortMerge",
+    "AddWorktree",
+    "AddWorktreeFromStart",
+    "AddWorktreeAtRevision",
+    "RemoveWorktree",
+    "WorktreeLock",
+    "RemoveWorktreeWithBranch",
+    "PruneWorktrees",
+    "CreateTag",
+    "DeleteTag",
+    "ResetBranch",
+    "RevertCommit",
+    "RevertCommitRecoverable",
+    "RevertNoCommit",
+    "ContinueRevert",
+    "AbortRevert",
+    "HistoryEdit",
+    "StageFile",
+    "UnstageFile",
+    "StagePathspec",
+    "StageHunk",
+    "UnstageHunk",
+    "CreateCommit",
+    "AmendCommit",
+    "Checkout",
+    "CreateBranch",
+    "DeleteBranch",
+    "RenameBranch",
+    "SetBranchUpstream",
+    "AddRemote",
+    "RemoveRemote",
+    "RenameRemote",
+    "InitSubmodule",
+    "SyncSubmoduleUrl",
+    "UpdateSubmoduleToRecordedCommit",
+    "RemoveSubmodule",
+    "AddSubtree",
+    "PullSubtree",
+    "SaveStash",
+    "ApplyStash",
+    "PopStash",
+    "DropStash",
+    "MergeLocalPullRequest",
+];
 const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
     "StartMerge",
     "ContinueMerge",
@@ -2936,6 +3029,10 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         }
     }
     assert_eq!(operations.len(), TYPED_READ_COMMANDS, "typed read dispatch population changed");
+    assert_eq!(
+        operations,
+        REVIEWED_TYPED_READ_VARIANTS.iter().map(|name| (*name).to_owned()).collect()
+    );
     assert_eq!(covered.len(), TYPED_READ_COMMANDS);
     let cli_only: BTreeSet<String> =
         CLI_TYPED_READ_HELPERS.iter().map(|(variant, ..)| (*variant).to_owned()).collect();
@@ -3054,10 +3151,18 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         .collect();
     assert_eq!(
         variants.len(),
+        MUTATION_REGISTRY_VARIANTS,
+        "mutation registry must contain the reviewed mutation family"
+    );
+    assert_eq!(
+        variants,
+        REVIEWED_MUTATION_REGISTRY_VARIANTS.iter().map(|name| (*name).to_owned()).collect()
+    );
+    assert_eq!(
+        variants.len(),
         MUTATION_REGISTRY_COMMANDS
             + CLI_DAEMON_ONLY_MUTATIONS.len()
-            + CUSTOM_ADMITTED_MUTATIONS.len(),
-        "mutation registry must contain the reviewed mutation family"
+            + CUSTOM_ADMITTED_MUTATIONS.len()
     );
     assert!(variants.contains(SET_BRANCH_UPSTREAM_OPERATION));
     assert!(matches!(functions["dispatch_mutation"].vis, syn::Visibility::Inherited));

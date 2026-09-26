@@ -14,7 +14,7 @@ use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
 use crate::diff::{
-    live_diff, live_diff_with_untracked, tree_diff, validate_single_file, workdir_diff,
+    live_diff, live_diff_with_untracked, selected_delta_index, tree_diff, workdir_diff,
 };
 use crate::repository::{git_err, open_repository};
 use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
@@ -253,14 +253,14 @@ pub fn get_diff_file_stats_with_checkpoint(
     if paths.is_empty() {
         let diff = match target {
             DiffTarget::WorkdirToIndex => {
-                live_diff_with_untracked(&repo, false, false, None, !tracked_only)?
+                live_diff_with_untracked(&repo, false, false, !tracked_only)?
             }
-            DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
+            DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
             DiffTarget::TreeToTree { old_sha, new_sha } => {
-                tree_diff(&repo, Some(old_sha), new_sha, None)?
+                tree_diff(&repo, Some(old_sha), new_sha)?
             }
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, None)?,
-            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha, None)?,
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
+            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
         };
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
         let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
@@ -374,20 +374,20 @@ fn file_stats(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<DiffFileStats, Error> {
     let diff = match target {
-        DiffTarget::WorkdirToIndex => live_diff(repo, false, false, Some(path))?,
-        DiffTarget::IndexToHead => live_diff(repo, true, false, Some(path))?,
-        DiffTarget::TreeToTree { old_sha, new_sha } => {
-            tree_diff(repo, Some(old_sha), new_sha, Some(path))?
-        }
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, Some(path))?,
-        DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha, Some(path))?,
+        DiffTarget::WorkdirToIndex => live_diff(repo, false, false)?,
+        DiffTarget::IndexToHead => live_diff(repo, true, false)?,
+        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
     };
-    validate_single_file(&diff, Some(path))?;
+    let index = selected_delta_index(&diff, Some(path))?.ok_or_else(|| Error::Diff {
+        detail: "The selected changed file is no longer available".to_string(),
+    })?;
     let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
     let workdir_new =
         matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
     let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
-    stat_for_delta(repo, &odb, &diff, 0, path.to_string(), &options)
+    stat_for_delta(repo, &odb, &diff, index, path.to_string(), &options)
 }
 
 fn stat_for_delta(

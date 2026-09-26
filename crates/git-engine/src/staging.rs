@@ -11,7 +11,7 @@ use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
 
 use crate::{
-    diff::{live_diff, selection_id},
+    diff::{live_diff, selected_delta_index, selection_id},
     repository::{git_err, open_repository},
     validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
@@ -440,7 +440,7 @@ fn apply_selection(
     }
     let repo = open_repository(repo_path)?;
     let before = snapshot(&repo)?;
-    let diff = live_diff(&repo, staged, false, None)?;
+    let diff = live_diff(&repo, staged, false)?;
     let (file_index, hunk_index) = find_selection(&before, &diff, selection, staged)?;
     let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
     if delta.status() != Delta::Modified
@@ -491,17 +491,16 @@ fn apply_whole_hunk(
         (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
     };
     // NGG-15 / NGG-52: native deltas own headers; partial renames are refused.
-    let selected_diff = live_diff(repo, staged, reverse, Some(path))?;
-    if selected_diff.deltas().len() != 1 {
-        return Err(unsupported_partial());
-    }
-    let selected_delta = selected_diff.get_delta(0).ok_or_else(unsupported_partial)?;
+    let selected_diff = live_diff(repo, staged, reverse)?;
+    let selected_index =
+        selected_delta_index(&selected_diff, Some(path))?.ok_or_else(unsupported_partial)?;
+    let selected_delta = selected_diff.get_delta(selected_index).ok_or_else(unsupported_partial)?;
     if selected_delta.old_file().path_bytes() != delta.old_file().path_bytes()
         || selected_delta.new_file().path_bytes() != delta.new_file().path_bytes()
     {
         return Err(unsupported_partial());
     }
-    let selected_patch = Patch::from_diff(&selected_diff, 0)
+    let selected_patch = Patch::from_diff(&selected_diff, selected_index)
         .map_err(|err| staging_err("selected_patch", err))?
         .ok_or_else(unsupported_partial)?;
     let mut matching_hunks = 0;
@@ -518,6 +517,12 @@ fn apply_whole_hunk(
         return Err(unsupported_partial());
     }
     let mut options = ApplyOptions::new();
+    options.delta_callback(|candidate| {
+        candidate.is_some_and(|candidate| {
+            candidate.old_file().path_bytes() == delta.old_file().path_bytes()
+                && candidate.new_file().path_bytes() == delta.new_file().path_bytes()
+        })
+    });
     options.hunk_callback(|hunk| {
         hunk.is_some_and(|hunk| {
             (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
@@ -760,7 +765,6 @@ fn recompose_change_block(
             return Err(selection_error());
         }
     }
-    // Pair rows like the split diff so a selected replacement stays in place.
     for index in 0..before.len().max(after.len()) {
         if let Some((content, false)) = before.get(index) {
             append_line(output, content)?;

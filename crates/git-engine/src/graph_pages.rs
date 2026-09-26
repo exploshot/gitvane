@@ -160,13 +160,14 @@ where
         .checked_add(PAGE_LOOKAHEAD_NODES)
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
-    let page_oids = &page_oids[..page_oids.len().min(node_limit)];
+    let page_oids = &page_oids[..page_oids.len().min(walk_limit)];
+    let page_set: HashSet<_> = page_oids.iter().copied().collect();
     let boundary = page_oids.get(page_limit).copied();
     let mut queue = BinaryHeap::new();
     let mut known = HashSet::new();
     let mut loaded = 0;
     for tip in tips {
-        if known.insert(*tip) {
+        if page_set.contains(tip) && known.insert(*tip) {
             let commit = repo.find_commit(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
             let parents = pin_commit_parents(&commit)?;
             visit(loaded)?;
@@ -192,7 +193,7 @@ where
             break;
         }
         for parent in parents {
-            if known.insert(parent) {
+            if page_set.contains(&parent) && known.insert(parent) {
                 let parent_commit =
                     repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
                 let parent_parents = pin_commit_parents(&parent_commit)?;

@@ -6,6 +6,7 @@ use shared_types::{DiffHunk, DiffLineOrigin};
 pub(crate) const MIN_SYMBOL_BYTES: usize = 3;
 const MAX_SYMBOL_BYTES: usize = 128;
 const MAX_LINE_TOKENS: usize = 96;
+const RUST_MACRO_PREFIX_TOKENS: usize = 3;
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
@@ -148,7 +149,7 @@ pub(crate) struct HunkTokens {
 #[derive(Clone, Default)]
 pub(crate) struct RustLineScope {
     modules: Vec<String>,
-    external_module: Option<String>,
+    external_modules: Vec<(String, Vec<String>)>,
 }
 
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
@@ -352,13 +353,43 @@ enum RustLexState {
     RawString(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RustCodeToken<'a> {
     Word(&'a str),
     OpenBrace,
     CloseBrace,
+    OpenParen,
+    CloseParen,
+    OpenBracket,
+    CloseBracket,
+    Bang,
     Semicolon,
     Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RustGroupDelimiter {
+    Brace,
+    Paren,
+    Bracket,
+}
+
+fn rust_group_close(token: RustCodeToken<'_>) -> Option<RustGroupDelimiter> {
+    match token {
+        RustCodeToken::OpenBrace => Some(RustGroupDelimiter::Brace),
+        RustCodeToken::OpenParen => Some(RustGroupDelimiter::Paren),
+        RustCodeToken::OpenBracket => Some(RustGroupDelimiter::Bracket),
+        _ => None,
+    }
+}
+
+fn rust_group_closes(token: RustCodeToken<'_>, delimiter: RustGroupDelimiter) -> bool {
+    matches!(
+        (token, delimiter),
+        (RustCodeToken::CloseBrace, RustGroupDelimiter::Brace)
+            | (RustCodeToken::CloseParen, RustGroupDelimiter::Paren)
+            | (RustCodeToken::CloseBracket, RustGroupDelimiter::Bracket)
+    )
 }
 
 fn rust_code_tokens(code: &str) -> Vec<RustCodeToken<'_>> {
@@ -384,6 +415,11 @@ fn rust_code_tokens(code: &str) -> Vec<RustCodeToken<'_>> {
         tokens.push(match bytes[index] {
             b'{' => RustCodeToken::OpenBrace,
             b'}' => RustCodeToken::CloseBrace,
+            b'(' => RustCodeToken::OpenParen,
+            b')' => RustCodeToken::CloseParen,
+            b'[' => RustCodeToken::OpenBracket,
+            b']' => RustCodeToken::CloseBracket,
+            b'!' => RustCodeToken::Bang,
             b';' => RustCodeToken::Semicolon,
             _ => RustCodeToken::Other,
         });
@@ -552,17 +588,48 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
     let mut state = RustLexState::Code;
     let mut awaiting_name = false;
     let mut pending_module = None;
+    let mut macro_delimiters = Vec::new();
     for line in source.lines() {
         scopes.push(RustLineScope {
             modules: modules.iter().map(|(_, name)| name.clone()).collect(),
-            external_module: None,
+            external_modules: Vec::new(),
         });
         let line_index = scopes.len() - 1;
         let code = rust_code_line(line, &mut state);
-        for token in rust_code_tokens(&code) {
+        let code_tokens = rust_code_tokens(&code);
+        let mut index = 0;
+        while let Some(token) = code_tokens.get(index).copied() {
+            if !macro_delimiters.is_empty() {
+                if let Some(close) = rust_group_close(token) {
+                    macro_delimiters.push(close);
+                } else if macro_delimiters
+                    .last()
+                    .is_some_and(|delimiter| rust_group_closes(token, *delimiter))
+                {
+                    macro_delimiters.pop();
+                }
+                index += 1;
+                continue;
+            }
+            if matches!(token, RustCodeToken::Word(_))
+                && code_tokens.get(index + 1) == Some(&RustCodeToken::Bang)
+            {
+                if let Some(close) = code_tokens.get(index + 2).copied().and_then(rust_group_close)
+                {
+                    macro_delimiters.push(close);
+                    pending_module = None;
+                    awaiting_name = false;
+                    index += RUST_MACRO_PREFIX_TOKENS;
+                    continue;
+                }
+            }
             match token {
                 RustCodeToken::Word(name) if awaiting_name => {
-                    pending_module = Some((line_index, name.to_string()));
+                    pending_module = Some((
+                        line_index,
+                        name.to_string(),
+                        modules.iter().map(|(_, module)| module.clone()).collect::<Vec<_>>(),
+                    ));
                     awaiting_name = false;
                 }
                 RustCodeToken::Word("mod") => {
@@ -571,14 +638,14 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                 }
                 RustCodeToken::OpenBrace => {
                     depth += 1;
-                    if let Some((_, name)) = pending_module.take() {
+                    if let Some((_, name, _)) = pending_module.take() {
                         modules.push((depth, name));
                     }
                     awaiting_name = false;
                 }
                 RustCodeToken::Semicolon => {
-                    if let Some((start_line, name)) = pending_module.take() {
-                        scopes[start_line].external_module = Some(name);
+                    if let Some((start_line, name, scope)) = pending_module.take() {
+                        scopes[start_line].external_modules.push((name, scope));
                     }
                     awaiting_name = false;
                 }
@@ -595,6 +662,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                     awaiting_name = false;
                 }
             }
+            index += 1;
         }
     }
     scopes
@@ -627,12 +695,6 @@ pub(crate) fn tokenize_hunk(
                 .as_ref()
                 .map(|(specifier, _)| (specifier.clone(), false))
                 .or_else(|| import_specifier(family, content))
-                .or_else(|| {
-                    (family == LanguageFamily::Rust)
-                        .then(|| line_scope.and_then(|scope| scope.external_module.clone()))
-                        .flatten()
-                        .map(|name| (name, true))
-                })
             {
                 let mut scope = if family == LanguageFamily::Rust {
                     line_scope.map(|line| line.modules.clone()).ok_or_else(|| {
@@ -650,6 +712,11 @@ pub(crate) fn tokenize_hunk(
                     tokens.module_specifiers.insert((specifier, scope));
                 } else {
                     tokens.import_specifiers.insert((specifier, scope));
+                }
+            }
+            if family == LanguageFamily::Rust {
+                if let Some(line_scope) = line_scope {
+                    tokens.module_specifiers.extend(line_scope.external_modules.iter().cloned());
                 }
             }
             tokens.public_surface = tokens.public_surface || public_surface_line(content);

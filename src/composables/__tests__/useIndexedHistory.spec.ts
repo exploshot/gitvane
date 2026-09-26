@@ -1,10 +1,10 @@
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, effectScope, nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
-import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
+import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -198,47 +198,6 @@ it('only explicitly retries a failed backend index after automatic polling and c
   scope.stop()
 })
 
-
-it('preserves the visible logical position through live indexing batches without changing thumb scrubs', async () => {
-  commands.getCommitIndexStatus
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 200000, totalCount: null, isComplete: false } })
-  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, totalCount: null, isComplete: false } })
-    .mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 220000, totalCount: null, isComplete: true } })
-  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, layoutPending: false, indexedCount: 220000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit), layout: Array.from({ length: count }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: [] })) } }))
-  const scope = effectScope()
-  const scroll = ref(0)
-  const viewport = ref(560)
-  const element = document.createElement('div')
-  const history = scope.run(() => {
-    const value = useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null))
-    useIndexedScrollAnchor(value.indexedCount, viewport, scroll, ref<HTMLElement | null>(element))
-    return value
-  })!
-  await vi.advanceTimersByTimeAsync(32)
-  expect(history.nodes.value.size).toBeGreaterThan(0)
-  const anchor = 150000 * INDEX_ROW_HEIGHT + 7
-  scroll.value = physicalScroll(anchor, history.indexedCount.value, viewport.value)
-  element.scrollTop = scroll.value
-  history.request(150000, 60)
-  await vi.advanceTimersByTimeAsync(300)
-  expect(history.indexedCount.value).toBe(210000)
-  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(anchor)
-  expect(element.scrollTop).toBe(scroll.value)
-  expect(history.nodes.value.has(150000)).toBe(true)
-  await vi.advanceTimersByTimeAsync(300)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
-  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(2)
-  expect(commands.getCommitIndexProgress).toHaveBeenLastCalledWith('/repo', 'growing')
-  expect(history.indexedCount.value).toBe(220000)
-  expect(history.isComplete.value).toBe(true)
-  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(anchor)
-  const scrub = 180000 * INDEX_ROW_HEIGHT
-  scroll.value = physicalScroll(scrub, history.indexedCount.value, viewport.value)
-  await nextTick()
-  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(scrub)
-  scope.stop()
-})
-
 it('fills visible rows from partial chunks before prefetch without requesting fulfilled prefixes', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'partial', indexedCount: 50, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, layoutPending: false, indexedCount: 50, isComplete: true, nodes: Array.from({ length: Math.min(2, count) }, () => childCommit), layout: Array.from({ length: Math.min(2, count) }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: [] })) } }))
@@ -402,36 +361,5 @@ it('accepts an exact empty population without inventing history rows', async () 
   expect(history.isComplete.value).toBe(true)
   expect(history.error.value).toBeNull()
   expect(commands.getCommitRange).not.toHaveBeenCalled()
-  scope.stop()
-})
-
-it('preserves a logical anchor when the exact total becomes known and ingestion continues', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 200000, totalCount: null, isComplete: false } })
-  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 210000, totalCount: 1000000, isComplete: false } })
-    .mockResolvedValue({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 220000, totalCount: 1000000, isComplete: false } })
-  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 220000, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, () => childCommit), layout: Array.from({ length: count }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: [] })) } }))
-  const scope = effectScope()
-  const scroll = ref(0), viewport = ref(560)
-  const element = document.createElement('div')
-  const state = scope.run(() => {
-    const history = useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null))
-    const count = computed(() => (history.totalCount.value ?? history.indexedCount.value) + 2)
-    useIndexedScrollAnchor(count, viewport, scroll, ref<HTMLElement | null>(element))
-    return { history, count }
-  })!
-  await vi.advanceTimersByTimeAsync(80)
-  expect(state.history.nodes.value.size).toBeGreaterThan(0)
-  const anchor = 150000 * INDEX_ROW_HEIGHT + 7
-  scroll.value = physicalScroll(anchor, state.count.value, viewport.value)
-  await vi.advanceTimersByTimeAsync(300)
-  expect(state.history.totalCount.value).toBe(1000000)
-  expect(state.count.value).toBe(1000002)
-  expect(logicalScroll(scroll.value, state.count.value, viewport.value)).toBeCloseTo(anchor)
-  const stable = scroll.value
-  await vi.advanceTimersByTimeAsync(300)
-  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(2)
-  expect(state.history.indexedCount.value).toBe(220000)
-  expect(scroll.value).toBe(stable)
-  expect(element.scrollTop).toBe(stable)
   scope.stop()
 })

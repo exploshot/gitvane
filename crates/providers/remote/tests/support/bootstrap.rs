@@ -158,10 +158,9 @@ pub fn default_pipe_capacity() -> i32 {
     capacity
 }
 fn early_receipt(root: &Path) {
-    let stdin = std::io::stdin();
-    let capacity = unsafe { fcntl(stdin.as_raw_fd(), F_SETPIPE_SZ, MINIMUM_PIPE_CAPACITY_BYTES) };
+    let mut input = unsafe { fs::File::from_raw_fd(0) };
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_SETPIPE_SZ, MINIMUM_PIPE_CAPACITY_BYTES) };
     assert!(capacity >= MINIMUM_PIPE_CAPACITY_BYTES);
-    let mut input = stdin.lock();
     let mut header = [0; FRAME_HEADER_BYTES];
     input.read_exact(&mut header).unwrap();
     let frame_length =
@@ -180,7 +179,7 @@ fn early_receipt(root: &Path) {
     let consumed = FRAME_HEADER_BYTES + prefix.len() + SESSION_ID_BYTES;
     assert!(frame_length - consumed > capacity as usize);
     let mut unread = 0;
-    assert_eq!(unsafe { ioctl(stdin.as_raw_fd(), FIONREAD, &mut unread) }, 0);
+    assert_eq!(unsafe { ioctl(input.as_raw_fd(), FIONREAD, &mut unread) }, 0);
     assert!(consumed + unread as usize < frame_length);
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bundle/manifest.json")).unwrap()).unwrap();

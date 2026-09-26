@@ -6,8 +6,9 @@ import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { MARKDOWN_TOOLBAR_ACTIONS, REVIEW_DRAFT_COPY as copy } from '@/constants/reviewDrafts'
 
-const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; disabledReason?: string | null; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
+const props = withDefaults(defineProps<{ initialBody?: string; savedBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; disabledReason?: string | null; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
   initialBody: '',
+  savedBody: '',
   saving: false,
   saveLabel: undefined,
   disabled: false,
@@ -20,12 +21,11 @@ const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean;
 const emit = defineEmits<{ save: [body: string]; cancel: []; 'update:body': [body: string] }>()
 
 const body = ref(props.initialBody)
-const baseline = ref(props.initialBody)
 const mode = ref<'write' | 'preview'>('write')
 const confirmingDiscard = ref(false)
 const textarea = ref<HTMLTextAreaElement | null>(null)
 
-const dirty = computed(() => body.value.trim() !== baseline.value.trim())
+const dirty = computed(() => body.value.trim() !== props.savedBody.trim())
 const preview = computed(() => renderSafeMarkdown(body.value))
 const resolvedSaveLabel = computed(() => props.saveLabel ?? copy.saveDraft)
 const canSubmit = computed(() => !props.saving && !props.disabled && body.value.trim().length > 0)

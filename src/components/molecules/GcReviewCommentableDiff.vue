@@ -229,6 +229,7 @@ function publishedResolved(line: DiffLine): boolean {
                 <GcPrCommentComposer
                   v-if="editingCommentId === comment.id"
                   :initial-body="comment.body"
+                  :saved-body="comment.body"
                   :saving="draftsSaving"
                   :save-label="draftCopy.saveDraft"
                   :disabled="commentActionsDisabled"

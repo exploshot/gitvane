@@ -205,6 +205,29 @@ fn linked_worktree_head_moves_do_not_change_a_captured_walk() {
 }
 
 #[test]
+fn prunable_linked_worktree_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    drop(linked_repo);
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert!(worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
 fn missing_ancestor_fails_without_publishing_a_partial_cache_entry() {
     let fixture = Fixture::new();
     let ancestor = fixture.commit("ancestor", &[]);

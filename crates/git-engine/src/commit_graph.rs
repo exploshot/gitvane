@@ -15,6 +15,7 @@ const GRAPH_SHA1_HEX_BYTES: usize = 40;
 const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
 const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
+const CHECK_WORKTREE_PRUNABLE_OPERATION: &str = "check_worktree_prunable";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
@@ -548,6 +549,12 @@ fn collect_seed_tips(
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
+        if worktree
+            .is_prunable(None)
+            .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
+        {
+            continue;
+        }
         let worktree_repo =
             crate::repository::open_repository_from_worktree(&worktree, WORKTREE_OPEN_OPERATION)?;
         let seed_name = format!("worktree:{worktree_name}:{HEAD_REF_NAME}");

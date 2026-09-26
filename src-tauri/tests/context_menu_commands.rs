@@ -225,7 +225,7 @@ mod ipc {
         repo_path: String,
         request: WorktreeRemoveWithBranchRequest,
     ) -> Result<(), IpcError> {
-        mutate(repo_path, MutationOperation::RemoveWorktreeWithBranch { request }).await
+        mutate(repo_path, MutationOperation::RemoveWorktreeWithBranch { request, force: 0 }).await
     }
 
     pub async fn preview_destructive_operation(

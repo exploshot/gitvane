@@ -86,9 +86,11 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         }
     })
     .unwrap();
-    let refused =
-        mutate!(MutationOperation::RemoveWorktree { worktree_path: created.worktree.path.clone() });
-    assert!(matches!(refused, Err(Error::Worktree { .. })));
+    let refused = mutate!(MutationOperation::RemoveWorktree {
+        worktree_path: created.worktree.path.clone(),
+        force: 0
+    });
+    assert!(matches!(refused, Err(Error::WorktreeRemoveLocked { .. })));
     assert!(std::path::Path::new(&created.worktree.path).exists());
     mutate!(MutationOperation::WorktreeLock {
         request: WorktreeLockRequest {
@@ -98,8 +100,11 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         }
     })
     .unwrap();
-    mutate!(MutationOperation::RemoveWorktree { worktree_path: created.worktree.path.clone() })
-        .unwrap();
+    mutate!(MutationOperation::RemoveWorktree {
+        worktree_path: created.worktree.path.clone(),
+        force: 0
+    })
+    .unwrap();
     assert!(!std::path::Path::new(&created.worktree.path).exists());
     let second = mutate!(MutationOperation::AddWorktree {
         name: "second".into(),
@@ -113,7 +118,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         request: WorktreeRemoveWithBranchRequest {
             worktree_path: second.worktree.path.clone(),
             branch_name: "second".into()
-        }
+        },
+        force: 0
     })
     .unwrap();
     assert!(!std::path::Path::new(&second.worktree.path).exists());

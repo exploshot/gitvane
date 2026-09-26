@@ -275,7 +275,7 @@ impl Daemon {
 
     async fn remove_agent_worktree(&self) -> TestResult<RpcResponse<RepositoryResult>> {
         let worktree_path = self.repository.agents[0].to_str().ok_or("path")?.to_owned();
-        let operation = MutationOperation::RemoveWorktree { worktree_path };
+        let operation = MutationOperation::RemoveWorktree { worktree_path, force: 0 };
         self.request(&self.grant(MAIN)?, RepositoryOperation::Mutation(operation)).await
     }
 

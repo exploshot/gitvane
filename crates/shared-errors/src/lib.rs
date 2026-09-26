@@ -366,6 +366,9 @@ pub enum Error {
     #[error("'{worktree_path}' is not a working tree")]
     WorktreeNotAWorkingTree { worktree_path: String },
 
+    #[error("'{worktree_path}' is locked; use 'worktree remove -f -f' or unlock it first")]
+    WorktreeRemoveLocked { worktree_path: String },
+
     #[error("revert of {commit_oid} refused: {detail}")]
     RevertRefused { commit_oid: String, detail: String },
 

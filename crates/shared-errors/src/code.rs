@@ -149,6 +149,7 @@ define_error_codes! {
     Error::WorktreeLockRefused { .. } => "worktree_lock_refused", Refused,
     Error::WorktreeRemoveDirty { .. } => "worktree_remove_dirty", Refused,
     Error::WorktreeNotAWorkingTree { .. } => "worktree_not_a_working_tree", NotFound,
+    Error::WorktreeRemoveLocked { .. } => "worktree_remove_locked", Refused,
     Error::RevertRefused { .. } => "revert_refused", Refused,
     Error::RevertConflict { .. } => "revert_conflict", Conflict,
     Error::RevertMainlineInvalid { .. } => "revert_mainline_invalid", InvalidInput,

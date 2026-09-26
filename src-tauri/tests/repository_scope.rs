@@ -55,7 +55,7 @@ async fn remove_worktree_with_branch(
     repo_path: String,
     request: WorktreeRemoveWithBranchRequest,
 ) -> Result<(), IpcError> {
-    let operation = MutationOperation::RemoveWorktreeWithBranch { request };
+    let operation = MutationOperation::RemoveWorktreeWithBranch { request, force: 0 };
     mutate(repo_path, operation).await?.into_remove_worktree_with_branch()?;
     Ok(())
 }

@@ -52,8 +52,8 @@ pub enum WorktreeCommand {
         path: String,
         #[arg(long)]
         with_branch: bool,
-        #[arg(short = 'f', long)]
-        force: bool,
+        #[arg(short = 'f', long, action = clap::ArgAction::Count)]
+        force: u8,
     },
     #[command(about = PRUNE_ABOUT)]
     Prune,
@@ -172,10 +172,10 @@ async fn remove(
     target: &Target,
     path: String,
     with_branch: bool,
-    force: bool,
+    force: u8,
 ) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
     if !with_branch {
-        let worktree_path = target.worktree_path_argument(&path)?;
         let result =
             target.mutate(MutationOperation::RemoveWorktree { worktree_path, force }).await?;
         let MutationResult::RemoveWorktree(state) = &result else {
@@ -184,9 +184,10 @@ async fn remove(
         return Output::new(REMOVE_COMMAND, &result, views::worktree_state(state));
     }
 
-    let branch_name = branch_name_at(target, &path).await?;
-    let request = WorktreeRemoveWithBranchRequest { worktree_path: path, branch_name };
-    let result = target.mutate(MutationOperation::RemoveWorktreeWithBranch { request }).await?;
+    let branch_name = branch_name_at(target, &worktree_path).await?;
+    let request = WorktreeRemoveWithBranchRequest { worktree_path, branch_name };
+    let result =
+        target.mutate(MutationOperation::RemoveWorktreeWithBranch { request, force }).await?;
     let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
         return Err(result_mismatch(REMOVE_COMMAND));
     };
@@ -202,7 +203,8 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
 }
 
 async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<Output, Failure> {
-    let request = WorktreeLockRequest { worktree_path: path, locked: true, reason };
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let request = WorktreeLockRequest { worktree_path, locked: true, reason };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
     let MutationResult::WorktreeLock(state) = &result else {
         return Err(result_mismatch(LOCK_COMMAND));
@@ -211,7 +213,8 @@ async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<O
 }
 
 async fn unlock(target: &Target, path: String) -> Result<Output, Failure> {
-    let request = WorktreeLockRequest { worktree_path: path, locked: false, reason: None };
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let request = WorktreeLockRequest { worktree_path, locked: false, reason: None };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
     let MutationResult::WorktreeLock(state) = &result else {
         return Err(result_mismatch(UNLOCK_COMMAND));

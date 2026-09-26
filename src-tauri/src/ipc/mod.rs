@@ -707,7 +707,7 @@ pub async fn remove_worktree(
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
-        MutationOperation::RemoveWorktree { worktree_path, force },
+        MutationOperation::RemoveWorktree { worktree_path, force: u8::from(force) },
         None,
     )
     .await?
@@ -747,7 +747,7 @@ pub async fn remove_worktree_with_branch(
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
-        MutationOperation::RemoveWorktreeWithBranch { request },
+        MutationOperation::RemoveWorktreeWithBranch { request, force: 0 },
         None,
     )
     .await?

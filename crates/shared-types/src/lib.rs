@@ -18,6 +18,7 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 
+pub mod ipc_refusal;
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;

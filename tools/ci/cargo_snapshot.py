@@ -16,7 +16,6 @@ SOURCE_ROOTS = (
 )
 PACKAGE_EXTERNAL_SOURCES = {
     'ngg': ('tools/ci/contracts',),
-    'shared-types': ('src-tauri/src/error/refusal.rs',),
 }
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
 GENERATED_SOURCE = 'src-tauri/gen'

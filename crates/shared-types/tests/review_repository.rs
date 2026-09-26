@@ -57,7 +57,7 @@ fn preparation_phases_round_trip_without_ready_failure() {
 #[test]
 fn repository_refusal_contract_mirrors_only_fixed_discriminants() {
     let domain = include_str!("../../shared-errors/src/review_repository.rs");
-    let ipc = include_str!("../../../src-tauri/src/error/refusal.rs");
+    let ipc = include_str!("../src/ipc_refusal.rs");
     let refusals = source_enum(domain, "ReviewRepositoryRejection");
     let budgets = source_enum(domain, "ReviewRepositoryBudget");
     assert!(refusals.variants.len() >= MIN_REFUSALS);

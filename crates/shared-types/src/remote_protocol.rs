@@ -269,19 +269,32 @@ pub struct RpcFailure {
 pub struct RpcTypedFailure {
     code: String,
     class: String,
+    refusal: Option<crate::ipc_refusal::IpcRefusal>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RpcTypedFailureWire {
     code: String,
     class: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refusal: Option<crate::ipc_refusal::IpcRefusal>,
 }
 impl RpcTypedFailure {
     pub fn new(code: &str, class: ErrorClass) -> Result<Self> {
         if error_class_for_code(code) != Some(class) {
             return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
         }
-        Ok(Self { code: code.to_owned(), class: class.as_str().to_owned() })
+        Ok(Self { code: code.to_owned(), class: class.as_str().to_owned(), refusal: None })
+    }
+
+    pub fn from_error(error: &Error) -> Result<Self> {
+        let mut failure = Self::new(error.code(), error.class())?;
+        failure.refusal = crate::ipc_refusal::refusal(error);
+        Ok(failure)
+    }
+
+    pub fn refusal(&self) -> Option<&crate::ipc_refusal::IpcRefusal> {
+        self.refusal.as_ref()
     }
 
     pub fn code(&self) -> Result<&'static str> {
@@ -302,12 +315,17 @@ impl TryFrom<RpcTypedFailureWire> for RpcTypedFailure {
         if class.as_str() != value.class {
             return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
         }
-        Self::new(&value.code, class)
+        if value.refusal.as_ref().is_some_and(|refusal| !refusal.matches_code(&value.code)) {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        let mut failure = Self::new(&value.code, class)?;
+        failure.refusal = value.refusal;
+        Ok(failure)
     }
 }
 impl From<RpcTypedFailure> for RpcTypedFailureWire {
     fn from(value: RpcTypedFailure) -> Self {
-        Self { code: value.code, class: value.class }
+        Self { code: value.code, class: value.class, refusal: value.refusal }
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

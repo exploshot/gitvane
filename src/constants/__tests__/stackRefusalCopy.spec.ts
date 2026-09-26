@@ -7,7 +7,7 @@ import { STACK_REFUSAL_COPY, STACK_RESTACK_MAX_REPLAY_COMMITS } from '@/constant
 import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 
 const ROOT = process.cwd()
-const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
+const REFUSAL_PATH = 'crates/shared-types/src/ipc_refusal.rs'
 const REPLAY_PATH = 'crates/git-engine/src/stack_restack/replay.rs'
 const COMMANDS_PATH = 'crates/gitvane-core/src/stack_commands.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'

@@ -1117,7 +1117,7 @@ describe('stackRefusalMessage', () => {
   })
 
   it('renders dedicated copy for every refusal declared by Rust', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src-tauri/src/error/refusal.rs'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), 'crates/shared-types/src/ipc_refusal.rs'), 'utf8')
     const declared = camelCasedRustEnumVariants(source, 'IpcStackRefusal')
     expect(declared.length).toBeGreaterThan(0)
     expect(Object.keys(STACK_REFUSAL_COPY).sort()).toEqual([...declared].sort())

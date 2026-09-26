@@ -463,7 +463,10 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
     assert_eq!(cases.len(), navigation_count);
     assert_eq!(
         source_variant_count(source, "StackRejection"),
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcStackRefusal"
+        )
     );
     assert_eq!(source_variant_count(source, "StackRejection"), STACK_REFUSAL_VARIANTS);
     for (reason, wire_reason) in cases {
@@ -509,7 +512,10 @@ fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
     assert_eq!(cases.len(), submission_count);
     assert_eq!(
         source_variant_count(source, "StackRejection"),
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcStackRefusal"
+        )
     );
     for (reason, wire_reason) in cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
@@ -620,7 +626,10 @@ fn branch_hygiene_refusals_preserve_codes_and_serialize_only_discriminants() {
     assert_eq!(cases.len(), rejection_count);
     assert_eq!(
         rejection_count,
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcBranchHygieneRefusal")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcBranchHygieneRefusal"
+        )
     );
     for (reason, wire_reason) in cases {
         assert_mapping(
@@ -664,7 +673,10 @@ fn review_capture_refusals_preserve_codes_and_serialize_only_discriminants() {
     assert_eq!(cases.len(), rejection_count);
     assert_eq!(
         rejection_count,
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewCaptureRefusal")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcReviewCaptureRefusal"
+        )
     );
     for (reason, wire_reason) in cases {
         assert_mapping(
@@ -718,7 +730,10 @@ fn review_order_rule_refusals_preserve_codes_and_name_the_table_they_came_from()
     assert_eq!(cases.len(), rejection_count);
     assert_eq!(
         rejection_count,
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewOrderRulesRefusal")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcReviewOrderRulesRefusal"
+        )
     );
     let sources = [
         (Source::Global, "global"),
@@ -736,7 +751,10 @@ fn review_order_rule_refusals_preserve_codes_and_name_the_table_they_came_from()
     );
     assert_eq!(
         sources.len(),
-        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewOrderRuleSource")
+        source_variant_count(
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
+            "IpcReviewOrderRuleSource"
+        )
     );
     for (table_source, wire_source) in sources {
         for (reason, wire_reason) in cases.clone() {
@@ -875,7 +893,7 @@ fn ipc_refusal_mirrors_every_domain_rejection_variant() {
     assert_eq!(
         rejection_count,
         source_variant_count(
-            include_str!("../src/error/refusal.rs"),
+            include_str!("../../crates/shared-types/src/ipc_refusal.rs"),
             "IpcDependencyInsightsRefusal"
         )
     );

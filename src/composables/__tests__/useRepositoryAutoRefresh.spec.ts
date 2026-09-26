@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { control, internals } from '../../../qa/ipc-mock'
@@ -32,6 +33,7 @@ let visibility: 'visible' | 'hidden'
 beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
+  clearGraphSeedFilters()
   watchInstances.clear()
   visibility = 'visible'
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
@@ -91,6 +93,7 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(getToken).toHaveBeenCalledTimes(initialChecks + 1)
     expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 2)
+    expect(refresh).toHaveBeenLastCalledWith(tabId, false)
   })
 
   it('reschedules the shorter fallback check when the native watcher fails', async () => {
@@ -102,7 +105,7 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(getToken).toHaveBeenCalledTimes(2)
   })
-  it('reloads on every periodic reconciliation because the bounded token cannot see file content', async () => {
+  it('reconciles status without requesting unchanged graph data on every periodic check', async () => {
     const { refresh } = setup()
     await flushPromises()
     expect(getToken).toHaveBeenCalledWith('/repo')
@@ -112,6 +115,7 @@ describe('automatic repository refresh', () => {
       await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
       expect(getToken).toHaveBeenCalledTimes(tick + 1)
       expect(refresh).toHaveBeenCalledTimes(tick + 1)
+      expect(refresh).toHaveBeenLastCalledWith('tab-a', true)
     }
     expect(refresh).toHaveBeenCalledTimes(ticks + 1)
     expect(watchFor('tab-a').rebuild).not.toHaveBeenCalled()
@@ -127,7 +131,15 @@ describe('automatic repository refresh', () => {
     getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(refresh).toHaveBeenCalledTimes(3)
+    expect(refresh).toHaveBeenLastCalledWith(tabId, false)
     expect(watchFor(tabId).rebuild).toHaveBeenCalledOnce()
+  })
+  it('reads the graph when its filter changes despite an unchanged repository token', async () => {
+    const { refresh } = setup()
+    await flushPromises()
+    seedGraphFilter('/repo', { hiddenRefs: ['refs/heads/other'], soloRef: null })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenLastCalledWith('tab-a', false)
   })
   it('reloads on foreground wake even when the bounded token is unchanged', async () => {
     const { refresh } = setup()

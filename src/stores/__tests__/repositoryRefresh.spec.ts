@@ -3,16 +3,17 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { markRaw } from 'vue'
+import { effectScope, markRaw } from 'vue'
 
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
+import { useGraphPages } from '@/composables/useGraphPages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -64,6 +65,79 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('skips a graph read when the token matches while reconciling working-tree status', async () => {
+    const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
+    store.commitGraph = [childCommit, rootCommit]
+    const graph = store.commitGraph
+    const layout = store.commitGraphLayout
+
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.status).toEqual(clean)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.commitGraphLayout).toBe(layout)
+    expect(store.refreshRevision).toBe(1)
+    expect(store.graphRefreshRevision).toBe(0)
+  })
+
+  it('advances the view revision when content changes without graph or status metadata changes', async () => {
+    const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
+    store.commitGraph = [childCommit, rootCommit]
+    store.status = clean
+    const graph = store.commitGraph
+    const status = store.status
+
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(store.commitGraph).toBe(graph)
+    expect(store.status).toBe(status)
+    expect(store.refreshRevision).toBe(1)
+  })
+
+  it('keeps an expanded graph cursor through an unchanged-token reconciliation', async () => {
+    const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
+    const snapshotId = 'history-snapshot'
+    const position = 'next-page'
+    const olderCommit = { ...rootCommit, sha: 'f'.repeat(40) }
+    const first = graphData([childCommit, rootCommit])
+    const second = graphData([olderCommit])
+    commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'ok', data: {
+      snapshotId, nodes: first.nodes, layout: first.layout, openingRails: [],
+      nextCursor: { snapshotId, position }, hasMore: true, truncation: null,
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      snapshotId, nodes: second.nodes, layout: second.layout, openingRails: [],
+      nextCursor: null, hasMore: false, truncation: null,
+    } })
+    const scope = effectScope()
+    try {
+      const pages = scope.run(useGraphPages)!
+      expect(await pages.loadMore()).toBe(true)
+      const expandedGraph = store.commitGraph
+      expect(await store.refreshRepository(null, true)).toBe(true)
+      expect(commands.getCommitGraph).not.toHaveBeenCalled()
+      expect(store.refreshRevision).toBe(1)
+      expect(store.graphRefreshRevision).toBe(0)
+      expect(store.commitGraph).toBe(expandedGraph)
+      expect(pages.initialized.value).toBe(true)
+      expect(await pages.loadMore()).toBe(true)
+      expect(commands.getCommitGraphPage.mock.calls[1]?.[1].cursor).toEqual({ snapshotId, position })
+      expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha, olderCommit.sha])
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('reads the graph when branches changed despite a matching token', async () => {
+    const store = ready()
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+  })
+
   it('clears branch and graph load failures when refresh restores both sections', async () => {
     const store = ready()
     store.$patch({
@@ -137,6 +211,7 @@ describe('repository refresh reconciliation', () => {
       expect(store.worktreeRows).toBe(rows)
       expect(store.commitDiffFiles).toBe(diff)
       expect(store.refreshRevision).toBe(2)
+      expect(store.graphRefreshRevision).toBe(2)
     } finally {
       Reflect.deleteProperty(diffFile, 'toJSON')
     }

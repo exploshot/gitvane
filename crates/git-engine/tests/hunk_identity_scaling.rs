@@ -1,5 +1,5 @@
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprCall, ExprForLoop, ExprMethodCall, Item, ItemFn, Pat};
+use syn::{Expr, ExprCall, ExprField, ExprForLoop, ExprMethodCall, Item, ItemFn, Member};
 
 const DIFF_SOURCE: &str = include_str!("../src/diff.rs");
 const STAGING_SOURCE: &str = include_str!("../src/staging.rs");
@@ -10,6 +10,27 @@ struct PatchWork {
     hunk_loop_depth: usize,
     patch_hashes: usize,
     patch_hashes_per_hunk: usize,
+}
+
+#[derive(Default)]
+struct HunkIterable {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for HunkIterable {
+    fn visit_expr_field(&mut self, field: &'ast ExprField) {
+        if matches!(&field.member, Member::Named(name) if name == "hunks") {
+            self.found = true;
+        }
+        visit::visit_expr_field(self, field);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        if call.method == "num_hunks" {
+            self.found = true;
+        }
+        visit::visit_expr_method_call(self, call);
+    }
 }
 
 impl PatchWork {
@@ -32,14 +53,9 @@ impl PatchWork {
 
 impl<'ast> Visit<'ast> for PatchWork {
     fn visit_expr_for_loop(&mut self, loop_expr: &'ast ExprForLoop) {
-        let is_hunk_loop = match &*loop_expr.pat {
-            Pat::Ident(ident) => ident.ident == "hunk_index",
-            Pat::Tuple(tuple) => tuple
-                .elems
-                .iter()
-                .any(|pat| matches!(pat, Pat::Ident(ident) if ident.ident == "hunk_index")),
-            _ => false,
-        };
+        let mut iterable = HunkIterable::default();
+        iterable.visit_expr(&loop_expr.expr);
+        let is_hunk_loop = iterable.found;
         if is_hunk_loop {
             self.hunk_loop_depth += 1;
         }
@@ -63,6 +79,30 @@ impl<'ast> Visit<'ast> for PatchWork {
             self.record_patch_hash();
         }
         visit::visit_expr_method_call(self, call);
+    }
+}
+
+#[test]
+fn renamed_hunk_loops_count_full_patch_work() {
+    let enumerated: ItemFn = syn::parse_quote! {
+        fn enumerated() {
+            for (position, entry) in file.hunks.iter_mut().enumerate() {
+                patch_identity(&mut patch)?;
+            }
+        }
+    };
+    let indexed: ItemFn = syn::parse_quote! {
+        fn indexed() {
+            for position in 0..patch.num_hunks() {
+                patch_identity(&mut patch)?;
+            }
+        }
+    };
+    for function in [&enumerated, &indexed] {
+        let mut work = PatchWork::new();
+        work.visit_item_fn(function);
+        assert_eq!(work.patch_hashes_per_hunk, 1);
+        assert!(work.work_for(LARGE_HUNK_COUNT) > work.work_for(SMALL_HUNK_COUNT));
     }
 }
 

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryStore } from '@/stores/repository'
+import { SHELL_COPY } from '@/constants/copy'
 import type { CommitNode, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -63,7 +64,57 @@ describe('repository remote entries', () => {
     commands.listRemotes.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'no remotes' } })
     const store = useRepositoryStore()
     await store.loadRepository(repoPath)
-    await vi.waitFor(() => expect(commands.listRemotes).toHaveBeenCalledWith(repoPath))
+    await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'ipc', message: 'no remotes' }))
     expect(store.remoteEntries).toEqual([])
+  })
+
+  it('reports invalid remote metadata and clears the error after retry succeeds', async () => {
+    commands.listRemotes.mockResolvedValueOnce({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: 42 }] })
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'validation', message: SHELL_COPY.invalidDto }))
+    expect(store.remoteEntries).toEqual([])
+    await store.loadRemoteEntries()
+    expect(store.remoteEntriesError).toBeNull()
+    expect(store.remoteEntries).toEqual([origin])
+  })
+
+  it('reports rejected remote listings and ignores an obsolete failure', async () => {
+    let rejectOldListing!: (error: Error) => void
+    commands.listRemotes.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectOldListing = reject
+    })).mockResolvedValue({ status: 'ok', data: [otherOrigin] })
+    const store = useRepositoryStore()
+    const first = store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(commands.listRemotes).toHaveBeenCalledTimes(1))
+    await store.loadRepository(otherRepoPath)
+    await vi.waitFor(() => expect(store.remoteEntries).toEqual([otherOrigin]))
+    rejectOldListing(new Error('old remote failure'))
+    await first
+    await flushPromises()
+    expect(store.remoteEntriesError).toBeNull()
+    expect(store.remoteEntries).toEqual([otherOrigin])
+  })
+
+  it('reports a rejected listing for the current repository', async () => {
+    commands.listRemotes.mockRejectedValue(new Error('remote config failed'))
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'ipc', message: 'remote config failed' }))
+  })
+
+  it('keeps a successful retry when the previous listing fails later', async () => {
+    let rejectOldListing!: (error: Error) => void
+    commands.listRemotes.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectOldListing = reject
+    })).mockResolvedValue({ status: 'ok', data: [origin] })
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(commands.listRemotes).toHaveBeenCalledTimes(1))
+    await store.loadRemoteEntries()
+    rejectOldListing(new Error('superseded failure'))
+    await flushPromises()
+    expect(store.remoteEntries).toEqual([origin])
+    expect(store.remoteEntriesError).toBeNull()
   })
 })

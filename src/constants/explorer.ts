@@ -23,6 +23,8 @@ export const EXPLORER_COPY = {
   settings: 'Repository settings',
   providerUnknown: 'Provider unknown',
   providerGitHub: 'GitHub',
+  remoteMetadataError: 'Remote details could not be loaded.',
+  retry: 'Retry',
   remoteDetails: (host: string, url: string) => `${host} · ${url}`,
   statusUnknown: 'Status unavailable',
   statusUnknownMarker: '…',

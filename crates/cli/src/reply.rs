@@ -21,6 +21,7 @@ const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
 const REMOTE_GIT_OPERATION: &str = "remote_git";
+const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]";
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
@@ -156,16 +157,19 @@ impl Failure {
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
         let error = failure.error;
         if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
-            let stderr = if git_exit.stderr_truncated {
-                format!("{}\n{TRUNCATED_GIT_STDERR_MARKER}\n", git_exit.stderr)
-            } else {
-                git_exit.stderr.clone()
-            };
             return Self::from(Error::GitExit {
                 operation: REMOTE_GIT_OPERATION,
                 exit_code: git_exit.exit_code,
-                stdout: git_exit.stdout.clone(),
-                stderr,
+                stdout: mark_truncated_git_output(
+                    git_exit.stdout.clone(),
+                    git_exit.stdout_truncated,
+                    TRUNCATED_GIT_STDOUT_MARKER,
+                ),
+                stderr: mark_truncated_git_output(
+                    git_exit.stderr.clone(),
+                    git_exit.stderr_truncated,
+                    TRUNCATED_GIT_STDERR_MARKER,
+                ),
             });
         }
         if let (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) = (error.code, &error.data)
@@ -179,6 +183,15 @@ impl Failure {
         let (code, class) = remote_code(error.code);
         Self::Remote { code, class, message: error.message.as_str().to_owned() }
     }
+}
+
+fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) -> String {
+    if truncated {
+        output.push('\n');
+        output.push_str(marker);
+        output.push('\n');
+    }
+    output
 }
 
 fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {

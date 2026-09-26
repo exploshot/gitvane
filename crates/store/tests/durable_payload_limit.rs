@@ -147,16 +147,15 @@ fn restored_multibyte_text_reads_are_limited_by_bytes() {
             params!["repository", &payload],
         )
         .unwrap();
-    let (storage_type, character_slice_bytes, byte_slice_bytes): (String, i64, i64) =
-        connection
-            .query_row(
-                "SELECT typeof(payload), length(CAST(substr(payload, 1, ?1) AS BLOB)), \
+    let (storage_type, character_slice_bytes, byte_slice_bytes): (String, i64, i64) = connection
+        .query_row(
+            "SELECT typeof(payload), length(CAST(substr(payload, 1, ?1) AS BLOB)), \
              length(substr(CAST(payload AS BLOB), 1, ?1)) \
              FROM durable_workspace_session WHERE record_key = ?2",
-                params![DURABLE_RECORD_BUDGET_BYTES + 1, WORKSPACE_SESSION_CURRENT_SLOT],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .unwrap();
+            params![DURABLE_RECORD_BUDGET_BYTES + 1, WORKSPACE_SESSION_CURRENT_SLOT],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(storage_type, "text");
     assert_eq!(character_slice_bytes as usize, payload.len());
     assert_eq!(byte_slice_bytes as usize, DURABLE_RECORD_BUDGET_BYTES + 1);

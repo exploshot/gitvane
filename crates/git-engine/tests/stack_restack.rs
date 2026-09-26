@@ -13,7 +13,8 @@ use common::{
 };
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use git_engine::structural_helper::{
-    resolve_structurally, StructuralAttemptDecline, StructuralBlobs, StructuralResolution,
+    resolve_structurally, resolve_structurally_with_program_for_tests, StructuralAttemptDecline,
+    StructuralBlobs, StructuralResolution,
 };
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
@@ -227,8 +228,19 @@ const FULL_REBASE_TRUNK_TAIL_MESSAGE: &str = "trunk further edits e";
 const FULL_REBASE_PR4_CONTENT: &str = "a-pr2\nb-pr4\nc\nd\ne\n";
 const FULLY_REBASED_STACK_ID: &str = "fully-rebased-anchor-fixture";
 const SOURCE_CORPUS_DIRECTORY: &str = "tests/fixtures/stack_restack_source";
+const SOURCE_CORPUS_HELD_OUT_DIRECTORY: &str = "held_out";
 const SOURCE_CORPUS_METADATA: &str = "case.json";
 const SOURCE_CORPUS_STATES: [&str; 4] = ["base", "ours", "theirs", "expected"];
+const STRUCTURAL_HELPER: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
+const STRUCTURAL_HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+const MIN_SOURCE_CORPUS_POPULATION: usize = 1;
+const HELD_OUT_CORPUS_CASES: usize = 4;
+const EXPECTED_FALSE_POSITIVES: usize = 8;
+const EXPECTED_TRUE_CONFLICTS: usize = 4;
+const HELD_OUT_FALSE_POSITIVES: usize = 2;
+const HELD_OUT_TRUE_CONFLICTS: usize = 2;
+const STRUCTURAL_CORPUS_REPEATS: usize = 2;
 const SOURCE_CORPUS_BRANCH: &str = BRANCH_A;
 const SOURCE_CORPUS_STACK_ID: &str = "source-language-conflict-corpus";
 const SOURCE_CORPUS_REQUIRED_CASES: [&str; 12] = [
@@ -7499,8 +7511,11 @@ fn source_conflict_scenario(
 #[test]
 fn source_language_conflict_corpus_replays_through_restack() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY);
-    let mut directories: Vec<PathBuf> =
-        fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).collect();
+    let mut directories: Vec<PathBuf> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join(SOURCE_CORPUS_METADATA).is_file())
+        .collect();
     assert!(!directories.is_empty(), "the source conflict fixture directory is empty");
     assert!(directories.iter().all(|path| path.is_dir()));
     let observed_cases: BTreeSet<&str> =
@@ -7588,125 +7603,170 @@ fn source_language_conflict_corpus_replays_through_restack() {
 
 #[test]
 fn structural_source_corpus_verdict_and_linear_replay() {
-    const MIN_CORPUS_CASES: usize = 12;
-    const REPEATS_PER_CASE: usize = 3;
-    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY);
-    let mut directories: Vec<PathBuf> =
-        fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert!(!directories.is_empty(), "source corpus is missing or empty");
-    assert!(directories.len() >= MIN_CORPUS_CASES);
-    assert!(directories.iter().all(|path| path.is_dir()));
-    directories.sort();
-    let mut resolved = 0;
-    let mut unresolved = 0;
-    let mut wrong = 0;
-    let mut parser_declines = 0;
-    let mut budget_declines = 0;
-    let mut repeated_equal = 0;
-    let mut replay_mismatches = 0;
-    let mut latency_micros = Vec::new();
-    for directory in &directories {
-        let name = directory.file_name().unwrap().to_str().unwrap();
-        let metadata = fs::read(directory.join(SOURCE_CORPUS_METADATA)).unwrap();
-        let case: SourceConflictCase = serde_json::from_slice(&metadata).unwrap();
-        let extension = Path::new(&case.source_file).extension().unwrap().to_str().unwrap();
-        let [base, ours, theirs, expected] = SOURCE_CORPUS_STATES
-            .map(|state| fs::read(directory.join(format!("{state}.{extension}"))).unwrap());
-        let blobs =
-            StructuralBlobs { path: &case.source_file, base: &base, ours: &ours, theirs: &theirs };
-        let started = std::time::Instant::now();
-        let first = resolve_structurally(&blobs).unwrap();
-        latency_micros.push(started.elapsed().as_micros());
-        for _ in 1..REPEATS_PER_CASE {
-            let repeat = resolve_structurally(&blobs).unwrap();
-            match (&first, &repeat) {
-                (StructuralResolution::Resolved(a), StructuralResolution::Resolved(b)) => {
-                    assert_eq!(a, b, "{name}");
-                }
-                (StructuralResolution::Declined(a), StructuralResolution::Declined(b)) => {
-                    assert_eq!(format!("{a:?}"), format!("{b:?}"), "{name}");
-                }
-                _ => panic!("nondeterministic outcome for {name}"),
-            }
-            repeated_equal += 1;
-        }
-        let direct_output = match &first {
-            StructuralResolution::Resolved(bytes) => Some(bytes.clone()),
-            StructuralResolution::Declined(_) => None,
-        };
-        match first {
-            StructuralResolution::Resolved(bytes) => {
-                if !case.false_positive_conflict || bytes != expected {
-                    wrong += 1;
+    let sets = [
+        (
+            "labelled",
+            root.clone(),
+            SOURCE_CORPUS_REQUIRED_CASES.len(),
+            EXPECTED_FALSE_POSITIVES,
+            EXPECTED_TRUE_CONFLICTS,
+        ),
+        (
+            "held_out",
+            root.join(SOURCE_CORPUS_HELD_OUT_DIRECTORY),
+            HELD_OUT_CORPUS_CASES,
+            HELD_OUT_FALSE_POSITIVES,
+            HELD_OUT_TRUE_CONFLICTS,
+        ),
+    ];
+    for (split, directory, expected_cases, expected_resolved, expected_unresolved) in sets {
+        let mut cases: Vec<PathBuf> = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .collect();
+        assert!(cases.len() >= MIN_SOURCE_CORPUS_POPULATION, "{split}");
+        assert_eq!(cases.len(), expected_cases, "{split}");
+        cases.sort();
+        let (mut resolved, mut unresolved, mut wrong) = (0, 0, 0);
+        let (mut parser_declines, mut budget_declines) = (0, 0);
+        let mut latency_micros = Vec::new();
+        for case_directory in &cases {
+            let name = case_directory.file_name().unwrap().to_str().unwrap();
+            let metadata = fs::read(case_directory.join(SOURCE_CORPUS_METADATA)).unwrap();
+            let case: SourceConflictCase = serde_json::from_slice(&metadata).unwrap();
+            assert!(case.line_merge_conflicts, "{split}/{name}");
+            let extension = Path::new(&case.source_file).extension().unwrap().to_str().unwrap();
+            let [base, ours, theirs, expected] = SOURCE_CORPUS_STATES.map(|state| {
+                fs::read(case_directory.join(format!("{state}.{extension}"))).unwrap()
+            });
+            let blobs = StructuralBlobs {
+                path: &case.source_file,
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+            };
+            let mut first_outcome = None;
+            let mut first_replay = None;
+            for repeat in 0..STRUCTURAL_CORPUS_REPEATS {
+                let started = std::time::Instant::now();
+                let outcome = resolve_structurally_with_program_for_tests(
+                    &blobs,
+                    Path::new(STRUCTURAL_HELPER),
+                    STRUCTURAL_HELPER_TIMEOUT,
+                );
+                if let Some(first) = &first_outcome {
+                    assert_eq!(&outcome, first, "{split}/{name}");
                 } else {
+                    latency_micros.push(started.elapsed().as_micros());
+                    first_outcome = Some(outcome.clone());
+                }
+                let scenario_name = format!("structural-{split}-{name}-{repeat}");
+                let scenario = source_conflict_scenario(
+                    &scenario_name,
+                    &case.source_file,
+                    std::str::from_utf8(&base).unwrap(),
+                    std::str::from_utf8(&ours).unwrap(),
+                    std::str::from_utf8(&theirs).unwrap(),
+                );
+                scenario
+                    .repo()
+                    .config()
+                    .unwrap()
+                    .set_bool(STRUCTURAL_ENABLEMENT_KEY, true)
+                    .unwrap();
+                let preview = scenario.preview();
+                let original =
+                    scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
+                let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
+                let baseline =
+                    scenario.repo().cherrypick_commit(&original, &trunk, 0, None).unwrap();
+                assert!(baseline.has_conflicts(), "{split}/{name}");
+                let mut journal = RecordingJournal::default();
+                let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+                let replayed = if operation.state == StackOperationState::Completed {
+                    let commit = scenario
+                        .repo()
+                        .find_commit(tip(scenario.repo(), SOURCE_CORPUS_BRANCH))
+                        .unwrap();
+                    Some((
+                        file_at(scenario.repo(), commit.id(), &case.source_file).into_bytes(),
+                        commit.tree_id(),
+                    ))
+                } else {
+                    assert_eq!(paused(&operation).len(), 1, "{split}/{name}");
+                    assert_eq!(
+                        paused(&operation)[0].conflicted_paths,
+                        vec![case.source_file.clone()],
+                        "{split}/{name}"
+                    );
+                    None
+                };
+                let snapshot = (
+                    verdict(&preview, SOURCE_CORPUS_BRANCH),
+                    operation.state == StackOperationState::Completed,
+                    tier_of(&operation, SOURCE_CORPUS_BRANCH),
+                    replayed,
+                );
+                if let Some(first) = &first_replay {
+                    assert_eq!(&snapshot, first, "{split}/{name}");
+                } else {
+                    first_replay = Some(snapshot);
+                }
+            }
+            let outcome = first_outcome.unwrap();
+            match &outcome {
+                StructuralResolution::Declined(StructuralAttemptDecline::Parse) => {
+                    parser_declines += 1
+                }
+                StructuralResolution::Declined(StructuralAttemptDecline::Budget) => {
+                    budget_declines += 1
+                }
+                _ => {}
+            }
+            let (preview_verdict, completed, tier, replayed) = first_replay.unwrap();
+            match (case.false_positive_conflict, outcome, replayed) {
+                (true, StructuralResolution::Resolved(bytes), Some((replay_bytes, _)))
+                    if bytes == expected && replay_bytes == expected =>
+                {
+                    assert_eq!(
+                        preview_verdict,
+                        StackNodePreviewVerdict::AutoResolved,
+                        "{split}/{name}"
+                    );
+                    assert!(completed, "{split}/{name}");
+                    assert_eq!(tier, Some(StackResolutionTier::Structural), "{split}/{name}");
                     resolved += 1;
                 }
-            }
-            StructuralResolution::Declined(reason) => {
-                match reason {
-                    StructuralAttemptDecline::Parse => parser_declines += 1,
-                    StructuralAttemptDecline::Budget => budget_declines += 1,
-                    _ => {}
+                (false, StructuralResolution::Declined(_), None) => {
+                    assert_eq!(
+                        preview_verdict,
+                        StackNodePreviewVerdict::NeedsResolution,
+                        "{split}/{name}"
+                    );
+                    assert!(!completed, "{split}/{name}");
+                    unresolved += 1;
                 }
-                unresolved += 1;
+                _ => wrong += 1,
             }
         }
-        let base = String::from_utf8(base).unwrap();
-        let ours = String::from_utf8(ours).unwrap();
-        let theirs = String::from_utf8(theirs).unwrap();
-        let expected = String::from_utf8(expected).unwrap();
-        let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
-        scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
-        let preview = scenario.preview();
-        let mut journal = RecordingJournal::default();
-        let operation = apply_with(&scenario, &(), &mut journal).unwrap();
-        if let Some(direct_bytes) = direct_output {
-            assert_eq!(
-                verdict(&preview, SOURCE_CORPUS_BRANCH),
-                StackNodePreviewVerdict::AutoResolved,
-                "{name}"
-            );
-            assert_eq!(operation.state, StackOperationState::Completed, "{name}");
-            assert_eq!(
-                tier_of(&operation, SOURCE_CORPUS_BRANCH),
-                Some(StackResolutionTier::Structural),
-                "{name}"
-            );
-            let replayed = file_at(
-                scenario.repo(),
-                tip(scenario.repo(), SOURCE_CORPUS_BRANCH),
-                &case.source_file,
-            );
-            if replayed.as_bytes() != direct_bytes.as_slice() || replayed != expected {
-                replay_mismatches += 1;
-            }
-        } else {
-            assert_eq!(
-                verdict(&preview, SOURCE_CORPUS_BRANCH),
-                StackNodePreviewVerdict::NeedsResolution,
-                "{name}"
-            );
-            assert_eq!(
-                paused(&operation).len(),
-                scenario.validated.ordered_nodes().len(),
-                "{name}"
-            );
-        }
+        assert_eq!(resolved + unresolved + wrong, cases.len(), "{split}");
+        assert_eq!(wrong, 0, "{split}");
+        assert_eq!(
+            (resolved, unresolved, wrong),
+            (expected_resolved, expected_unresolved, 0),
+            "{split}"
+        );
+        assert_eq!(latency_micros.len(), cases.len());
+        latency_micros.sort_unstable();
+        let median_micros = latency_micros[latency_micros.len() / 2];
+        let max_micros = latency_micros[latency_micros.len() - 1];
+        println!(
+            "NGG-551 {split} cases={} resolved={resolved} unresolved={unresolved} wrong={wrong} parser_declines={parser_declines} budget_declines={budget_declines} median_us={median_micros} max_us={max_micros}",
+            cases.len()
+        );
     }
-    let total = resolved + unresolved + wrong;
-    assert_eq!(total, directories.len());
-    assert_eq!(repeated_equal, directories.len() * (REPEATS_PER_CASE - 1));
-    assert_eq!(latency_micros.len(), directories.len());
-    latency_micros.sort_unstable();
-    let median_micros = latency_micros[latency_micros.len() / 2];
-    let max_micros = latency_micros[latency_micros.len() - 1];
-    println!("NGG-551 corpus denominator={total} resolved={resolved} unresolved={unresolved} wrong={wrong} parser_declines={parser_declines} budget_declines={budget_declines} repeat_equal={repeated_equal} replay_mismatches={replay_mismatches} median_us={median_micros} max_us={max_micros}");
-    assert_eq!(replay_mismatches, 0);
-    assert_eq!(
-        wrong, 0,
-        "automatic structural tier remains disabled until the corpus has zero wrong merges"
-    );
 }
 
 fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenario, String) {
@@ -7767,6 +7827,20 @@ fn structural_join_checks_result_blob_even_when_changed_paths_match() {
     let divergent = format!("{expected}\nfn manually_added() -> i32 {{ 4 }}\n");
     let (scenario, path) =
         structural_join_scenario("structural-join-same-path-different-bytes", &divergent);
+    let original = scenario.repo().find_commit(scenario.original(BRANCH_D)).unwrap();
+    let first_parent = original.parent(FIRST_PARENT_INDEX).unwrap();
+    let original_tree = original.tree().unwrap();
+    let first_parent_tree = first_parent.tree().unwrap();
+    let changed = scenario
+        .repo()
+        .diff_tree_to_tree(Some(&first_parent_tree), Some(&original_tree), None)
+        .unwrap();
+    assert_eq!(changed.deltas().len(), 1);
+    assert_eq!(changed.deltas().next().unwrap().new_file().path(), Some(Path::new(&path)));
+    let original_blob = original_tree.get_path(Path::new(&path)).unwrap().id();
+    let replayed_blob = Oid::hash_object(git2::ObjectType::Blob, expected.as_bytes()).unwrap();
+    assert_ne!(original_blob, replayed_blob);
+    assert_ne!(first_parent_tree.get_path(Path::new(&path)).unwrap().id(), replayed_blob);
     let preview = scenario.preview();
     assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::JoinTreeDiverged);
     let mut journal = RecordingJournal::default();

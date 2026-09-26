@@ -147,7 +147,7 @@ fn checked_in_corpus_merges_false_positives_and_keeps_true_conflicts() {
     let mut cases: Vec<_> = fs::read_dir(corpus)
         .expect("corpus directory")
         .map(|entry| entry.expect("corpus entry").path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.join("case.json").is_file())
         .collect();
     cases.sort();
     assert!(cases.len() >= MIN_CORPUS_POPULATION);

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{Commit, Repository};
 use git_engine::list_branches;
+use git2::{Commit, Repository};
 use syn::visit::Visit;
 use syn::{ExprMethodCall, ExprPath, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
@@ -212,6 +212,31 @@ fn listing_counts_both_sides_without_a_shared_deep_ancestor_object() {
 }
 
 #[test]
+fn listing_does_not_count_a_shared_ancestor_reached_by_another_merge_parent() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    let upstream = fixture.commit("upstream", &[&base]);
+    let local = fixture.commit("local", &[&base, &old]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (1, 1));
+}
+
+#[test]
 fn batch_counts_distinct_tips_across_mask_words() {
     let fixture = Fixture::new();
     let base = fixture.commit("base", &[]);
@@ -257,6 +282,7 @@ struct CountCalls {
     octopus_bases: usize,
     pair_bases: usize,
     pair_references: usize,
+    sparse_mask_steps: usize,
 }
 
 impl<'ast> Visit<'ast> for CountCalls {
@@ -266,6 +292,7 @@ impl<'ast> Visit<'ast> for CountCalls {
             "graph_ahead_behind" => self.pair_walks += 1,
             "merge_base_octopus" => self.octopus_bases += 1,
             "merge_base" => self.pair_bases += 1,
+            "trailing_zeros" => self.sparse_mask_steps += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, call);
@@ -313,4 +340,49 @@ fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     let mut traversal_calls = CountCalls::default();
     traversal_calls.visit_block(&traversals[0].block);
     assert_eq!(traversal_calls.pair_references, 0);
+}
+
+#[test]
+fn reachability_finishes_each_commit_after_all_children() {
+    let source = include_str!("../src/branches.rs");
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let reachability: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(item) if item.ident == "Reachability" => Some(item),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reachability.len(), 1);
+    assert!(
+        reachability[0]
+            .fields
+            .iter()
+            .any(|field| field.ident.as_ref().is_some_and(|ident| ident == "pending_children"))
+    );
+}
+
+#[test]
+fn sparse_masks_do_not_scan_every_branch_pair() {
+    let source = include_str!("../src/branches.rs");
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let neutral_scans = file
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Fn(function) if function.sig.ident == "neutral_reachability"))
+        .count();
+    assert_eq!(neutral_scans, 0);
+    let reachability: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(function) if function.sig.ident == "batched_ahead_behind" => Some(function),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reachability.len(), 1);
+    let mut calls = CountCalls::default();
+    calls.visit_block(&reachability[0].block);
+    assert_eq!(calls.sparse_mask_steps, 1);
 }

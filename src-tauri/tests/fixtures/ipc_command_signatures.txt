@@ -171,6 +171,7 @@ async saveWorkspaceSession(session: WorkspaceSession) : Promise<Result<null, Ipc
 async getStoreIdentity() : Promise<Result<StoreIdentity, IpcError>> {
 async getApplicationIdentity() : Promise<Result<ApplicationIdentity, IpcError>> {
 async openRepository() : Promise<Result<RepositoryEndpoint | null, IpcError>> {
+async canonicalizeRepositoryPath(path: string) : Promise<Result<string, IpcError>> {
 async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
 async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
 async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {

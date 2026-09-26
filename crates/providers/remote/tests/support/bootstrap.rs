@@ -20,12 +20,14 @@ use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
+const PIPE_LIBRARY: &str = "minimum-pipe.so";
+const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
 pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
 const EARLY_REPOSITORY_PATH_BYTES: usize = 3900;
 const EARLY_PATH_SEGMENT_BYTES: usize = 200;
 const FIXTURE_RUNTIME_BASE: &str = "/tmp/gv-1000";
 const F_GETPIPE_SZ: i32 = 1032;
-const F_SETPIPE_SZ: i32 = 1031;
 const FIONREAD: u64 = 0x541b;
 const SESSION_ID_BYTES: usize = 32;
 const FRAME_HEADER_BYTES: usize = 4;
@@ -157,10 +159,36 @@ pub fn default_pipe_capacity() -> i32 {
     assert!(child.wait().unwrap().success());
     capacity
 }
+pub fn with_minimum_pipe(test_name: &str) -> bool {
+    if std::env::var_os(PIPE_TEST_CHILD).is_some() {
+        return false;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join(PIPE_LIBRARY);
+    let compiled = Command::new("cc")
+        .args(["-shared", "-fPIC", PIPE_SOURCE, "-o"])
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut preload = library.into_os_string();
+    if let Some(existing) = std::env::var_os("LD_PRELOAD") {
+        preload.push(":");
+        preload.push(existing);
+    }
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture"])
+        .env(PIPE_TEST_CHILD, "1")
+        .env("LD_PRELOAD", preload)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    true
+}
 fn early_receipt(root: &Path) {
     let mut input = unsafe { fs::File::from_raw_fd(0) };
-    let capacity = unsafe { fcntl(input.as_raw_fd(), F_SETPIPE_SZ, MINIMUM_PIPE_CAPACITY_BYTES) };
-    assert!(capacity >= MINIMUM_PIPE_CAPACITY_BYTES);
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert_eq!(capacity, MINIMUM_PIPE_CAPACITY_BYTES);
     let mut header = [0; FRAME_HEADER_BYTES];
     input.read_exact(&mut header).unwrap();
     let frame_length =
@@ -254,13 +282,7 @@ pub fn helper() {
         return;
     }
     let mut frame = Vec::new();
-    if mode == "pipe-default" || mode == "pipe-minimum" {
-        if mode == "pipe-minimum" {
-            let capacity = unsafe {
-                fcntl(std::io::stdin().as_raw_fd(), F_SETPIPE_SZ, MINIMUM_PIPE_CAPACITY_BYTES)
-            };
-            assert!(capacity >= MINIMUM_PIPE_CAPACITY_BYTES);
-        }
+    if mode == "pipe-default" {
         let capacity = unsafe { fcntl(std::io::stdin().as_raw_fd(), F_GETPIPE_SZ) };
         assert!(capacity > 0);
         fs::write(root.join("bootstrap-pipe-capacity"), capacity.to_string()).unwrap();
@@ -302,7 +324,7 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "pipe-default" | "pipe-minimum" => (),
+        "normal" | "nonzero" | "held" | "pipe-default" => (),
         _ => panic!("unknown fixture mode"),
     }
     let mut output = unsafe { fs::File::from_raw_fd(3) };

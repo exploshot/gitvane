@@ -212,21 +212,12 @@ async fn bootstrap_uses_kernel_default_pipe_capacity() {
 }
 
 #[tokio::test]
-async fn test_fixture_can_reduce_bootstrap_pipe_capacity() {
-    let fixture = Fixture::new("pipe-minimum", HELPER);
-    let staged = fixture.staged().await;
-    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
-    fixture.marker("bootstrap-pipe-capacity").await;
-    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(actual >= support::MINIMUM_PIPE_CAPACITY_BYTES);
-    owner.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete() {
+    if support::with_minimum_pipe(
+        "early_receipt_arrives_while_production_bootstrap_writer_is_incomplete",
+    ) {
+        return;
+    }
     let fixture = Fixture::new("early", HELPER);
     let staged = fixture.staged().await;
     let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;

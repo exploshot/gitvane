@@ -24,7 +24,7 @@ matching structural helper. Run from the worktree root in the Nix dev shell:
 ```sh
 cd tools/tauri-wdio
 npm install --ignore-scripts --no-audit --no-fund
-GITVANE_E2E_APP_BINARY="$(git rev-parse --show-toplevel)/src-tauri/target/debug/ngg" node run.mjs
+GITVANE_E2E_APP_BINARY="$(git rev-parse --show-toplevel)/target/debug/ngg" node run.mjs
 ```
 
 Stop other GitVane instances first because the app has a single-instance

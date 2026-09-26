@@ -13,6 +13,7 @@ const E2E_PUBLIC_KEY_PATH = '/run/gitvane/e2e.pub'
 const E2E_INCUS_PROJECT = 'default'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
+const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
 const GIT_CREDENTIAL_VERSION = '2.41.0'
 const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
 const GIT_CREDENTIAL_SHA256 = 'c4a6a3dd1827895a80cbd824e14d94811796ae54037549e0da93f7b84cb45b9f'
@@ -76,7 +77,7 @@ const RUST_TEST_GIT_NAME = 'Rust test runner'
 const RUST_TEST_GIT_EMAIL = 'rust-test@example.invalid'
 const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_HOME} XDG_CONFIG_HOME=${RUST_TEST_HOME}/.config XDG_DATA_HOME=${RUST_TEST_HOME}/.local/share`
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
-const RUST_TEST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
+const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
 const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
@@ -389,6 +390,8 @@ export class Ci {
         'librsvg2-dev',
         'libsoup-3.0-dev',
         'libssl-dev',
+        'clang',
+        MOLD_PACKAGE,
         'pkg-config',
         'python3',
       ])
@@ -401,6 +404,16 @@ export class Ci {
     return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
+  private withGnuGateLinker(container: Container): Container {
+    let gate = container
+    for (const target of GNU_RUST_TARGETS) {
+      gate = gate
+        .withEnvVariable(`CARGO_TARGET_${target}_LINKER`, 'clang')
+        .withEnvVariable(`CARGO_TARGET_${target}_RUSTFLAGS`, '-C link-arg=-fuse-ld=mold')
+    }
+    return gate
+  }
+
   private rustTestContainer(container: Container): Container {
     let tests = container.withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])
       .withExec(['chown', RUST_TEST_USER, CARGO_TARGET_PATH])
@@ -408,7 +421,7 @@ export class Ci {
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_TMP_PATH])
       .withExec(['runuser', '-u', RUST_TEST_USER, '--', 'env', `HOME=${RUST_TEST_HOME}`, 'git', 'config', '--global', 'user.name', RUST_TEST_GIT_NAME])
       .withExec(['runuser', '-u', RUST_TEST_USER, '--', 'env', `HOME=${RUST_TEST_HOME}`, 'git', 'config', '--global', 'user.email', RUST_TEST_GIT_EMAIL])
-    for (const target of RUST_TEST_TARGETS) {
+    for (const target of GNU_RUST_TARGETS) {
       tests = tests.withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)
     }
     return tests
@@ -435,7 +448,7 @@ export class Ci {
       `test "$(git --version)" = "git version ${GIT_CREDENTIAL_VERSION}"`,
       `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST, '--no-fail-fast'].join(' ')}`,
     ].join('; ')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
       .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
       .withExec(['sh', '-ec', command])
       .stdout()
@@ -546,14 +559,14 @@ export class Ci {
 
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
@@ -615,7 +628,7 @@ export class Ci {
   @func()
   async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME), runId)
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
@@ -816,7 +829,7 @@ export class Ci {
       : VERIFY_LANE_NAMES.slice(0, 1)
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
-    let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
+    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])

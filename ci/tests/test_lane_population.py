@@ -340,7 +340,7 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(runners), 0)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
             body,
         )
         self.assertIn('mcpRust = rust', body)
@@ -361,7 +361,7 @@ class LaneWiring(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
             body,
         )
         checked = 1

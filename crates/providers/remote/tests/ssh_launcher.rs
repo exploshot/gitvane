@@ -162,7 +162,7 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     for count in matched {
         assert_eq!(count, 1);
     }
-    assert!(args.windows(2).any(|pair| pair == ["-F", "/dev/null"]));
+    assert!(!args.iter().any(|argument| argument == "-F"));
     assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
     assert!(args.windows(2).any(|pair| pair == ["-l", "fixture-user"]));
     assert_eq!(

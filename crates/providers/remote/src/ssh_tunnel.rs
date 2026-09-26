@@ -111,8 +111,6 @@ impl SshTunnel {
         let mut command = Command::new(&config.ssh_binary);
         command
             .args([
-                "-F",
-                "/dev/null",
                 "-N",
                 "-T",
                 "-o",

@@ -217,7 +217,8 @@ async fn the_listing_reuses_the_hardened_ssh_invocation_and_never_accepts_a_host
         panic!("the hardened invocation failed to list: {error:?}");
     }
     let arguments = fixture.argv();
-    assert_eq!(&arguments[..3], ["-F", "/dev/null", "-T"]);
+    assert_eq!(arguments[0], "-T");
+    assert!(!arguments.iter().any(|argument| argument == "-F"));
     assert_eq!(HARDENED_OPTIONS.len(), 10, "hardened option population");
     for option in HARDENED_OPTIONS {
         assert!(arguments.windows(2).any(|pair| pair == ["-o", option]), "{option}");

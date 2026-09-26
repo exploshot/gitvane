@@ -189,7 +189,8 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
     let result = probe_daemon(fixture.config(), identity()).await.unwrap();
     assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
     let args = fixture.arguments();
-    assert_eq!(&args[..3], ["-F", "/dev/null", "-T"]);
+    assert_eq!(args[0], "-T");
+    assert!(!args.iter().any(|argument| argument == "-F"));
     for option in [
         "StrictHostKeyChecking=yes",
         "BatchMode=yes",
@@ -218,6 +219,41 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
         quote(Path::new(FIXTURES_DIRECTORY))
     )));
     assert!(!fixture.root.path().join("gitvane.sock").exists());
+}
+
+#[tokio::test]
+async fn configured_identity_and_proxy_jump_remain_available_to_ssh() {
+    let fixture = Fixture::new("ready");
+    let result = probe_daemon(fixture.config(), identity()).await.unwrap();
+    assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
+    let args = fixture.arguments();
+    assert!(!args.iter().any(|argument| argument == "-F"));
+
+    let config = fixture.root.path().join("ssh_config");
+    let identity_file = fixture.root.path().join("required_identity");
+    std::fs::write(
+        &config,
+        format!(
+            "Host fixture.example.test\n  IdentityFile {}\n  ProxyJump jump.example.test\n",
+            identity_file.display()
+        ),
+    )
+    .unwrap();
+    let host_index = args.iter().position(|argument| argument == "--").unwrap();
+    let output = std::process::Command::new("ssh")
+        .arg("-G")
+        .arg("-F")
+        .arg(&config)
+        .args(&args[..host_index])
+        .arg(&args[host_index + 1])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let effective = String::from_utf8(output.stdout).unwrap();
+    assert!(effective
+        .lines()
+        .any(|line| line == format!("identityfile {}", identity_file.display())));
+    assert!(effective.lines().any(|line| line == "proxyjump jump.example.test"));
 }
 
 #[tokio::test]

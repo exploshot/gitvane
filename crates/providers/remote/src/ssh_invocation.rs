@@ -1,6 +1,4 @@
-pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 23] = [
-    "-F",
-    "/dev/null",
+pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-T",
     "-o",
     "StrictHostKeyChecking=yes",

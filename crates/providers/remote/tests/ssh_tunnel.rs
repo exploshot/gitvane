@@ -123,7 +123,8 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
     assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
     assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
     let args = fixture.arguments();
-    assert_eq!(&args[..4], ["-F", "/dev/null", "-N", "-T"]);
+    assert_eq!(&args[..2], ["-N", "-T"]);
+    assert!(!args.iter().any(|argument| argument == "-F"));
     for option in [
         "StrictHostKeyChecking=yes",
         "BatchMode=yes",

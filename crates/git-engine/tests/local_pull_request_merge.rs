@@ -48,6 +48,13 @@ const OVERRIDE_AUTHOR_NAME: &str = "Environment Author";
 const OVERRIDE_AUTHOR_EMAIL: &str = "author@example.test";
 const OVERRIDE_COMMITTER_NAME: &str = "Environment Committer";
 const OVERRIDE_COMMITTER_EMAIL: &str = "committer@example.test";
+const WORKTREE_USER_NAME: &str = "Target Worktree User";
+const WORKTREE_USER_EMAIL: &str = "target-worktree@example.test";
+const WORKTREE_HOOK_SCRIPT: &str = "#!/bin/sh\nprintf 'ran\\n' >> \"$GITVANE_HOOK_MARKER\"\n";
+const HOOK_MARKER_ENV: &str = "GITVANE_HOOK_MARKER";
+const WORKTREE_HOOK_CHILD: &str = "GITVANE_LOCAL_MERGE_WORKTREE_HOOK_CHILD";
+const RELATIVE_WORKTREE_HOOKS: &str = "../target-hooks";
+const STOCK_MERGE_MESSAGE: &str = "Stock worktree merge";
 
 struct Fixture {
     _directory: TempDir,
@@ -357,6 +364,127 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
     );
     assert!(result.is_err(), "rejecting hook must stop the merge: {result:?}");
     assert_unchanged(&fixture, target, &revision);
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_merge_uses_target_worktree_identity_and_hooks() {
+    if std::env::var_os(WORKTREE_HOOK_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "desktop_merge_uses_target_worktree_identity_and_hooks"])
+            .env(WORKTREE_HOOK_CHILD, "1")
+            .env_remove(HOOK_MARKER_ENV)
+            .env_remove("GIT_AUTHOR_NAME")
+            .env_remove("GIT_AUTHOR_EMAIL")
+            .env_remove("GIT_COMMITTER_NAME")
+            .env_remove("GIT_COMMITTER_EMAIL")
+            .output()
+            .expect("merge test child");
+        assert!(
+            output.status.success(),
+            "merge test child failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let fixture = Fixture::linear();
+    let (_, marker) = configured_target_worktree(&fixture);
+    std::env::set_var(HOOK_MARKER_ENV, &marker);
+    let oid = merged_oid(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+        )
+        .expect("desktop merge"),
+    );
+    let commit = fixture.repository.find_commit(oid).expect("merge commit");
+    assert_eq!(commit.author().name().expect("author name"), WORKTREE_USER_NAME);
+    assert_eq!(commit.author().email().expect("author email"), WORKTREE_USER_EMAIL);
+    assert_eq!(commit.committer().name().expect("committer name"), WORKTREE_USER_NAME);
+    assert_eq!(commit.committer().email().expect("committer email"), WORKTREE_USER_EMAIL);
+    assert_eq!(fs::read_to_string(&marker).expect("target hook marker"), "ran\n");
+
+    let stock = Fixture::linear();
+    let (stock_target, stock_marker) = configured_target_worktree(&stock);
+    std::env::set_var(HOOK_MARKER_ENV, &stock_marker);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_target)
+        .args(["merge", "--no-ff", "-m", STOCK_MERGE_MESSAGE, "review"])
+        .output()
+        .expect("stock merge command");
+    assert!(
+        output.status.success(),
+        "stock merge failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stock_oid = stock.repository.refname_to_id(BASE_REF).expect("stock merge oid");
+    let stock_commit = stock.repository.find_commit(stock_oid).expect("stock merge commit");
+    assert_eq!(
+        commit.author().name().expect("desktop author name"),
+        stock_commit.author().name().expect("stock author name")
+    );
+    assert_eq!(
+        commit.author().email().expect("desktop author email"),
+        stock_commit.author().email().expect("stock author email")
+    );
+    assert_eq!(
+        commit.committer().name().expect("desktop committer name"),
+        stock_commit.committer().name().expect("stock committer name")
+    );
+    assert_eq!(
+        commit.committer().email().expect("desktop committer email"),
+        stock_commit.committer().email().expect("stock committer email")
+    );
+    assert_eq!(fs::read_to_string(&stock_marker).expect("stock hook marker"), "ran\n");
+}
+
+#[cfg(unix)]
+fn configured_target_worktree(fixture: &Fixture) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = fixture.linked_target_worktree();
+    let hooks = fixture._directory.path().join("target-hooks");
+    let marker = fixture._directory.path().join("target-hook-marker");
+    fs::create_dir(&hooks).expect("hooks directory");
+    let hook = hooks.join(HOOK_FILE);
+    fs::write(&hook, WORKTREE_HOOK_SCRIPT).expect("hook script");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("executable hook");
+    fixture
+        .repository
+        .config()
+        .expect("config")
+        .set_bool("extensions.worktreeConfig", true)
+        .expect("worktree configuration extension");
+    for (key, value) in [
+        ("user.name", WORKTREE_USER_NAME),
+        ("user.email", WORKTREE_USER_EMAIL),
+        ("core.hooksPath", RELATIVE_WORKTREE_HOOKS),
+    ] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&target)
+            .args(["config", "--worktree", key, value])
+            .output()
+            .expect("worktree config command");
+        assert!(
+            output.status.success(),
+            "worktree config failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&target)
+        .args(["config", "--worktree", "--get", "user.name"])
+        .output()
+        .expect("read worktree identity");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), WORKTREE_USER_NAME);
+    (target, marker)
 }
 
 #[test]

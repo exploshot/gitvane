@@ -363,7 +363,7 @@ fn stat_for_delta(
     let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;
-    let (additions, deletions) = if workdir_side {
+    let (additions, deletions, binary) = if workdir_side {
         let remaining_bytes = (MAX_REVIEW_DIFF_PATCH_BYTES as u64)
             .checked_sub(old_bytes)
             .ok_or_else(|| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
@@ -382,6 +382,12 @@ fn stat_for_delta(
         )?;
         new_bytes = u64::try_from(new_content.len())
             .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
+        let new_content = if delta.new_file().mode() == FileMode::Link {
+            new_content
+        } else {
+            repo.filter_to_odb(relative, &new_content)
+                .map_err(|error| git_err("diff_count_filter", error))?
+        };
         let old_content = if delta.old_file().id().is_zero() {
             Vec::new()
         } else {
@@ -400,7 +406,9 @@ fn stat_for_delta(
         .map_err(|error| git_err("diff_count_patch", error))?;
         let (_, additions, deletions) =
             patch.line_stats().map_err(|error| git_err("diff_count_lines", error))?;
-        (additions, deletions)
+        let patch_delta = patch.delta();
+        let binary = patch_delta.old_file().is_binary() || patch_delta.new_file().is_binary();
+        (additions, deletions, binary)
     } else {
         let patch =
             Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
@@ -408,12 +416,15 @@ fn stat_for_delta(
             Some(patch) => {
                 let (_, additions, deletions) =
                     patch.line_stats().map_err(|error| git_err("diff_count_lines", error))?;
-                (additions, deletions)
+                let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+                (additions, deletions, binary)
             }
-            None => (0, 0),
+            None => {
+                let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+                (0, 0, binary)
+            }
         }
     };
-    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
     Ok(DiffFileStats::Ready {
         path,
         additions: u32::try_from(additions)

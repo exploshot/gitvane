@@ -723,6 +723,7 @@ mod describe;
 mod diff;
 mod email;
 mod error;
+mod filter;
 mod index;
 mod indexer;
 mod mailmap;

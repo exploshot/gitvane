@@ -138,31 +138,6 @@ fn git_child(root: &Path) {
     assert!(grandchild.wait().unwrap().success());
 }
 
-#[cfg(target_os = "linux")]
-fn unproven_grandchild_session(root: &Path) {
-    let terminal = File::open("/dev/tty").unwrap();
-    let original_group = unsafe { libc::getpgrp() };
-    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
-    let mut command = child_command("git", root);
-    command.process_group(0);
-    let mut git = command.spawn().unwrap();
-    wait_for_file(&root.join("stopped"));
-    let raw_pid: i32 =
-        std::fs::read_to_string(root.join("grandchild-pid")).unwrap().parse().unwrap();
-    assert_eq!(proc_state(raw_pid), "T");
-    let pid = Pid::from_raw(git.id() as i32).unwrap();
-    handoff_process_group(pid, ChildResume::AfterTerminalAccessStop, || {
-        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git.id() as i32) }, 0);
-        Ok(())
-    })
-    .unwrap();
-    std::thread::sleep(POLL_INTERVAL);
-    assert_eq!(proc_state(raw_pid), "T");
-    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
-    assert_eq!(unsafe { libc::kill(-(git.id() as i32), libc::SIGKILL) }, 0);
-    git.wait().unwrap();
-}
-
 fn session_child(root: &Path) {
     let terminal = File::open("/dev/tty").unwrap();
     let original_group = unsafe { libc::getpgrp() };
@@ -176,8 +151,11 @@ fn session_child(root: &Path) {
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     assert!(waitid(WaitId::Pid(pid), options).unwrap().is_none());
     assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, original_group);
-    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git.id() as i32) }, 0);
-    resume_process_group(pid, ChildResume::AfterTerminalAccessStop).unwrap();
+    handoff_process_group(pid, ChildResume::AfterTerminalAccessStop, || {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git.id() as i32) }, 0);
+        Ok(())
+    })
+    .unwrap();
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if let Some(status) = git.try_wait().unwrap() {
@@ -330,11 +308,6 @@ fn ssh_grandchild_terminal_access_handoff() {
             session_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
-        #[cfg(target_os = "linux")]
-        Ok("unproven-grandchild-session") => {
-            unproven_grandchild_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
-            return;
-        }
         Ok("handoff-window") => {
             handoff_window_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
@@ -369,16 +342,8 @@ fn ssh_grandchild_terminal_access_handoff() {
         _ => {}
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        let temp = tempfile::tempdir().unwrap();
-        run_pty_session(temp.path(), "session", "stopped", Some(INPUT));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let temp = tempfile::tempdir().unwrap();
-        run_pty_session(temp.path(), "unproven-grandchild-session", "stopped", None);
-    }
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "session", "stopped", Some(INPUT));
 }
 
 #[test]
@@ -400,7 +365,7 @@ fn terminal_access_stop_before_handoff_resumes_once() {
 }
 
 #[test]
-fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
+fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
     let temp = tempfile::tempdir().unwrap();
     let mut command = child_command("holder", temp.path());
     command.process_group(0);
@@ -455,7 +420,13 @@ fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
         assert_eq!(info.pbi_xstatus, libc::SIGSTOP as u32);
     }
     #[cfg(target_os = "linux")]
-    assert_eq!(proc_state(raw_pid), "T");
+    {
+        let deadline = Instant::now() + TIMEOUT;
+        while proc_state(raw_pid) == "T" {
+            assert!(Instant::now() < deadline, "grandchild stayed stopped");
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
     assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGCONT) }, 0);
     assert_eq!(unsafe { libc::kill(-(holder.id() as i32), libc::SIGKILL) }, 0);
     holder.wait().unwrap();

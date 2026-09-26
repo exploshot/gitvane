@@ -6,6 +6,12 @@ use rustix::process::{Pid, Signal};
 use shared_errors::Error;
 
 pub(super) const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
+#[cfg(target_os = "linux")]
+const PROC_ROOT: &str = "/proc";
+#[cfg(target_os = "linux")]
+const PROC_STAT: &str = "stat";
+#[cfg(target_os = "linux")]
+const PROC_STOPPED: &str = "T";
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
@@ -69,9 +75,49 @@ fn has_terminal_stops(stops: &TerminalStops) -> bool {
 pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
-    Ok(status
-        .and_then(|status| status.stopping_signal())
-        .is_some_and(|signal| signal == libc::SIGTTIN || signal == libc::SIGTTOU))
+    match status.and_then(|status| status.stopping_signal()) {
+        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(true),
+        Some(_) => Ok(false),
+        None => stopped_group_member(pid),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stopped_group_member(group: Pid) -> Result<bool, Error> {
+    let group_id = group.as_raw_nonzero().get();
+    for entry in std::fs::read_dir(PROC_ROOT).map_err(|_| transport_failed())? {
+        let entry = entry.map_err(|_| transport_failed())?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(transport_failed());
+        };
+        if !name.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let member_id = name.parse::<i32>().map_err(|_| transport_failed())?;
+        if member_id == group_id {
+            continue;
+        }
+        let stat = match std::fs::read_to_string(entry.path().join(PROC_STAT)) {
+            Ok(stat) => stat,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(_) => return Err(transport_failed()),
+        };
+        let (_, fields) = stat.rsplit_once(") ").ok_or_else(transport_failed)?;
+        let mut fields = fields.split_whitespace();
+        let state = fields.next().ok_or_else(transport_failed)?;
+        fields.next().ok_or_else(transport_failed)?;
+        let member_group = fields
+            .next()
+            .ok_or_else(transport_failed)?
+            .parse::<i32>()
+            .map_err(|_| transport_failed())?;
+        if member_group == group_id && state == PROC_STOPPED {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(not(target_os = "macos"))]

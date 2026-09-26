@@ -83,8 +83,7 @@ const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
 const FIRST_FILTERED_PARENT_COUNT: usize = 1;
 const MAX_GRAPH_PARENT_RECORDS: usize = MAX_PAGE_NODES as usize * 2;
-const MAX_GRAPH_PARENT_LOOKAHEAD: usize = 128;
-const MAX_GRAPH_PARENT_EXACT_WALKS: usize = 64;
+const MAX_GRAPH_PARENT_LOOKAHEAD: usize = 1_024;
 const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
@@ -1108,10 +1107,8 @@ fn first_matching_linear_parents(
     let mut active = roots.iter().map(|root| (*root, *root)).collect::<HashMap<_, _>>();
     let mut selected = HashMap::new();
     let mut merged = Vec::new();
-    let mut scanned = HashSet::new();
     let mut linear_steps = HashMap::new();
     let mut first = true;
-    let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
     while !active.is_empty() {
         let depth = if first {
             1
@@ -1174,13 +1171,16 @@ fn first_matching_linear_parents(
         let matches = if candidates.is_empty() {
             HashSet::new()
         } else {
-            graph_matching_oids(repo, &candidates, filter, deadline)?
+            graph_matching_oids(
+                repo,
+                &candidates,
+                filter,
+                Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,
+            )?
         };
         let mut next = HashMap::new();
         for (root, nodes, following, at_merge, failure) in windows {
             let first_match = nodes.iter().position(|oid| matches.contains(oid));
-            let used = first_match.map_or(nodes.len(), |index| index + 1);
-            scanned.extend(nodes[..used].iter().copied());
             if let Some(index) = first_match {
                 let oid = nodes[index];
                 selected.insert(root, Some(oid));
@@ -1196,9 +1196,6 @@ fn first_matching_linear_parents(
             } else {
                 selected.insert(root, None);
             }
-        }
-        if scanned.len() > MAX_GRAPH_PARENT_RECORDS {
-            return Err(invalid("filtered graph parent exceeds the page work budget"));
         }
         active = next;
     }
@@ -1281,12 +1278,17 @@ fn first_matching_merged_parents(
             let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
             matching_result?;
             ancestry_result?;
-            if uncertain.len() > MAX_GRAPH_PARENT_EXACT_WALKS {
-                return Err(invalid("filtered graph parent exceeds the exact walk budget"));
-            }
             for root in uncertain {
-                selected
-                    .insert(root, exact_graph_parent(repo, root, hidden_refs, filter, deadline)?);
+                selected.insert(
+                    root,
+                    exact_graph_parent(
+                        repo,
+                        root,
+                        hidden_refs,
+                        filter,
+                        Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,
+                    )?,
+                );
             }
             Ok(selected)
         }

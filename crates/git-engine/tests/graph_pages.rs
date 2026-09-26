@@ -71,6 +71,8 @@ const DELAYED_GRAPH_BRANCH_LENGTH: usize = 512;
 const MAX_DELAYED_GRAPH_PARENT_RECORDS: usize = 64;
 const EQUAL_DATE_MERGES: usize = 9;
 const OVER_BUDGET_EQUAL_DATE_MERGES: usize = 65;
+const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
+const DISTANT_FILTERED_BRANCHES: usize = 2;
 const SLOW_GRAPH_PARENT_SECONDS: u64 = 10;
 
 struct Fixture {
@@ -3745,7 +3747,7 @@ fn equal_date_merge_page_resolves_all_visible_parents() {
 }
 
 #[test]
-fn equal_date_merge_page_reports_exact_walk_budget() {
+fn equal_date_merge_page_resolves_more_than_sixty_four_parents() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "base", BOB);
     let mut tips = Vec::new();
@@ -3759,25 +3761,107 @@ fn equal_date_merge_page_reports_exact_walk_budget() {
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let result = store.streamed_log_page(
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: OVER_BUDGET_EQUAL_DATE_MERGES as u32,
+            },
+            &positive,
+            &filter,
+            true,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &node.parents[0],
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
         fixture.path(),
-        &GraphPageRequest {
-            pinned_sha: None,
-            seed_filter: None,
-            cursor: None,
-            limit: OVER_BUDGET_EQUAL_DATE_MERGES as u32,
-        },
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn distant_filtered_parents_span_more_than_ten_thousand_commits() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "matching base", ALICE);
+    let mut tips = Vec::new();
+    for branch in 0..DISTANT_FILTERED_BRANCHES {
+        let mut previous = base;
+        for index in 0..DISTANT_FILTERED_BRANCH_LENGTH {
+            previous = fixture.commit_as(
+                index as i64 + 1,
+                &[previous],
+                &format!("branch {branch} commit {index}"),
+                BOB,
+            );
+        }
+        tips.push(fixture.commit_as(
+            DISTANT_FILTERED_BRANCH_LENGTH as i64 + 1,
+            &[previous],
+            &format!("matching tip {branch}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(tips.len(), DISTANT_FILTERED_BRANCHES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
         &positive,
         &filter,
         true,
-        || Ok(()),
+        None,
+        DISTANT_FILTERED_BRANCHES as u32,
     );
-    match result {
-        Err(Error::Validation { reason }) => {
-            assert!(reason.contains("exact walk budget"));
-        }
-        other => panic!("expected graph parent work budget, got {other:?}"),
+    assert_eq!(page.nodes.len(), DISTANT_FILTERED_BRANCHES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        node.parents = vec![base.to_string()];
     }
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
 }
 
 #[cfg(unix)]

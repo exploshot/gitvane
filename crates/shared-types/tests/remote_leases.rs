@@ -231,6 +231,7 @@ fn outbound_codec_rejects_invalid_failure_pairings_and_occupied_text() {
                 message: ProtocolText::try_from("test".to_owned()).unwrap(),
                 data,
                 git_exit: None,
+                typed: None,
             },
         });
         assert!(binding.encode_response(&response, &request).is_err());

@@ -27,7 +27,6 @@ const LIST_COMMAND: &str = "lease.list";
 const TAKE_COMMAND: &str = "lease.take";
 const BREAK_COMMAND: &str = "lease.break";
 const RELEASE_COMMAND: &str = "lease.release";
-const TAKE_OPERATION: &str = "cli_lease_take";
 const EARLY_WRITE_OPERATION: &str = "cli_lease_take_early_write";
 const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
@@ -115,7 +114,7 @@ async fn take(
     let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
     let output = Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
     let waited = announce_and_wait(&output, global.json, command, &hold).await;
-    settle(waited.map_err(Failure::from), hold.release())?;
+    Failure::settle(waited.map_err(Failure::from), hold.release())?;
     released(view, None)
 }
 
@@ -137,34 +136,9 @@ where
         Ok(handoff) => nested(Arc::new(handoff)).await,
         Err(error) => Err(error.into()),
     };
-    let output = settle(outcome, hold.release())?;
+    let output = Failure::settle(outcome, hold.release())?;
     let reply = to_value(&Reply::from_output(&output))?;
     Ok(released(view, Some(reply))?.inherit_exit_class(&output))
-}
-
-fn settle<T>(outcome: Result<T, Failure>, released: Result<(), Error>) -> Result<T, Failure> {
-    match (outcome, released) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(primary), Ok(())) => Err(primary),
-        (Ok(_), Err(cleanup)) => Err(cleanup.into()),
-        (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
-            operation: TAKE_OPERATION,
-            primary: Box::new(failure_error(primary)),
-            cleanup: Box::new(cleanup),
-        }
-        .into()),
-    }
-}
-
-fn failure_error(failure: Failure) -> Error {
-    match failure {
-        Failure::Local(error) => error,
-        Failure::LocalWithWarning { error, .. } => *error,
-        Failure::GitProcess { error, .. } => *error,
-        Failure::Remote { code, message, .. } => {
-            Error::Repo { operation: code, path: None, detail: message }
-        }
-    }
 }
 
 fn released(view: RepositoryLeaseView, command_reply: Option<Value>) -> Result<Output, Failure> {

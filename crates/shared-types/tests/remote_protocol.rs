@@ -80,3 +80,25 @@ fn git_exit_failure_requires_matching_nonzero_payload() {
     assert_eq!(rejected.len(), 3);
     assert!(rejected.into_iter().all(|wire| serde_json::from_value::<RpcFailure>(wire).is_err()));
 }
+
+#[test]
+fn typed_execution_failures_reject_unknown_and_mismatched_codes() {
+    let valid = serde_json::json!({
+        "code": -32000,
+        "message": "invalid remote input",
+        "typed": {"code": "validation", "class": "invalid_input"}
+    });
+    let parsed: RpcFailure = serde_json::from_value(valid.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), valid);
+    for typed in [
+        serde_json::json!({"code": "unknown", "class": "invalid_input"}),
+        serde_json::json!({"code": "validation", "class": "internal"}),
+    ] {
+        let mut invalid = valid.clone();
+        invalid["typed"] = typed;
+        assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
+    }
+    let mut invalid = valid;
+    invalid["code"] = serde_json::json!(-32002);
+    assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
+}

@@ -497,6 +497,7 @@ fn unavailable_response<P: RpcOperation, R>(
         error: RpcFailure {
             data: None,
             git_exit: None,
+            typed: None,
             code: RpcFailureCode::OutcomeUnknown,
             message: ProtocolText::try_from(OUTCOME_UNKNOWN.to_owned())?,
         },

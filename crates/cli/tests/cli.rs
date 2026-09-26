@@ -188,6 +188,7 @@ fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
             message: ProtocolText::try_from(diagnostic.clone()).unwrap(),
             data: None,
             git_exit: None,
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);
@@ -222,6 +223,7 @@ fn remote_git_exit_preserves_status_and_output() {
                 stdout_truncated: false,
                 stderr_truncated: false,
             }),
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);
@@ -287,6 +289,7 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
                 stdout_truncated: false,
                 stderr_truncated: true,
             }),
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);
@@ -349,6 +352,7 @@ fn remote_git_exit_marks_stdout_omitted_after_prefix() {
                 stdout_truncated: true,
                 stderr_truncated: false,
             }),
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);

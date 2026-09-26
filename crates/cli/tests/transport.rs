@@ -844,6 +844,7 @@ fn daemon_host_credential_refusal_maps_to_typed_cli_json_and_exit() {
                 .unwrap(),
             data: None,
             git_exit: None,
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);

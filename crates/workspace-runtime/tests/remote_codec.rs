@@ -248,6 +248,7 @@ fn response_cannot_contain_both_result_and_error_and_failures_remain_typed() {
         error: RpcFailure {
             data: None,
             git_exit: None,
+            typed: None,
             code: RpcFailureCode::OutcomeUnknown,
             message: ProtocolText::try_from("Operation outcome is unknown".to_owned()).unwrap(),
         },

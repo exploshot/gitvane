@@ -327,6 +327,9 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("Remote request capacity is busy; request was not started")]
+    RemoteRequestCapacityBusy,
+
     #[error("view state for worktree {worktree_path:?} could not be recovered: {detail}")]
     ViewStateRecovery { worktree_path: PathBuf, detail: String },
 
@@ -572,4 +575,7 @@ mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;
 
 mod code;
-pub use code::{ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
+pub use code::{
+    error_class_for_code, ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE,
+    PROVIDER_RESPONSE_FAILURE_CODE,
+};

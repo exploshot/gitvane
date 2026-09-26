@@ -1983,7 +1983,14 @@ impl GraphPageStore {
                 position_bytes: 0,
                 reference_bytes,
             };
-            let position = StreamedLogPosition { index: 0, lanes, walk: None };
+            let position = StreamedLogPosition {
+                index: 0,
+                lanes,
+                text_lanes: Vec::new(),
+                diagonal_lane: None,
+                next_graph_parents: None,
+                walk: None,
+            };
             if self.desktop_sessions.len() >= self.limits.max_sessions {
                 let oldest = self
                     .desktop_sessions
@@ -2037,7 +2044,14 @@ impl GraphPageStore {
         let node_budget_exhausted = next_index == self.limits.max_nodes && body.has_more;
         let has_more = body.has_more && !node_budget_exhausted;
         let next_position = if has_more {
-            Some(StreamedLogPosition { index: next_index, lanes: body.lanes, walk: body.walk })
+            Some(StreamedLogPosition {
+                index: next_index,
+                lanes: body.lanes,
+                text_lanes: body.text_lanes,
+                diagonal_lane: body.diagonal_lane,
+                next_graph_parents: body.next_graph_parents,
+                walk: body.walk,
+            })
         } else {
             None
         };

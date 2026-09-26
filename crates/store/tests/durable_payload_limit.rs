@@ -195,8 +195,8 @@ fn every_durable_table_rejects_oversized_inserts_and_updates() {
     let connection = open_migrated(&path).unwrap();
     drop(connection);
     let connection = rusqlite::Connection::open(path).unwrap();
-    let within_budget = vec![0; DURABLE_RECORD_BUDGET_BYTES];
-    let oversized = vec![0; DURABLE_RECORD_BUDGET_BYTES + 1];
+    let within_budget = vec![0_u8; DURABLE_RECORD_BUDGET_BYTES];
+    let oversized = vec![0_u8; DURABLE_RECORD_BUDGET_BYTES + 1];
     for (table, secured) in DURABLE_TABLES {
         if secured {
             let insert = format!(

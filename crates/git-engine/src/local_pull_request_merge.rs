@@ -394,12 +394,11 @@ fn commit_in_worktree(
             git_success(&worktree, &["commit", "--allow-empty", "-m", message])?
         }
     }
-    worktree
-        .head()
-        .map_err(|error| git_err("local_merge_worktree_head", error))?
+    let reference = worktree.head().map_err(|error| git_err("local_merge_worktree_head", error))?;
+    let commit = reference
         .peel_to_commit()
-        .map(|commit| commit.id())
-        .map_err(|error| git_err("local_merge_worktree_commit", error))
+        .map_err(|error| git_err("local_merge_worktree_commit", error))?;
+    Ok(commit.id())
 }
 
 fn git_output(repository: &git2::Repository, args: &[&str]) -> Result<Output, Error> {

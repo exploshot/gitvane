@@ -1916,7 +1916,7 @@ impl GraphPageStore {
         let boundary = end.checked_sub(1).and_then(|row| oids.get(row).map(|oid| (row, *oid)));
         let next_walk = match (boundary, &plan) {
             (Some((_, last)), PagePlan::Dated(dated)) if has_more || resumed => {
-                let next = if walk.filter == &LogFilter::default() {
+                if walk.filter == &LogFilter::default() {
                     advance_dated_records(
                         walk.snapshot_id,
                         dated,
@@ -1926,8 +1926,7 @@ impl GraphPageStore {
                     )?
                 } else {
                     advance_dated(walk, dated, last, has_more, checkpoint)?
-                };
-                next
+                }
             }
             (Some((row, last)), PagePlan::Topo { stack, .. }) if has_more || resumed => {
                 let phase = phase_rows
@@ -2405,10 +2404,11 @@ fn decode_streamed_position(
     if !bytes.len().is_multiple_of(2) {
         return Err(rejected(cursor, "malformed graph position"));
     }
-    let payload = bytes
-        .chunks_exact(2)
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let payload = pairs
+        .iter()
         .map(|pair| {
-            let digits = std::str::from_utf8(pair)
+            let digits = std::str::from_utf8(pair.as_slice())
                 .map_err(|_| rejected(cursor, "malformed graph position"))?;
             u8::from_str_radix(digits, 16).map_err(|_| rejected(cursor, "malformed graph position"))
         })

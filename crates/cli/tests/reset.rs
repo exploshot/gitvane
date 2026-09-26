@@ -16,6 +16,10 @@ const MERGE_MESSAGE: &str = "merge other";
 const OTHER_FILE: &str = "other.txt";
 const OTHER_CONTENT: &str = "other\n";
 const GIT_MERGE_EXIT: i32 = 128;
+const FIRST_MAINLINE: u32 = 1;
+const SECOND_MAINLINE: u32 = 2;
+const FIRST_PARENT_INDEX: usize = 0;
+const SECOND_PARENT_INDEX: usize = 1;
 
 fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
     let mut index = repo.index().unwrap();
@@ -201,6 +205,85 @@ fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), before);
     assert_eq!(fs::read_to_string(fixture.path.join(OTHER_FILE)).unwrap(), other_before);
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+}
+
+#[test]
+fn revert_merge_message_and_state_match_git_for_each_mainline() {
+    for (mainline, parent_index) in
+        [(FIRST_MAINLINE, FIRST_PARENT_INDEX), (SECOND_MAINLINE, SECOND_PARENT_INDEX)]
+    {
+        let fixture = repository();
+        configure_identity(&fixture.repo);
+        let base = fixture.repo.find_commit(fixture.head).unwrap();
+        let first_parent = commit_second(&fixture);
+        fs::write(fixture.path.join(OTHER_FILE), OTHER_CONTENT).unwrap();
+        let mut index = fixture.repo.index().unwrap();
+        index.add_path(Path::new(OTHER_FILE)).unwrap();
+        index.write().unwrap();
+        let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        let merge = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                MERGE_MESSAGE,
+                &tree,
+                &[&fixture.repo.find_commit(first_parent).unwrap(), &base],
+            )
+            .unwrap();
+        drop(index);
+        drop(tree);
+        drop(base);
+        let selected_parent =
+            fixture.repo.find_commit(merge).unwrap().parent_id(parent_index).unwrap();
+        let mainline_arg = mainline.to_string();
+
+        let git = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["revert", "--no-edit", "--mainline", &mainline_arg, &merge.to_string()])
+            .output()
+            .unwrap();
+        assert!(git.status.success(), "{git:?}");
+        let git_commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+        let git_message = git_commit.message().unwrap().to_owned();
+        let git_tree = git_commit.tree_id();
+        let git_status = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["status", "--porcelain=v1"])
+            .output()
+            .unwrap();
+        assert!(git_status.status.success());
+        assert!(git_status.stdout.is_empty());
+        assert!(git_message.contains(&format!(
+            "This reverts commit {merge}, reversing\nchanges made to {selected_parent}."
+        )));
+
+        let reset = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["reset", "--hard", &merge.to_string()])
+            .output()
+            .unwrap();
+        assert!(reset.status.success(), "{reset:?}");
+        let gv = gv_in(&fixture.path, ["revert", &merge.to_string(), "--mainline", &mainline_arg]);
+        assert_eq!(gv.status.code(), git.status.code(), "{gv:?}");
+        let gv_commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(gv_commit.message().unwrap(), git_message);
+        assert_eq!(gv_commit.tree_id(), git_tree);
+        assert_eq!(gv_commit.parent_id(FIRST_PARENT_INDEX).unwrap(), merge);
+        let gv_status = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["status", "--porcelain=v1"])
+            .output()
+            .unwrap();
+        assert_eq!(gv_status.status.code(), git_status.status.code());
+        assert_eq!(gv_status.stdout, git_status.stdout);
+    }
 }
 
 #[test]

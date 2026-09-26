@@ -2,10 +2,16 @@ use std::path::Path;
 
 use git2::{BranchType, Diff, ErrorCode, Oid, Repository, Signature};
 use git_engine::{
-    add_detached_worktree, checkout_commit, create_patch_from_commit, list_worktrees,
+    add_detached_worktree, checkout_branch, checkout_commit, create_patch_from_commit,
+    list_worktrees,
 };
 use shared_errors::Error;
+use shared_types::CheckoutRequest;
 use tempfile::TempDir;
+
+#[cfg(unix)]
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
 
 const FILE: &str = "history.txt";
 const INITIAL: &str = "initial\n";
@@ -22,6 +28,18 @@ const FILE_MODE: i32 = 0o100644;
 const PREEXISTING_FILE: &str = "keep.txt";
 const CREATED_WORKTREE_COUNT: usize = 1;
 const ROLLED_BACK_WORKTREE_COUNT: usize = 0;
+#[cfg(unix)]
+const HOOK_ARGS: &str = "post-checkout.args";
+#[cfg(unix)]
+const FILTERED_FILE: &str = "filtered.txt";
+#[cfg(unix)]
+const ATTRIBUTE_FILE: &str = ".gitattributes";
+#[cfg(unix)]
+const PARTIAL_FILE: &str = "partial.txt";
+#[cfg(unix)]
+const FILTER_MARKER: &str = "filter-ran";
+#[cfg(unix)]
+const CHECKOUT_BRANCH: &str = "older";
 
 struct Fixture {
     root: TempDir,
@@ -63,6 +81,147 @@ fn commit_file(repo: &Repository, message: &str) -> Oid {
             .commit(Some("HEAD"), &signature, &signature, message, &tree, &[])
             .expect("root commit"),
         Err(err) => panic!("unexpected HEAD error: {err}"),
+    }
+}
+
+#[cfg(unix)]
+fn failing_filtered_commit(fixture: &Fixture, corrupt_gitlink: bool) -> Oid {
+    let script = fixture.root.path().join("filter.sh");
+    let marker = fixture.root.path().join(FILTER_MARKER);
+    let action = if corrupt_gitlink {
+        "printf 'gitdir: /invalid\\n' > \"$GIT_WORK_TREE/.git\""
+    } else {
+        "printf 'partial\\n' > \"$GIT_WORK_TREE/partial.txt\""
+    };
+    script_fixture::write_executable(
+        &script,
+        &format!("#!/bin/sh\nprintf 'ran\\n' > '{}'\n{action}\nexit 1\n", marker.display()),
+    );
+    let mut config = fixture.repo.config().expect("repository config");
+    config
+        .set_str("filter.fixture.smudge", script.to_str().expect("UTF-8 script path"))
+        .expect("filter configuration");
+    config.set_bool("filter.fixture.required", true).expect("required filter");
+    let mut builder = fixture.repo.treebuilder(None).expect("tree builder");
+    let attributes = fixture.repo.blob(b"filtered.txt filter=fixture\n").expect("attributes");
+    let blob = fixture.repo.blob(INITIAL.as_bytes()).expect("blob");
+    builder.insert(ATTRIBUTE_FILE, attributes, FILE_MODE).expect("attributes entry");
+    builder.insert(FILTERED_FILE, blob, FILE_MODE).expect("filtered entry");
+    let tree = fixture.repo.find_tree(builder.write().expect("tree id")).expect("tree");
+    let signature = Signature::now("Test", "test@example.test").expect("signature");
+    fixture
+        .repo
+        .commit(None, &signature, &signature, "filtered checkout", &tree, &[])
+        .expect("commit object")
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_commit_runs_configured_post_checkout_hook_after_detaching_head() {
+    let fixture = Fixture::new();
+    let hooks = fixture.root.path().join("hooks");
+    std::fs::create_dir(&hooks).expect("hooks directory");
+    script_fixture::write_executable(
+        &hooks.join("post-checkout"),
+        "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$(git rev-parse --is-inside-work-tree)\" > post-checkout.args\n",
+    );
+    fixture
+        .repo
+        .config()
+        .expect("config")
+        .set_str("core.hooksPath", "hooks")
+        .expect("relative hooks path");
+    checkout_commit(fixture.path(), &fixture.first.to_string()).expect("checkout");
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
+        format!("{}|{}|1|true", fixture.second, fixture.first)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_commit_reports_failed_hook_after_updating_head() {
+    let fixture = Fixture::new();
+    let hooks = fixture.root.path().join("hooks");
+    std::fs::create_dir(&hooks).expect("hooks directory");
+    script_fixture::write_executable(
+        &hooks.join("post-checkout"),
+        "#!/bin/sh\nprintf 'ran\\n' > post-checkout.args\nexit 1\n",
+    );
+    fixture
+        .repo
+        .config()
+        .expect("config")
+        .set_str("core.hooksPath", "hooks")
+        .expect("relative hooks path");
+    let error = checkout_commit(fixture.path(), &fixture.first.to_string())
+        .expect_err("failed hook must be reported");
+    assert!(matches!(error, Error::Worktree { .. }));
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
+        "ran\n"
+    );
+    assert!(fixture.repo.head_detached().expect("detached state"));
+    assert_eq!(fixture.repo.head().expect("HEAD").target(), Some(fixture.first));
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_branch_runs_post_checkout_hook_with_attached_head() {
+    let fixture = Fixture::new();
+    let first = fixture.repo.find_commit(fixture.first).expect("first commit");
+    fixture.repo.branch(CHECKOUT_BRANCH, &first, false).expect("branch");
+    let hooks = fixture.root.path().join("hooks");
+    std::fs::create_dir(&hooks).expect("hooks directory");
+    script_fixture::write_executable(
+        &hooks.join("post-checkout"),
+        "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$(git symbolic-ref -q --short HEAD)\" > post-checkout.args\n",
+    );
+    fixture
+        .repo
+        .config()
+        .expect("config")
+        .set_str("core.hooksPath", "hooks")
+        .expect("relative hooks path");
+    checkout_branch(fixture.path(), &CheckoutRequest { target: CHECKOUT_BRANCH.to_owned() })
+        .expect("branch checkout");
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
+        format!("{}|{}|1|{CHECKOUT_BRANCH}", fixture.second, fixture.first)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_partial_worktree_add_removes_filter_created_content() {
+    let fixture = Fixture::new();
+    let commit = failing_filtered_commit(&fixture, false);
+    let error =
+        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
+            .expect_err("required smudge filter must fail");
+    assert!(fixture.root.path().join(FILTER_MARKER).exists());
+    assert!(matches!(error, Error::Worktree { .. }));
+    assert!(!fixture.root.path().join(WORKTREE_PATH).join(PARTIAL_FILE).exists());
+    assert!(!fixture.root.path().join(WORKTREE_PATH).exists());
+    assert!(!fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), ROLLED_BACK_WORKTREE_COUNT);
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
+    let fixture = Fixture::new();
+    let commit = failing_filtered_commit(&fixture, true);
+    let error =
+        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
+            .expect_err("required smudge filter must fail");
+    assert!(fixture.root.path().join(FILTER_MARKER).exists());
+    match error {
+        Error::WorktreeRollbackFailed { original, rollback_detail } => {
+            assert!(matches!(*original, Error::Worktree { .. }));
+            assert!(!rollback_detail.is_empty());
+        }
+        other => panic!("expected rollback failure, got {other:?}"),
     }
 }
 

@@ -45,8 +45,10 @@ pub fn checkout_commit(repo_path: &str, commit_oid: &str) -> Result<CheckoutOutc
     }
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
+    let old_oid = checkout_head_oid(&repo)?;
     safe_checkout(&repo, commit.as_object(), commit_oid)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
+    run_post_checkout_hook(&repo, old_oid, oid)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
 }
 
@@ -72,8 +74,10 @@ pub fn checkout_branch(
         let oid = crate::revision::resolve_revision(repo_path, &request.target)?;
         let commit =
             repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
+        let old_oid = checkout_head_oid(&repo)?;
         safe_checkout(&repo, commit.as_object(), &request.target)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
+        run_post_checkout_hook(&repo, old_oid, commit.id())?;
         return Ok(CheckoutOutcome {
             head_oid: Some(oid),
             branch_name: None,
@@ -92,6 +96,7 @@ pub fn checkout_branch(
     let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
+    let old_oid = checkout_head_oid(&repo)?;
     let mut created = match remote {
         Some((local_name, upstream)) => {
             let mut local =
@@ -111,11 +116,32 @@ pub fn checkout_branch(
         return Err(err);
     }
     repo.set_head(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
+    run_post_checkout_hook(&repo, old_oid, commit.id())?;
     Ok(CheckoutOutcome {
         head_oid: Some(commit.id().to_string()),
         branch_name: Some(branch_name),
         refusal_reason: None,
     })
+}
+
+fn checkout_head_oid(repo: &Repository) -> Result<git2::Oid, Error> {
+    match repo.head() {
+        Ok(head) => Ok(head.peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?.id()),
+        Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+            Ok(git2::Oid::ZERO_SHA1)
+        }
+        Err(err) => Err(git_err(CHECKOUT, err)),
+    }
+}
+
+fn run_post_checkout_hook(
+    repo: &Repository,
+    old_oid: git2::Oid,
+    new_oid: git2::Oid,
+) -> Result<(), Error> {
+    let path =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
+    crate::worktrees::run_post_checkout_hook(path, repo.path(), old_oid, new_oid)
 }
 
 pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(), Error> {

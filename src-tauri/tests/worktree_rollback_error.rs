@@ -13,7 +13,7 @@ fn composite_worktree_rollback_error_has_stable_ipc_code() {
     };
     assert_eq!(error.code(), EXPECTED_CODE);
     let ipc = IpcError::from(&error);
-    assert_eq!(ipc.code, IpcErrorCode::Worktree);
+    assert_eq!(ipc.code, IpcErrorCode::WorktreeRollbackFailed);
     assert!(ipc.message.contains(ORIGINAL_FAILURE));
     assert!(ipc.message.contains(CLEANUP_FAILURE));
 }

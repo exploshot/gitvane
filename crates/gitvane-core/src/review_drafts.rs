@@ -37,6 +37,7 @@ pub trait ReviewDraftProvider {
         &self,
         repository: ProviderRepository,
         number: u64,
+        base_oid: String,
         expected_head: String,
         verdict: ReviewVerdict,
         body: String,
@@ -373,6 +374,7 @@ pub async fn submit_review_draft_within(
         provider.submit_review(
             request.repository,
             request.number,
+            draft.base_oid.as_str().to_string(),
             draft.head_oid.as_str().to_string(),
             verdict,
             draft.body,

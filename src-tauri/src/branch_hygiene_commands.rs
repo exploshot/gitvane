@@ -5,6 +5,14 @@ use shared_types::{
 use crate::error::IpcError;
 use crate::ipc::dispatch::{self, GitOperationKind};
 
+const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not UTF-8";
+
+fn canonical_repository_path(path: &std::path::Path) -> shared_errors::Result<&str> {
+    path.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: NON_UTF8_REPOSITORY_PATH.to_owned(),
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn classify_branch_hygiene(
@@ -29,13 +37,16 @@ pub async fn remove_branch_and_worktree(
     base_ref: String,
     request: BranchRemovalRequest,
 ) -> Result<BranchRemovalOutcome, IpcError> {
-    let target = repo_path.clone();
     dispatch::run_repository_stack_mutation(
         None,
         repo_path,
         None,
-        move |_canonical, _context| -> shared_errors::Result<BranchRemovalOutcome> {
-            git_engine::remove_branch_and_worktree(&target, &base_ref, &request)
+        move |canonical, _context| -> shared_errors::Result<BranchRemovalOutcome> {
+            git_engine::remove_branch_and_worktree(
+                canonical_repository_path(&canonical)?,
+                &base_ref,
+                &request,
+            )
         },
     )
     .await
@@ -47,13 +58,12 @@ pub async fn undo_branch_removal(
     repo_path: String,
     branch_name: String,
 ) -> Result<BranchRemovalUndo, IpcError> {
-    let target = repo_path.clone();
     dispatch::run_repository_stack_mutation(
         None,
         repo_path,
         None,
-        move |_canonical, _context| -> shared_errors::Result<BranchRemovalUndo> {
-            git_engine::undo_branch_removal(&target, &branch_name)
+        move |canonical, _context| -> shared_errors::Result<BranchRemovalUndo> {
+            git_engine::undo_branch_removal(canonical_repository_path(&canonical)?, &branch_name)
         },
     )
     .await

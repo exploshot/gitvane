@@ -1,4 +1,4 @@
-use std::collections::{hash_map::RandomState, HashMap, HashSet};
+use std::collections::{hash_map::RandomState, HashMap};
 use std::hash::BuildHasher;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -247,19 +247,20 @@ impl GraphPageSession {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
         let repo = open_repository(snapshot.repository_id())?;
-        let excluded = if log_exclusions {
-            excluded_ancestry(&repo, seed_filter, !snapshot.tips().is_empty(), &mut checkpoint)?
-        } else {
-            HashSet::new()
-        };
+        if log_exclusions {
+            validate_log_hidden_refs(seed_filter)?;
+        }
         let log_order = if log_exclusions {
             Some(log_commit_order(&repo, positive_refs, seed_filter, log_filter, log_graph)?)
         } else {
             None
         };
         let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
-        let mut frontier =
-            CommitFrontier::seeded(&repo, &snapshot, &std::collections::HashMap::new())?;
+        let mut frontier = if log_exclusions {
+            None
+        } else {
+            Some(CommitFrontier::seeded(&repo, &snapshot, &HashMap::new())?)
+        };
         let mut log_oids = log_order.into_iter().flatten();
         let mut nodes = Vec::new();
         let mut resident_bytes = snapshot.repository_id().len();
@@ -273,10 +274,10 @@ impl GraphPageSession {
         }
         let mut truncation = None;
         let mut visited = 0;
-        while let Some(oid) = if log_exclusions { log_oids.next() } else { frontier.pop() } {
-            if excluded.contains(&oid) {
-                continue;
-            }
+        while let Some(oid) = match &mut frontier {
+            Some(frontier) => frontier.pop(),
+            None => log_oids.next(),
+        } {
             if visited.is_multiple_of(CHECKPOINT_INTERVAL) {
                 checkpoint()?;
             }
@@ -306,8 +307,8 @@ impl GraphPageSession {
                 break;
             }
             resident_bytes += retained_bytes;
-            if !log_exclusions {
-                frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
+            if let Some(frontier) = &mut frontier {
+                frontier.offer_parents(&repo, &node, &HashMap::new())?;
             }
             nodes.push(node);
         }
@@ -472,49 +473,26 @@ pub fn render_stock_log(
         .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })
 }
 
-fn excluded_ancestry<F>(
-    repo: &Repository,
-    seed_filter: Option<&GraphSeedFilter>,
-    has_positive_tips: bool,
-    checkpoint: &mut F,
-) -> Result<HashSet<Oid>, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
+fn validate_log_hidden_refs(seed_filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
     let Some(filter) = seed_filter else {
-        return Ok(HashSet::new());
+        return Ok(());
     };
     if filter.hidden_refs.len() > MAX_SEED_TIPS {
         return Err(invalid("hidden references exceed the graph reference budget"));
     }
-    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
     for reference in &filter.hidden_refs {
         if reference.len() > MAX_REVISION_BYTES {
             return Err(invalid("hidden reference exceeds the graph reference budget"));
         }
-        let commit = if reference.starts_with("refs/") {
+        if reference.starts_with("refs/") {
             if !git2::Reference::is_valid_name(reference) {
                 return Err(invalid("invalid hidden reference"));
             }
-            repo.find_reference(reference)
-                .and_then(|reference| reference.peel_to_commit())
-                .map_err(|error| git_err(PAGE_OPERATION, error))?
         } else {
-            let oid = Oid::from_str(reference).map_err(|_| invalid("invalid hidden commit"))?;
-            repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?
-        };
-        if has_positive_tips {
-            walk.push(commit.id()).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            Oid::from_str(reference).map_err(|_| invalid("invalid hidden commit"))?;
         }
     }
-    let mut excluded = HashSet::new();
-    for item in walk {
-        if excluded.len().is_multiple_of(CHECKPOINT_INTERVAL) {
-            checkpoint()?;
-        }
-        excluded.insert(item.map_err(|error| git_err(PAGE_OPERATION, error))?);
-    }
-    Ok(excluded)
+    Ok(())
 }
 
 struct RetainedSession {

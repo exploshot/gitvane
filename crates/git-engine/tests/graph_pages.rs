@@ -8,7 +8,7 @@ use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation
 use tempfile::TempDir;
 
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
-const NEGATIVE_ONLY_WALK_CHECKPOINTS: usize = 3;
+const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
@@ -133,12 +133,12 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
 }
 
 #[test]
-fn log_with_only_hidden_refs_has_no_positive_seed() {
+fn log_with_only_hidden_refs_does_not_walk_excluded_ancestry() {
     let fixture = Fixture::new();
     let commits = fixture.chain(NEGATIVE_ONLY_CHAIN_LENGTH);
     let population = fixture.session(GraphPageLimits::default()).node_count();
     assert_eq!(population, commits.len());
-    assert!(population > NEGATIVE_ONLY_WALK_CHECKPOINTS);
+    assert!(population > NEGATIVE_ONLY_LOG_CHECKPOINTS);
     let hidden_tip = commits.last().unwrap();
     let filter = GraphSeedFilter { hidden_refs: vec![hidden_tip.to_string()], solo_ref: None };
     let mut checkpoints = 0;
@@ -158,7 +158,17 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
     .unwrap();
     assert_eq!(session.node_count(), 0);
     assert_eq!(session.snapshot().tips().len(), 0);
-    assert_eq!(checkpoints, NEGATIVE_ONLY_WALK_CHECKPOINTS);
+    assert_eq!(checkpoints, NEGATIVE_ONLY_LOG_CHECKPOINTS);
+}
+
+#[test]
+fn log_order_does_not_seed_an_unused_frontier() {
+    let source = include_str!("../src/graph_pages.rs");
+    let capture = source.split("fn capture_filtered_pinned<F>(").nth(1).unwrap();
+    let capture = capture.split("pub fn snapshot(&self)").next().unwrap();
+    assert!(capture
+        .contains("let mut frontier = if log_exclusions {\n            None\n        } else {"));
+    assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
 }
 
 #[test]

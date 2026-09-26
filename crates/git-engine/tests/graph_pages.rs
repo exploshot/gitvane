@@ -837,8 +837,18 @@ fn page_log(
             } else {
                 case.positive.as_slice()
             };
-            text.push_str(
-                &git_engine::render_stock_log(
+            let rendered = if graph && portable {
+                git_engine::render_graph_page(
+                    fixture.path(),
+                    cursor.as_ref(),
+                    &page,
+                    oneline,
+                    &case.hidden,
+                    &case.filter,
+                )
+                .unwrap()
+            } else {
+                git_engine::render_stock_log(
                     fixture.path(),
                     StockLogOptions {
                         graph,
@@ -850,8 +860,9 @@ fn page_log(
                     &case.hidden,
                     &case.filter,
                 )
-                .unwrap(),
-            );
+                .unwrap()
+            };
+            text.push_str(&rendered);
         }
         shas.extend(page.nodes.iter().map(|node| node.sha.clone()));
         pages += 1;

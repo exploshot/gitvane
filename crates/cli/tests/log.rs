@@ -228,6 +228,56 @@ fn log_graph_and_oneline_render_commit_rows() {
 }
 
 #[test]
+fn graph_log_resumes_after_emitted_commit_objects_are_removed() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let expected = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--graph", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(expected.status.success());
+    let expected = String::from_utf8(expected.stdout).unwrap();
+    let expected_rows = git_log_shas(&fixture.path, &["--topo-order"]);
+    assert_eq!(expected_rows.len(), 3);
+    let mut cursor = None;
+    let mut text = String::new();
+    for (index, sha) in expected_rows.iter().enumerate() {
+        let mut args = vec!["log", "--graph", "--oneline", "--limit", "1"];
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let rendered = gv_in(&fixture.path, &args);
+        assert!(rendered.status.success(), "{}", String::from_utf8_lossy(&rendered.stderr));
+        let rendered = String::from_utf8(rendered.stdout).unwrap();
+        let page_text = rendered.split("next ").next().unwrap();
+        text.push_str(page_text);
+        let (exit, reply) = json_in(&fixture.path, &args);
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        assert_eq!(page["nodes"].as_array().unwrap().len(), 1);
+        assert_eq!(page["nodes"][0]["sha"].as_str(), Some(sha.as_str()));
+        cursor = page["nextCursor"].as_object().map(|value| {
+            format!(
+                "{}:{}",
+                value["snapshotId"].as_str().unwrap(),
+                value["position"].as_str().unwrap()
+            )
+        });
+        if index + 1 < expected_rows.len() {
+            assert!(cursor.is_some());
+        }
+        let object = fixture.repo.path().join("objects").join(&sha[..2]).join(&sha[2..]);
+        std::fs::remove_file(&object).unwrap();
+        assert!(!object.exists());
+    }
+    assert!(cursor.is_none());
+    assert_eq!(text, expected);
+}
+
+#[test]
 fn log_graph_and_oneline_escape_commit_subject_controls() {
     let fixture = common::repository();
     append_commit(&fixture.repo, &fixture.path, "two\n", "subject \x1b[31mred\x1b[0m end");
@@ -535,6 +585,61 @@ fn log_decorates_a_tag_pointing_at_a_commit() {
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.contains("tag: v1"), "{text}");
+}
+
+#[test]
+fn annotated_tag_log_resumes_with_the_peeled_commit_snapshot() {
+    let fixture = common::repository();
+    let tip = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let tag =
+        fixture.repo.tag("annotated", commit.as_object(), &signature, "release", false).unwrap();
+    assert_ne!(tag, tip);
+    let args = ["log", "--graph", "--limit", "1", "annotated"];
+    let (exit, first) = json_in(&fixture.path, args);
+    assert_eq!(exit, 0, "{first}");
+    let page = &first["result"]["data"];
+    assert_eq!(page["nodes"][0]["sha"], tip.to_string());
+    let cursor = next_cursor(page).unwrap();
+    let object =
+        fixture.repo.path().join("objects").join(&tip.to_string()[..2]).join(&tip.to_string()[2..]);
+    std::fs::remove_file(&object).unwrap();
+    assert!(!object.exists());
+    let (exit, resumed) = json_in(
+        &fixture.path,
+        ["log", "--graph", "--limit", "1", "--cursor", &cursor, "annotated"],
+    );
+    assert_eq!(exit, 0, "{resumed}");
+    let resumed_page = &resumed["result"]["data"];
+    assert_eq!(resumed_page["nodes"][0]["sha"], fixture.head.to_string());
+    assert!(next_cursor(resumed_page).is_none());
+}
+
+#[test]
+fn parent_expression_log_resumes_after_its_target_commit_is_deleted() {
+    let fixture = common::repository();
+    let middle = append_commit(&fixture.repo, &fixture.path, "two\n", "middle");
+    append_commit(&fixture.repo, &fixture.path, "three\n", "newest");
+    let (exit, first) = json_in(&fixture.path, ["log", "--graph", "--limit", "1", "HEAD~1"]);
+    assert_eq!(exit, 0, "{first}");
+    let page = &first["result"]["data"];
+    assert_eq!(page["nodes"][0]["sha"], middle.to_string());
+    let cursor = next_cursor(page).unwrap();
+    let object = fixture
+        .repo
+        .path()
+        .join("objects")
+        .join(&middle.to_string()[..2])
+        .join(&middle.to_string()[2..]);
+    std::fs::remove_file(&object).unwrap();
+    assert!(!object.exists());
+    let (exit, resumed) =
+        json_in(&fixture.path, ["log", "--graph", "--limit", "1", "--cursor", &cursor, "HEAD~1"]);
+    assert_eq!(exit, 0, "{resumed}");
+    let resumed_page = &resumed["result"]["data"];
+    assert_eq!(resumed_page["nodes"][0]["sha"], fixture.head.to_string());
+    assert!(next_cursor(resumed_page).is_none());
 }
 
 #[test]
@@ -1122,6 +1227,24 @@ fn next_cursor(page: &serde_json::Value) -> Option<String> {
     })
 }
 
+fn matches_stock_page_bytes(actual: &[u8], stock: &[u8], cursor: Option<&str>) -> bool {
+    let mut expected = stock.to_vec();
+    if let Some(cursor) = cursor {
+        expected.extend_from_slice(format!("next {cursor}\n").as_bytes());
+    }
+    actual == expected
+}
+
+#[test]
+fn stock_page_comparison_rejects_extra_rendered_bytes() {
+    assert!(!matches_stock_page_bytes(b"* row\nextra\n", b"* row\n", None));
+    assert!(!matches_stock_page_bytes(
+        b"* row\nextra\nnext snapshot:position\n",
+        b"* row\n",
+        Some("snapshot:position"),
+    ));
+}
+
 fn remove_loose_commit(directory: &Path, sha: &str) {
     let path = directory.join(".git").join("objects").join(&sha[..2]).join(&sha[2..]);
     std::fs::remove_file(&path).unwrap();
@@ -1221,9 +1344,16 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
             .unwrap();
         assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
         let expected_text = String::from_utf8(stock.stdout).unwrap();
-        assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
-        text.push_str(&expected_text);
         cursor = next_cursor(page);
+        assert!(
+            matches_stock_page_bytes(
+                rendered.as_bytes(),
+                expected_text.as_bytes(),
+                cursor.as_deref()
+            ),
+            "{rendered:?} vs {expected_text:?} with {cursor:?}"
+        );
+        text.push_str(&rendered[..expected_text.len()]);
         if cursor.is_none() {
             break;
         }

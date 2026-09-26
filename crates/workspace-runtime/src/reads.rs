@@ -686,7 +686,20 @@ fn dispatch_read(
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
-            let text = if graph || oneline {
+            let text = if graph {
+                let hidden = request
+                    .seed_filter
+                    .as_ref()
+                    .map_or(&[][..], |selection| selection.hidden_refs.as_slice());
+                Some(git_engine::render_graph_page(
+                    path,
+                    request.cursor.as_ref(),
+                    &page,
+                    oneline,
+                    hidden,
+                    &filter,
+                )?)
+            } else if oneline {
                 let hidden = request
                     .seed_filter
                     .as_ref()
@@ -717,7 +730,7 @@ fn dispatch_read(
                     Some(git_engine::render_stock_log(
                         path,
                         git_engine::StockLogOptions {
-                            graph,
+                            graph: false,
                             oneline,
                             skip: if anchored { 0 } else { row },
                             commits: &commits,
@@ -769,6 +782,11 @@ fn log_page(
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    if graph {
+        let portable =
+            git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
+        return portable.streamed_log_page(path, request, positive_refs, filter, true, checkpoint);
+    }
     {
         let pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;

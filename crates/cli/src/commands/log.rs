@@ -2,6 +2,8 @@ use crate::commands::revision::resolve_revision;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, GraphCursor, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
@@ -12,6 +14,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
 const CURSOR_SEPARATOR: char = ':';
+const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';
 const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
@@ -19,6 +22,14 @@ const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LogSelection {
+    refs: Vec<String>,
+    seed_filter: Option<GraphSeedFilter>,
+    positive_refs: Vec<String>,
+}
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -49,9 +60,22 @@ pub async fn run(
     oneline: bool,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
-    let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
+    let (selection, cursor) = if let Some(cursor) = cursor {
+        let (selection, cursor) = decode_selection(cursor)?;
+        if selection.refs != refs {
+            return Err(Error::GraphCursorRejected {
+                snapshot_id: cursor.snapshot_id.clone(),
+                detail: "log selection changed".to_owned(),
+            }
+            .into());
+        }
+        (selection, Some(cursor))
+    } else {
+        let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
+        (LogSelection { refs, seed_filter, positive_refs }, None)
+    };
     let request = GraphPageRequest {
-        seed_filter: seed_filter.clone(),
+        seed_filter: selection.seed_filter.clone(),
         pinned_sha: None,
         cursor: cursor.clone(),
         limit,
@@ -59,7 +83,7 @@ pub async fn run(
     let result = target
         .read(ReadOperation::LogPage {
             request,
-            positive_refs: positive_refs.clone(),
+            positive_refs: selection.positive_refs.clone(),
             filter: filter.clone(),
             graph,
             oneline,
@@ -68,6 +92,9 @@ pub async fn run(
     let ReadResult::LogPage { page, text: stock_text } = &result else {
         return Err(result_mismatch(COMMAND));
     };
+    let mut page = page.clone();
+    page.next_cursor =
+        page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
     let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
     let text = if graph || oneline {
         let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
@@ -80,7 +107,7 @@ pub async fn run(
         text
     } else {
         let decorations = decorations(target).await?;
-        views::log(page, &decorations, next_cursor.as_deref())
+        views::log(&page, &decorations, next_cursor.as_deref())
     };
     let mut text = text;
     if let Some(reason) = page.truncation {
@@ -91,7 +118,48 @@ pub async fn run(
         });
         text.push('\n');
     }
-    Output::new(COMMAND, &ReadResult::GraphPage(page.clone()), text)
+    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+}
+
+fn encode_selection(
+    cursor: &GraphCursor,
+    selection: &LogSelection,
+) -> Result<GraphCursor, Failure> {
+    let bytes = serde_json::to_vec(selection).map_err(|error| Error::Validation {
+        reason: format!("log selection serialization failed: {error}"),
+    })?;
+    Ok(GraphCursor {
+        snapshot_id: cursor.snapshot_id.clone(),
+        position: format!(
+            "{}{SELECTION_SEPARATOR}{}",
+            cursor.position,
+            URL_SAFE_NO_PAD.encode(bytes)
+        ),
+    })
+}
+
+fn decode_selection(cursor: GraphCursor) -> Result<(LogSelection, GraphCursor), Failure> {
+    if cursor.position.len() > shared_types::remote_protocol::MAX_REQUEST_BYTES {
+        return Err(Error::GraphCursorRejected {
+            snapshot_id: cursor.snapshot_id,
+            detail: "log selection exceeds the input bound".to_owned(),
+        }
+        .into());
+    }
+    let (position, encoded) =
+        cursor.position.rsplit_once(SELECTION_SEPARATOR).ok_or_else(|| {
+            Error::GraphCursorRejected {
+                snapshot_id: cursor.snapshot_id.clone(),
+                detail: "malformed log selection".to_owned(),
+            }
+        })?;
+    let malformed = || Error::GraphCursorRejected {
+        snapshot_id: cursor.snapshot_id.clone(),
+        detail: "malformed log selection".to_owned(),
+    };
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| malformed())?;
+    let selection = serde_json::from_slice::<LogSelection>(&bytes).map_err(|_| malformed())?;
+    Ok((selection, GraphCursor { snapshot_id: cursor.snapshot_id, position: position.to_owned() }))
 }
 
 pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
@@ -107,15 +175,15 @@ async fn seed_filter(
     for reference in refs {
         match reference.strip_prefix(HIDDEN_REF_PREFIX) {
             Some(rest) if !rest.is_empty() => {
-                let resolved = resolve_revision(target, COMMAND, rest).await?;
-                hidden.push(resolved);
+                hidden.push(resolve_revision(target, COMMAND, rest).await?);
             }
             Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
             None => positive.push(resolve_revision(target, COMMAND, reference).await?),
         }
     }
     if positive.is_empty() && hidden.is_empty() {
-        return Ok((None, vec![resolve_revision(target, COMMAND, "HEAD").await?]));
+        let head = resolve_revision(target, COMMAND, "HEAD").await?;
+        return Ok((None, vec![head]));
     }
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }

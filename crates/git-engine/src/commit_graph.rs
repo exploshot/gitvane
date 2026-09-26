@@ -378,17 +378,37 @@ pub fn capture_commit_graph_refs_for_log(
     positive_refs: &[String],
     has_hidden_refs: bool,
 ) -> Result<CommitGraphRefSnapshot, Error> {
+    capture_log_refs(repo_path, positive_refs, has_hidden_refs, true)
+}
+
+pub(crate) fn capture_commit_graph_refs_for_log_resume(
+    repo_path: &str,
+    positive_refs: &[String],
+    has_hidden_refs: bool,
+) -> Result<CommitGraphRefSnapshot, Error> {
+    capture_log_refs(repo_path, positive_refs, has_hidden_refs, false)
+}
+
+fn capture_log_refs(
+    repo_path: &str,
+    positive_refs: &[String],
+    has_hidden_refs: bool,
+    require_objects: bool,
+) -> Result<CommitGraphRefSnapshot, Error> {
     if positive_refs.is_empty() && !has_hidden_refs {
         let repo = open_repository(repo_path)?;
         let head = repo.head().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
-        let commit =
-            head.peel_to_commit().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        let target = if require_objects {
+            head.peel_to_commit().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?.id()
+        } else {
+            head.target().ok_or_else(|| Error::Git {
+                operation: FIND_COMMIT_OPERATION,
+                detail: "HEAD has no direct commit target".to_owned(),
+            })?
+        };
         return snapshot_from_repo(
             &repo,
-            vec![CommitGraphSeedTip {
-                name: "HEAD".to_owned(),
-                target_oid: commit.id().to_string(),
-            }],
+            vec![CommitGraphSeedTip { name: "HEAD".to_owned(), target_oid: target.to_string() }],
             None,
         );
     }
@@ -403,7 +423,9 @@ pub fn capture_commit_graph_refs_for_log(
         }
         let oid = Oid::from_str(revision)
             .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
-        repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        if require_objects {
+            repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        }
         tips.push(CommitGraphSeedTip { name: revision.clone(), target_oid: oid.to_string() });
     }
     tips.sort_unstable_by(|left, right| {

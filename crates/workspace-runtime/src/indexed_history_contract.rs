@@ -88,7 +88,7 @@ impl ReadOperation {
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. } => true,
-            Self::ResolveRevision { revision } => {
+            Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)

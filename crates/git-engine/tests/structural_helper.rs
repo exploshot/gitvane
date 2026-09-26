@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use git2::{ObjectType, Oid};
 use git_engine::structural_helper::{
-    resolve_structurally_with_program_for_tests, StructuralAttemptDecline, StructuralBlobs,
-    StructuralResolution,
+    cleanup_helper, resolve_structurally_with_program_for_tests, StructuralAttemptDecline,
+    StructuralBlobs, StructuralResolution,
 };
 use sha2::{Digest, Sha256};
+use shared_errors::Error;
 
 const HELPER: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
 const PATH: &str = "src/value.json";
@@ -127,11 +128,11 @@ fn identical_inputs_repeat_the_same_outcome_hash() {
         .collect();
     assert!(outcomes.len() >= MIN_REPEATED_RUNS);
     assert_eq!(outcomes.len(), REPEATED_RUNS);
-    let StructuralResolution::Resolved(first) = &outcomes[0] else {
+    let Ok(StructuralResolution::Resolved(first)) = &outcomes[0] else {
         panic!("identical sources should resolve: {:?}", outcomes[0]);
     };
     for outcome in outcomes.iter().skip(1) {
-        let StructuralResolution::Resolved(next) = outcome else {
+        let Ok(StructuralResolution::Resolved(next)) = outcome else {
             panic!("repeat declined: {outcome:?}");
         };
         assert_eq!(Sha256::digest(first), Sha256::digest(next));
@@ -148,13 +149,13 @@ fn unsupported_and_oversized_input_decline() {
             Path::new(HELPER),
             NORMAL_TIMEOUT
         ),
-        StructuralResolution::Declined(StructuralAttemptDecline::Unsupported)
+        Ok(StructuralResolution::Declined(StructuralAttemptDecline::Unsupported))
     );
     let huge = vec![b'a'; MAX_BLOB_BYTES + 1];
     let oversized = StructuralBlobs { path: PATH, base: &huge, ours: OURS, theirs: THEIRS };
     assert_eq!(
         resolve_structurally_with_program_for_tests(&oversized, Path::new(HELPER), NORMAL_TIMEOUT),
-        StructuralResolution::Declined(StructuralAttemptDecline::Budget)
+        Ok(StructuralResolution::Declined(StructuralAttemptDecline::Budget))
     );
 }
 
@@ -189,11 +190,28 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
     for (program, timeout, expected) in cases {
         assert_eq!(
             resolve_structurally_with_program_for_tests(&sources, &program, timeout),
-            StructuralResolution::Declined(expected),
+            Ok(StructuralResolution::Declined(expected)),
             "{}",
             program.display()
         );
     }
+}
+
+#[test]
+fn helper_cleanup_reports_worker_join_failure() {
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("spawn helper fixture");
+    let writer = std::thread::spawn(|| panic!("writer fixture failed"));
+    let reader = std::thread::spawn(|| {});
+
+    assert!(matches!(
+        cleanup_helper(&mut child, writer, reader),
+        Err(Error::StructuralHelperCleanup { operation: "join writer", .. })
+    ));
+    assert!(child.try_wait().expect("inspect helper").is_some());
 }
 
 #[test]

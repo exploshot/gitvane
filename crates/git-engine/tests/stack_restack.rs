@@ -7826,7 +7826,8 @@ fn structural_source_corpus_verdict_and_linear_replay() {
                     &blobs,
                     Path::new(STRUCTURAL_HELPER),
                     STRUCTURAL_HELPER_TIMEOUT,
-                );
+                )
+                .expect("structural helper cleanup");
                 if let Some(first) = &first_outcome {
                     assert_eq!(&outcome, first, "{split}/{name}");
                 } else {

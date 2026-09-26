@@ -97,6 +97,7 @@ define_error_codes! {
     Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
     Error::Git { .. } => "git", Internal,
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,
+    Error::StructuralHelperCleanup { .. } => "structural_helper_cleanup", Internal,
     Error::Diff { .. } => "diff", Internal,
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,

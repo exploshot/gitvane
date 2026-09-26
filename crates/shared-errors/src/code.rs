@@ -48,7 +48,7 @@ macro_rules! define_error_codes {
 
         pub fn error_class_for_code(code: &str) -> Option<ErrorClass> {
             ERROR_CODES.iter().zip(ERROR_CLASSES).find_map(|(candidate, class)| {
-                if *candidate == code { Some(class) } else { None }
+                if *candidate == code { Some(*class) } else { None }
             })
         }
 

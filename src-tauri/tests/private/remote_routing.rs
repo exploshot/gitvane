@@ -1469,7 +1469,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
                 code: RpcFailureCode::ExecutionFailed,
                 message: ProtocolText::try_from(code.to_owned()).unwrap(),
                 data: None,
-                typed: Some(RpcTypedFailure::new(code, class).unwrap()),
+                typed: Some(Box::new(RpcTypedFailure::new(code, class).unwrap())),
                 git_exit: None,
             },
         };
@@ -1658,10 +1658,10 @@ fn typed_daemon_published_working_file_keeps_its_desktop_error_code() {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from(message.to_owned()).unwrap(),
             data: None,
-            typed: Some(
+            typed: Some(Box::new(
                 RpcTypedFailure::new("working_file_published", shared_errors::ErrorClass::Refused)
                     .unwrap(),
-            ),
+            )),
             git_exit: None,
         },
     };
@@ -1683,10 +1683,10 @@ fn typed_daemon_validation_keeps_its_desktop_error_class() {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from("validation rejected input".to_owned()).unwrap(),
             data: None,
-            typed: Some(
+            typed: Some(Box::new(
                 RpcTypedFailure::new("validation", shared_errors::ErrorClass::InvalidInput)
                     .unwrap(),
-            ),
+            )),
             git_exit: None,
         },
     };
@@ -1709,10 +1709,10 @@ fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from(message.to_owned()).unwrap(),
             data: None,
-            typed: Some(
+            typed: Some(Box::new(
                 RpcTypedFailure::new("working_file_stale", shared_errors::ErrorClass::Refused)
                     .unwrap(),
-            ),
+            )),
             git_exit: None,
         },
     };

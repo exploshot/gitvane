@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Oid, Repository, StashApplyOptions, StashFlags,
-    Status, StatusOptions,
+    CheckoutNotificationType, Delta, ErrorCode, Index, Oid, Repository, StashApplyOptions,
+    StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
@@ -231,12 +231,7 @@ fn reinstate_index_conflict_paths(
     if !merged.has_conflicts() {
         return Ok(BTreeSet::new());
     }
-    conflicted_index_paths(&merged, operation).map_err(|error| match error {
-        ConflictPathsError::NonUtf8(error) => {
-            Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
-        }
-        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
-    })
+    index_conflict_paths(&merged, operation)
 }
 
 fn conflicts_from_index(
@@ -247,7 +242,11 @@ fn conflicts_from_index(
     if !index.has_conflicts() {
         return Ok(BTreeSet::new());
     }
-    conflicted_index_paths(&index, operation).map_err(|error| match error {
+    index_conflict_paths(&index, operation)
+}
+
+fn index_conflict_paths(index: &Index, operation: &'static str) -> Result<BTreeSet<String>, Error> {
+    conflicted_index_paths(index, operation).map_err(|error| match error {
         ConflictPathsError::NonUtf8(error) => {
             Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
         }

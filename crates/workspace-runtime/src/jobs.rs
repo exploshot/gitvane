@@ -522,7 +522,7 @@ impl GitScheduler {
         if explicit {
             state
                 .sequence_ledger
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| invalid("job sequence ledger is missing"))?
                 .put(&job.query_key, job.sequence)?;
         }

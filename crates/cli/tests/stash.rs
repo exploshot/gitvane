@@ -2,12 +2,17 @@ mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in, TRACKED};
 use std::process::Command;
+use std::time::{Duration, UNIX_EPOCH};
 
 const DIRTY_CONTENT: &str = "dirty\n";
 const CLEAN_CONTENT: &str = "one\n";
 const LOCAL_CONTENT: &str = "local\n";
 const UNTRACKED_FILE: &str = "untracked.txt";
 const UNTRACKED_BODY: &str = "untracked\n";
+const RACY_BASE: &str = "base\n";
+const RACY_EDIT: &str = "edit\n";
+const RACY_SECOND: u64 = 1_700_000_000;
+const INDEX_NANOSECONDS: u32 = 500_000_000;
 
 fn configured() -> common::Fixture {
     let fixture = common::repository();
@@ -37,6 +42,74 @@ fn stash_count(fixture: &common::Fixture) -> usize {
         })
         .unwrap();
     count
+}
+
+fn racily_clean_fixture() -> common::Fixture {
+    let fixture = configured();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_bool("core.trustctime", false).unwrap();
+    let file_time = UNIX_EPOCH + Duration::from_secs(RACY_SECOND);
+    let tracked_path = fixture.path.join(TRACKED);
+    std::fs::write(&tracked_path, RACY_BASE).unwrap();
+    std::fs::File::open(&tracked_path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(file_time))
+        .unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "racy base", &tree, &[&parent])
+        .unwrap();
+    drop(parent);
+    drop(tree);
+    let index_path = index.path().unwrap();
+    let index_time = file_time + Duration::from_nanos(u64::from(INDEX_NANOSECONDS));
+    std::fs::File::open(index_path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(index_time))
+        .unwrap();
+    drop(index);
+    std::fs::write(&tracked_path, RACY_EDIT).unwrap();
+    std::fs::File::open(&tracked_path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(file_time))
+        .unwrap();
+    assert_eq!(std::fs::metadata(&tracked_path).unwrap().modified().unwrap(), file_time);
+    assert_eq!(RACY_BASE.len(), RACY_EDIT.len());
+    fixture
+}
+
+fn saved_tracked_blob(fixture: &common::Fixture) -> Vec<u8> {
+    let saved = fixture.repo.find_reference("refs/stash").unwrap().peel_to_commit().unwrap();
+    let tree = saved.tree().unwrap();
+    let entry = tree.get_path(std::path::Path::new(TRACKED)).unwrap();
+    entry.to_object(&fixture.repo).unwrap().peel_to_blob().unwrap().content().to_vec()
+}
+
+#[test]
+fn stash_save_captures_same_second_same_size_edit_like_stock_git() {
+    let stock_fixture = racily_clean_fixture();
+    let stock = Command::new("git")
+        .args(["stash", "push", "-m", "racy edit"])
+        .current_dir(&stock_fixture.path)
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(0), "{}", String::from_utf8_lossy(&stock.stderr));
+    assert_eq!(stash_count(&stock_fixture), 1);
+    assert_eq!(saved_tracked_blob(&stock_fixture), RACY_EDIT.as_bytes());
+
+    let fixture = racily_clean_fixture();
+    let (exit, reply) = json_in(&fixture.path, ["stash", "save", "-m", "racy edit"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stash.save", "saveStash");
+    assert_eq!(stash_count(&fixture), 1);
+    assert_eq!(saved_tracked_blob(&fixture), saved_tracked_blob(&stock_fixture));
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), RACY_BASE.as_bytes());
 }
 
 #[test]

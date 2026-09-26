@@ -33,9 +33,11 @@ const branchBusy = computed(() => repository.branchCheckoutPending || repository
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
 const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.repositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
-const branches = computed(() => repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
-  .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name)))
-const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message : picker.error.value ?? repository.error?.message)
+const branches = computed(() => repository.branchLoadError === null
+  ? repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
+    .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name))
+  : [])
+const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message ?? repository.branchLoadError?.message : picker.error.value ?? repository.error?.message)
 function name(path: string): string { return repositoryPathSegment(path) ?? path }
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
@@ -164,7 +166,7 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
           </GcTooltip>
-          <p v-if="!branches.length">{{ copy.noBranches }}</p>
+          <p v-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
       <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>

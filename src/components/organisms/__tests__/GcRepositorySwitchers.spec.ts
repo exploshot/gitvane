@@ -39,6 +39,15 @@ async function search(value: string) {
 }
 
 describe('GcRepositorySwitchers', () => {
+  it('shows a failed branch read instead of reporting no matching branches', async () => {
+    const { wrapper, store } = mountSwitchers()
+    store.$patch({ branches: [], branchLoadError: { code: 'git', message: 'Branch scan failed' } })
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('Branch scan failed')
+    expect(popup().textContent).not.toContain(SWITCHER_COPY.noBranches)
+    expect(popup().querySelectorAll('[data-branch-target]')).toHaveLength(0)
+  })
+
   it('searches recent repositories by full path and opens the exact selected path', async () => {
     const { wrapper, store, workspace } = mountSwitchers()
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()

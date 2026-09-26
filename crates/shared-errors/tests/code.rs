@@ -6,7 +6,7 @@ use shared_errors::{
     TransportCause, ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 121;
+const EXPECTED_ERROR_CODE_COUNT: usize = 122;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -63,6 +63,7 @@ fn representative_variants_carry_their_code_and_class() {
             "repository_lease_handoff_refused",
             ErrorClass::Refused,
         ),
+        (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },
             "authentication",

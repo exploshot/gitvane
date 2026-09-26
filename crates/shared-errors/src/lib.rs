@@ -119,6 +119,8 @@ pub enum Error {
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]
     RepositoryLeaseHandoffRefused,
+    #[error("repository scope is busy")]
+    RepositoryScopeBusy,
     #[error("agent lease '{lease_id}' was not found in this repository session")]
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]

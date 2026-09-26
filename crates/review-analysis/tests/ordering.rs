@@ -23,6 +23,12 @@ const CALLER_ONE_PATH: &str = "src/caller_one.rs";
 const CALLER_TWO_PATH: &str = "src/caller_two.rs";
 const ENGINE_PATH: &str = "src/engine.rs";
 const TEST_PATH: &str = "tests/engine.rs";
+const LOCAL_ENGINE_PATH: &str = "crates/a/src/engine.rs";
+const LOCAL_ENGINE_TEST_PATH: &str = "crates/a/tests/engine.rs";
+const OTHER_ENGINE_PATH: &str = "crates/b/src/engine.rs";
+const PATH_AFFINITY_FILE_COUNT: usize = 3;
+const PATH_AFFINITY_RELATION_COUNT: usize = 1;
+const LOCAL_SHARED_DIRECTORY: &str = "crates/a";
 const SIBLING_ALPHA_PATH: &str = "src/alpha.rs";
 const SIBLING_BETA_PATH: &str = "src/beta.rs";
 
@@ -225,6 +231,71 @@ fn repository_path(fixture: &Fixture) -> String {
 fn analyze(fixture: &Fixture) -> ReviewAnalysis {
     analyze_pull_request(&repository_path(fixture), &fixture.inventory)
         .expect("analyze fixture pull request")
+}
+
+fn path_affinity_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let base = [
+        (LOCAL_ENGINE_PATH, "pub fn local_engine() -> u32 { 0 }\n".to_string()),
+        (LOCAL_ENGINE_TEST_PATH, "fn engine_test() { assert_eq!(0, 0); }\n".to_string()),
+        (OTHER_ENGINE_PATH, "pub fn other_engine() -> u32 { 0 }\n".to_string()),
+    ];
+    let head = [
+        (LOCAL_ENGINE_PATH, "pub fn local_engine() -> u32 { 1 }\n".to_string()),
+        (LOCAL_ENGINE_TEST_PATH, "fn engine_test() { assert_eq!(1, 1); }\n".to_string()),
+        (OTHER_ENGINE_PATH, "pub fn other_engine() -> u32 { 1 }\n".to_string()),
+    ];
+    write_files(directory.path(), &base);
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &head);
+    let head_oid = commit(&repository, "head");
+    let files = head
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path: (*path).to_string(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), PATH_AFFINITY_FILE_COUNT);
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
+#[test]
+fn test_subject_prefers_closest_shared_directory() {
+    let fixture = path_affinity_fixture();
+    let analysis = analyze(&fixture);
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::TestSubject)
+        .collect::<Vec<_>>();
+    assert_eq!(relations.len(), PATH_AFFINITY_RELATION_COUNT);
+    assert_eq!(relations[0].from_node_id, file_node(&analysis, LOCAL_ENGINE_PATH));
+    assert_eq!(relations[0].to_node_id, file_node(&analysis, LOCAL_ENGINE_TEST_PATH));
+    assert_eq!(
+        relations[0].evidence,
+        shared_types::ReviewRelationEvidence::PathAffinity {
+            shared_prefix: LOCAL_SHARED_DIRECTORY.to_string(),
+        }
+    );
 }
 
 fn analyze_with(fixture: &Fixture, rules: &ReviewOrderRules) -> ReviewAnalysis {

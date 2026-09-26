@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use crate::repository::{git_err, open_repository};
 
@@ -36,7 +35,8 @@ pub fn get_status_snapshot(repo_path: &str, paths: &[String]) -> Result<StatusSn
     let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     let mut identities = Vec::with_capacity(selected.len());
     for path in selected {
-        let indexed = index.get_path(Path::new(path), INDEX_STAGE_NORMAL);
+        let relative = crate::validation::validated_path(path)?;
+        let indexed = index.get_path(&relative, INDEX_STAGE_NORMAL);
         let workdir_path = crate::validation::validated_index_entry_path(&repo, path)?;
         let workdir_oid = match std::fs::symlink_metadata(&workdir_path) {
             Ok(metadata) if metadata.is_file() => Some(
@@ -133,7 +133,7 @@ pub fn get_repository_status_with_retry(
                 continue;
             }
 
-            let path = entry.path().map_err(|err| git_err("status_path", err))?.to_string();
+            let path = crate::path_identity::encode(entry.path_bytes());
 
             let orig_path = rename_source(&entry, &path);
 
@@ -150,15 +150,10 @@ pub fn get_repository_status_with_retry(
 }
 
 fn rename_source(entry: &git2::StatusEntry, current_path: &str) -> Option<String> {
-    let from_index: Option<std::path::PathBuf> =
-        entry.head_to_index().and_then(|delta| delta.old_file().path().map(|p| p.to_path_buf()));
-    let from_workdir: Option<std::path::PathBuf> =
-        entry.index_to_workdir().and_then(|delta| delta.old_file().path().map(|p| p.to_path_buf()));
+    let from_index = entry.head_to_index().and_then(|delta| delta.old_file().path_bytes());
+    let from_workdir = entry.index_to_workdir().and_then(|delta| delta.old_file().path_bytes());
 
-    from_index
-        .or(from_workdir)
-        .map(|p| p.to_string_lossy().to_string())
-        .filter(|old| old != current_path)
+    from_index.or(from_workdir).map(crate::path_identity::encode).filter(|old| old != current_path)
 }
 
 fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool), Error> {

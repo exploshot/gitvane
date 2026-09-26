@@ -29,6 +29,7 @@ mod merge;
 mod native_rebase;
 pub mod network_timeouts;
 mod patch;
+mod path_identity;
 mod pre_push_hook;
 mod pull;
 mod rebase;

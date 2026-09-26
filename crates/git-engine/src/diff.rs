@@ -379,8 +379,8 @@ pub fn list_diff_files_filtered_with_checkpoint(
         .map(|delta| {
             checkpoint()?;
             Ok(DiffFileSummary {
-                old_path: delta.old_file().path().map(|path| path.to_string_lossy().into_owned()),
-                new_path: delta.new_file().path().map(|path| path.to_string_lossy().into_owned()),
+                old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
+                new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
                 status: file_status(delta.status()),
                 identity: summary_identity(&repo, target, &delta)?,
             })
@@ -537,7 +537,7 @@ pub fn get_diff_path_with_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    validated_path(path)?;
+    let requested = validated_path(path)?;
     let repo = open_repository(repo_path)?;
     let staged = matches!(target, DiffTarget::IndexToHead);
     let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
@@ -565,12 +565,11 @@ pub fn get_diff_path_with_checkpoint(
             )?;
         }
     }
-    let requested = std::path::Path::new(path.trim_end_matches('/'));
     let descendants = diff.deltas().any(|delta| {
         [delta.old_file().path(), delta.new_file().path()]
             .into_iter()
             .flatten()
-            .any(|candidate| candidate != requested && candidate.starts_with(requested))
+            .any(|candidate| candidate != requested.as_path() && candidate.starts_with(&requested))
     });
     let selected = if path.ends_with('/') || descendants {
         None
@@ -626,7 +625,7 @@ fn pathspec_diff<'repo>(
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).show_binary(true);
     for path in paths {
-        options.pathspec(*path);
+        options.pathspec(crate::path_identity::decode(path)?);
     }
     let mut diff = match target {
         DiffTarget::WorkdirToIndex => {
@@ -677,10 +676,11 @@ pub(crate) fn selected_delta_index(
     let Some(path) = requested else {
         return Ok(None);
     };
-    let requested = std::path::Path::new(path);
+    let requested = crate::path_identity::decode(path)?;
     let mut matching = None;
     for (index, delta) in diff.deltas().enumerate() {
-        if delta.old_file().path() == Some(requested) || delta.new_file().path() == Some(requested)
+        if delta.old_file().path_bytes() == Some(requested.as_slice())
+            || delta.new_file().path_bytes() == Some(requested.as_slice())
         {
             if matching.is_some() {
                 return Err(missing_diff_file());
@@ -811,8 +811,8 @@ struct DiffAccumulator {
 
 impl DiffAccumulator {
     fn push_file(&mut self, delta: &DiffDelta<'_>) {
-        let old_path = delta.old_file().path().map(|p| p.to_string_lossy().into_owned());
-        let new_path = delta.new_file().path().map(|p| p.to_string_lossy().into_owned());
+        let old_path = delta.old_file().path_bytes().map(crate::path_identity::encode);
+        let new_path = delta.new_file().path_bytes().map(crate::path_identity::encode);
         let status = file_status(delta.status());
 
         self.files.push(DiffFile {

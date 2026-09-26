@@ -65,19 +65,19 @@ pub fn stage_file_with_retry(
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let target = validated_index_entry_path(&repo, path)?;
+        let relative = crate::validation::validated_path(path)?;
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
 
         match std::fs::symlink_metadata(target) {
-            Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
+            Ok(_) => index.add_path(&relative).map_err(|err| staging_err("add_path", err))?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let indexed = INDEX_STAGES
-                    .iter()
-                    .any(|stage| index.get_path(Path::new(path), *stage).is_some());
+                let indexed =
+                    INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some());
                 let tracked = match head_commit(&repo)? {
                     Some(commit) => {
                         let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
-                        match tree.get_path(Path::new(path)) {
+                        match tree.get_path(&relative) {
                             Ok(entry) => Some(entry.kind() == Some(git2::ObjectType::Tree)),
                             Err(error) if error.code() == git2::ErrorCode::NotFound => None,
                             Err(error) => return Err(git_err("head_tree_path", error)),
@@ -85,22 +85,21 @@ pub fn stage_file_with_retry(
                     }
                     None => None,
                 };
-                let directory_prefix = format!("{path}/");
+                let mut directory_prefix = relative.as_os_str().as_encoded_bytes().to_vec();
+                directory_prefix.push(b'/');
                 let indexed_directory =
-                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()));
+                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_slice()));
                 if !indexed && tracked.is_none() && !indexed_directory {
                     return Err(Error::StagePathspecUnmatched { path: path.to_owned() });
                 }
                 if tracked == Some(true) || indexed_directory {
                     for stage in INDEX_STAGES {
                         index
-                            .remove_dir(Path::new(path), stage)
+                            .remove_dir(&relative, stage)
                             .map_err(|err| staging_err("remove_dir", err))?;
                     }
                 } else {
-                    index
-                        .remove_path(Path::new(path))
-                        .map_err(|err| staging_err("remove_path", err))?;
+                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
                 }
             }
             Err(err) => return Err(snapshot_io(err)),
@@ -146,21 +145,21 @@ pub fn unstage_paths_with_retry(
         }
         for path in paths {
             validated_index_entry_path(&repo, path)?;
-            if original.get_path(Path::new(path), 0).is_none()
-                && !INDEX_STAGES
-                    .iter()
-                    .any(|stage| index.get_path(Path::new(path), *stage).is_some())
+            let relative = crate::validation::validated_path(path)?;
+            if original.get_path(&relative, 0).is_none()
+                && !INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some())
             {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
         }
         for path in paths {
-            let original_entry = original.get_path(Path::new(path), 0);
+            let relative = crate::validation::validated_path(path)?;
+            let original_entry = original.get_path(&relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
-                None => index
-                    .remove_path(Path::new(path))
-                    .map_err(|err| staging_err("remove_path", err))?,
+                None => {
+                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
+                }
             }
         }
         checkpoint()?;

@@ -5,7 +5,7 @@ use rustix::io::Errno;
 use rustix::process::{
     kill_process_group, test_kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions,
 };
-use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_types::remote_workers::{
     WorkerDroppedBytes, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerSignal,
     WorkerStream, WorkerTaskInput,
@@ -122,13 +122,6 @@ pub struct OwnedProcess {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
 }
-#[derive(Debug, thiserror::Error)]
-#[error("worker process wait failed after {outcome:?}: {error}")]
-pub struct WorkerProcessWaitError {
-    pub outcome: Option<WorkerOutcome>,
-    #[source]
-    pub error: WorkerError,
-}
 impl OwnedProcess {
     pub fn id(&self) -> LeaseId {
         self.worker.id()
@@ -136,7 +129,7 @@ impl OwnedProcess {
     pub fn cancel(&self) {
         self.worker.cancel();
     }
-    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError> {
+    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
         let completion = self.worker.wait().await;
         let outcome = self.outcome.get().copied();
         match (completion, outcome) {

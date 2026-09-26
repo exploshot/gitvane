@@ -223,12 +223,12 @@ async fn execute_in_worktree(
 }
 
 pub fn classify_wait(
-    waited: Result<WorkerOutcome, agents::WorkerProcessWaitError>,
+    waited: Result<WorkerOutcome, shared_errors::WorkerProcessWaitError<WorkerOutcome>>,
 ) -> LocalCheckStatus {
     let outcome = match waited {
         Ok(outcome) => outcome,
         Err(error) if worker_timed_out(&error.error) => return LocalCheckStatus::TimedOut,
-        Err(error) => {
+        Err(error) if advisory_release_failure(&error.error) => {
             eprintln!("local check worker completion: {error}");
             match error.outcome {
                 Some(outcome) => outcome,
@@ -237,6 +237,11 @@ pub fn classify_wait(
                         reason: bounded_reason(&error.error.to_string()),
                     }
                 }
+            }
+        }
+        Err(error) => {
+            return LocalCheckStatus::LaunchFailed {
+                reason: bounded_reason(&error.error.to_string()),
             }
         }
     };
@@ -253,6 +258,11 @@ pub fn classify_wait(
             LocalCheckStatus::LaunchFailed { reason: WORKER_FAILURE.to_owned() }
         }
     }
+}
+
+fn advisory_release_failure(error: &WorkerError) -> bool {
+    matches!(error, WorkerError::Operation(Error::Repo { operation, .. })
+        if *operation == shared_errors::AGENT_LEASE_ADVISORY_OPERATION)
 }
 
 fn resolve_program(

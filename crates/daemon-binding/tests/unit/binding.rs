@@ -7,22 +7,53 @@ fn cancellation_before_admission_preserves_clean_worker_completion() {
     let terminal = WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} };
     assert!(terminal.is_terminal());
     let cancelled =
-        Err(agents::WorkerProcessWaitError { outcome: None, error: WorkerError::Cancelled });
+        Err(shared_errors::WorkerProcessWaitError { outcome: None, error: WorkerError::Cancelled });
     assert!(!worker_completion_failed(Some(&terminal), &cancelled));
-    let fenced = Err(agents::WorkerProcessWaitError {
+    let fenced = Err(shared_errors::WorkerProcessWaitError {
         outcome: None,
         error: WorkerError::Lease(LeaseError::Fenced),
     });
     assert!(!worker_completion_failed(Some(&terminal), &fenced));
-    let refused = Err(agents::WorkerProcessWaitError {
+    let refused = Err(shared_errors::WorkerProcessWaitError {
         outcome: None,
         error: WorkerError::Lease(LeaseError::AuthorityRefused),
     });
     assert!(!worker_completion_failed(Some(&terminal), &refused));
-    let join_failed =
-        Err(agents::WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed });
+    let join_failed = Err(shared_errors::WorkerProcessWaitError {
+        outcome: None,
+        error: WorkerError::JoinFailed,
+    });
     assert!(worker_completion_failed(Some(&terminal), &join_failed));
     assert!(worker_completion_failed(None, &cancelled));
+}
+
+#[test]
+fn recorded_exit_does_not_hide_worker_failure() {
+    let terminal = WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Exited { code: 0 } };
+    let failures = [
+        WorkerError::StoppingFailed {
+            cause: Box::new(WorkerError::Cancelled),
+            completion: Box::new(WorkerError::JoinFailed),
+        },
+        WorkerError::JoinFailed,
+        WorkerError::ReleaseFailed {
+            cause: Box::new(WorkerError::JoinFailed),
+            release: Box::new(WorkerError::Cancelled),
+        },
+    ];
+    let expected = failures.len();
+    assert!(expected > 0);
+    let actual = failures
+        .into_iter()
+        .map(|error| {
+            Err(shared_errors::WorkerProcessWaitError {
+                outcome: Some(WorkerOutcome::Exited { code: 0 }),
+                error,
+            })
+        })
+        .filter(|waited| worker_completion_failed(Some(&terminal), waited))
+        .count();
+    assert_eq!(actual, expected);
 }
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())

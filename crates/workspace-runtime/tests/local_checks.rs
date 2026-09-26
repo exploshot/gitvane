@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use agents::WorkerProcessWaitError;
 use git2::{IndexAddOption, Repository, Signature};
+use shared_errors::WorkerProcessWaitError;
 use shared_errors::{Error, WorkerError};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
@@ -155,6 +155,34 @@ fn completed_check_keeps_exit_status_when_advisory_release_fails() {
         release_error(WorkerOutcome::Exited { code: NONZERO_EXIT }),
         LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) }
     );
+}
+
+#[test]
+fn recorded_zero_exit_does_not_pass_after_worker_failure() {
+    let failures = [
+        WorkerError::StoppingFailed {
+            cause: Box::new(WorkerError::Cancelled),
+            completion: Box::new(WorkerError::JoinFailed),
+        },
+        WorkerError::JoinFailed,
+        WorkerError::ReleaseFailed {
+            cause: Box::new(WorkerError::JoinFailed),
+            release: Box::new(WorkerError::Cancelled),
+        },
+    ];
+    let expected = failures.len();
+    assert!(expected > 0);
+    let actual = failures
+        .into_iter()
+        .map(|error| {
+            classify_wait(Err(WorkerProcessWaitError {
+                outcome: Some(WorkerOutcome::Exited { code: 0 }),
+                error,
+            }))
+        })
+        .filter(|status| matches!(status, LocalCheckStatus::LaunchFailed { .. }))
+        .count();
+    assert_eq!(actual, expected);
 }
 
 #[tokio::test]

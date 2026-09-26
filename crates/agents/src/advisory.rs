@@ -1,7 +1,10 @@
 use crate::{LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
-use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+use rustix::fs::{
+    flock, linkat, open, openat, renameat, unlinkat, AtFlags, FlockOperation, Mode, OFlags,
+};
+use rustix::io::Errno;
 use shared_errors::AgentLeaseAdvisoryError;
-use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_errors::{Error, WorkerError, WorkerResult, AGENT_LEASE_ADVISORY_OPERATION};
 use shared_types::agent_lease::{
     decode_agent_lease_advisory, encode_agent_lease_advisory, AgentLeaseAdvisory,
     AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES,
@@ -14,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MILLIS_PER_SECOND: u64 = 1000;
 const NANOS_PER_MILLISECOND: u32 = 1_000_000;
 const ADVISORY_FILE: &str = "gitvane-lease.json";
-const ADVISORY_OPERATION: &str = "agent_lease_advisory";
+const ADVISORY_LOCK: &str = "gitvane-lease.lock";
 const ADVISORY_MISMATCH: &str = "advisory lease identity changed";
 
 pub(crate) struct AdvisoryPublication {
@@ -54,6 +57,16 @@ impl AdvisoryPublication {
     }
 
     fn write(&mut self, bytes: &[u8]) -> WorkerResult<()> {
+        let _lock = self.lock()?;
+        if self.active {
+            let current = self.read_existing()?;
+            let advisory =
+                decode_agent_lease_advisory(&current.ok_or_else(|| fault(ADVISORY_MISMATCH))?)
+                    .map_err(fault)?;
+            if advisory.lease_id() != self.lease_id.to_hex() {
+                return Err(fault(ADVISORY_MISMATCH));
+            }
+        }
         let temporary = format!(".gitvane-lease-{}.tmp", self.lease_id.to_hex());
         let descriptor = openat(
             &self.directory,
@@ -63,17 +76,31 @@ impl AdvisoryPublication {
         )
         .map_err(fault)?;
         let mut file = File::from(descriptor);
-        let mut renamed = false;
+        let mut published = false;
         let outcome = (|| -> WorkerResult<()> {
             file.write_all(bytes).map_err(fault)?;
             file.sync_all().map_err(fault)?;
-            renameat(&self.directory, temporary.as_str(), &self.directory, ADVISORY_FILE)
+            if self.active {
+                renameat(&self.directory, temporary.as_str(), &self.directory, ADVISORY_FILE)
+                    .map_err(fault)?;
+                published = true;
+            } else {
+                linkat(
+                    &self.directory,
+                    temporary.as_str(),
+                    &self.directory,
+                    ADVISORY_FILE,
+                    AtFlags::empty(),
+                )
                 .map_err(fault)?;
-            renamed = true;
+                published = true;
+                self.active = true;
+                unlinkat(&self.directory, temporary.as_str(), AtFlags::empty()).map_err(fault)?;
+            }
             self.active = true;
             self.directory.sync_all().map_err(fault)
         })();
-        if !renamed {
+        if !published {
             unlinkat(&self.directory, temporary.as_str(), AtFlags::empty()).map_err(fault)?;
         }
         outcome
@@ -83,18 +110,8 @@ impl AdvisoryPublication {
         if !self.active {
             return Ok(());
         }
-        let descriptor = openat(
-            &self.directory,
-            ADVISORY_FILE,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(fault)?;
-        let file = File::from(descriptor);
-        let mut bytes = Vec::new();
-        file.take((MAX_AGENT_LEASE_ADVISORY_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(fault)?;
+        let _lock = self.lock()?;
+        let bytes = self.read_existing()?.ok_or_else(|| fault(ADVISORY_MISMATCH))?;
         let lease_id = self.lease_id.to_hex();
         let decode_error = match decode_agent_lease_advisory(&bytes) {
             Ok(advisory) => {
@@ -113,13 +130,45 @@ impl AdvisoryPublication {
             None => Ok(()),
         }
     }
+
+    fn lock(&self) -> WorkerResult<File> {
+        let descriptor = openat(
+            &self.directory,
+            ADVISORY_LOCK,
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(fault)?;
+        let file = File::from(descriptor);
+        flock(&file, FlockOperation::LockExclusive).map_err(fault)?;
+        Ok(file)
+    }
+
+    fn read_existing(&self) -> WorkerResult<Option<Vec<u8>>> {
+        let descriptor = match openat(
+            &self.directory,
+            ADVISORY_FILE,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(descriptor) => descriptor,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(fault(error)),
+        };
+        let file = File::from(descriptor);
+        let mut bytes = Vec::new();
+        file.take((MAX_AGENT_LEASE_ADVISORY_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(fault)?;
+        Ok(Some(bytes))
+    }
 }
 
 impl Drop for AdvisoryPublication {
     fn drop(&mut self) {
         if self.active {
             if let Err(error) = self.release() {
-                eprintln!("{ADVISORY_OPERATION}: {error}");
+                eprintln!("{AGENT_LEASE_ADVISORY_OPERATION}: {error}");
             }
         }
     }
@@ -127,14 +176,13 @@ impl Drop for AdvisoryPublication {
 
 fn fault(error: impl std::fmt::Display) -> WorkerError {
     WorkerError::Operation(Error::Repo {
-        operation: ADVISORY_OPERATION,
+        operation: AGENT_LEASE_ADVISORY_OPERATION,
         path: None,
         detail: error.to_string(),
     })
 }
 
 impl LeaseSnapshot {
-    /// Diagnostic expiry uses caller wall time plus remaining TTL, rounded up to ms.
     pub fn to_advisory(
         &self,
         observed_at_unix_ms: u64,

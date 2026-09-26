@@ -908,7 +908,7 @@ fn worker_completion_failed(
     terminal: Option<&WorkerOutputUpdate>,
     waited: &std::result::Result<
         shared_types::remote_workers::WorkerOutcome,
-        agents::WorkerProcessWaitError,
+        shared_errors::WorkerProcessWaitError<shared_types::remote_workers::WorkerOutcome>,
     >,
 ) -> bool {
     if terminal.is_none() {
@@ -916,9 +916,14 @@ fn worker_completion_failed(
     }
     match waited {
         Ok(_) => false,
-        Err(error) if error.outcome.is_some() => false,
+        Err(error) if error.outcome.is_some() && advisory_release_failure(&error.error) => false,
         Err(error) => !agents::cancellation_refusal(&error.error),
     }
+}
+
+fn advisory_release_failure(error: &WorkerError) -> bool {
+    matches!(error, WorkerError::Operation(shared_errors::Error::Repo { operation, .. })
+        if *operation == shared_errors::AGENT_LEASE_ADVISORY_OPERATION)
 }
 
 // The slot frees only after the terminal was written, or with the session

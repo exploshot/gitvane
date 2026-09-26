@@ -338,7 +338,7 @@ async fn dropped_receiver_stops_group_with_typed_transport_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(agents::WorkerProcessWaitError {
+        Err(shared_errors::WorkerProcessWaitError {
             error: WorkerError::Operation(Error::Agent {
                 operation: WORKER_PROCESS_OUTPUT_OPERATION,
                 ..
@@ -360,7 +360,7 @@ async fn runtime_limit_stops_group_with_typed_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(agents::WorkerProcessWaitError {
+        Err(shared_errors::WorkerProcessWaitError {
             error: WorkerError::Operation(Error::Agent {
                 operation: WORKER_PROCESS_RUNTIME_OPERATION,
                 ..
@@ -436,7 +436,7 @@ async fn spawn_failure_reports_launch_failed_and_releases() {
     let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(agents::WorkerProcessWaitError { error: WorkerError::Spawn(ref source), .. }) if source.kind() == std::io::ErrorKind::NotFound)
+        matches!(result, Err(shared_errors::WorkerProcessWaitError { error: WorkerError::Spawn(ref source), .. }) if source.kind() == std::io::ErrorKind::NotFound)
     );
     let updates = collect(&fixture.service, &mut output).await;
     assert_eq!(updates.len(), 1);

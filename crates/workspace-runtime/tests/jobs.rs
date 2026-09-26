@@ -1,6 +1,6 @@
 use std::future::{poll_fn, Future};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -10,7 +10,8 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
 use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE,
+    GitOperationKind, GitScheduler, MutationInterruption, SchedulerLimits,
+    RUNNING_MUTATION_NOT_INTERRUPTIBLE,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -20,6 +21,67 @@ const SAFE_POINT_STOPPED: &str = "the resumable mutation stopped at a node bound
 const SUPERSEDED_QUERY: &str = "gitvane:superseded-resumable";
 const SHUTDOWN_QUERY: &str = "gitvane:shutdown-resumable";
 const NEWER_SEQUENCE: u32 = 2;
+const EVICTED_QUERY: &str = "gitvane:evicted-mutation";
+const EVICTION_QUERY: &str = "gitvane:eviction-trigger";
+const EVICTION_CAPACITY: usize = 1;
+const EVICTION_RESULT_BYTES: usize = 1024;
+
+#[tokio::test]
+async fn evicted_mutation_sequence_cannot_run_again() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    let called = Arc::clone(&executions);
+    scheduler
+        .run(GitOperationKind::Mutation, None, Some(first.clone()), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job(EVICTION_QUERY)), |_| Ok(()))
+        .await
+        .unwrap();
+    assert!(matches!(scheduler.poll(&first), Err(Error::JobNotFound { .. })));
+
+    for sequence in [1, NEWER_SEQUENCE] {
+        let called = Arc::clone(&executions);
+        let replay = scheduler
+            .run(
+                GitOperationKind::Mutation,
+                None,
+                Some(JobId { query_key: EVICTED_QUERY.to_owned(), sequence }),
+                move |_| {
+                    called.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await;
+        assert!(matches!(replay, Err(Error::Validation { .. })));
+    }
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+
+    let called = Arc::clone(&executions);
+    scheduler
+        .run(
+            GitOperationKind::Mutation,
+            None,
+            Some(JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE + 1 }),
+            move |_| {
+                called.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(executions.load(Ordering::SeqCst), 2);
+}
 
 #[tokio::test]
 async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown() {

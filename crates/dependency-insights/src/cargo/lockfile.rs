@@ -49,6 +49,8 @@ pub(super) struct LockedPackage {
 pub(super) type LockedPackages = BTreeMap<String, Vec<LockedPackage>>;
 
 pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
+    #[cfg(test)]
+    super::test_counts::increment_lockfile();
     input::validate_document(input.text)
         .map_err(|detail| input::lockfile_error(input.path, detail))?;
     let lock: Lockfile = toml::from_str(input.text)

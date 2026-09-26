@@ -65,6 +65,7 @@ pub fn analyze(
         }
     }
     let mut result = Vec::new();
+    let mut cargo_cache = cargo::CargoDocumentCache::default();
     for (path, bytes) in documents {
         let name = path.rsplit('/').next();
         let mut rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo)
@@ -76,7 +77,7 @@ pub fn analyze(
                 let candidate = join(ancestor, CARGO_MANIFEST);
                 if let Some(content) = documents.get(&candidate) {
                     let content = self::text(content)?;
-                    if cargo::has_workspace(content, &candidate)? {
+                    if cargo_cache.has_workspace(content, &candidate)? {
                         root = ancestor;
                         workspace = Some(content);
                         break;
@@ -85,13 +86,16 @@ pub fn analyze(
             }
             let lock_path = join(root, CARGO_LOCK);
             let lock = documents.get(&lock_path).map(|bytes| self::text(bytes)).transpose()?;
-            let mut rows = cargo::analyze_cargo(cargo::CargoAnalysisInput {
-                manifest_path: path,
-                manifest_text: text,
-                workspace_root: root,
-                workspace_manifest: workspace,
-                lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
-            })?;
+            let mut rows = cargo::analyze_cargo_cached(
+                cargo::CargoAnalysisInput {
+                    manifest_path: path,
+                    manifest_text: text,
+                    workspace_root: root,
+                    workspace_manifest: workspace,
+                    lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
+                },
+                &mut cargo_cache,
+            )?;
             let configured = Configuration::from_result(cargo_configuration(documents, path));
             let workspace_configured = Configuration::from_result(cargo_configuration(
                 documents,

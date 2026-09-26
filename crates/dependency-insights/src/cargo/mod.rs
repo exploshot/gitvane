@@ -1,6 +1,14 @@
 mod input;
 mod lockfile;
 mod manifest;
+#[cfg(test)]
+#[path = "../../tests/unit/cargo_revision.rs"]
+mod revision_tests;
+#[cfg(test)]
+#[path = "../../tests/unit/cargo_counts.rs"]
+mod test_counts;
+
+use std::collections::{btree_map::Entry, BTreeMap};
 
 use shared_errors::Result;
 use shared_types::dependency_insights::{
@@ -25,10 +33,35 @@ pub struct CargoAnalysisInput<'a> {
     pub lockfile: Option<CargoLockfile<'a>>,
 }
 
+#[derive(Default)]
+pub(crate) struct CargoDocumentCache {
+    manifests: BTreeMap<String, manifest::Manifest>,
+    lockfiles: BTreeMap<String, lockfile::LockedPackages>,
+}
+
+impl CargoDocumentCache {
+    pub(crate) fn has_workspace(&mut self, text: &str, path: &str) -> Result<bool> {
+        manifest::cached_has_workspace(text, path, &mut self.manifests)
+    }
+}
+
 pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsight>> {
+    analyze_cargo_cached(input, &mut CargoDocumentCache::default())
+}
+
+pub(crate) fn analyze_cargo_cached(
+    input: CargoAnalysisInput<'_>,
+    cache: &mut CargoDocumentCache,
+) -> Result<Vec<DependencyInsight>> {
     input::validate_scope(&input)?;
-    let declarations = manifest::parse(&input)?;
-    let locked = input.lockfile.map(lockfile::parse).transpose()?;
+    let declarations = manifest::parse(&input, &mut cache.manifests)?;
+    let locked = input
+        .lockfile
+        .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => Ok(entry.insert(lockfile::parse(lock)?)),
+        })
+        .transpose()?;
     let mut insights = Vec::new();
     for declaration in declarations {
         let base = DependencyInsight {
@@ -56,7 +89,7 @@ pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsi
             push(&mut insights, unsupported(base), input.manifest_path)?;
             continue;
         }
-        let Some(packages) = &locked else {
+        let Some(packages) = locked else {
             let mut insight = base;
             insight.resolution_state = ResolutionState::LockfileMissing;
             push(&mut insights, insight, input.manifest_path)?;
@@ -98,8 +131,4 @@ fn push(
     }
     insights.push(insight);
     Ok(())
-}
-
-pub fn has_workspace(text: &str, path: &str) -> Result<bool> {
-    manifest::has_workspace(text, path)
 }

@@ -55,7 +55,7 @@ class RustTestUserTests(unittest.TestCase):
 
         test_lane = source.split('async test(@argument(', 1)[1].split('  @func()', 1)[0]
         verify_lane = source.split('async verify(@argument(', 1)[1].split('  @func()', 1)[0]
-        self.assertIn('this.rustTestContainer(this.rustToolchainContainer(', test_lane)
+        self.assertIn('this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(', test_lane)
         self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', test_lane)
         self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', test_lane)
         self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', test_lane)

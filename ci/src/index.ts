@@ -394,18 +394,23 @@ export class Ci {
         'pkg-config',
         'python3',
       ])
-    let container = this.withInstalledToolchain(packaged, source)
+    const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
+    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+  }
+
+  private withGnuGateLinker(container: Container): Container {
+    let gate = container
     for (const target of GNU_RUST_TARGETS) {
-      container = container
+      gate = gate
         .withEnvVariable(`CARGO_TARGET_${target}_LINKER`, 'clang')
         .withEnvVariable(`CARGO_TARGET_${target}_RUSTFLAGS`, '-C link-arg=-fuse-ld=mold')
     }
-    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    return gate
   }
 
   private rustTestContainer(container: Container): Container {
@@ -442,7 +447,7 @@ export class Ci {
       `test "$(git --version)" = "git version ${GIT_CREDENTIAL_VERSION}"`,
       `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST, '--no-fail-fast'].join(' ')}`,
     ].join('; ')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
       .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
       .withExec(['sh', '-ec', command])
       .stdout()
@@ -553,14 +558,14 @@ export class Ci {
 
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
@@ -622,7 +627,7 @@ export class Ci {
   @func()
   async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME), runId)
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
@@ -821,7 +826,7 @@ export class Ci {
       : VERIFY_LANE_NAMES.slice(0, 1)
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
-    let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
+    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])

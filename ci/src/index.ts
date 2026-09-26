@@ -823,7 +823,7 @@ export class Ci {
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withEnvVariable('GITVANE_GV_BIN', `/src/target/debug/${CLI_BINARY}`)
-        .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_tag_differential.py'); assert suite.countTestCases() >= 1, 'missing gv tag differential test'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
+        .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       mcpRust = rust
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }

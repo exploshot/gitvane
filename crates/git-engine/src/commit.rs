@@ -89,15 +89,19 @@ fn write_commit(
     command
         .env(COMMITTER_NAME_ENV, &request.author.name)
         .env(COMMITTER_EMAIL_ENV, &request.author.email)
-        .env(COMMITTER_DATE_ENV, &date)
         .stdin(Stdio::null());
+    if std::env::var_os(COMMITTER_DATE_ENV).is_none() {
+        command.env(COMMITTER_DATE_ENV, &date);
+    }
     if amend {
         command.arg(AMEND);
     } else {
         command
             .env(AUTHOR_NAME_ENV, &request.author.name)
-            .env(AUTHOR_EMAIL_ENV, &request.author.email)
-            .env(AUTHOR_DATE_ENV, &date);
+            .env(AUTHOR_EMAIL_ENV, &request.author.email);
+        if std::env::var_os(AUTHOR_DATE_ENV).is_none() {
+            command.env(AUTHOR_DATE_ENV, &date);
+        }
     }
     let output = command
         .arg(MESSAGE_FLAG)

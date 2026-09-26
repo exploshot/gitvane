@@ -1,8 +1,9 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process;
+use std::process::{self, Command};
 
 use git2::{build::CheckoutBuilder, Oid, Repository, Signature};
+use rustix::{fs::Mode, process::umask};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
@@ -21,6 +22,11 @@ const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
 const OURS_STAGE: i32 = 2;
+const EXECUTABLE_MODE: u32 = 0o100755;
+const RESTRICTIVE_UMASK: u32 = 0o077;
+const REGULAR_RESTRICTED_PERMISSIONS: u32 = 0o600;
+const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
+const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 
 struct Fixture {
     path: PathBuf,
@@ -455,6 +461,97 @@ fn symlink_conflict_path_can_be_listed_and_resolved() {
         std::fs::read_link(fixture.path.join(CONFLICT_FILE)).expect("symlink must be readable"),
         Path::new(SYMLINK_TARGET)
     );
+}
+
+#[test]
+fn symlink_resolution_honours_disabled_core_symlinks() {
+    let fixture = build_fixture("symlink-disabled");
+    let mut index = fixture.repo.index().expect("index must be readable");
+    let mut entry = index
+        .get_path(Path::new(CONFLICT_FILE), OURS_STAGE)
+        .expect("conflict must have an ours stage");
+    entry.mode = SYMLINK_MODE;
+    entry.id = fixture.repo.blob(SYMLINK_TARGET.as_bytes()).expect("link blob must be writable");
+    index.add(&entry).expect("symlink stage must be writable");
+    index.write().expect("conflicted index must be writable");
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_bool("core.symlinks", false)
+        .expect("core.symlinks must be configurable");
+
+    let conflict = single_conflict(&fixture);
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("symlink stage must resolve as a regular file");
+
+    let resolved = fixture.path.join(CONFLICT_FILE);
+    assert!(
+        std::fs::symlink_metadata(&resolved)
+            .expect("resolved file metadata must be readable")
+            .file_type()
+            .is_file(),
+        "core.symlinks=false must create a regular file"
+    );
+    assert_eq!(
+        std::fs::read(&resolved).expect("resolved file must be readable"),
+        SYMLINK_TARGET.as_bytes()
+    );
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload from disk");
+    assert!(!index.has_conflicts(), "resolution must clear index conflict stages");
+    assert_eq!(
+        index.get_path(Path::new(CONFLICT_FILE), 0).expect("resolved path must be staged").mode,
+        SYMLINK_MODE
+    );
+}
+
+#[test]
+fn resolve_merge_conflicts_preserves_restrictive_umask() {
+    if std::env::var_os(UMASK_TEST_CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().expect("test executable must be found"))
+            .arg("--exact")
+            .arg("resolve_merge_conflicts_preserves_restrictive_umask")
+            .arg("--nocapture")
+            .env(UMASK_TEST_CHILD, "1")
+            .status()
+            .expect("isolated umask test must run");
+        assert!(status.success(), "isolated umask test must pass");
+        return;
+    }
+
+    umask(Mode::from_raw_mode(RESTRICTIVE_UMASK));
+    for (name, mode, expected_permissions) in [
+        ("umask-regular", None, REGULAR_RESTRICTED_PERMISSIONS),
+        ("umask-executable", Some(EXECUTABLE_MODE), EXECUTABLE_RESTRICTED_PERMISSIONS),
+    ] {
+        let fixture = build_fixture(name);
+        if let Some(mode) = mode {
+            let mut index = fixture.repo.index().expect("index must be readable");
+            let mut entry = index
+                .get_path(Path::new(CONFLICT_FILE), OURS_STAGE)
+                .expect("conflict must have an ours stage");
+            entry.mode = mode;
+            index.add(&entry).expect("executable stage must be writable");
+            index.write().expect("conflicted index must be writable");
+        }
+        let conflict = single_conflict(&fixture);
+        let resolutions = vec![ConflictResolution {
+            path: conflict.path,
+            choice: ConflictResolutionChoice::Ours,
+        }];
+        git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+            .expect("conflict must resolve under a restrictive umask");
+        assert_resolved(&fixture, OURS_CONTENT.as_bytes());
+        let permissions = std::fs::metadata(fixture.path.join(CONFLICT_FILE))
+            .expect("resolved file metadata must be readable")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(permissions, expected_permissions, "resolved file must respect umask");
+    }
 }
 
 #[test]

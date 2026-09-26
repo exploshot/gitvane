@@ -9,10 +9,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use git2::{IndexConflict, IndexEntry, Repository};
+use git2::{ErrorCode, IndexConflict, IndexEntry, Repository};
 use rustix::fs::{
     mkdirat, open, openat, renameat, statat, symlinkat, unlinkat, AtFlags, FileType, Mode, OFlags,
 };
@@ -39,6 +38,7 @@ const REGULAR_MODE: u32 = 0o100644;
 const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_PERMISSIONS: u32 = 0o644;
 const EXECUTABLE_PERMISSIONS: u32 = 0o755;
+const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -333,9 +333,12 @@ fn stage_conflict_path(
     let relative = validated_path(path)?;
     let (parent, name) = anchored_conflict_parent_fd(checkout_root, &relative, path, true)?
         .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
-    match entry.mode {
-        SYMLINK_MODE => symlinkat(OsStr::from_bytes(content), &parent, &name)
-            .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into())),
+    let (bytes, permissions) = match entry.mode {
+        SYMLINK_MODE if core_symlinks_enabled(repo)? => {
+            return symlinkat(OsStr::from_bytes(content), &parent, &name)
+                .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into()));
+        }
+        SYMLINK_MODE => (content.to_vec(), REGULAR_PERMISSIONS),
         REGULAR_MODE | EXECUTABLE_MODE => {
             let blob = repo
                 .find_blob(entry.id)
@@ -343,25 +346,32 @@ fn stage_conflict_path(
             let filtered = repo
                 .filter_to_worktree(&relative, &blob)
                 .map_err(|err| conflict_err(path, "filter_conflict", err.message()))?;
-            let descriptor = openat(
-                &parent,
-                &name,
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(REGULAR_PERMISSIONS),
-            )
-            .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
-            let mut file = std::fs::File::from(descriptor);
-            file.write_all(&filtered)
-                .map_err(|err| conflict_io_err(path, "write_conflict_file", err))?;
             let permissions = if entry.mode == EXECUTABLE_MODE {
                 EXECUTABLE_PERMISSIONS
             } else {
                 REGULAR_PERMISSIONS
             };
-            file.set_permissions(std::fs::Permissions::from_mode(permissions))
-                .map_err(|err| conflict_io_err(path, "set_conflict_mode", err))
+            (filtered, permissions)
         }
-        _ => Err(conflict_error(path, "unsupported conflict file mode")),
+        _ => return Err(conflict_error(path, "unsupported conflict file mode")),
+    };
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(permissions),
+    )
+    .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
+    let mut file = std::fs::File::from(descriptor);
+    file.write_all(&bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
+}
+
+fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|err| git_err("repo_config", err))?;
+    match config.get_bool(CORE_SYMLINKS_KEY) {
+        Ok(enabled) => Ok(enabled),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(true),
+        Err(err) => Err(git_err("core_symlinks", err)),
     }
 }
 

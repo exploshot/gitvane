@@ -1471,33 +1471,55 @@ fn read_matching_graph_parents(
         };
         unique_matches.insert(*oid, unique);
     }
-    let mut uncertain_roots = Vec::new();
-    for root in roots.iter().filter(|root| uncertain.contains(root)) {
-        let (parents, _) =
-            records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
-        let mut cutoffs = Vec::new();
-        let mut visited = HashSet::new();
-        let mut pending = parents.clone();
-        while let Some(oid) = pending.pop() {
-            if !visited.insert(oid) {
-                continue;
-            }
-            if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-                && Instant::now() >= deadline
-            {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
-            }
-            if resolved.get(&oid) == Some(&None) {
-                cutoffs.push(oid);
-                continue;
-            }
-            let (ancestors, matched) = records
-                .get(&oid)
-                .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            if !matched {
-                pending.extend(ancestors);
+    let uncertain_ids =
+        roots.iter().filter(|root| uncertain.contains(root)).copied().collect::<Vec<_>>();
+    let mask_words = uncertain_ids.len().div_ceil(usize::BITS as usize);
+    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
+    let mut root_cutoffs = vec![HashSet::<Oid>::new(); uncertain_ids.len()];
+    for (index, root) in uncertain_ids.iter().enumerate() {
+        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
+        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+    }
+    for (index, oid) in record_order.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(mask) = root_masks.remove(oid) else {
+            continue;
+        };
+        let (parents, matched) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        if *matched {
+            continue;
+        }
+        for parent in parents {
+            match resolved.get(parent) {
+                Some(None) => {
+                    for (word_index, word) in mask.iter().enumerate() {
+                        let mut bits = *word;
+                        while bits != 0 {
+                            let bit = bits.trailing_zeros() as usize;
+                            root_cutoffs[word_index * usize::BITS as usize + bit].insert(*parent);
+                            bits &= bits - 1;
+                        }
+                    }
+                }
+                Some(Some(_)) => {
+                    let inherited =
+                        root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                    for (target, source) in inherited.iter_mut().zip(&mask) {
+                        *target |= source;
+                    }
+                }
+                None => return Err(invalid("filtered graph ancestry record is absent")),
             }
         }
+    }
+    let mut uncertain_roots = Vec::with_capacity(uncertain_ids.len());
+    for (root, cutoffs) in uncertain_ids.iter().zip(root_cutoffs) {
+        let (parents, _) =
+            records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
+        let mut cutoffs = cutoffs.into_iter().collect::<Vec<_>>();
         for parent in parents {
             let Some(Some(candidate)) = unique_matches.get(parent) else {
                 continue;

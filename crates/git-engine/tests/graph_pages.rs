@@ -4560,6 +4560,15 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     assert!(!merged.contains("Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,"));
 }
 
+#[test]
+fn ambiguous_root_cutoffs_do_not_restart_ancestry_walks() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(!resolver.contains("let mut visited = HashSet::new()"));
+    assert!(!resolver.contains("let mut pending = parents.clone()"));
+}
+
 #[cfg(unix)]
 #[test]
 fn ambiguous_roots_exclude_the_shared_unmatched_chain() {

@@ -349,7 +349,7 @@ impl<'cb> CheckoutBuilder<'cb> {
     /// conflicts but not make any actual changes.
     pub fn dry_run(&mut self) -> &mut CheckoutBuilder<'cb> {
         self.checkout_opts &= !((1 << 4) - 1);
-        self.checkout_opts |= raw::GIT_CHECKOUT_NONE as u32;
+        self.checkout_opts |= raw::GIT_CHECKOUT_DRY_RUN as u32;
         self
     }
 

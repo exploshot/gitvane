@@ -167,12 +167,23 @@ fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
         .unwrap()
         .contains(git2::Status::WT_NEW));
     let previous_head = fixture.repository.head().unwrap().target();
+    let previous_index = fs::read(fixture.repository.path().join("index")).unwrap();
 
     let error = fixture.rebase().unwrap_err();
 
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains(COLLISION_PATH)));
     assert_eq!(fixture.repository.head().unwrap().target(), previous_head);
+    assert_eq!(fs::read(fixture.repository.path().join("index")).unwrap(), previous_index);
     assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
+    let recoveries = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    assert_eq!(recoveries.entries.len(), 0);
+    let references = fixture
+        .repository
+        .references_glob("refs/ngg/rebase/*/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(references.len(), 0);
 }
 
 fn configure_committer(repository: &Repository) {

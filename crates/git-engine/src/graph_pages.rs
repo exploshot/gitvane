@@ -605,17 +605,46 @@ impl GraphPageStore {
             log_commit_order_window(&repo, positive_refs, hidden, filter, graph, start, count)?;
         checkpoint()?;
         let available = oids.len().min(request.limit as usize);
-        let mut nodes = Vec::with_capacity(available);
+        let mut nodes = Vec::new();
         let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
         let mut object_truncated = false;
-        for oid in oids.iter().take(available) {
+        let mut wire_bytes = RESPONSE_ENVELOPE_BYTES;
+        let mut resident_bytes = snapshot.repository_id().len();
+        for tip in snapshot.tips() {
+            resident_bytes += tip.name().len()
+                + tip.target_oid().len()
+                + std::mem::size_of::<crate::CommitGraphSeedTip>();
+        }
+        if resident_bytes > self.limits.max_session_bytes {
+            return Err(invalid("graph references exceed the session byte budget"));
+        }
+        for (index, oid) in oids.iter().take(available).enumerate() {
+            if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+                checkpoint()?;
+            }
             let (object_bytes, _) =
                 odb.read_header(*oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            if object_bytes > self.limits.max_response_bytes - RESPONSE_ENVELOPE_BYTES {
+            if object_bytes > self.limits.max_response_bytes - wire_bytes
+                || object_bytes > self.limits.max_session_bytes - resident_bytes
+            {
                 object_truncated = true;
                 break;
             }
-            nodes.push(commit_node(&repo, *oid)?);
+            let node = commit_node(&repo, *oid)?;
+            let node_bytes = encoded_size(&node)?;
+            let retained_bytes = node_bytes
+                + std::mem::size_of::<CommitNode>()
+                + node.parents.len() * std::mem::size_of::<String>()
+                + std::mem::size_of::<usize>();
+            if node_bytes + 2 > self.limits.max_response_bytes - wire_bytes
+                || retained_bytes > self.limits.max_session_bytes - resident_bytes
+            {
+                object_truncated = true;
+                break;
+            }
+            wire_bytes += node_bytes + 2;
+            resident_bytes += retained_bytes;
+            nodes.push(node);
         }
         let mut layout = crate::layout_commits(&nodes, None);
         let mut bytes = RESPONSE_ENVELOPE_BYTES;
@@ -628,13 +657,10 @@ impl GraphPageStore {
             bytes += next;
             end += 1;
         }
-        if end == 0 && (!nodes.is_empty() || object_truncated) {
-            return Err(invalid("a graph node exceeds the response budget"));
-        }
         let truncated = end < available || object_truncated;
         nodes.truncate(end);
         layout.truncate(end);
-        let has_more = end < oids.len();
+        let has_more = end > 0 && end < oids.len();
         let next_cursor = if has_more {
             let next = start.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
             Some(GraphCursor {

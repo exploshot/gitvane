@@ -502,6 +502,56 @@ fn oversized_node_reports_truncation_without_fabricating_a_commit() {
 }
 
 #[test]
+fn streamed_log_limits_retained_nodes_before_materializing_the_window() {
+    let fixture = Fixture::new();
+    let mut parent = None;
+    for time in 0..12 {
+        let parents: Vec<Oid> = parent.into_iter().collect();
+        parent = Some(fixture.commit(time, &parents, &"x".repeat(2_000)));
+    }
+    let tip = parent.unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let limits = GraphPageLimits { max_session_bytes: 5_000, ..GraphPageLimits::default() };
+    let store = GraphPageStore::new_portable(limits).unwrap();
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 12 },
+            &[tip.to_string()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(!page.nodes.is_empty());
+    assert!(page.nodes.len() < 12);
+    assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+}
+
+#[test]
+fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
+    let fixture = Fixture::new();
+    let tip = fixture.commit(1, &[], &"x".repeat(2_000));
+    fixture.tip("refs/heads/main", tip);
+    let limits = GraphPageLimits { max_response_bytes: 1_500, ..GraphPageLimits::default() };
+    let store = GraphPageStore::new_portable(limits).unwrap();
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            &[tip.to_string()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(page.nodes.is_empty());
+    assert!(!page.has_more);
+    assert!(page.next_cursor.is_none());
+    assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+}
+
+#[test]
 fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

@@ -798,3 +798,83 @@ fn portable_cursor_rejects_tampering_and_changed_history() {
     assert_eq!(exit, 2);
     assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 }
+
+#[test]
+fn plain_log_reports_response_budget_truncation() {
+    let fixture = common::repository();
+    const LARGE_SUMMARY_BYTES: usize = 600;
+    const COMMIT_COUNT: usize = 2_000;
+    for index in 0..COMMIT_COUNT {
+        let summary = format!("{index} {}", "x".repeat(LARGE_SUMMARY_BYTES));
+        append_commit(&fixture.repo, &fixture.path, &summary, &summary);
+    }
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "5000"]);
+    assert_eq!(exit, 0, "{reply}");
+    let page = &reply["result"]["data"];
+    assert_eq!(page["truncation"], "responseSizeBudgetExhausted");
+    let nodes = page["nodes"].as_array().unwrap();
+    assert!(!nodes.is_empty());
+    assert!(nodes.len() < COMMIT_COUNT);
+    let cursor = &page["nextCursor"];
+    let value = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let (second_exit, second_reply) =
+        json_in(&fixture.path, ["log", "--limit", "5000", "--cursor", &value]);
+    assert_eq!(second_exit, 0, "{second_reply}");
+    let second_nodes = second_reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len() + second_nodes.len(), COMMIT_COUNT + 1);
+    assert_ne!(nodes.last().unwrap()["sha"], second_nodes.first().unwrap()["sha"]);
+    let plain = gv_in(&fixture.path, ["log", "--limit", "5000"]);
+    assert!(plain.status.success());
+    assert!(String::from_utf8(plain.stdout)
+        .unwrap()
+        .contains("truncated: response size budget exhausted\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn first_log_page_requests_only_its_rows_from_git() {
+    let fixture = common::repository();
+    const HISTORY_LENGTH: usize = 60;
+    const PAGE_LENGTH: usize = 5;
+    for index in 0..HISTORY_LENGTH {
+        append_commit(&fixture.repo, &fixture.path, &index.to_string(), &index.to_string());
+    }
+    let expected = git_log_shas(&fixture.path, &["--max-count=5"]);
+    assert_eq!(expected.len(), PAGE_LENGTH);
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let git_path = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let wrapper = wrapper_dir.path().join("git");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in --max-count=*) count=${arg#--max-count=}; test \"$count\" -le 6 || exit 86;; esac; done\nexec \"$REAL_GIT\" \"$@\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", wrapper_dir.path().display(), std::env::var("PATH").unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["log", "--limit", "5"])
+        .env("PATH", path)
+        .env("REAL_GIT", git_path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let actual: Vec<_> = reply["result"]["data"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["sha"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actual, expected);
+}

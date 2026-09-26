@@ -34,6 +34,7 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v4";
 const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -368,18 +369,33 @@ fn log_commit_order(
     filter: &LogFilter,
     graph: bool,
 ) -> Result<Vec<Oid>, Error> {
+    let hidden = seed_filter.map_or(&[][..], |seed| seed.hidden_refs.as_slice());
+    log_commit_order_window(repo, positive_refs, hidden, filter, graph, 0, MAX_NODES + 1)
+}
+
+fn log_commit_order_window(
+    repo: &Repository,
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+    graph: bool,
+    skip: usize,
+    count: usize,
+) -> Result<Vec<Oid>, Error> {
     for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
         if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
             return Err(invalid("log filter is empty or exceeds the input bound"));
         }
     }
-    if positive_refs.is_empty() && seed_filter.is_some_and(|filter| !filter.hidden_refs.is_empty())
-    {
+    if positive_refs.is_empty() && !hidden_refs.is_empty() {
         return Ok(Vec::new());
     }
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
-    command.arg("log").arg("--format=%H").arg(format!("--max-count={}", MAX_NODES + 1));
+    command.arg("log").arg("--format=%H").arg(format!("--max-count={count}"));
+    if skip != 0 {
+        command.arg(format!("--skip={skip}"));
+    }
     if graph {
         command.arg("--topo-order");
     }
@@ -393,9 +409,7 @@ fn log_commit_order(
         command.arg(format!("--until={until}"));
     }
     command.args(positive_refs);
-    if let Some(seed_filter) = seed_filter {
-        command.args(seed_filter.hidden_refs.iter().map(|reference| format!("^{reference}")));
-    }
+    command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
     let output = command
         .output()
         .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
@@ -516,6 +530,133 @@ impl GraphPageStore {
     pub fn new_portable(limits: GraphPageLimits) -> Result<Self, Error> {
         limits.validate()?;
         Ok(Self { sessions: HashMap::new(), limits, portable: true })
+    }
+
+    pub fn is_portable(&self) -> bool {
+        self.portable
+    }
+
+    pub fn streamed_log_page<F>(
+        &self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        positive_refs: &[String],
+        filter: &LogFilter,
+        graph: bool,
+        mut checkpoint: F,
+    ) -> Result<GraphPage, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if !self.portable {
+            return Err(invalid("streamed log requires portable cursors"));
+        }
+        self.validate_limit(request.limit)?;
+        if request.pinned_sha.is_some()
+            || request.seed_filter.as_ref().is_some_and(|seed| seed.solo_ref.is_some())
+        {
+            return Err(invalid("invalid log page selection"));
+        }
+        validate_log_hidden_refs(request.seed_filter.as_ref())?;
+        checkpoint()?;
+        let snapshot = capture_commit_graph_refs_for_log(
+            repo_path,
+            positive_refs,
+            request.seed_filter.as_ref().is_some_and(|seed| !seed.hidden_refs.is_empty()),
+        )?;
+        if snapshot.tips().len() > MAX_SEED_TIPS {
+            return Err(invalid("repository exceeds the graph reference budget"));
+        }
+        let id = streamed_log_snapshot_id(
+            &snapshot,
+            request.seed_filter.as_ref(),
+            positive_refs,
+            filter,
+            graph,
+        )?;
+        let start = if let Some(cursor) = &request.cursor {
+            if cursor.snapshot_id != id {
+                return Err(rejected(cursor, "repository history or log selection changed"));
+            }
+            let (position, checksum) = cursor
+                .position
+                .split_once(CURSOR_SEPARATOR)
+                .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
+            if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
+                return Err(rejected(cursor, "malformed graph position"));
+            }
+            let index = usize::from_str_radix(position, 16)
+                .map_err(|_| rejected(cursor, "malformed graph position"))?;
+            if index == 0 || cursor.position != portable_position_token(&id, index) {
+                return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+            }
+            index
+        } else {
+            0
+        };
+        let repo = open_repository(snapshot.repository_id())?;
+        let hidden =
+            request.seed_filter.as_ref().map_or(&[][..], |seed| seed.hidden_refs.as_slice());
+        let count = usize::try_from(request.limit)
+            .map_err(|_| invalid("log page limit is not representable"))?
+            .checked_add(1)
+            .ok_or_else(|| invalid("log page limit overflow"))?;
+        let oids =
+            log_commit_order_window(&repo, positive_refs, hidden, filter, graph, start, count)?;
+        checkpoint()?;
+        let available = oids.len().min(request.limit as usize);
+        let mut nodes = Vec::with_capacity(available);
+        let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let mut object_truncated = false;
+        for oid in oids.iter().take(available) {
+            let (object_bytes, _) =
+                odb.read_header(*oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            if object_bytes > self.limits.max_response_bytes - RESPONSE_ENVELOPE_BYTES {
+                object_truncated = true;
+                break;
+            }
+            nodes.push(commit_node(&repo, *oid)?);
+        }
+        let mut layout = crate::layout_commits(&nodes, None);
+        let mut bytes = RESPONSE_ENVELOPE_BYTES;
+        let mut end = 0;
+        for (node, row) in nodes.iter().zip(&layout) {
+            let next = encoded_size(node)? + encoded_size(row)? + 2;
+            if bytes + next > self.limits.max_response_bytes {
+                break;
+            }
+            bytes += next;
+            end += 1;
+        }
+        if end == 0 && (!nodes.is_empty() || object_truncated) {
+            return Err(invalid("a graph node exceeds the response budget"));
+        }
+        let truncated = end < available || object_truncated;
+        nodes.truncate(end);
+        layout.truncate(end);
+        let has_more = end < oids.len();
+        let next_cursor = if has_more {
+            let next = start.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
+            Some(GraphCursor {
+                snapshot_id: id.clone(),
+                position: portable_position_token(&id, next),
+            })
+        } else {
+            None
+        };
+        let page = GraphPage {
+            snapshot_id: id,
+            nodes,
+            layout,
+            opening_rails: Vec::new(),
+            next_cursor,
+            has_more,
+            truncation: truncated.then_some(GraphTruncation::ResponseSizeBudgetExhausted),
+        };
+        if encoded_size(&page)? > self.limits.max_response_bytes {
+            return Err(invalid("graph response exceeds its byte budget"));
+        }
+        Ok(page)
     }
 
     pub fn insert(&mut self, session: GraphPageSession, limit: u32) -> Result<GraphPage, Error> {
@@ -805,6 +946,34 @@ fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
     hash_field(&mut hasher, &(session.nodes.len() as u64).to_be_bytes());
     for node in &session.nodes {
         hash_field(&mut hasher, node.sha.as_bytes());
+    }
+    let digest = hasher.finalize();
+    Ok(digest[..SNAPSHOT_TOKEN_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn streamed_log_snapshot_id(
+    snapshot: &CommitGraphRefSnapshot,
+    seed_filter: Option<&GraphSeedFilter>,
+    positive_refs: &[String],
+    filter: &LogFilter,
+    graph: bool,
+) -> Result<String, Error> {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, STREAMED_LOG_CURSOR_VERSION);
+    hash_field(&mut hasher, snapshot.repository_id().as_bytes());
+    let selection = serde_json::to_vec(&(seed_filter, positive_refs, filter, graph))
+        .map_err(|error| invalid(&format!("log selection serialization failed: {error}")))?;
+    hash_field(&mut hasher, &selection);
+    hash_field(&mut hasher, &(snapshot.tips().len() as u64).to_be_bytes());
+    for tip in snapshot.tips() {
+        hash_field(&mut hasher, tip.name().as_bytes());
+        hash_field(&mut hasher, tip.target_oid().as_bytes());
+    }
+    let mut shallow: Vec<_> = snapshot.shallow_boundaries().collect();
+    shallow.sort_unstable();
+    hash_field(&mut hasher, &(shallow.len() as u64).to_be_bytes());
+    for boundary in shallow {
+        hash_field(&mut hasher, boundary.as_bytes());
     }
     let digest = hasher.finalize();
     Ok(digest[..SNAPSHOT_TOKEN_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect())

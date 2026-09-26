@@ -763,6 +763,20 @@ fn log_page(
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    {
+        let pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        if pages.is_portable() {
+            return pages.streamed_log_page(
+                path,
+                request,
+                positive_refs,
+                filter,
+                graph,
+                checkpoint,
+            );
+        }
+    }
     if request.cursor.is_none() {
         let session = git_engine::GraphPageSession::capture_for_log(
             path,

@@ -436,12 +436,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static st
         }
         if let Some(index) = arg.get_index() {
             positionals.insert(index, words);
-        } else if matches!(arg.get_action(), ArgAction::Append) {
-            let flag = option_name(arg)?;
-            for word in words {
-                options.push(format!("{flag}={word}"));
-            }
-        } else if matches!(arg.get_action(), ArgAction::Set) {
+        } else if matches!(arg.get_action(), ArgAction::Append | ArgAction::Set) {
             let flag = option_name(arg)?;
             for word in words {
                 options.push(format!("{flag}={word}"));

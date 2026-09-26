@@ -44,13 +44,13 @@ use crate::review_drafts::ConnectedAccountIdentity;
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
 const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
-const GITLAB_INLINE_UNSUPPORTED: &str = "GitLab review submission does not support inline comments yet; remove this draft's comments or approve/comment without them";
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
 const GITLAB_CHANGES_UNSUPPORTED: &str =
     "This GitLab adapter does not support request-changes reviews.";
 const GITLAB_VERDICT_UNSUPPORTED: &str =
     "This GitLab adapter does not support that review verdict.";
+const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
 const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
 const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
 const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
@@ -574,9 +574,6 @@ pub async fn submit_review(
     if !can_review {
         return Err(invalid(READ_ONLY_OAUTH));
     }
-    if matches!(adapter, Adapter::GitLab(_)) && !comments.is_empty() {
-        return Err(invalid(GITLAB_INLINE_UNSUPPORTED));
-    }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
         Adapter::GitHub(adapter) => Ok(receipt(
@@ -595,24 +592,77 @@ pub async fn submit_review(
                 .await?,
             |review| review.id,
         )),
-        Adapter::GitLab(adapter) => match verdict {
-            domain::ReviewVerdict::Commented => Ok(receipt(
-                adapter.submit_comment(&repository, number, &expected_head, &body).await?,
-                |comment| comment.id,
-            )),
-            domain::ReviewVerdict::Approved => {
-                if !body.trim().is_empty() {
+        Adapter::GitLab(adapter) => {
+            match verdict {
+                domain::ReviewVerdict::Commented => {}
+                domain::ReviewVerdict::Approved if body.trim().is_empty() => {}
+                domain::ReviewVerdict::Approved => {
                     return Err(invalid(GITLAB_APPROVAL_BODY_UNSUPPORTED));
                 }
-                Ok(receipt(adapter.approve(&repository, number, &expected_head).await?, |_| {
-                    number.to_string()
-                }))
+                domain::ReviewVerdict::ChangesRequested => {
+                    return Err(invalid(GITLAB_CHANGES_UNSUPPORTED));
+                }
+                domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
+                    return Err(invalid(GITLAB_VERDICT_UNSUPPORTED));
+                }
             }
-            domain::ReviewVerdict::ChangesRequested => Err(invalid(GITLAB_CHANGES_UNSUPPORTED)),
-            domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
-                Err(invalid(GITLAB_VERDICT_UNSUPPORTED))
+            let version = if comments.is_empty() {
+                None
+            } else {
+                Some(adapter.review_diff_version(&repository, number, &expected_head).await?)
+            };
+            let mut last_receipt = None;
+            if let Some(version) = version {
+                for comment in comments {
+                    let outcome = adapter
+                        .submit_discussion(&repository, number, &version, comment, None)
+                        .await;
+                    let outcome = match outcome {
+                        Ok(outcome) => outcome,
+                        Err(error) if last_receipt.is_some() => {
+                            return Ok(ProviderReviewReceipt {
+                                confirmed: false,
+                                receipt_id: None,
+                                detail: error.to_string(),
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let submitted = receipt(outcome, |thread| thread.id);
+                    if !submitted.confirmed {
+                        return Ok(submitted);
+                    }
+                    last_receipt = Some(submitted);
+                }
             }
-        },
+            let final_outcome = match verdict {
+                domain::ReviewVerdict::Commented if !body.is_empty() => adapter
+                    .submit_comment(&repository, number, &expected_head, &body)
+                    .await
+                    .map(|outcome| receipt(outcome, |comment| comment.id)),
+                domain::ReviewVerdict::Approved => adapter
+                    .approve(&repository, number, &expected_head)
+                    .await
+                    .map(|outcome| receipt(outcome, |_| number.to_string())),
+                domain::ReviewVerdict::Commented => {
+                    return last_receipt.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW));
+                }
+                domain::ReviewVerdict::ChangesRequested
+                | domain::ReviewVerdict::Pending
+                | domain::ReviewVerdict::Dismissed => {
+                    return Err(invalid(GITLAB_VERDICT_UNSUPPORTED));
+                }
+            };
+            match final_outcome {
+                Ok(outcome) => Ok(outcome),
+                Err(error) if last_receipt.is_some() => Ok(ProviderReviewReceipt {
+                    confirmed: false,
+                    receipt_id: None,
+                    detail: error.to_string(),
+                }),
+                Err(error) => Err(error),
+            }
+        }
     }
 }
 

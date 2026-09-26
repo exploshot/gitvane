@@ -55,8 +55,8 @@ describe('GcRebasePanel', () => {
     const resolvers = wrapper.findAllComponents(GcConflictResolutionPanel)
     expect(resolvers.length).toBeGreaterThan(0)
     expect(resolvers).toHaveLength(1)
-    expect(resolvers[0]!.props('repoPath')).toBe(path)
-    expect(commands.getMergeConflicts).toHaveBeenCalledWith(path)
+    expect(resolvers[0]!.props('repoPath')).toBe(paused.pause!.sequencerPath)
+    expect(commands.getMergeConflicts).toHaveBeenCalledWith(paused.pause!.sequencerPath)
     expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
   })
   it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {

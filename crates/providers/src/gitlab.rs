@@ -157,6 +157,30 @@ impl GitlabAdapter {
         )
     }
 
+    pub async fn review_diff_version(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<DiffVersion> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        if change.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        let refs = wire::object(&value, "diff_refs")?;
+        let head_oid = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
+        let base_oid = wire::commit_oid(&wire::text(refs, "base_sha")?, "base_sha")?;
+        let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
+        if head_oid != expected_head {
+            return Err(wire::rejected("review diff head changed"));
+        }
+        Ok(DiffVersion { head_oid, base_oid: Some(base_oid), start_oid: Some(start_oid) })
+    }
+
     async fn change_request_once(
         &self,
         repository: &RepositoryIdentity,

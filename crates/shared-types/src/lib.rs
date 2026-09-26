@@ -672,6 +672,8 @@ pub struct CommitRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CommitOutcome {
     pub commit_oid: String,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

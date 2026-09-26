@@ -345,6 +345,7 @@ fn deep_pin_lookup_walks_at_most_the_node_window() {
         *commits.last().unwrap(),
         commits[1],
         INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
+        PIN_WALK_WINDOW,
         |_| {
             visited += 1;
             Ok(())
@@ -373,6 +374,7 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
         tip,
         pinned,
         PIN_WALK_WINDOW,
+        GraphPageLimits::default().max_nodes,
         |_| {
             visited += 1;
             Ok(())
@@ -396,6 +398,38 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
         .unwrap();
     assert_eq!(page.nodes.len(), PIN_WALK_WINDOW);
     assert_ne!(page.layout[0].lane, 0);
+}
+
+#[test]
+fn deep_branch_pin_reserves_lane_with_a_bounded_revwalk() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut visited = 0;
+    let reserve =
+        pin_requires_reserved_lane(&fixture.repo, &[third, pinned], third, pinned, 1, 5, |_| {
+            visited += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert!(reserve);
+    assert_eq!(visited, 2);
+    let outside = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[third, pinned],
+        third,
+        pinned,
+        1,
+        3,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert!(!outside);
 }
 
 #[test]

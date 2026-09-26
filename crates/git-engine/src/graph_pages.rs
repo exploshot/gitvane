@@ -149,6 +149,7 @@ pub fn pin_requires_reserved_lane<F>(
     first: Oid,
     pin: Oid,
     page_limit: usize,
+    node_limit: usize,
     mut visit: F,
 ) -> Result<bool, Error>
 where
@@ -174,6 +175,11 @@ where
             let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             first_parent = commit.parent_ids().next();
         }
+    }
+    if tips.contains(&pin) {
+        let (ahead, behind) =
+            repo.graph_ahead_behind(first, pin).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        return Ok(behind > 0 && ahead < node_limit);
     }
     Ok(false)
 }
@@ -2250,6 +2256,7 @@ impl GraphPageStore {
                         first,
                         pinned_oid,
                         limit as usize,
+                        self.limits.max_nodes,
                         |index| {
                             if index.is_multiple_of(CHECKPOINT_INTERVAL) {
                                 checkpoint()?;

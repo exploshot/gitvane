@@ -220,11 +220,12 @@ fn add_remote(repo: &git2::Repository, name: &str, bare_path: &Path) {
 }
 
 fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> git2::Oid {
-    let mut builder = bare.treebuilder(None).unwrap();
+    let parent_commit = bare.find_commit(parent).unwrap();
+    let parent_tree = parent_commit.tree().unwrap();
+    let mut builder = bare.treebuilder(Some(&parent_tree)).unwrap();
     let blob = bare.blob(b"advanced\n").unwrap();
     builder.insert("advance.txt", blob, 0o100644).unwrap();
     let tree = bare.find_tree(builder.write().unwrap()).unwrap();
-    let parent_commit = bare.find_commit(parent).unwrap();
     let signature = git2::Signature::now("Remote fixture", "remote@example.invalid").unwrap();
     bare.commit(
         Some(&format!("refs/heads/{branch}")),
@@ -481,6 +482,8 @@ fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
     assert_eq!(seeded.0, 0, "{}", seeded.1);
 
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
     let stock_path = gv.temp.path().join("stock-git");
     let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
     stock.find_reference("refs/remotes/origin/HEAD").unwrap().delete().unwrap();
@@ -501,7 +504,6 @@ fn clean_pull_rebase_matches_git_refs_and_exit_status() {
             .unwrap();
     }
 
-    let bare = git2::Repository::open_bare(&bare_path).unwrap();
     commit_in_bare(&bare, &branch, gv.head);
     let stock_output = ProcessCommand::new("git")
         .arg("-C")
@@ -528,6 +530,13 @@ fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     assert!(gv_refs.status.success());
     assert!(!stock_refs.stdout.is_empty());
     assert_eq!(gv_refs.stdout, stock_refs.stdout);
+    let recovery_refs = gv
+        .repo
+        .references_glob("refs/ngg/rebase/*/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(recovery_refs.is_empty());
 }
 
 #[test]

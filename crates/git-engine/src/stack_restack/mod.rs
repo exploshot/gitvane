@@ -1257,6 +1257,18 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &tiers,
         )?;
         self.append_steps(steps)?;
+        let captured = captured_dropped_entities()?;
+        let replaced: BTreeSet<&str> =
+            moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect();
+        for branch_name in replaced {
+            self.journal.delete_dropped_entities(&self.operation.id, Some(branch_name))?;
+        }
+        self.journal.record_dropped_entities(
+            &self.validated.stack().id,
+            &self.operation.id,
+            self.context.now_unix_ms,
+            &captured,
+        )?;
         let fresh = self.materialize_pauses(&halts, stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
@@ -1279,18 +1291,6 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     return self.fail(error);
                 }
             }
-        }
-        let captured = match captured_dropped_entities() {
-            Ok(captured) => captured,
-            Err(error) => return self.fail(error),
-        };
-        if let Err(error) = self.journal.record_dropped_entities(
-            &self.validated.stack().id,
-            &self.operation.id,
-            self.context.now_unix_ms,
-            &captured,
-        ) {
-            return self.fail(error);
         }
         pauses.extend(fresh);
         self.conclude(pauses, stops, repaused_branch, cancelled_branch, |session| {

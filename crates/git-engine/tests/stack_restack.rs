@@ -354,7 +354,11 @@ impl StackOperationJournal for RecordingJournal {
         entities: &[git_engine::RestackDroppedEntity],
     ) -> Result<(), Error> {
         self.drop_record_calls += 1;
-        self.dropped.extend_from_slice(entities);
+        for entity in entities {
+            if !self.dropped.contains(entity) {
+                self.dropped.push(entity.clone());
+            }
+        }
         Ok(())
     }
 
@@ -7993,6 +7997,111 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     assert_eq!(dropped.entity.dropped_text, UPSTREAM.trim_end());
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.listed_drops().len(), 1);
+}
+
+fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOperation, Oid, Oid) {
+    const SOURCE_PATH: &str = "module.rs";
+    const DESCENDANT_PATH: &str = "descendant.rs";
+    const BASE: &str = "fn value() { old(); }\n";
+    const UPSTREAM: &str = "fn value() { upstream(); }\n";
+    const BRANCH: &str = "fn value() { branch(); }\n";
+    const DESCENDANT: &str = "fn descendant() {}\n";
+    let mut scenario = source_conflict_scenario(name, SOURCE_PATH, BASE, UPSTREAM, BRANCH);
+    let original = scenario.original(SOURCE_CORPUS_BRANCH);
+    let descendant =
+        branch_file_commit(scenario.repo(), BRANCH_B, original, DESCENDANT_PATH, DESCENDANT);
+    let mut stack = scenario.validated.stack().clone();
+    stack.nodes.push(StackNode {
+        branch_name: BRANCH_B.to_string(),
+        tip_oid: descendant.to_string(),
+        provider_binding: None,
+    });
+    stack.edges.push(stack_edge(BRANCH_B, SOURCE_CORPUS_BRANCH, original, true));
+    let ancestry = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    scenario.validated = validate_stack(&stack, &ancestry).unwrap();
+    scenario.originals.push((BRANCH_B.to_string(), descendant));
+
+    let mut journal = RecordingJournal::default();
+    let paused_operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause_file(&paused_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, BRANCH);
+    let blocked_reflog = scenario.repo().path().join("logs/refs/heads/stack/b");
+    fs::remove_file(&blocked_reflog).unwrap();
+    fs::create_dir(&blocked_reflog).unwrap();
+    let root = scenario.pause_root();
+    let failed = continue_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &paused_operation,
+        SOURCE_CORPUS_BRANCH,
+        &mut journal,
+    );
+    assert!(failed.operation.is_err());
+    assert!(matches!(journal.recorded().state, StackOperationState::Paused { .. }));
+    assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), descendant);
+    assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.dropped[0].entity.dropped_text, UPSTREAM.trim_end());
+    fs::remove_dir(&blocked_reflog).unwrap();
+    (scenario, journal, paused_operation, original, descendant)
+}
+
+#[test]
+fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
+    const SOURCE_PATH: &str = "module.rs";
+    const UPSTREAM: &str = "fn value() { upstream(); }\n";
+    let (scenario, mut journal, _, original, descendant) =
+        failed_partial_drop_move("restack-partial-ref-commit-drops");
+    let retry_operation = journal.recorded().clone();
+    resolve_pause_file(&retry_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, UPSTREAM);
+    let root = scenario.pause_root();
+    let retried = continue_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &retry_operation,
+        SOURCE_CORPUS_BRANCH,
+        &mut journal,
+    );
+    assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
+    assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
+    assert_ne!(tip(scenario.repo(), BRANCH_B), descendant);
+    assert!(journal.dropped.is_empty());
+    assert!(journal.listed_drops().is_empty());
+}
+
+#[test]
+fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
+    let (scenario, mut journal, _, original, descendant) =
+        failed_partial_drop_move("restack-partial-ref-retained-drops");
+    let retry_operation = journal.recorded().clone();
+    let root = scenario.pause_root();
+    let retried = continue_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &retry_operation,
+        SOURCE_CORPUS_BRANCH,
+        &mut journal,
+    );
+    assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
+    assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
+    assert_ne!(tip(scenario.repo(), BRANCH_B), descendant);
+    assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 1);
+    assert_eq!(
+        journal.dropped[0].resolved_commit_oid,
+        tip(scenario.repo(), SOURCE_CORPUS_BRANCH).to_string()
+    );
+}
+
+#[test]
+fn abort_after_partially_committed_ref_move_discards_provisional_drops() {
+    let (scenario, mut journal, _, _, _) =
+        failed_partial_drop_move("restack-partial-ref-abort-drops");
+    let recorded = journal.recorded().clone();
+    let aborted = run_abort(&scenario, &recorded, &mut journal).unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert!(journal.dropped.is_empty());
+    assert!(journal.listed_drops().is_empty());
 }
 
 #[test]

@@ -685,6 +685,7 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
         StackOperationState::Running
             | StackOperationState::Paused { .. }
             | StackOperationState::Failed { .. }
+            | StackOperationState::Completed
     ) {
         return Ok(None);
     }
@@ -737,11 +738,11 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     if matches!(operation.state, StackOperationState::Paused { .. }) {
         journal.transition(&operation.id, &StackOperationState::Running, context.now_unix_ms)?;
     }
-    journal.transition(&operation.id, &StackOperationState::Completed, context.now_unix_ms)?;
-    if let Err(error) = journal.commit_dropped_entities(&operation.id) {
-        journal.delete_dropped_entities(&operation.id, None)?;
-        return Err(error);
+    journal.commit_dropped_entities(&operation.id)?;
+    if matches!(operation.state, StackOperationState::Completed) {
+        return Ok(Some(operation.clone()));
     }
+    journal.transition(&operation.id, &StackOperationState::Completed, context.now_unix_ms)?;
     let mut completed = operation.clone();
     completed.state = StackOperationState::Completed;
     completed.updated_at_unix_ms = context.now_unix_ms;
@@ -1365,15 +1366,11 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             if let Some(branch_name) = cancelled_branch {
                 delete_ref(&self.repository, &cancelled_ref(&self.operation.id, branch_name))?;
             }
-            if matches!(self.operation.state, StackOperationState::Completed) {
-                self.journal.commit_dropped_entities(&self.operation.id)?;
-            }
             Ok(())
         });
         match outcome {
             Ok(()) => Ok(self.operation),
             Err(error) if matches!(self.operation.state, StackOperationState::Completed) => {
-                self.journal.delete_dropped_entities(&self.operation.id, None)?;
                 Err(error)
             }
             Err(error) => self.fail(error),
@@ -1387,6 +1384,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             self.record_restore_point()?;
             self.delete_backups()?;
             self.leave_pause()?;
+            self.journal.commit_dropped_entities(&self.operation.id)?;
             return self.transition(StackOperationState::Completed);
         }
         self.leave_pause()?;

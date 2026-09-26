@@ -269,6 +269,7 @@ struct RecordingJournal {
     operation: Option<StackOperation>,
     dropped: Vec<git_engine::RestackDroppedEntity>,
     drops_committed: bool,
+    drop_commit_calls: usize,
     drop_record_calls: usize,
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
@@ -323,6 +324,7 @@ fn terminal(state: &StackOperationState) -> bool {
 
 impl StackOperationJournal for RecordingJournal {
     fn commit_dropped_entities(&mut self, _: &StackOperationId) -> Result<(), Error> {
+        self.drop_commit_calls += 1;
         self.drops_committed = true;
         Ok(())
     }
@@ -3327,6 +3329,55 @@ fn a_crash_after_ref_cleanup_can_write_the_missing_completion() {
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(journal.recorded().state, StackOperationState::Completed);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_crash_after_drop_flip_recovers_without_duplicate_rows() {
+    let scenario = conflicted_tree_scenario("restack-drop-flip-crash");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    journal.dropped.push(seeded_drop(BRANCH_A));
+    assert_eq!(journal.dropped.len(), 1);
+    assert!(journal.listed_drops().is_empty());
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::CompletionCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_continue(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+    assert!(crash.is_err());
+    assert_eq!(journal.recorded().state, StackOperationState::Running);
+    assert_eq!(journal.drop_commit_calls, 1);
+    assert_eq!(journal.listed_drops().len(), 1);
+
+    let interrupted = journal.recorded().clone();
+    let completed = run_continue(&scenario, &interrupted, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.drop_commit_calls, 2);
+    assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 1);
+}
+
+#[test]
+fn completed_restack_repairs_pending_drop_rows() {
+    let scenario = conflicted_tree_scenario("restack-completed-pending-drops");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    journal.dropped.push(seeded_drop(BRANCH_A));
+    assert_eq!(journal.dropped.len(), 1);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.listed_drops().len(), 1);
+    journal.drops_committed = false;
+    assert!(journal.listed_drops().is_empty());
+
+    let repaired = run_continue(&scenario, &completed, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(repaired.state, StackOperationState::Completed);
+    assert_eq!(journal.recorded().state, StackOperationState::Completed);
+    assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 1);
 }
 
 #[test]

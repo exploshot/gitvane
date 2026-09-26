@@ -30,6 +30,32 @@ fn record() -> NewDroppedEntityChange {
 }
 
 #[tokio::test]
+async fn committing_dropped_entity_rows_twice_preserves_one_row() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
+    let pending =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert!(pending.is_empty());
+
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    let first =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(first.len(), 1);
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    let second =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].id, first[0].id);
+}
+
+#[tokio::test]
 async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
     let directory = tempfile::TempDir::new().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();

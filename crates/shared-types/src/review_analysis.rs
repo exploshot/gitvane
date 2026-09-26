@@ -6,8 +6,8 @@ use shared_errors::{Error, Result};
 use specta::Type;
 
 use crate::review_order::{
-    ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewRelation,
-    ReviewRelationEvidence, ReviewRole, ReviewSignalValue, ReviewStackCohesion,
+    ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
+    ReviewSignalValue, ReviewStackCohesion,
     MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS, MAX_REVIEW_RELATION_WEIGHT,
     MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT,
     UNRELATED_STACK_ID,

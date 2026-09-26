@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use git_engine::RepositoryWatchSnapshotReader;
 use providers_remote::{Cancellation, PendingInvalidation};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::{
@@ -85,7 +86,7 @@ impl DaemonWatchHub {
             if event.error.is_some() {
                 return queue.require_resync(queue.binding());
             }
-            queue.publish(queue.binding())
+            queue.publish_changes(queue.binding(), event.ref_changes)
         });
         Self { scope, scheduler, routes, native: Arc::new(native) }
     }
@@ -158,7 +159,9 @@ impl DaemonWatchHub {
                 return Ok(());
             }
             check_active(&repository, &cancelled)?;
-            let mut previous = self.snapshot(&repository, Arc::clone(&cancelled)).await?;
+            let (snapshot_reader, initial) =
+                self.open_snapshot(&repository, Arc::clone(&cancelled)).await?;
+            let mut previous = Arc::new(initial);
             if let Some(ready) = ready.take() {
                 ready.send(Ok(())).map_err(|_| invalid("remote watcher caller closed"))?;
             }
@@ -170,10 +173,22 @@ impl DaemonWatchHub {
                 let event = tokio::select! {
                     _ = stop.cancelled() => return Ok(()),
                     _ = repository.revoked() => return Ok(()),
-                    event = queue.next(queue.binding()) => event?,
+                    event = queue.next_coalesced(queue.binding()) => event?,
                 };
                 check_active(&repository, &cancelled)?;
-                let current = self.snapshot(&repository, Arc::clone(&cancelled)).await?;
+                let ref_changes = match &event {
+                    RemoteInvalidation::Changed { ref_changes, .. } => ref_changes.clone(),
+                    RemoteInvalidation::ResyncRequired { .. } => None,
+                };
+                let current = self
+                    .snapshot_after_changes(
+                        &repository,
+                        Arc::clone(&cancelled),
+                        Arc::clone(&snapshot_reader),
+                        Arc::clone(&previous),
+                        ref_changes,
+                    )
+                    .await?;
                 let (event, kind) =
                     build_invalidation(&previous, &current, event, queue.binding(), epoch)?;
                 let scope = Arc::clone(&self.scope);
@@ -203,7 +218,7 @@ impl DaemonWatchHub {
                     cancelled.store(true, Ordering::Release);
                 }
                 enqueued?;
-                previous = current;
+                previous = Arc::new(current);
                 if kind == InvalidationKind::ResyncRequired {
                     return Ok(());
                 }
@@ -280,10 +295,53 @@ impl DaemonWatchHub {
         Ok(())
     }
 
-    async fn snapshot(
+    async fn open_snapshot(
         &self,
         repository: &BoundRepository,
         cancelled: Arc<AtomicBool>,
+    ) -> Result<(Arc<Mutex<RepositoryWatchSnapshotReader>>, git_engine::RepositoryWatchSnapshot)>
+    {
+        let scope = Arc::clone(&self.scope);
+        let admission = repository.admission();
+        let authority = repository.clone();
+        let opening_cancelled = Arc::clone(&cancelled);
+        let reader = tokio::task::spawn_blocking(move || {
+            check_active(&authority, &opening_cancelled)?;
+            scope.validate_repository_admission(&admission)?;
+            let path = admission
+                .local()
+                .to_str()
+                .ok_or_else(|| invalid("repository path is not UTF-8"))?;
+            RepositoryWatchSnapshotReader::open(path).map(|reader| Arc::new(Mutex::new(reader)))
+        })
+        .await
+        .map_err(|_| invalid("remote snapshot reader initialization failed"))??;
+        let scope = Arc::clone(&self.scope);
+        let admission = repository.admission();
+        let authority = repository.clone();
+        let snapshot_reader = Arc::clone(&reader);
+        let snapshot = self
+            .scheduler
+            .run(GitOperationKind::Read, None, None, move |job| {
+                job.checkpoint()?;
+                check_active(&authority, &cancelled)?;
+                scope.validate_repository_admission(&admission)?;
+                snapshot_reader
+                    .lock()
+                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                    .snapshot()
+            })
+            .await?;
+        Ok((reader, snapshot))
+    }
+
+    async fn snapshot_after_changes(
+        &self,
+        repository: &BoundRepository,
+        cancelled: Arc<AtomicBool>,
+        reader: Arc<Mutex<RepositoryWatchSnapshotReader>>,
+        previous: Arc<git_engine::RepositoryWatchSnapshot>,
+        ref_changes: Option<Vec<String>>,
     ) -> Result<git_engine::RepositoryWatchSnapshot> {
         let scope = Arc::clone(&self.scope);
         let admission = repository.admission();
@@ -293,11 +351,10 @@ impl DaemonWatchHub {
                 job.checkpoint()?;
                 check_active(&authority, &cancelled)?;
                 scope.validate_repository_admission(&admission)?;
-                let path = admission
-                    .local()
-                    .to_str()
-                    .ok_or_else(|| invalid("repository path is not UTF-8"))?;
-                git_engine::repository_watch_snapshot(path)
+                reader
+                    .lock()
+                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                    .snapshot_after_changes(&previous, ref_changes.as_deref())
             })
             .await
     }
@@ -310,7 +367,7 @@ fn build_invalidation(
     epoch: u64,
 ) -> Result<(RepositoryInvalidation, InvalidationKind)> {
     let (sequence, mut kind) = match event {
-        RemoteInvalidation::Changed { sequence } => (sequence, InvalidationKind::Changed),
+        RemoteInvalidation::Changed { sequence, .. } => (sequence, InvalidationKind::Changed),
         RemoteInvalidation::ResyncRequired { sequence } => {
             (sequence, InvalidationKind::ResyncRequired)
         }

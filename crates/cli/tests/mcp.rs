@@ -100,11 +100,26 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
         if field.is_null() {
             return schema["additionalProperties"] != false;
         }
+        let valid_type = match field["type"].as_str() {
+            Some("boolean") => value.is_boolean(),
+            Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
+            Some("string") => value.is_string(),
+            Some("array") => value.is_array(),
+            _ => true,
+        };
+        if !valid_type {
+            return false;
+        }
         if !field["const"].is_null() && field["const"] != *value {
             return false;
         }
         if let Some(minimum) = field["minimum"].as_u64() {
             if !value.as_u64().is_some_and(|number| number >= minimum) {
+                return false;
+            }
+        }
+        if let Some(maximum) = field["maximum"].as_u64() {
+            if !value.as_u64().is_some_and(|number| number <= maximum) {
                 return false;
             }
         }
@@ -361,13 +376,23 @@ fn empty_path_arrays_are_rejected_like_clap() {
 }
 
 #[test]
-fn positional_array_limits_include_separator_and_required_options() {
+fn positional_array_limits_include_separator_and_other_options() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    for (name, field, fixed_words) in [("log", "refs", 1), ("lease.take", "command", 3)] {
+    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline"];
+    let log = Cli::command().find_subcommand("log").unwrap().clone();
+    let actual_options: BTreeSet<_> = log
+        .get_arguments()
+        .filter(|arg| arg.get_id().as_str() != "refs")
+        .map(|arg| arg.get_id().as_str())
+        .collect();
+    assert_eq!(actual_options, log_options.into_iter().collect());
+    for (name, field, fixed_words) in
+        [("log", "refs", log_options.len() + 1), ("lease.take", "command", 3)]
+    {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let limit = MAX_ARGUMENTS - fixed_words;
         assert_eq!(tool["inputSchema"]["properties"][field]["maxItems"], limit);
@@ -381,9 +406,25 @@ fn positional_array_limits_include_separator_and_required_options() {
         arguments[field] = json!(vec!["HEAD"; limit + 1]);
         assert!(!schema_accepts(&tool["inputSchema"], &arguments), "{name} accepts limit + 1");
     }
+    let log_limit = MAX_ARGUMENTS - log_options.len() - 1;
+    let all_options = json!({
+        "limit": 1,
+        "cursor": "snapshot:position",
+        "graph": true,
+        "author": "author",
+        "since": "yesterday",
+        "until": "today",
+        "oneline": true,
+        "refs": vec!["HEAD"; log_limit]
+    });
+    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    assert!(schema_accepts(&log_tool["inputSchema"], &all_options));
+    let mut too_many_options = all_options.clone();
+    too_many_options["refs"] = json!(vec!["HEAD"; log_limit + 1]);
+    assert!(!schema_accepts(&log_tool["inputSchema"], &too_many_options));
     let at_limit = server.send(&json!({
         "jsonrpc": "2.0", "id": 98, "method": "tools/call",
-        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS - 1]}}
+        "params": {"name": "log", "arguments": all_options}
     }));
     assert!(at_limit["error"].is_null(), "{at_limit}");
     let over_limit = server.send(&json!({
@@ -391,6 +432,60 @@ fn positional_array_limits_include_separator_and_required_options() {
         "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS]}}
     }));
     assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn worktree_remove_force_count_is_bounded_by_the_cli_limit() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 102, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let remove = tools.iter().find(|tool| tool["name"] == "worktree.remove").unwrap();
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["type"], "integer");
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["minimum"], 0);
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["maximum"], 2);
+    for force in [0, 1, 2] {
+        let arguments = json!({"path": "missing", "force": force});
+        assert!(schema_accepts(&remove["inputSchema"], &arguments));
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 104, "method": "tools/call",
+            "params": {"name": "worktree.remove", "arguments": arguments}
+        }));
+        assert!(response["error"].is_null(), "{response}");
+    }
+    for force in [json!(-1), json!(3), json!(MAX_ARGUMENTS), json!(true)] {
+        assert!(!schema_accepts(
+            &remove["inputSchema"],
+            &json!({"path": "missing", "force": force})
+        ));
+        let invalid = server.send(&json!({
+            "jsonrpc": "2.0", "id": 103, "method": "tools/call",
+            "params": {"name": "worktree.remove", "arguments": {"path": "missing", "force": force}}
+        }));
+        assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
+        assert_eq!(
+            invalid["error"]["message"],
+            "validation rejected input: invalid tool parameters"
+        );
+    }
+}
+
+#[test]
+fn worktree_remove_double_force_removes_a_locked_worktree() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "mcp-locked"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 105, "method": "tools/call",
+        "params": {"name": "worktree.remove", "arguments": {"path": path, "force": 2}}
+    }));
+    assert!(response["error"].is_null(), "{response}");
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert!(!std::path::Path::new(&path).exists());
 }
 
 #[test]

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use common::commit_all;
 use git2::{DiffOptions, Patch, Repository};
+use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
 const FILE_PATH: &str = "tracked.txt";
@@ -142,6 +143,33 @@ fn binary_diff_driver_matches_libgit2_patch() {
 #[test]
 fn text_diff_driver_matches_libgit2_patch() {
     assert_attribute_patch_matches_libgit2(Some(b"tracked.txt diff=custom\n"), Some(false), false);
+}
+
+#[test]
+fn invalid_diff_driver_binary_config_reports_error() {
+    let (directory, repo) = tracked_repo(ORIGINAL_TEXT, Some(b"tracked.txt diff=custom\n"));
+    repo.config()
+        .expect("config")
+        .set_str("diff.custom.binary", "not-a-boolean")
+        .expect("invalid driver binary setting");
+    std::fs::write(directory.path().join(FILE_PATH), b"same\nafter\n").expect("changed text");
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    let error = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
+        .expect_err("invalid driver binary setting must fail diff stats");
+    assert!(matches!(error, Error::Git { operation: "diff_count_config", .. }));
+
+    let stats = git_engine::get_diff_file_stats(
+        repo_path,
+        &DiffTarget::WorkdirToIndex,
+        &[FILE_PATH.to_string()],
+    )
+    .expect("selected file result");
+    assert_eq!(stats.len(), 1);
+    assert!(matches!(
+        stats.as_slice(),
+        [DiffFileStats::Unavailable { path, reason }]
+            if path == FILE_PATH && reason.contains("diff_count_config")
+    ));
 }
 
 #[test]

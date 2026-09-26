@@ -60,7 +60,11 @@ fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Er
                 .map(|entry| entry.value())
                 .transpose()
                 .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
-            match configured.and_then(|value| git2::Config::parse_bool(value).ok()) {
+            let binary = configured
+                .map(git2::Config::parse_bool)
+                .transpose()
+                .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
+            match binary {
                 Some(true) => {
                     options.force_binary(true);
                 }

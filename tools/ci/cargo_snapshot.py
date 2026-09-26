@@ -353,6 +353,54 @@ def clean_selection(arguments):
     scope = json.dumps({'selectors': selectors, 'environment_target': os.environ.get('CARGO_BUILD_TARGET'), 'configuration': cargo_configuration()}, sort_keys=True)
     return selectors, scope
 
+
+def artifact_command(arguments):
+    if arguments[0] not in ('build', 'test'):
+        return None
+    command = []
+    index = 0
+    while index < len(arguments) and arguments[index] != '--':
+        argument = arguments[index]
+        if argument == '--message-format':
+            if index + 1 >= len(arguments) or arguments[index + 1] == '--':
+                raise ValueError('--message-format requires a value')
+            index += 2
+            continue
+        if argument.startswith('--message-format='):
+            index += 1
+            continue
+        command.append(argument)
+        index += 1
+    if arguments[0] == 'test' and '--no-run' not in command:
+        command.append('--no-run')
+    command.append('--message-format=json-render-diagnostics')
+    return ['cargo', *command]
+
+
+def report_artifacts(command):
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, bufsize=1) as process:
+        for line in process.stdout:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                print(line, end='', file=sys.stderr, flush=True)
+                continue
+            if not isinstance(message, dict):
+                raise ValueError('Cargo progress message must be a JSON object')
+            if message.get('reason') == 'compiler-artifact':
+                target = message.get('target')
+                if not isinstance(target, dict) or not isinstance(target.get('name'), str):
+                    raise ValueError('Cargo compiler artifact has no target name')
+                print(f"cargo snapshot: artifact {target['name']}", file=sys.stderr, flush=True)
+            elif message.get('reason') == 'compiler-message':
+                diagnostic = message.get('message')
+                if isinstance(diagnostic, dict) and isinstance(diagnostic.get('rendered'), str):
+                    print(diagnostic['rendered'], end='', file=sys.stderr, flush=True)
+        status = process.wait()
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+
 def compile_snapshot(arguments):
     started = time.monotonic()
 
@@ -524,6 +572,9 @@ def compile_snapshot(arguments):
         trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
         cargo_started = time.monotonic()
         trace('cargo_start', command=arguments[0])
+        artifact_pass = artifact_command(arguments)
+        if artifact_pass is not None:
+            report_artifacts(artifact_pass)
         subprocess.run(['cargo', *arguments], check=True)
         trace('cargo_done', command=arguments[0], build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 

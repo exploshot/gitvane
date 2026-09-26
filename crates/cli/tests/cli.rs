@@ -229,3 +229,66 @@ fn remote_git_exit_preserves_status_and_output() {
     assert_eq!(failure.git_output(), Some(("", stderr)));
     assert_eq!(failure.code(), "git_exit");
 }
+
+#[cfg(unix)]
+#[test]
+fn remote_git_exit_marks_hook_stderr_omitted_after_prefix() {
+    use gitvane_cli::reply::Failure;
+    use shared_types::remote_protocol::{
+        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
+        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
+        REMOTE_PROTOCOL_VERSION,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    const RETAINED_STDERR_BYTES: usize = 64 * 1024;
+    const HOOK_STDERR_BYTES: usize = RETAINED_STDERR_BYTES + 1;
+    const TAG: &str = "flooded-tag";
+    const GIT_EXIT_CODE: u8 = 128;
+    const TRUNCATION_MARKER: &str = "[git stderr truncated: bytes omitted]";
+
+    let fixture = common::repository();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight(TAG, &commit, false).unwrap();
+    let hook = fixture.repo.path().join("hooks/reference-transaction");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  head -c {HOOK_STDERR_BYTES} /dev/zero | tr '\\000' x >&2\n  exit 1\nfi\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stock =
+        Command::new("git").args(["tag", "-d", TAG]).current_dir(&fixture.path).output().unwrap();
+    assert_eq!(stock.status.code(), Some(i32::from(GIT_EXIT_CODE)));
+    assert!(stock.stderr.len() > RETAINED_STDERR_BYTES);
+    let retained = String::from_utf8(stock.stderr[..RETAINED_STDERR_BYTES].to_vec()).unwrap();
+    assert!(retained.bytes().all(|byte| byte == b'x'));
+    let response = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::GitExit,
+            message: ProtocolText::try_from("Git command failed".to_owned()).unwrap(),
+            data: None,
+            git_exit: Some(RemoteGitExit {
+                exit_code: GIT_EXIT_CODE,
+                stdout: String::new(),
+                stderr: retained.clone(),
+                stdout_truncated: false,
+                stderr_truncated: true,
+            }),
+        },
+    };
+    let failure = Failure::from_rpc(response);
+    assert_eq!(failure.exit_code(), GIT_EXIT_CODE);
+    let (_, stderr) = failure.git_output().unwrap();
+    assert!(stderr.starts_with(&retained));
+    assert!(stderr[retained.len()..].contains(TRUNCATION_MARKER));
+}

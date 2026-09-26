@@ -21,6 +21,7 @@ const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
 const REMOTE_GIT_OPERATION: &str = "remote_git";
+const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
 
@@ -155,11 +156,16 @@ impl Failure {
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
         let error = failure.error;
         if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
+            let stderr = if git_exit.stderr_truncated {
+                format!("{}\n{TRUNCATED_GIT_STDERR_MARKER}\n", git_exit.stderr)
+            } else {
+                git_exit.stderr.clone()
+            };
             return Self::from(Error::GitExit {
                 operation: REMOTE_GIT_OPERATION,
                 exit_code: git_exit.exit_code,
                 stdout: git_exit.stdout.clone(),
-                stderr: git_exit.stderr.clone(),
+                stderr,
             });
         }
         if let (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) = (error.code, &error.data)

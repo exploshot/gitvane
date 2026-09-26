@@ -4,6 +4,7 @@ use workspace_runtime::transport::TransportOperation;
 
 pub mod dispatch;
 pub mod feedback;
+pub mod history_purge;
 
 use dispatch::{
     run_git_operation, run_repository_mutation, run_repository_operation, run_repository_read,
@@ -18,14 +19,14 @@ use shared_types::{
     FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
     HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
     OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
-    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeStateRead, WorktreeViewState,
+    PushOutcome, PushRefspecRequest, PushRequest, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
+    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
+    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
+    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -1243,6 +1244,28 @@ pub async fn push_branch(
     )
     .await?
     .into_push_branch()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn push_refspec(
+    repo_path: String,
+    request: PushRefspecRequest,
+    credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<PushOutcome, IpcError> {
+    run_repository_transport(
+        route(&window, &remote, &windows),
+        repo_path,
+        TransportOperation::PushRefspec { request },
+        Arc::clone(credentials.inner()),
+        None,
+    )
+    .await?
+    .into_push_refspec()
     .map_err(IpcError::from)
 }
 

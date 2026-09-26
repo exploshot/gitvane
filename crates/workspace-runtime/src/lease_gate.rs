@@ -63,6 +63,20 @@ impl LeaseMutationAdmission {
             }))
             .map_err(|error| map_lease_error(&registered, error))
     }
+
+    pub fn acquire_worker_lease(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        owner: &str,
+        task: &str,
+    ) -> Result<RepositoryLocalLeasePermit, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        backend
+            .try_acquire(repository_lease_request(&admission, owner, task)?)
+            .map_err(|error| map_lease_error(&admission, error))
+    }
 }
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,

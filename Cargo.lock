@@ -1897,6 +1897,7 @@ dependencies = [
  "openssl",
  "proc-macro2",
  "redb",
+ "regex",
  "rusqlite",
  "rustix",
  "serde",

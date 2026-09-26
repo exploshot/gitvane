@@ -22,12 +22,15 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 
 const props = withDefaults(defineProps<{ selectedKey?: string | null }>(), { selectedKey: null })
 
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] }>()
 
 const store = useRepositoryStore()
+const historyPurge = useHistoryPurgeStore()
 const { loadState, error, repoPath, status, stagingPending, stagingError } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
@@ -74,6 +77,7 @@ function fileActions(group: RepositoryStatusGroup, path: string): ContextMenuAct
     menuItem(verb, group === 'staged' ? STAGING_COPY.unstage : STAGING_COPY.stage),
     menuItem('inspect', labels.openDiff),
     menuItem('copy-path', labels.copyFilePath),
+    menuItem('purge-history', HISTORY_PURGE_COPY.action, true),
     menuSeparator('separator-files'),
     menuItem('ignore', labels.ignoreFile),
     disabledItem('stash', labels.stashFile, unavailable.fileStash),
@@ -92,6 +96,7 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
   if (action === 'stage' || action === 'unstage') await store.mutateFile(path, action)
   else if (action === 'inspect') emit('select', path, group)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'purge-history' && repoPath.value !== null) historyPurge.open(repoPath.value, [path])
   else if (action === 'ignore') await store.ignoreFile(path)
   else if (action === 'default-program' && repoPath.value !== null) await openWorkdirFile(repoPath.value, path)
   else if (action === 'finder' && repoPath.value !== null) await revealWorkdirFile(repoPath.value, path)

@@ -15,6 +15,7 @@ use shared_types::remote_workers::{
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
+use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
     execute_admitted_guarded_transport, TransportAuthority, TransportOperation,
@@ -28,7 +29,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
@@ -187,6 +188,7 @@ struct Forwarder {
     output: WorkerOutputReceiver,
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
+    repository_lease: Arc<RepositoryLocalLeasePermit>,
 }
 
 struct FrameStream {
@@ -278,6 +280,8 @@ pub struct DaemonReadBinding {
     watches: Option<DaemonWatchHub>,
     repositories: Arc<Vec<(ProtocolText, Arc<RepositoryAdmission>)>>,
     workers: Option<Arc<WorkerHost>>,
+    worker_repository_leases:
+        Arc<Mutex<BTreeMap<std::path::PathBuf, Weak<RepositoryLocalLeasePermit>>>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
 }
 
@@ -392,6 +396,7 @@ impl DaemonReadBinding {
             watches: None,
             repositories: Arc::new(Vec::new()),
             workers: None,
+            worker_repository_leases: Arc::new(Mutex::new(BTreeMap::new())),
             transport_credentials: None,
         }
     }
@@ -812,6 +817,23 @@ impl DaemonReadBinding {
             return Err(refusal(DUPLICATE_JOB));
         }
         stop.checkpoint()?;
+        let admission = bound.admission();
+        let mut repository_leases = lock(&self.worker_repository_leases)?;
+        let repository_lease =
+            match repository_leases.get(admission.common()).and_then(Weak::upgrade) {
+                Some(lease) => lease,
+                None => {
+                    let lease = Arc::new(gate.acquire_worker_lease(
+                        Arc::clone(&admission),
+                        &owner,
+                        task_id.as_str(),
+                    )?);
+                    repository_leases
+                        .insert(admission.common().to_path_buf(), Arc::downgrade(&lease));
+                    lease
+                }
+            };
+        drop(repository_leases);
         let (process, output) = start_owned_process(
             Arc::clone(&self.leases),
             worktree,
@@ -853,6 +875,7 @@ impl DaemonReadBinding {
             output,
             activation,
             _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
+            repository_lease,
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
@@ -861,8 +884,16 @@ impl DaemonReadBinding {
 }
 
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
-    let Forwarder { bound, key, mut stream, process, mut output, activation, _registration } =
-        forwarder;
+    let Forwarder {
+        bound,
+        key,
+        mut stream,
+        process,
+        mut output,
+        activation,
+        _registration,
+        repository_lease,
+    } = forwarder;
     let sink = bound.session.worker_output.clone();
     if activation.await.is_err() {
         process.cancel();
@@ -886,6 +917,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
+    drop(repository_lease);
     let failed = terminal.is_none()
         || matches!(
             waited,

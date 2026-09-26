@@ -26,20 +26,32 @@ fn fresh_keys_remain_available_after_previous_mark_capacity() {
 }
 
 #[test]
-fn full_ledger_recycles_oldest_mark_and_accepts_fresh_keys() {
+fn full_ledger_retains_oldest_sequence_and_accepts_fresh_keys() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     ledger.put("oldest", 1).unwrap();
     ledger.put("retained", 2).unwrap();
     ledger.put("fresh", 1).unwrap();
 
-    assert_eq!(ledger.get("oldest").unwrap(), None);
+    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
     assert_eq!(ledger.get("retained").unwrap(), Some(2));
     assert_eq!(ledger.get("fresh").unwrap(), Some(1));
 
     ledger.put("newest", 1).unwrap();
-    assert_eq!(ledger.get("retained").unwrap(), None);
+    assert_eq!(ledger.get("retained").unwrap(), Some(2));
     assert_eq!(ledger.get("fresh").unwrap(), Some(1));
     assert_eq!(ledger.get("newest").unwrap(), Some(1));
+}
+
+#[test]
+fn evicted_sequence_rejects_replay_and_allows_higher_sequence() {
+    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
+    ledger.put(FIRST_KEY, 3).unwrap();
+    ledger.put("second", 1).unwrap();
+    ledger.put("third", 1).unwrap();
+
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(3));
+    ledger.put(FIRST_KEY, 4).unwrap();
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(4));
 }
 
 #[test]

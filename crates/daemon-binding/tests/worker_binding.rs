@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agents::{
-    LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
+    LeaseError, LeaseId, LeaseService, LeaseStatus, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseHolder, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
@@ -24,6 +25,7 @@ use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
@@ -362,6 +364,34 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     assert_eq!(listed[0].lease_id, sleeper.as_str());
     assert_ne!(listed[0].lease_id, fast.as_str());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn running_worker_holds_repository_mutation_lease() -> TestResult {
+    let mut daemon = daemon().await?;
+    let grant = daemon.agent(0)?;
+    let lease = daemon.launched(&grant, SLEEPER, "task-lease", "lease-held").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.agents[0])?);
+    let backend = RepositoryLocalLeaseBackend::new(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+    )?;
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(UNKNOWN_LEASE)?,
+        "outside-process".to_owned(),
+        "mutation".to_owned(),
+    )?;
+    let request = RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        holder,
+    )?;
+    assert!(matches!(
+        backend.try_acquire(request),
+        Err(LeaseError::Occupied | LeaseError::RepositoryLeaseOccupied { .. })
+    ));
     daemon.disconnect_and_drain().await
 }
 

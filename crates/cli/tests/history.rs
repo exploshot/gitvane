@@ -1,0 +1,104 @@
+mod common;
+
+use clap::Parser;
+use common::{gv_in, json_in, repository};
+use gitvane_cli::{
+    commands::{history::HistoryCommand, Command},
+    Cli,
+};
+use serde_json::Value;
+use std::path::Path;
+
+#[test]
+fn history_tree_parses_every_action() {
+    let cases: &[&[&str]] = &[
+        &["gv", "history", "purge", ".env"],
+        &["gv", "history", "purge-undo", "purge-id"],
+        &["gv", "history", "purge-finalize", "purge-id"],
+        &["gv", "history", "purges"],
+    ];
+    let mut parsed = 0;
+    for case in cases {
+        let arguments = case.iter().copied();
+        let cli = Cli::try_parse_from(arguments).unwrap();
+        assert!(matches!(cli.command, Command::History { .. }));
+        parsed += 1;
+    }
+    assert_eq!(parsed, 4);
+}
+
+#[test]
+fn purge_options_preserve_explicit_ref_and_preview() {
+    let cli = Cli::try_parse_from([
+        "gv",
+        "history",
+        "purge",
+        ".env",
+        "--ref",
+        "refs/heads/main",
+        "--dry-run",
+        "--keep-empty",
+        "--add-to-gitignore",
+    ])
+    .unwrap();
+    let Command::History {
+        command: HistoryCommand::Purge { refs, dry_run, keep_empty, add_to_gitignore, paths, .. },
+    } = cli.command
+    else {
+        panic!("expected history purge");
+    };
+    assert_eq!(paths.len(), 1);
+    assert_eq!(refs, ["refs/heads/main"]);
+    assert!(dry_run && keep_empty && add_to_gitignore);
+}
+
+#[test]
+fn non_tty_purge_requires_yes() {
+    let fixture = repository();
+    let output = gv_in(&fixture.path, ["history", "purge", "tracked.txt"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires --yes"));
+}
+
+#[test]
+fn history_purges_has_structured_result() {
+    let fixture = repository();
+    let (status, reply) = json_in(&fixture.path, ["history", "purges"]);
+    assert_eq!(status, 0);
+    assert_eq!(reply["command"], "history.purges");
+    let result: &Value = &reply["result"];
+    assert_eq!(result["operation"], "historyPurges");
+    assert!(result["data"].as_array().is_some());
+}
+
+#[test]
+fn preview_reports_lfs_storage_limit_and_secret_rotation() {
+    let fixture = repository();
+    let output = gv_in(&fixture.path, ["history", "purge", "tracked.txt", "--dry-run"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("LFS object storage is untouched"));
+    assert!(text.contains("Rotate exposed secrets"));
+}
+
+#[test]
+fn directory_argument_matches_files_beneath_it() {
+    let fixture = repository();
+    std::fs::create_dir(fixture.path.join("secrets")).unwrap();
+    std::fs::write(fixture.path.join("secrets/.env"), "TOKEN=fixture\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("secrets/.env")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "secret", &tree, &[&parent]).unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+
+    let (status, reply) = json_in(&fixture.path, ["history", "purge", "secrets/", "--dry-run"]);
+    assert_eq!(status, 0, "{reply}");
+    assert!(reply["result"]["data"]["commitsScanned"].as_u64().unwrap() > 0);
+    assert!(reply["result"]["data"]["blobsRemoved"].as_u64().unwrap() > 0);
+}

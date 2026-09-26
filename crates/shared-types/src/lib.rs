@@ -36,6 +36,7 @@ mod validated_string;
 mod validation_helpers_tests;
 
 pub mod endpoint;
+pub mod history_purge;
 pub mod local_checks;
 pub mod local_merge;
 pub mod local_review;
@@ -921,7 +922,7 @@ pub struct PushRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushRefspecRequest {
     pub remote_name: String,

@@ -4,6 +4,7 @@ pub mod commit;
 pub mod conflicts;
 pub mod diff;
 pub mod graph;
+pub mod history;
 pub mod lease;
 pub mod log;
 pub mod merge;
@@ -36,6 +37,7 @@ const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
+const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -144,6 +146,11 @@ pub enum Command {
         limit: Option<u32>,
         #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
         cursor: Option<GraphCursor>,
+    },
+    #[command(about = HISTORY_ABOUT)]
+    History {
+        #[command(subcommand)]
+        command: history::HistoryCommand,
     },
     #[command(about = DIFF_ABOUT)]
     Diff {
@@ -400,6 +407,7 @@ async fn dispatch(
         }
         Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
+        Command::History { command } => history::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

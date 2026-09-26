@@ -17,9 +17,9 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
-        into_cred, is_scp_like_remote_url, sanitized_rejected_ref_name, scrubbed_detail,
-        url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,
-        FirstSeen,
+        into_cred, is_scp_like_remote_url, sanitized_rejected_ref_name, scrub_userinfo,
+        scrubbed_detail, url_without_userinfo, validated_fetch_refspec, validated_push_refspec,
+        CredentialAttempts, FirstSeen,
     },
     repository::{git_err, open_repository},
     validation::canonical_input_path,
@@ -88,6 +88,9 @@ const REMOTE_COMMAND: &str = "remote";
 const SHOW_COMMAND: &str = "show";
 const END_OF_OPTIONS: &str = "--";
 const PROCESS_EXIT_UNAVAILABLE: &str = "git remote show terminated without an exit code";
+const FETCH_URL_LABEL: &str = "Fetch URL";
+const PUSH_URL_LABEL: &str = "Push  URL";
+const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -145,7 +148,33 @@ pub fn show_remote(repo_path: &str, name: &str) -> Result<RemoteShowOutcome, Err
         operation: REMOTE_SHOW_OPERATION,
         detail: error.to_string(),
     })?;
-    Ok(RemoteShowOutcome { stdout, stderr, exit_code })
+    Ok(RemoteShowOutcome {
+        stdout: render_remote_show_output(&stdout),
+        stderr: scrub_userinfo(&stderr),
+        exit_code,
+    })
+}
+
+fn render_remote_show_output(output: &str) -> String {
+    let mut rendered = String::with_capacity(output.len());
+    for line in output.split_inclusive('\n') {
+        let (content, newline) = match line.strip_suffix('\n') {
+            Some(content) => (content, "\n"),
+            None => (line, ""),
+        };
+        match content.split_once(REMOTE_SHOW_FIELD_SEPARATOR) {
+            Some((label, url))
+                if matches!(label.trim_start(), FETCH_URL_LABEL | PUSH_URL_LABEL) =>
+            {
+                rendered.push_str(label);
+                rendered.push_str(REMOTE_SHOW_FIELD_SEPARATOR);
+                rendered.push_str(&url_without_userinfo(url));
+            }
+            _ => rendered.push_str(&scrub_userinfo(content)),
+        }
+        rendered.push_str(newline);
+    }
+    rendered
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

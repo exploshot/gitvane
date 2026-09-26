@@ -4,6 +4,10 @@ use common::{assert_failure, assert_success, gv_in, json_in, TRACKED};
 use std::process::{Command, Stdio};
 
 const UNTRACKED: &str = "new file.txt";
+const NESTED_UNTRACKED_ONE: &str = "untracked/one.txt";
+const NESTED_UNTRACKED_TWO: &str = "untracked/two.txt";
+const UNTRACKED_DIRECTORY: &str = "untracked/";
+const SHOW_UNTRACKED_FILES_CONFIG: &str = "status.showUntrackedFiles";
 const CONCURRENT_READERS: usize = 4;
 
 #[test]
@@ -30,6 +34,63 @@ fn status_reports_modified_and_untracked_entries_in_json_and_table() {
     assert!(text.contains(TRACKED));
     assert!(text.contains(UNTRACKED));
     assert_eq!(text.lines().count(), 1 + 2 + expected.len());
+}
+
+#[test]
+fn status_untracked_modes_match_stock_git_in_json_and_table() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    std::fs::create_dir(fixture.path.join("untracked")).unwrap();
+    for path in [NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO] {
+        std::fs::write(fixture.path.join(path), "new\n").unwrap();
+    }
+
+    for (mode, expected_paths) in [
+        ("no", vec![TRACKED]),
+        ("normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
+        ("all", vec![TRACKED, NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO]),
+        ("false", vec![TRACKED]),
+        ("true", vec![TRACKED, UNTRACKED_DIRECTORY]),
+    ] {
+        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
+        let stock = Command::new("git")
+            .current_dir(&fixture.path)
+            .args(["status", "--porcelain=v1"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            stock.status.code(),
+            Some(0),
+            "{mode}: {}",
+            String::from_utf8_lossy(&stock.stderr)
+        );
+        let stock_text = String::from_utf8(stock.stdout).unwrap();
+        let mut stock_paths: Vec<_> = stock_text.lines().map(|line| &line[3..]).collect();
+        stock_paths.sort_unstable();
+        let mut expected_paths = expected_paths;
+        expected_paths.sort_unstable();
+        assert_eq!(stock_paths, expected_paths, "stock git {mode}");
+
+        let (exit, reply) = json_in(&fixture.path, ["status"]);
+        assert_eq!(exit, 0, "gv status {mode}");
+        assert_success(&reply, "status", "status");
+        let entries = reply["result"]["data"]["entries"].as_array().unwrap();
+        let mut actual_paths: Vec<_> =
+            entries.iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+        actual_paths.sort_unstable();
+        assert_eq!(actual_paths, stock_paths, "gv status --json {mode}");
+
+        let human = gv_in(&fixture.path, ["status"]);
+        assert_eq!(human.status.code(), Some(0), "gv status {mode}");
+        let human_text = String::from_utf8(human.stdout).unwrap();
+        let mut human_paths: Vec<_> = human_text
+            .lines()
+            .skip(3)
+            .map(|line| line.split_whitespace().last().unwrap())
+            .collect();
+        human_paths.sort_unstable();
+        assert_eq!(human_paths, stock_paths, "gv status table {mode}");
+    }
 }
 
 #[test]
@@ -91,6 +152,7 @@ fn a_directory_without_a_repository_is_not_found_like_git() {
 #[test]
 fn status_discovers_repository_from_nested_directory() {
     let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, "all").unwrap();
     let nested = fixture.path.join("sub").join("nested");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(nested.join("file.txt"), "new\n").unwrap();
@@ -140,6 +202,7 @@ fn status_discovers_repository_from_nested_directory() {
 #[test]
 fn status_paths_match_git_from_subdirectory_for_both_relative_paths_settings() {
     let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, "all").unwrap();
     let nested = fixture.path.join("sub");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
@@ -215,6 +278,7 @@ fn repository_flag_discovers_from_a_nested_directory() {
 #[test]
 fn repository_flag_displays_paths_from_process_directory() {
     let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, "all").unwrap();
     let selected = fixture.path.join("selected");
     let other = fixture.path.join("other");
     let outside = tempfile::tempdir().unwrap();

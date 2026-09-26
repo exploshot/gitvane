@@ -137,6 +137,16 @@ pub(crate) fn existing_repo_file_metadata_raw(
     let root = canonical_repository_workdir(repo)?;
     let display = path.to_string_lossy();
     let unresolved = root.join(path);
+    match unresolved.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => return Ok(None),
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(Error::Validation {
+                reason: format!("path '{display}' metadata cannot be read: {err}"),
+            });
+        }
+    }
     let target = match unresolved.canonicalize() {
         Ok(target) => target,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -175,7 +185,7 @@ pub(crate) fn existing_repo_file_metadata_raw(
         }
     };
     if !metadata.is_file() {
-        return Err(Error::NonRegularFileAccessRefused { path: display.into_owned() });
+        return Ok(None);
     }
     Ok(Some(metadata))
 }

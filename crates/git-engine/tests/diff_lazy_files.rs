@@ -16,6 +16,87 @@ const CHANGED_CONTENT: &str = "after\n";
 const REFRESHED_CONTENT: &str = "after\nextra\n";
 const VANISHING_FILE: &str = "vanishing.txt";
 const SURVIVING_FILE: &str = "surviving.txt";
+const OUTSIDE_FILE: &str = "outside.txt";
+
+#[derive(Clone, Copy)]
+enum Replacement {
+    Directory,
+    OutsideSymlink,
+}
+
+fn assert_replaced_file_does_not_reject_list(replacement: Replacement) {
+    let directory = tempfile::tempdir().expect("temporary repository directory");
+    let outside = tempfile::tempdir().expect("temporary outside directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for path in [VANISHING_FILE, SURVIVING_FILE] {
+        write_file(directory.path(), path, INITIAL_CONTENT);
+    }
+    let mut index = repo.index().expect("index");
+    for path in [VANISHING_FILE, SURVIVING_FILE] {
+        index.add_path(std::path::Path::new(path)).expect("stage original file");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    for path in [VANISHING_FILE, SURVIVING_FILE] {
+        write_file(directory.path(), path, CHANGED_CONTENT);
+    }
+    let outside_file = outside.path().join(OUTSIDE_FILE);
+    std::fs::write(&outside_file, CHANGED_CONTENT).expect("outside file");
+
+    let repo_path = directory.path().to_str().expect("UTF-8 repository path");
+    let before = git_engine::list_diff_files(repo_path, &DiffTarget::WorkdirToIndex)
+        .expect("list files before replacement");
+    assert_eq!(before.len(), 2);
+    let checkpoints = Cell::new(0usize);
+    let files = git_engine::list_diff_files_filtered_with_checkpoint(
+        repo_path,
+        &DiffTarget::WorkdirToIndex,
+        false,
+        &|| {
+            checkpoints.set(checkpoints.get() + 1);
+            if checkpoints.get() == 1 {
+                let replaced = directory.path().join(VANISHING_FILE);
+                std::fs::remove_file(&replaced).expect("remove changed file");
+                match replacement {
+                    Replacement::Directory => {
+                        std::fs::create_dir(&replaced).expect("replace file with directory");
+                    }
+                    Replacement::OutsideSymlink => {
+                        std::os::unix::fs::symlink(&outside_file, &replaced)
+                            .expect("replace file with outside symlink");
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
+    .expect("list both changed files after replacement");
+    assert_eq!(files.len(), 2);
+    let replaced_before = before
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(VANISHING_FILE))
+        .expect("changed file before replacement");
+    let replaced_after = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(VANISHING_FILE))
+        .expect("changed file after replacement");
+    assert!(replaced_after.identity.is_some());
+    assert_ne!(replaced_before.identity, replaced_after.identity);
+    assert!(files
+        .iter()
+        .any(|file| file.new_path.as_deref() == Some(SURVIVING_FILE) && file.identity.is_some()));
+    assert_eq!(checkpoints.get(), files.len() + 1);
+}
+
+#[test]
+fn file_replaced_by_directory_after_diff_creation_does_not_reject_other_changed_files() {
+    assert_replaced_file_does_not_reject_list(Replacement::Directory);
+}
+
+#[test]
+fn file_replaced_by_outside_symlink_after_diff_creation_does_not_reject_other_changed_files() {
+    assert_replaced_file_does_not_reject_list(Replacement::OutsideSymlink);
+}
 
 #[test]
 fn file_removed_after_diff_creation_does_not_reject_other_changed_files() {

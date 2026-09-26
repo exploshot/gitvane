@@ -35,6 +35,34 @@ describe('GcReviewModeTabs', () => {
     expect(wrapper.emitted('update:mode')?.[0]).toEqual([mode])
   })
 
+  it('moves focus and selection with arrow, Home, and End keys', async () => {
+    expect(REVIEW_MODES).toHaveLength(2)
+    const wrapper = mount(GcReviewModeTabs, { props: { mode: REVIEW_MODES[0]! }, attachTo: document.body })
+    const controls = wrapper.findAll('[role="tab"]')
+    expect(controls).toHaveLength(REVIEW_MODES.length)
+    expect(controls.map((control) => control.attributes('tabindex'))).toEqual(['0', '-1'])
+
+    controls[0]!.element.focus()
+    await controls[0]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(controls[1]!.element)
+    expect(wrapper.emitted('update:mode')?.at(-1)).toEqual([REVIEW_MODES[1]])
+    await wrapper.setProps({ mode: REVIEW_MODES[1]! })
+    expect(controls.map((control) => control.attributes('tabindex'))).toEqual(['-1', '0'])
+
+    await controls[1]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(controls[0]!.element)
+    expect(wrapper.emitted('update:mode')?.at(-1)).toEqual([REVIEW_MODES[0]])
+    await wrapper.setProps({ mode: REVIEW_MODES[0]! })
+
+    await controls[0]!.trigger('keydown', { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(controls[1]!.element)
+    await controls[1]!.trigger('keydown', { key: 'Home' })
+    expect(document.activeElement).toBe(controls[0]!.element)
+    await controls[0]!.trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(controls[1]!.element)
+    wrapper.unmount()
+  })
+
   it('hints at the constellation only once a plan exists or is being prepared', () => {
     expect(tabs().find('.review-mode-hint').exists()).toBe(false)
     const ready = tabs({ planReady: true })

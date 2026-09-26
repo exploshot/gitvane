@@ -68,8 +68,8 @@ beforeEach(() => {
     ok({ id: 'saved-1', name: input.name, filter: input.filter, sortOrder: input.sortOrder, updatedAt: 5, origin: 'custom' }))
 })
 
-async function mountInbox() {
-  const wrapper = mount(GcPullRequestInbox)
+async function mountInbox(attachTo?: Element) {
+  const wrapper = mount(GcPullRequestInbox, attachTo === undefined ? {} : { attachTo })
   await flushPromises()
   return wrapper
 }
@@ -104,6 +104,25 @@ describe('GcPullRequestInbox', () => {
     expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['authored', 'reviewRequested'])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
     expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
+  })
+
+  it('selects and focuses each inbox bucket with arrow keys', async () => {
+    const wrapper = await mountInbox(document.body)
+    const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
+    tabs[0]!.element.focus()
+
+    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(document.activeElement).toBe(tabs[1]!.element)
+    expect(tabs[1]!.attributes('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
+
+    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
+    await flushPromises()
+    expect(document.activeElement).toBe(tabs[0]!.element)
+    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
   })
 
   it('shows a score chip whose breakdown names every signal with its weight and contribution', async () => {

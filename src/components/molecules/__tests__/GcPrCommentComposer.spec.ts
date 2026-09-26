@@ -36,6 +36,26 @@ describe('GcPrCommentComposer', () => {
     expect(standalone.findAll('.rv-composer-tabs button')).toHaveLength(2)
   })
 
+  it('selects and focuses the preview and write tabs with arrow keys', async () => {
+    const wrapper = mount(GcPrCommentComposer, { attachTo: document.body })
+    const tabs = wrapper.findAll('.rv-composer-tabs [role="tab"]')
+    expect(tabs).toHaveLength(2)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
+    tabs[0]!.element.focus()
+
+    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[1]!.element)
+    expect(tabs[1]!.attributes('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
+    expect(wrapper.find('.rv-composer-preview').exists()).toBe(true)
+
+    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tabs[0]!.element)
+    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.rv-composer-input').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('confirms before discarding an edited body and cancels outright when nothing was typed', async () => {
     const untouched = mount(GcPrCommentComposer, { props: { inline: true } })
     await untouched.get('.rv-composer').trigger('keydown', { key: 'Escape' })

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
@@ -469,10 +470,9 @@ fn test_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Relati
         let Some(candidates) = subjects.get(stem) else {
             continue;
         };
-        let Some(subject_index) = candidates
-            .iter()
-            .min_by_key(|index| (shared_directory(&files[**index].path, &file.path).len(), *index))
-        else {
+        let Some(subject_index) = candidates.iter().max_by_key(|index| {
+            (shared_directory(&files[**index].path, &file.path).len(), Reverse(**index))
+        }) else {
             continue;
         };
         let shared_prefix = shared_directory(&files[*subject_index].path, &file.path);

@@ -120,7 +120,7 @@ const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
 const RUST_MODULE_PREFIX: &str = "mod ";
-const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
+const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "pub use "];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 
@@ -143,6 +143,12 @@ pub(crate) struct HunkTokens {
     pub function_context: Option<String>,
     pub additions: u64,
     pub deletions: u64,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RustLineScope {
+    modules: Vec<String>,
+    external_module: Option<String>,
 }
 
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
@@ -317,10 +323,6 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
             if path.is_empty() {
                 return None;
             }
-            if *prefix == RUST_MODULE_PREFIX {
-                let declaration = remainder.get(path.len()..)?.trim_start();
-                return declaration.starts_with(';').then(|| (path.to_string(), true));
-            }
             Some((path.to_string(), false))
         }
         LanguageFamily::Script => {
@@ -355,6 +357,7 @@ enum RustCodeToken<'a> {
     Word(&'a str),
     OpenBrace,
     CloseBrace,
+    Semicolon,
     Other,
 }
 
@@ -381,6 +384,7 @@ fn rust_code_tokens(code: &str) -> Vec<RustCodeToken<'_>> {
         tokens.push(match bytes[index] {
             b'{' => RustCodeToken::OpenBrace,
             b'}' => RustCodeToken::CloseBrace,
+            b';' => RustCodeToken::Semicolon,
             _ => RustCodeToken::Other,
         });
         index += 1;
@@ -541,7 +545,7 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
+pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
     let mut scopes = Vec::new();
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
@@ -549,12 +553,16 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
     let mut awaiting_name = false;
     let mut pending_module = None;
     for line in source.lines() {
-        scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
+        scopes.push(RustLineScope {
+            modules: modules.iter().map(|(_, name)| name.clone()).collect(),
+            external_module: None,
+        });
+        let line_index = scopes.len() - 1;
         let code = rust_code_line(line, &mut state);
         for token in rust_code_tokens(&code) {
             match token {
                 RustCodeToken::Word(name) if awaiting_name => {
-                    pending_module = Some(name.to_string());
+                    pending_module = Some((line_index, name.to_string()));
                     awaiting_name = false;
                 }
                 RustCodeToken::Word("mod") => {
@@ -563,8 +571,14 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
                 }
                 RustCodeToken::OpenBrace => {
                     depth += 1;
-                    if let Some(name) = pending_module.take() {
+                    if let Some((_, name)) = pending_module.take() {
                         modules.push((depth, name));
+                    }
+                    awaiting_name = false;
+                }
+                RustCodeToken::Semicolon => {
+                    if let Some((start_line, name)) = pending_module.take() {
+                        scopes[start_line].external_module = Some(name);
                     }
                     awaiting_name = false;
                 }
@@ -589,7 +603,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
 pub(crate) fn tokenize_hunk(
     path: &str,
     hunk: &DiffHunk,
-    module_scopes: &[Vec<String>],
+    module_scopes: &[RustLineScope],
 ) -> Result<HunkTokens> {
     let family = language_family(path);
     let mut tokens =
@@ -602,24 +616,29 @@ pub(crate) fn tokenize_hunk(
             DiffLineOrigin::Context => continue,
         }
         if line.origin == DiffLineOrigin::Addition {
+            let line_scope = line
+                .new_lineno
+                .and_then(|number| number.checked_sub(1))
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| module_scopes.get(index));
             let inline_import =
                 (family == LanguageFamily::Rust).then(|| inline_module_import(content)).flatten();
             if let Some((specifier, module_declaration)) = inline_import
                 .as_ref()
                 .map(|(specifier, _)| (specifier.clone(), false))
                 .or_else(|| import_specifier(family, content))
+                .or_else(|| {
+                    (family == LanguageFamily::Rust)
+                        .then(|| line_scope.and_then(|scope| scope.external_module.clone()))
+                        .flatten()
+                        .map(|name| (name, true))
+                })
             {
                 let mut scope = if family == LanguageFamily::Rust {
-                    let index = line
-                        .new_lineno
-                        .and_then(|number| number.checked_sub(1))
-                        .and_then(|index| usize::try_from(index).ok())
-                        .ok_or_else(|| Error::Validation {
-                            reason: "review Rust import line has no valid source position"
-                                .to_string(),
-                        })?;
-                    module_scopes.get(index).cloned().ok_or_else(|| Error::Validation {
-                        reason: "review Rust import module scope is unavailable".to_string(),
+                    line_scope.map(|line| line.modules.clone()).ok_or_else(|| {
+                        Error::Validation {
+                            reason: "review Rust import module scope is unavailable".to_string(),
+                        }
                     })?
                 } else {
                     Vec::new()

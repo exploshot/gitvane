@@ -27,12 +27,12 @@ const FF_ONLY: &str = "only";
 pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Error> {
     let repo = open_repository(repo_path)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
-    match config.get_string(PULL_FF_CONFIG) {
+    let ff_merge = match config.get_string(PULL_FF_CONFIG) {
         Ok(value) if value == FF_ONLY => return Ok(Some(PullPolicy::FastForwardOnly)),
-        Ok(_) => {}
-        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Ok(_) => !config.get_bool(PULL_FF_CONFIG).map_err(|error| git_err(PULL, error))?,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
         Err(error) => return Err(git_err(PULL, error)),
-    }
+    };
     let head = repo.head().map_err(|error| git_err(PULL, error))?;
     if head.is_branch() {
         let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
@@ -47,6 +47,9 @@ pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Err
     match config.get_bool(PULL_REBASE_CONFIG) {
         Ok(true) => Ok(Some(PullPolicy::Rebase)),
         Ok(false) => Ok(Some(PullPolicy::Merge)),
+        Err(error) if error.code() == ErrorCode::NotFound && ff_merge => {
+            Ok(Some(PullPolicy::Merge))
+        }
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(git_err(PULL, error)),
     }
@@ -154,17 +157,17 @@ fn pull_branch_with_conflict_policy(
     if !tracking.starts_with(REMOTE_BRANCH_REF_PREFIX) {
         return Err(validation(INVALID_UPSTREAM));
     }
+    let refspecs = remote
+        .refspecs()
+        .filter(|spec| spec.direction() == git2::Direction::Fetch)
+        .map(|spec| spec.str().map(str::to_owned).map_err(|err| git_err(PULL, err)))
+        .collect::<Result<Vec<_>, _>>()?;
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
     if dirty(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
     }
-    let fetch = FetchRequest {
-        remote_name,
-        refspecs: vec![format!("+{merge_ref}:{tracking}")],
-        prune: false,
-        download_tags: true,
-    };
+    let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
     if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled)? {
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);

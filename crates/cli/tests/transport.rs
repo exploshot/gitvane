@@ -660,6 +660,53 @@ fn pull_without_policy_uses_explicit_merge_config_like_git() {
 }
 
 #[test]
+fn pull_without_policy_honors_pull_ff_false_like_git() {
+    const PULL_FF_KEY: &str = "pull.ff";
+    const PULL_FF_DISABLED: &str = "false";
+    const LOCAL_FILE: &str = "local-pull-ff-false.txt";
+    const LOCAL_CONTENT: &str = "local change\n";
+    const LOCAL_MESSAGE: &str = "local change";
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "pull-ff-false.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-pull-ff-false");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_str(PULL_FF_KEY, PULL_FF_DISABLED).unwrap();
+        config.set_str("user.name", common::AUTHOR).unwrap();
+        config.set_str("user.email", common::EMAIL).unwrap();
+        let parent = repository.head().unwrap().peel_to_commit().unwrap();
+        std::fs::write(repository.workdir().unwrap().join(LOCAL_FILE), LOCAL_CONTENT).unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(LOCAL_FILE)).unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        repository
+            .commit(Some("HEAD"), &signature, &signature, LOCAL_MESSAGE, &tree, &[&parent])
+            .unwrap();
+    }
+    let advanced = commit_in_bare(&bare, &branch, gv.head);
+    let stock_output =
+        ProcessCommand::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    let gv_output = common::gv_in(&gv.path, ["pull"]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    let stock_head = stock.head().unwrap().peel_to_commit().unwrap();
+    let gv_head = gv.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(stock_head.parent_count(), 2);
+    assert_eq!(gv_head.parent_count(), stock_head.parent_count());
+    assert_eq!(stock_head.parent_id(1).unwrap(), advanced);
+    assert_eq!(gv_head.parent_id(1).unwrap(), advanced);
+    assert_eq!(gv_head.tree_id(), stock_head.tree_id());
+}
+
+#[test]
 fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     let gv = common::repository();
     let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();

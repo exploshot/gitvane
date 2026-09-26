@@ -110,6 +110,25 @@ fn pull_follows_annotated_tags_according_to_remote_tag_option_like_git() {
 }
 
 #[test]
+fn pull_updates_other_configured_tracking_refs_like_git() {
+    const SIDE_REF: &str = "refs/heads/side";
+    const SIDE_TRACKING_REF: &str = "refs/remotes/origin/side";
+    let fixture = BareRemoteFixture::new("pull-configured-refspecs");
+    let stock_path = fixture.root().join("stock-pull-refspecs");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    stock.config().unwrap().set_bool("pull.rebase", false).unwrap();
+    let advanced = fixture.advance_remote();
+    fixture.remote.reference(SIDE_REF, advanced, true, "fixture").unwrap();
+    let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    assert_eq!(stock.refname_to_id(SIDE_TRACKING_REF).unwrap(), advanced);
+    assert_eq!(fixture.local.refname_to_id(SIDE_TRACKING_REF).unwrap(), advanced);
+    assert_eq!(fixture.local.head().unwrap().target(), stock.head().unwrap().target());
+}
+
+#[test]
 fn configured_merge_policy_merges_diverged_branches_like_git() {
     const LOCAL_FILE: &str = "local-only.txt";
     const LOCAL_CONTENT: &str = "local change\n";

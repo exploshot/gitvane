@@ -1,7 +1,8 @@
+use proc_macro2::{TokenStream, TokenTree};
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::Visit;
-use syn::{punctuated::Punctuated, Attribute, Meta, Token};
+use syn::{Attribute, Meta};
 
 const MIN_DAEMON_SOURCE_FILES: usize = 10;
 
@@ -14,24 +15,19 @@ impl<'ast> Visit<'ast> for TestAttributeVisitor {
     fn visit_attribute(&mut self, attribute: &'ast Attribute) {
         let path = attribute.path();
         if path.segments.last().is_some_and(|segment| segment.ident == "test")
-            || ((path.is_ident("cfg") || path.is_ident("cfg_attr"))
-                && contains_test_gate(&attribute.meta))
+            || matches!(&attribute.meta, Meta::List(list) if contains_test_ident(list.tokens.clone()))
         {
             self.found = true;
         }
     }
 }
 
-fn contains_test_gate(meta: &Meta) -> bool {
-    match meta {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .unwrap()
-            .iter()
-            .any(contains_test_gate),
-        Meta::NameValue(_) => false,
-    }
+fn contains_test_ident(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(ident) => ident == "test",
+        TokenTree::Group(group) => contains_test_ident(group.stream()),
+        _ => false,
+    })
 }
 
 fn contains_test_code(source: &str) -> bool {
@@ -83,5 +79,17 @@ fn parsed_attributes_detect_test_code_regardless_of_spacing_or_nesting() {
     }
     assert!(!contains_test_code(
         "const TEXT: &str = \"#[cfg(test)]\";\n#[cfg(feature = \"x\")] fn run() {}"
+    ));
+}
+
+#[test]
+fn cfg_attr_detects_nested_test_macro_on_source_function() {
+    assert!(contains_test_code("#[cfg_attr(feature = \"x\", tokio::test)] async fn check() {}"));
+}
+
+#[test]
+fn cfg_attr_allows_valid_non_meta_nested_arguments() {
+    assert!(!contains_test_code(
+        "#[cfg_attr(target_arch = \"x86_64\", repr(align(16)))] struct Aligned;"
     ));
 }

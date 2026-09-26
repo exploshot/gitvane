@@ -585,6 +585,74 @@ fn divergent_rebase_preserves_local_edit_to_replayed_path() {
 }
 
 #[test]
+fn divergent_rebase_reapplies_disjoint_edit_to_remote_changed_file_like_git() {
+    const BASE_CONTENT: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
+    const LOCAL_CONTENT: &str = "local\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
+    const REMOTE_CONTENT: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nremote\n";
+    const MERGED_CONTENT: &str = "local\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nremote\n";
+    const LOCAL_FILE: &str = "local.txt";
+    const FILE_MODE: i32 = 0o100644;
+    let fixture = BareRemoteFixture::new("pull-rebase-disjoint-same-file");
+    let parent = fixture.remote.head().unwrap().peel_to_commit().unwrap();
+    let blob = fixture.remote.blob(BASE_CONTENT.as_bytes()).unwrap();
+    let mut builder = fixture.remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
+    let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+    let signature = common::test_signature();
+    fixture
+        .remote
+        .commit(Some(MAIN_REF), &signature, &signature, "multiline base", &tree, &[&parent])
+        .unwrap();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let stock_path = fixture.root().join("stock-pull-rebase-disjoint");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&fixture.local, &stock] {
+        configure_committer(repository);
+        let before = repository.head().unwrap().target().unwrap();
+        write_file(repository.workdir().unwrap(), LOCAL_FILE, "committed local\n");
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(LOCAL_FILE)).unwrap();
+        index.write().unwrap();
+        drop(index);
+        commit_all(repository, "local commit", Some(before));
+        write_file(repository.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
+    }
+    let parent = fixture.remote.head().unwrap().peel_to_commit().unwrap();
+    let blob = fixture.remote.blob(REMOTE_CONTENT.as_bytes()).unwrap();
+    let mut builder = fixture.remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
+    let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+    let target = fixture
+        .remote
+        .commit(Some(MAIN_REF), &signature, &signature, "remote edit", &tree, &[&parent])
+        .unwrap();
+
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["pull", "--rebase", "--autostash"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let outcome = pull(&fixture, PullPolicy::Rebase);
+
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    let stock_head = stock.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_id(0).unwrap(), target);
+    assert_eq!(head.tree_id(), stock_head.tree_id());
+    for repository in [&fixture.local, &stock] {
+        assert_eq!(
+            std::fs::read_to_string(repository.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+            MERGED_CONTENT
+        );
+        let indexed = repository.index().unwrap().get_path(Path::new(TRACKED_FILE), 0).unwrap();
+        assert_eq!(repository.find_blob(indexed.id).unwrap().content(), REMOTE_CONTENT.as_bytes());
+    }
+}
+
+#[test]
 fn divergent_rebase_preserves_staged_and_unstaged_versions() {
     const STAGED_FILE: &str = "staged.txt";
     const STAGED_CONTENT: &str = "staged edit\n";

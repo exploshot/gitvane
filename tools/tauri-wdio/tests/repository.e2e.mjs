@@ -13,6 +13,7 @@ const MIN_DISTINCT_HUNKS = 2
 const WORKTREE_NAME = 'e2e-worktree'
 const WORKTREE_BRANCH = 'e2e-worktree-branch'
 const WORKTREE_PATH = join(repo, WORKTREE_NAME)
+const CLONE_CONSENT_TITLE = 'Confirm local clone'
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -24,6 +25,38 @@ const git = (...args) => gitAt(repo, ...args)
 async function worktreePaths() {
   const listing = await git('worktree', 'list', '--porcelain')
   return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length))
+}
+
+async function acceptCloneConsent() {
+  if (process.platform === 'darwin') {
+    await browser.waitUntil(async () => {
+      try {
+        await exec('osascript', ['-e',
+          'tell application "System Events" to tell process "ngg" to click button "Yes" of sheet 1 of window 1'])
+        return true
+      } catch (error) {
+        if (error.code !== 1) throw error
+        return false
+      }
+    })
+    return
+  }
+
+  if (process.platform !== 'linux') throw new Error(`Unsupported native dialog platform: ${process.platform}`)
+  let dialogWindow
+  await browser.waitUntil(async () => {
+    try {
+      const { stdout } = await exec('xdotool', ['search', '--onlyvisible', '--name', `^${CLONE_CONSENT_TITLE}$`])
+      const windows = stdout.trim().split('\n')
+      assert.equal(windows.length, 1, 'expected one local clone consent dialog')
+      dialogWindow = windows[0]
+      return true
+    } catch (error) {
+      if (error.code !== 1) throw error
+      return false
+    }
+  })
+  await exec('xdotool', ['windowfocus', '--sync', dialogWindow, 'key', '--clearmodifiers', 'alt+y'])
 }
 
 describe('real binary repository workflow', () => {
@@ -117,6 +150,7 @@ describe('real binary repository workflow', () => {
     await modal.$('[data-ui="clone-modal.local-url"]').setValue(repo)
     await modal.$('[data-ui="clone-modal.local-destination"]').setValue(clone)
     await modal.$('[data-ui="clone-modal.local-start"]').click()
+    await acceptCloneConsent()
     const open = await modal.$('[data-ui="clone-modal.local-open"]')
     await open.waitForDisplayed()
     assert.equal((await gitAt(clone, 'rev-parse', 'HEAD')).trim(), sourceHead)

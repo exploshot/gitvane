@@ -63,7 +63,7 @@ pub async fn run(
     let complete_history = limit.is_none() && cursor.is_none();
     let mut combined: Option<GraphPage> = None;
     let mut text = String::new();
-    walk(target, limit, cursor, graph, filter, oneline, refs, |page, rendered| {
+    walk(target, limit, cursor, graph, filter, oneline, refs, true, |page, rendered| {
         text.push_str(&rendered);
         if complete_history {
             match &mut combined {
@@ -94,7 +94,23 @@ pub async fn stream(
     refs: Vec<String>,
     mut emit: impl FnMut(&str) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    walk(target, None, None, graph, filter, oneline, refs, |_, rendered| emit(&rendered)).await
+    walk(target, None, None, graph, filter, oneline, refs, true, |_, rendered| emit(&rendered))
+        .await
+}
+
+pub async fn stream_json(
+    target: &Target,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    mut emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    walk(target, None, None, graph, filter, oneline, refs, false, |page, _| {
+        let output = Output::new(COMMAND, &ReadResult::GraphPage(page), String::new())?;
+        emit(&output)
+    })
+    .await
 }
 
 async fn walk(
@@ -105,6 +121,7 @@ async fn walk(
     filter: git_engine::LogFilter,
     oneline: bool,
     refs: Vec<String>,
+    render_text: bool,
     mut emit: impl FnMut(GraphPage, String) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let complete_history = limit.is_none() && cursor.is_none();
@@ -126,7 +143,8 @@ async fn walk(
         let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
         (LogSelection { refs, seed_filter, positive_refs }, None)
     };
-    let decorations = if graph || oneline { None } else { Some(decorations(target).await?) };
+    let decorations =
+        if !render_text || graph || oneline { None } else { Some(decorations(target).await?) };
     let mut cursor = cursor;
     loop {
         let request = GraphPageRequest {
@@ -158,23 +176,25 @@ async fn walk(
             page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
         let hint = if complete_history { None } else { page.next_cursor.as_ref().map(cursor_hint) };
         let mut text = String::new();
-        if graph || oneline {
-            let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
-            text.push_str(
-                &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
-            );
-            if let Some(cursor) = hint.as_deref() {
-                text.push_str(NEXT_PREFIX);
-                text.push_str(&views::sanitize(cursor));
-                text.push('\n');
+        if render_text {
+            if graph || oneline {
+                let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
+                text.push_str(
+                    &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
+                );
+                if let Some(cursor) = hint.as_deref() {
+                    text.push_str(NEXT_PREFIX);
+                    text.push_str(&views::sanitize(cursor));
+                    text.push('\n');
+                }
+            } else {
+                let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
+                text.push_str(&views::log(&page, decorations, hint.as_deref()));
             }
-        } else {
-            let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
-            text.push_str(&views::log(&page, decorations, hint.as_deref()));
-        }
-        if let Some(reason) = page.truncation {
-            if !complete_history || next.is_none() {
-                append_truncation(&mut text, reason);
+            if let Some(reason) = page.truncation {
+                if !complete_history || next.is_none() {
+                    append_truncation(&mut text, reason);
+                }
             }
         }
         emit(page, text)?;

@@ -50,16 +50,25 @@ fn default_log_includes_history_beyond_the_first_page() {
 
     let expected = git_log_shas(&fixture.path, &[]);
     assert_eq!(expected.len(), DEFAULT_LOG_HISTORY_COMMITS);
-    let (exit, reply) = json_in(&fixture.path, ["log"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "log", "graphPage");
-    let page = &reply["result"]["data"];
-    let nodes = page["nodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), expected.len());
-    let actual = nodes.iter().map(|node| node["sha"].as_str().unwrap()).collect::<Vec<_>>();
+    let json = gv_in(&fixture.path, ["--json", "log"]);
+    assert!(json.status.success(), "{}", String::from_utf8_lossy(&json.stderr));
+    let replies = serde_json::Deserializer::from_slice(&json.stdout)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(replies.len(), DEFAULT_LOG_HISTORY_COMMITS.div_ceil(log::DEFAULT_LIMIT as usize));
+    for reply in &replies {
+        assert_success(reply, "log", "graphPage");
+    }
+    let actual = replies
+        .iter()
+        .flat_map(|reply| reply["result"]["data"]["nodes"].as_array().unwrap())
+        .map(|node| node["sha"].as_str().unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(actual, expected.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(page["hasMore"], false);
-    assert!(page["nextCursor"].is_null());
+    let last = &replies[replies.len() - 1]["result"]["data"];
+    assert_eq!(last["hasMore"], false);
+    assert!(last["nextCursor"].is_null());
 
     let human = gv_in(&fixture.path, ["log"]);
     assert!(human.status.success());
@@ -118,8 +127,54 @@ async fn complete_log_emits_the_first_page_before_reading_the_rest() {
     target.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn complete_json_log_emits_the_first_page_before_reading_the_rest() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+    let target =
+        Target::open(&GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() })
+            .await
+            .unwrap();
+    let mut pages = Vec::new();
+    let result = log::stream_json(
+        &target,
+        false,
+        git_engine::LogFilter::default(),
+        false,
+        Vec::new(),
+        |output| {
+            pages.push(output.result.clone());
+            Err(Failure::Local(shared_errors::Error::Validation {
+                reason: "stop after first page".to_owned(),
+            }))
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["data"]["nodes"].as_array().unwrap().len(), log::DEFAULT_LIMIT as usize);
+    assert_eq!(pages[0]["data"]["hasMore"], true);
+    target.close().await.unwrap();
+}
+
 #[test]
-fn complete_log_reports_the_terminal_node_budget() {
+fn complete_log_continues_past_the_graph_node_budget() {
     let fixture = common::repository();
     let cap = git_engine::GraphPageLimits::default().max_nodes;
     assert!(cap > DEFAULT_LOG_HISTORY_COMMITS);
@@ -152,10 +207,11 @@ fn complete_log_reports_the_terminal_node_budget() {
         .status()
         .unwrap();
     assert!(status.success());
-    output.seek(SeekFrom::End(-128)).unwrap();
-    let mut tail = String::new();
-    output.read_to_string(&mut tail).unwrap();
-    assert!(tail.contains("truncated: node budget exhausted\n"), "{tail}");
+    output.seek(SeekFrom::Start(0)).unwrap();
+    let mut text = String::new();
+    output.read_to_string(&mut text).unwrap();
+    assert_eq!(text.lines().count(), cap + 1);
+    assert!(!text.contains("truncated: node budget exhausted"));
 }
 
 #[cfg(unix)]

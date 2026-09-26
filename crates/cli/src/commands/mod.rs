@@ -316,6 +316,35 @@ pub async fn stream_log(
     Ok(())
 }
 
+pub async fn stream_log_json(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
+        command
+    else {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    };
+    let target = Target::open(global).await?;
+    let result = log::stream_json(
+        &target,
+        graph,
+        git_engine::LogFilter { author, since, until },
+        oneline,
+        refs,
+        emit,
+    )
+    .await;
+    let closed = target.close().await;
+    result?;
+    closed?;
+    Ok(())
+}
+
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
     run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
 }

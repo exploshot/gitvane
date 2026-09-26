@@ -217,6 +217,25 @@ describe('savedPrViews store', () => {
     expect(store.mutationPending).toBe(false)
   })
 
+  it('reports a save as stale when the account changes during its reload', async () => {
+    const oldReload = deferred<unknown>()
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(oldReload.promise)
+
+    const saving = store.save({ id: null, name: 'Old', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    await vi.waitFor(() => expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2))
+    expect(mockCommands.listSavedPrViews.mock.calls[1][0]).toBe(SAVED_PR_VIEW_ACCOUNT_ID)
+
+    store.setAccount('account-2')
+    await flushPromises()
+    expect(store.mutationPending).toBe(false)
+
+    oldReload.resolve({ status: 'ok', data: savedPrViewPage() })
+    expect(await saving).toBe(false)
+    expect(store.providerAccountId).toBe('account-2')
+    expect(store.selectedViewId).toBeNull()
+  })
+
   it('reports a refused reorder without rewriting the listed order', async () => {
     const store = await loadedStore()
     const before = store.orderedIds

@@ -86,10 +86,10 @@ function reset(): void {
 
 watch(() => [props.open, props.entry] as const, ([open]) => { if (open) reset() }, { immediate: true })
 
-watch([() => props.open, query], ([open, next]) => {
+watch([() => props.open, query, () => store.providerAccountId], ([open, next, accountId]) => {
   debouncedPreview.cancel()
   previewGeneration++
-  if (!open || next === null) {
+  if (!open || next === null || accountId === null) {
     preview.value = null
     previewing.value = false
     return

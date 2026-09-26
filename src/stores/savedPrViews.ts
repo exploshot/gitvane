@@ -190,7 +190,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (generation !== this.generation) return false
       apply?.(result)
       await this.load()
-      return true
+      return generation === this.generation
     },
     async reorder(id: string, offset: number): Promise<boolean> {
       if (!this.reorderable) return false

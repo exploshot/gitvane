@@ -858,6 +858,19 @@ impl SqlStore {
         .await
     }
 
+    pub async fn find_repository_provider_link_by_local_repository(
+        &self,
+        local_repository_id: RecordId,
+    ) -> Result<Option<RepositoryProviderLinkRecord>> {
+        self.call(move |connection| {
+            store::find_repository_provider_link_by_local_repository(
+                connection,
+                &local_repository_id,
+            )
+        })
+        .await
+    }
+
     pub async fn persist_repository_provider_link(
         &self,
         repository: RepositoryRecord,

@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
 const UNKNOWN_LEASE_OWNER: &str = "unknown";
@@ -55,11 +54,17 @@ impl LeaseMutationAdmission {
     }
     pub fn register(&self, admission: Arc<RepositoryAdmission>) -> Result<WorktreeHandle, Error> {
         self.scope.validate_repository_admission(&admission)?;
+        let repository_path = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: "worktree path is not UTF-8".to_owned() })?;
+        let advisory_directory = git_engine::worktree_metadata_directory(repository_path)?;
         let registered = Arc::clone(&admission);
         self.leases
             .register_worktree(Arc::new(PinnedAuthority {
                 scope: Arc::clone(&self.scope),
                 admission,
+                advisory_directory,
             }))
             .map_err(|error| map_lease_error(&registered, error))
     }
@@ -67,6 +72,7 @@ impl LeaseMutationAdmission {
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
+    advisory_directory: PathBuf,
 }
 impl WorktreeAuthority for PinnedAuthority {
     fn canonical_path(&self) -> &Path {
@@ -74,6 +80,9 @@ impl WorktreeAuthority for PinnedAuthority {
     }
     fn common_repository_path(&self) -> &Path {
         self.admission.common()
+    }
+    fn advisory_directory(&self) -> Option<&Path> {
+        Some(&self.advisory_directory)
     }
     fn validate(&self) -> Result<(), LeaseError> {
         self.scope
@@ -248,8 +257,7 @@ pub(crate) fn repository_lease_request(
     task: &str,
 ) -> Result<RepositoryLeaseAcquire, Error> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| Error::Validation { reason: LEASE_IDENTITY_UNAVAILABLE.to_owned() })?;
+    getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
     let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let lease_id =
         LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
@@ -298,11 +306,11 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             Error::RepositoryLeaseMalformedControlRecord { reason }
         }
         LeaseError::NotFound => Error::RepositoryLeaseNotFound,
-        error @ (LeaseError::ForeignOwner
-        | LeaseError::Capacity
-        | LeaseError::InvalidInput
-        | LeaseError::InvalidClock
-        | LeaseError::GenerationExhausted
-        | LeaseError::RandomUnavailable) => Error::Validation { reason: error.to_string() },
+        LeaseError::ForeignOwner => Error::RepositoryLeaseForeignOwner,
+        LeaseError::Capacity => Error::RepositoryLeaseCapacity,
+        LeaseError::InvalidInput => Error::RepositoryLeaseInvalidInput,
+        LeaseError::InvalidClock => Error::RepositoryLeaseInvalidClock,
+        LeaseError::GenerationExhausted => Error::RepositoryLeaseGenerationExhausted,
+        LeaseError::RandomUnavailable => Error::RepositoryLeaseRandomUnavailable,
     }
 }

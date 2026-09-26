@@ -1464,6 +1464,12 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
             IpcErrorCode::RepositoryLeaseMalformedControlRecord,
         ),
         ("repository_lease_not_found", IpcErrorCode::RepositoryLeaseNotFound),
+        ("repository_lease_foreign_owner", IpcErrorCode::RepositoryLeaseForeignOwner),
+        ("repository_lease_capacity", IpcErrorCode::RepositoryLeaseCapacity),
+        ("repository_lease_invalid_input", IpcErrorCode::RepositoryLeaseInvalidInput),
+        ("repository_lease_invalid_clock", IpcErrorCode::RepositoryLeaseInvalidClock),
+        ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
+        ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
         ("git_exit", IpcErrorCode::Git),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];

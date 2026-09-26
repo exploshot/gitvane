@@ -1,7 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS } from '@/constants/graphWorkspace'
+import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
@@ -61,6 +61,28 @@ function mountCanvas(rows: CommitGraphRow[], edgeRows = rows, rowOffset = 0, lan
 }
 
 describe('GcCommitGraphCanvas', () => {
+  it('gives every adjacent visible lane a distinct colour', () => {
+    expect(COMMIT_GRAPH_LANE_COLORS.length).toBeGreaterThanOrEqual(COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
+    for (let lane = 1; lane < COMMIT_GRAPH_VISIBLE_LANE_LIMIT; lane += 1) {
+      expect(COMMIT_GRAPH_LANE_COLORS[lane]).not.toBe(COMMIT_GRAPH_LANE_COLORS[lane - 1])
+    }
+  })
+
+  it('draws a WIP connector vertically in its HEAD lane', () => {
+    const lane = 2
+    const head: CommitGraphRow = { sha: 'head', row: 1, lane, edges: [] }
+    const wip: CommitGraphRow = { sha: 'worktree:/topic', row: 0, lane, worktree: true,
+      edges: [{ parentSha: head.sha, parentRow: head.row, parentLane: lane }] }
+    const rows = [wip, head]
+    const wrapper = mountCanvas(rows)
+    expect(context.arc.mock.calls.length).toBe(wrapper.props('rows').length)
+    const x = lane * COMMIT_GRAPH_LANE_WIDTH_PX + COMMIT_GRAPH_LANE_WIDTH_PX / 2
+    expect(context.moveTo).toHaveBeenCalledWith(x, COMMIT_ROW_HEIGHT_PX / 2)
+    expect(context.lineTo).toHaveBeenCalledWith(x, COMMIT_ROW_HEIGHT_PX * 1.5)
+    expect(context.bezierCurveTo).not.toHaveBeenCalled()
+    expect(context.setLineDash).toHaveBeenCalledWith(GRAPH_WIP_DASH)
+  })
+
   it('deduplicates identical projected strokes for thousands of spanning overflow edges', () => {
     const population = 10_000
     const edgeRows: CommitGraphRow[] = Array.from({ length: population }, (_, index) => ({

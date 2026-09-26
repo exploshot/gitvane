@@ -2,6 +2,32 @@ use git_engine::{IndexLockWait, SystemIndexLockWait};
 use shared_errors::Error;
 use std::path::Path;
 
+const CONCURRENT_JITTER_WORKERS: usize = 8;
+const JITTER_SAMPLES_PER_WORKER: usize = 64;
+const FULL_JITTER_CEILING_MILLIS: u64 = 300;
+const LOW_JITTER_QUARTILE: u64 = FULL_JITTER_CEILING_MILLIS / 4;
+const HIGH_JITTER_QUARTILE: u64 = FULL_JITTER_CEILING_MILLIS * 3 / 4;
+
+#[test]
+fn concurrent_retry_waits_sample_both_ends_of_the_full_jitter_window() {
+    let handles = (0..CONCURRENT_JITTER_WORKERS)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let mut source = SystemIndexLockWait;
+                (0..JITTER_SAMPLES_PER_WORKER)
+                    .map(|_| source.jitter_millis(FULL_JITTER_CEILING_MILLIS).unwrap())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect::<Vec<_>>();
+    let waits = handles.into_iter().flat_map(|handle| handle.join().unwrap()).collect::<Vec<_>>();
+    assert_eq!(waits.len(), CONCURRENT_JITTER_WORKERS * JITTER_SAMPLES_PER_WORKER);
+    assert!(waits.len() >= 2);
+    assert!(waits.iter().all(|delay| *delay <= FULL_JITTER_CEILING_MILLIS));
+    assert!(waits.iter().any(|delay| *delay <= LOW_JITTER_QUARTILE));
+    assert!(waits.iter().any(|delay| *delay >= HIGH_JITTER_QUARTILE));
+}
+
 #[derive(Default)]
 struct Wait {
     ceilings: Vec<u64>,

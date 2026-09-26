@@ -26,7 +26,6 @@ export const GRAPH_WORKSPACE_COPY = {
   modified: (count: number) => `${count} modified files`,
   added: (count: number) => `${count} added files`,
   deleted: (count: number) => `${count} deleted files`,
-  workingTree: 'Working tree',
   current: 'Current workspace',
   inspect: (path: string) => `Inspect working changes in ${path}`,
   history: 'Commit history',

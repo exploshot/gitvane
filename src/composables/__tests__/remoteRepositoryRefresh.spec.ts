@@ -43,6 +43,20 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 describe('remote invalidation in the existing tab controller', () => {
+  it('accepts scoped reconnect events and refuses a mismatched replacement catalog', () => {
+    const old = { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION }
+    const nextSession = 'session_b_1234567'
+    const catalog = { schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_67890',
+      daemonVersion: 'daemon-1', repositories: [{
+        endpoint: `remote://${nextSession.length}-${nextSession}-incarnation_67890/${GRANT}`,
+        grantId: GRANT, label: 'gitvane',
+      }] }
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnecting' } })).toBe(true)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnected', catalog } })).toBe(true)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnected', catalog: {
+      ...catalog, repositories: [{ ...catalog.repositories[0], endpoint: ENDPOINT }],
+    } } })).toBe(false)
+  })
   it('coalesces scoped native events without local watcher or token polling and retains exact u64 order', async () => {
     const { refresh } = setup()
     await flushPromises()

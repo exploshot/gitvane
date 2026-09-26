@@ -68,6 +68,17 @@ describe('repository commands', () => {
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
     expect(actions.commitOutput.value).toEqual([])
   })
+  it('does not show hook output from a commit completed after leaving its tab', async () => {
+    const { actions, repository } = setup()
+    let finish!: (value: unknown) => void
+    mocks.createCommit.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    repository.activeTabId = 'other-tab'
+    await nextTick()
+    finish({ status: 'ok', data: { commitOid: sha, stdout: 'old tab hook output' } })
+    expect(await pending).toBe(false)
+    expect(actions.commitOutput.value).toEqual([])
+  })
   it('does not refresh or show old completion on another repository', async () => {
     const { actions, repository, refresh } = setup()
     let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void

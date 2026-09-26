@@ -39,6 +39,12 @@ pub enum IpcErrorCode {
     RepositoryLeaseFenced,
     RepositoryLeaseMalformedControlRecord,
     RepositoryLeaseNotFound,
+    RepositoryLeaseForeignOwner,
+    RepositoryLeaseCapacity,
+    RepositoryLeaseInvalidInput,
+    RepositoryLeaseInvalidClock,
+    RepositoryLeaseGenerationExhausted,
+    RepositoryLeaseRandomUnavailable,
     RepositoryLeaseHandoffRefused,
     WorktreeLockedByAgent,
     AgentLeaseNotFound,
@@ -211,6 +217,12 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryLeaseFenced { .. } => RepositoryLeaseFenced,
     shared_errors::Error::RepositoryLeaseMalformedControlRecord { .. } => RepositoryLeaseMalformedControlRecord,
     shared_errors::Error::RepositoryLeaseNotFound => RepositoryLeaseNotFound,
+    shared_errors::Error::RepositoryLeaseForeignOwner => RepositoryLeaseForeignOwner,
+    shared_errors::Error::RepositoryLeaseCapacity => RepositoryLeaseCapacity,
+    shared_errors::Error::RepositoryLeaseInvalidInput => RepositoryLeaseInvalidInput,
+    shared_errors::Error::RepositoryLeaseInvalidClock => RepositoryLeaseInvalidClock,
+    shared_errors::Error::RepositoryLeaseGenerationExhausted => RepositoryLeaseGenerationExhausted,
+    shared_errors::Error::RepositoryLeaseRandomUnavailable => RepositoryLeaseRandomUnavailable,
     shared_errors::Error::RepositoryPathUnavailable { .. } => RepositoryPathUnavailable,
     shared_errors::Error::GitDirectoryAccessRefused { .. } => GitDirectoryAccessRefused,
     shared_errors::Error::NonRegularFileAccessRefused { .. } => NonRegularFileAccessRefused,
@@ -277,11 +289,11 @@ define_ipc_error_codes! {
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<IpcRefusal>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
 }
 

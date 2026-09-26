@@ -448,7 +448,7 @@ fn cached_renames_keep_unrelated_missing_blob_out_of_selected_diff() {
 }
 
 #[test]
-fn uncached_rename_lookup_reports_missing_blob() {
+fn uncached_rename_lookup_reports_unrelated_missing_blob() {
     const SELECTED: &str = "selected-addition.txt";
     const VANISHED: &str = "unrelated-source.txt";
     const RENAMED: &str = "unrelated-destination.txt";
@@ -475,8 +475,44 @@ fn uncached_rename_lookup_reports_missing_blob() {
     assert!(object.exists());
     std::fs::remove_file(object).unwrap();
     let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
-    let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, SELECTED);
-    assert!(matches!(result, Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })));
+    assert!(matches!(
+        git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, SELECTED),
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
+}
+
+#[test]
+fn selected_rename_reports_similarity_failure_instead_of_showing_an_addition() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, OLD_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    rename_without_edit(&repo, temp.path());
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
 }
 
 #[test]
@@ -498,5 +534,8 @@ fn selected_rename_reports_missing_similarity_object() {
     std::fs::remove_file(object_path).unwrap();
     let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
     let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH);
-    assert!(matches!(result, Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })));
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
 }

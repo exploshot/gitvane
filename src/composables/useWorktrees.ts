@@ -29,7 +29,7 @@ export const IPC_ERROR_CODES = [
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',
-  'dependency_insights_rejected', 'pull_request_start_refused', 'branch_integration',
+  'dependency_insights_rejected', 'pull_request_start_refused', 'branch_integration', 'review_partially_submitted',
   'credential_file_refused',
   'worktree_remove_dirty', 'worktree_not_a_working_tree', 'worktree_remove_locked',
 ] as const satisfies readonly IpcErrorCode[]

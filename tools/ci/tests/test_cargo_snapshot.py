@@ -71,8 +71,8 @@ else:
         for name in json.loads(os.environ.get('FAKE_ARTIFACTS', '[]')):
             print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': name}}), flush=True)
     if args[0] == 'test' and '--no-run' not in args and os.environ.get('HANG_TEST'):
-        print('fake test started', file=sys.stderr, flush=True)
         (root / 'test-started').touch()
+        print('fake test started', file=sys.stderr, flush=True)
         import time
         time.sleep(30)
     if os.environ.get('FAIL_BUILD'):
@@ -143,11 +143,12 @@ class CargoSnapshotTests(unittest.TestCase):
             deadline = time.monotonic() + PROCESS_START_TIMEOUT_SECONDS
             while b'fake test started\n' not in observed and time.monotonic() < deadline:
                 ready, _, _ = select.select([process.stderr], [], [], 0.1)
-                if ready:
-                    observed += os.read(process.stderr.fileno(), PIPE_READ_BYTES)
+                chunk = os.read(process.stderr.fileno(), PIPE_READ_BYTES) if ready else None
+                if chunk:
+                    observed += chunk
                 elif process.poll() is not None:
                     break
-            self.assertTrue((self.root / 'test-started').exists())
+            self.assertTrue((self.root / 'test-started').exists(), observed.decode(errors='replace'))
             self.assertIn(b'fake test started\n', observed)
             ready, _, _ = select.select([process.stderr], [], [], SILENCE_SAMPLE_SECONDS)
             self.assertFalse(ready, 'Snapshot produced progress while the test process was silent')

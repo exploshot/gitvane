@@ -973,12 +973,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_repository: (): { kind: 'local'; path: string } | null => control.dialogPath === null
     ? null
     : { kind: 'local', path: control.dialogPath },
-  canonicalize_repository_path: (args): string => {
-    if (typeof args?.path !== 'string' || args.path.length === 0) {
-      throw new Error('canonicalize_repository_path requires a path')
-    }
-    return args.path
-  },
+  canonicalize_repository_path: (args): string => typeof args?.path === 'string' ? args.path : DEFAULT_PATH,
   list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
   revoke_repository_grant: (): boolean => false,
   resolve_repository_provider_link: (): ForwardRepositoryLinkOutcome => ({

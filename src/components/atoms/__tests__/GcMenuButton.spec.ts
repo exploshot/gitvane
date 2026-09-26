@@ -132,6 +132,23 @@ describe('GcMenuButton', () => {
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
   })
 
+  it('keeps a height-limited panel open while it scrolls so lower actions remain reachable', async () => {
+    const wrapper = mountMenu()
+    await open(wrapper)
+    const panel = panelElement()
+    if (panel === null) throw new Error('panel is not rendered')
+    expect(panel.style.maxHeight).toContain('100vh')
+    panel.scrollTop = PANEL_HEIGHT
+    panel.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(panelElement()).toBe(panel)
+    const enabled = items()
+    expect(enabled).toHaveLength(2)
+    click(enabled[1])
+    await nextTick()
+    expect(panelElement()).toBeNull()
+  })
+
   it('closes on an outside pointerdown', async () => {
     const wrapper = mountMenu()
     await open(wrapper)

@@ -40,10 +40,15 @@ function removeListeners(): void {
   document.removeEventListener('pointerdown', onOutside)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', dismiss)
-  document.removeEventListener('scroll', dismiss, true)
+  document.removeEventListener('scroll', onScroll, true)
 }
 
 function dismiss(): void { close() }
+
+function onScroll(event: Event): void {
+  if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
+  close()
+}
 
 function close(restore = false): void {
   const wasOpen = open.value
@@ -109,7 +114,7 @@ async function show(): Promise<void> {
   document.addEventListener('pointerdown', onOutside)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', dismiss)
-  document.addEventListener('scroll', dismiss, true)
+  document.addEventListener('scroll', onScroll, true)
   await nextTick()
   if (!open.value) return
   place()

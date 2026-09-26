@@ -14,12 +14,15 @@ use std::any::Any;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
 const UNKNOWN_LEASE_OWNER: &str = "unknown";
 const ESTABLISHING_LEASE_TASK: &str = "establishing";
+const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
+const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
 
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
@@ -188,11 +191,32 @@ impl MutationAdmission for LeaseMutationAdmission {
             Some((descriptor, fence, common)) => backend
                 .inherit(descriptor, fence, &common)
                 .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,
-            None => backend
-                .try_acquire(lease_request(&admission)?)
-                .map_err(|error| map_lease_error(&admission, error))?,
+            None => {
+                let started = Instant::now();
+                loop {
+                    match backend.try_acquire(lease_request(&admission)?) {
+                        Ok(permit) => break permit,
+                        Err(error)
+                            if retry_runtime_lease(&error)
+                                && started.elapsed() < MUTATION_LEASE_WAIT =>
+                        {
+                            std::thread::sleep(MUTATION_LEASE_RETRY);
+                        }
+                        Err(error) => return Err(map_lease_error(&admission, error)),
+                    }
+                }
+            }
         };
         Ok(Box::new(Guard { admission, reservation, permit }))
+    }
+}
+fn retry_runtime_lease(error: &LeaseError) -> bool {
+    match error {
+        LeaseError::Occupied => true,
+        LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
+            owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
+        }
+        _ => false,
     }
 }
 fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {

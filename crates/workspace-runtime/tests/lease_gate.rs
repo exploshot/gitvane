@@ -371,7 +371,7 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
             .unwrap()
             .inspect(&common)
             .unwrap();
-    assert_eq!(current.status(), RepositoryLeaseStatus::Active);
+    assert_eq!(current.status(), RepositoryLeaseStatus::Released);
     assert_eq!(current.fence().get(), active.fence().get());
     drop(repo);
 }
@@ -482,10 +482,81 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
         RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
             .unwrap();
     let stale = backend.inspect(&common).unwrap();
-    assert_eq!(stale.status(), RepositoryLeaseStatus::Active);
+    assert_eq!(stale.status(), RepositoryLeaseStatus::Released);
     let succeeding = LeaseMutationAdmission::new(scope.clone(), leases);
     let next = succeeding.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     next.execute_with_publication(&mut |_| Ok(())).unwrap();
     assert!(backend.inspect(&common).unwrap().fence().get() > stale.fence().get());
     drop(repo);
+}
+
+#[cfg(feature = "lease-test-support")]
+struct ClassifiedReleaseFailure(std::sync::Mutex<Option<LeaseError>>);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ClassifiedReleaseFailure {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn release_failure(
+        &self,
+        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    ) -> Option<LeaseError> {
+        if phase
+            == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock
+        {
+            self.0.lock().unwrap().take()
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn release_preserves_repository_lease_error_codes() {
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let cases = [
+        (LeaseError::StateUnavailable, "repository_lease_state_unavailable"),
+        (
+            LeaseError::RepositoryLeaseClosed { lease_id: INCUMBENT_LEASE_ID.to_owned(), fence: 1 },
+            "repository_lease_closed",
+        ),
+        (
+            LeaseError::RepositoryLeasePending {
+                lease_id: INCUMBENT_LEASE_ID.to_owned(),
+                fence: 1,
+            },
+            "repository_lease_pending",
+        ),
+        (
+            LeaseError::RepositoryLeaseFenced { lease_id: INCUMBENT_LEASE_ID.to_owned(), fence: 1 },
+            "repository_lease_fenced",
+        ),
+        (
+            LeaseError::RepositoryLeaseMalformedControlRecord { reason: "fixture" },
+            "repository_lease_malformed_control_record",
+        ),
+        (LeaseError::NotFound, "repository_lease_not_found"),
+    ];
+    assert_eq!(cases.len(), 6);
+    for (failure, expected_code) in cases {
+        let gate = LeaseMutationAdmission::new(scope.clone(), leases.clone()).with_test_hook(
+            Arc::new(ClassifiedReleaseFailure(std::sync::Mutex::new(Some(failure)))),
+        );
+        let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+        let error = guard.execute_with_publication(&mut |_| Ok(())).unwrap_err();
+        assert_eq!(error.code(), expected_code);
+        assert_ne!(error.class(), shared_errors::ErrorClass::InvalidInput);
+    }
 }

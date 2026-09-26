@@ -244,6 +244,43 @@ pub struct RepositoryLocalLeasePermit {
     inherited: bool,
 }
 impl RepositoryLocalLeasePermit {
+    fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
+        flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
+        let old = frame(&self.control, &self.instance, self.lock_id)?;
+        if old.record != *self.grant.record()
+            || old.record.status() != RepositoryLeaseStatus::Active
+        {
+            return Err(fenced(&self.grant));
+        }
+        let next = RepositoryLeaseControlRecord::new(
+            old.record.holder().clone(),
+            old.record.worktree_path().to_path_buf(),
+            old.record.fence(),
+            RepositoryLeaseStatus::Released,
+        )?;
+        #[cfg(feature = "lease-test-support")]
+        if notify {
+            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
+            if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+                hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+            }) {
+                return Err(error);
+            }
+        }
+        #[cfg(not(feature = "lease-test-support"))]
+        let _ = notify;
+        write_frame(&mut self.control, old, next, &self.backend)?;
+        #[cfg(feature = "lease-test-support")]
+        if notify {
+            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
+            if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+                hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseUnlock)
+            }) {
+                return Err(error);
+            }
+        }
+        flock(&self.control, FlockOperation::Unlock).map_err(io)
+    }
     pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
         let handoff = self.in_process_handoff()?;
         rustix::io::fcntl_setfd(&handoff.descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
@@ -262,6 +299,7 @@ impl RepositoryLocalLeasePermit {
 impl Drop for RepositoryLocalLeasePermit {
     fn drop(&mut self) {
         if !self.inherited {
+            let _ = self.close_record(false);
             let _ = flock(&self.control, FlockOperation::Unlock);
             let _ = flock(&self.lock, FlockOperation::Unlock);
         }
@@ -281,6 +319,14 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
         let (current_lock, _) = existing_lock(&self.permit.backend)?;
         if id(&current_lock)? != self.permit.lock_id {
             return Err(fenced(&self.permit.grant));
+        }
+        match flock(&current_lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                flock(&current_lock, FlockOperation::Unlock).map_err(io)?;
+                return Err(fenced(&self.permit.grant));
+            }
+            Err(error) if error == Errno::WOULDBLOCK => {}
+            Err(error) => return Err(io(error)),
         }
         let frame = frame(&self.permit.control, &self.permit.instance, self.permit.lock_id)?;
         if frame.record == *self.permit.grant.record()
@@ -315,42 +361,10 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
         if self.inherited {
             return Ok(());
         }
-        if self.backend.validate().is_ok() {
-            flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
-            let old = frame(&self.control, &self.instance, self.lock_id)?;
-            if old.record != *self.grant.record()
-                || old.record.status() != RepositoryLeaseStatus::Active
-            {
-                return Err(fenced(&self.grant));
-            }
-            let next = RepositoryLeaseControlRecord::new(
-                old.record.holder().clone(),
-                old.record.worktree_path().to_path_buf(),
-                old.record.fence(),
-                RepositoryLeaseStatus::Released,
-            )?;
-            #[cfg(feature = "lease-test-support")]
-            {
-                self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
-                if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
-                    hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
-                }) {
-                    return Err(error);
-                }
-            }
-            write_frame(&mut self.control, old, next, &self.backend)?;
-            #[cfg(feature = "lease-test-support")]
-            {
-                self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
-                if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
-                    hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseUnlock)
-                }) {
-                    return Err(error);
-                }
-            }
-            flock(&self.control, FlockOperation::Unlock).map_err(io)?;
-        }
-        flock(&self.lock, FlockOperation::Unlock).map_err(io)
+        let validation = self.backend.validate();
+        self.close_record(true)?;
+        flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
+        validation
     }
 }
 impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {

@@ -315,6 +315,23 @@ fn repository_backends_contend_and_successor_fence_advances() {
 }
 
 #[test]
+fn dropped_owner_fences_inherited_publication_and_closes_record() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope, &path);
+    let owner = backend.try_acquire(request(&path)).unwrap();
+    let handoff = owner.in_process_handoff().unwrap();
+    let inherited =
+        backend.inherit(handoff.descriptor(), handoff.fence(), handoff.common()).unwrap();
+    assert!(inherited.enter_publication().unwrap().checkpoint().is_ok());
+    drop(owner);
+    assert_eq!(
+        backend.current_record().unwrap().unwrap().status(),
+        agents::RepositoryLeaseStatus::Released
+    );
+    assert!(matches!(inherited.enter_publication(), Err(LeaseError::RepositoryLeaseFenced { .. })));
+}
+
+#[test]
 fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         child_hold(std::path::Path::new(&path));
@@ -411,18 +428,24 @@ fn revoked_admission_refuses_before_a_new_lease_is_opened() {
 }
 
 #[test]
-fn revoked_release_closes_held_lock_and_fresh_admission_advances_fence() {
+fn revoked_release_reports_failure_closes_record_and_advances_fence() {
     let (_root, scope, path) = setup();
     let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
     let first_fence = permit.grant().record().fence().get();
     let identity = repository_identity_from_directory(&path).unwrap();
     scope.remove_repository_grant(identity.as_str()).unwrap();
-    permit.release().unwrap();
+    assert!(matches!(permit.release(), Err(LeaseError::AuthorityRefused)));
     let successor_scope = Arc::new(RepositoryScope::default());
     successor_scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let successor = lease_backend(successor_scope, &path).try_acquire(request(&path)).unwrap();
+    let successor_backend = lease_backend(successor_scope, &path);
+    assert_eq!(
+        successor_backend.current_record().unwrap().unwrap().status(),
+        agents::RepositoryLeaseStatus::Released
+    );
+    let successor = successor_backend.try_acquire(request(&path)).unwrap();
     assert!(successor.grant().record().fence().get() > first_fence);
+    assert_eq!(successor.grant().record().status(), agents::RepositoryLeaseStatus::Active);
 }
 
 #[test]

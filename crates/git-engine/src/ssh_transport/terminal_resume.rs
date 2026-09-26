@@ -23,16 +23,6 @@ pub(super) type TerminalStops = Vec<Pid>;
 #[cfg(not(target_os = "macos"))]
 pub(super) type TerminalStops = bool;
 
-pub(super) fn resume_process_group(pid: Pid, resume: ChildResume) -> Result<(), Error> {
-    match resume {
-        ChildResume::Always => continue_process(pid),
-        ChildResume::AfterTerminalAccessStop => {
-            let stops = terminal_stops(pid)?;
-            resume_terminal_stops(pid, stops)
-        }
-    }
-}
-
 fn continue_process(pid: Pid) -> Result<(), Error> {
     match kill_process(pid, Signal::CONT) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),

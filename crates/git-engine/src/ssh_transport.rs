@@ -30,6 +30,7 @@ use shared_types::{
     DeleteRemoteBranchOutcome, FetchOutcome, FetchRequest, PushOutcome, PushWarning, RefUpdate,
 };
 
+#[path = "ssh_transport/terminal_resume.rs"]
 mod terminal_resume;
 
 use terminal_resume::{resume_process_group, ChildResume, SSH_TRANSPORT_FAILED};

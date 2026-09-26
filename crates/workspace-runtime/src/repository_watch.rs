@@ -597,7 +597,7 @@ impl RepositoryWatchService {
             watcher.watch(path, RecursiveMode::NonRecursive).map_err(watch_error)?;
         }
         let worker_stop = Arc::clone(&stop);
-        let state = Arc::clone(&self.state);
+        let state = Arc::downgrade(&self.state);
         let emit = Arc::clone(&self.emit);
         let event_template = RepositoryWatchEvent {
             subscription,
@@ -620,21 +620,25 @@ impl RepositoryWatchService {
                     event_template,
                     worker_context,
                 );
-                if result.is_err() {
-                    match state.lock() {
-                        Ok(mut state) => {
-                            if let Some(mut failed) = state.subscriptions.remove(&subscription) {
-                                failed.worker.take();
-                                if let Some(owner) = state
-                                    .owners
-                                    .values_mut()
-                                    .find(|owner| owner.subscription == Some(subscription))
+                if let Err(error) = &result {
+                    eprintln!("repository watcher stopped with an error: {error}");
+                    if let Some(state) = state.upgrade() {
+                        match state.lock() {
+                            Ok(mut state) => {
+                                if let Some(mut failed) = state.subscriptions.remove(&subscription)
                                 {
-                                    owner.subscription = None;
+                                    drop(failed.worker.take());
+                                    if let Some(owner) = state
+                                        .owners
+                                        .values_mut()
+                                        .find(|owner| owner.subscription == Some(subscription))
+                                    {
+                                        owner.subscription = None;
+                                    }
                                 }
                             }
+                            Err(_) => eprintln!("repository watcher state lock poisoned"),
                         }
-                        Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
                 }
                 result

@@ -97,6 +97,48 @@ fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
 }
 
 #[test]
+fn failed_delivery_reports_the_worker_error() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "failed_delivery_retires_subscription_and_owner_can_subscribe_again",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("injected delivery failure"),
+        "failed watch worker error was not reported: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn dropping_service_stops_active_worker_and_releases_callback() {
+    const WORKER_EXIT_DEADLINE: Duration = Duration::from_secs(2);
+
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |_| {
+        let _ = &sender;
+        Ok(())
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main").unwrap().unwrap();
+    let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 1).unwrap();
+    assert!(subscription.watched_directories > 0);
+
+    drop(service);
+
+    assert!(matches!(
+        receiver.recv_timeout(WORKER_EXIT_DEADLINE),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
+
+#[test]
 fn watch_plan_skips_ignored_output_but_retains_tracked_ignored_directories() {
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);

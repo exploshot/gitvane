@@ -314,6 +314,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    pull_request_cache_revision (provider_repository_id) {
+        provider_repository_id -> Text,
+        revision -> BigInt,
+    }
+}
+
+diesel::table! {
     pull_request_sync_state (provider_repository_id) {
         provider_repository_id -> Text,
         generation -> BigInt,
@@ -600,6 +607,7 @@ diesel::joinable!(provider_account_team -> provider_account (provider_account_id
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
+diesel::joinable!(pull_request_cache_revision -> provider_repository (provider_repository_id));
 diesel::joinable!(pull_request_review_comparison -> provider_account (provider_account_id));
 diesel::joinable!(pull_request_review_comparison -> provider_repository (provider_repository_id));
 diesel::joinable!(pull_request_review_comparison -> pull_request (pull_request_id));
@@ -660,6 +668,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_account_team_refresh,
     provider_repository,
     pull_request,
+    pull_request_cache_revision,
     pull_request_review_comparison,
     pull_request_review_publication_state,
     pull_request_inbox_entry,

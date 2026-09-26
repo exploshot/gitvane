@@ -23,6 +23,22 @@ use crate::sql_support::{
 
 const ACCOUNT_LOGIN: &str = "octocat";
 const OTHER_LOGIN: &str = "hubot";
+const CACHE_REVISION_QUERY: &str =
+    "SELECT revision FROM pull_request_cache_revision WHERE provider_repository_id = ?1";
+
+#[derive(diesel::QueryableByName)]
+struct CacheRevisionRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    revision: i64,
+}
+
+fn cache_revision(connection: &mut SqliteConnection, repository_id: &RecordId) -> i64 {
+    diesel::sql_query(CACHE_REVISION_QUERY)
+        .bind::<diesel::sql_types::Text, _>(repository_id.as_str())
+        .get_result::<CacheRevisionRow>(connection)
+        .expect("cache revision row")
+        .revision
+}
 
 #[test]
 fn test_registration_stable_first_repeat_and_rename_display() {
@@ -407,6 +423,88 @@ fn test_snapshot_rejects_cursor_after_upsert_moves_item_across_page_boundary() {
     assert_eq!(current.revision, started.revision + 1);
     assert_domain_refusal(
         read_pull_request_cache(&mut connection, &scope, Some(&cursor)),
+        "cursor revision changed",
+    );
+}
+
+#[test]
+fn test_unsynced_cache_revision_tracks_sort_key_writes_without_sync_state() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let extra = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit") + 1;
+    let initial_revision = cache_revision(&mut connection, &scope.provider_repository_id);
+    let mut first_id = None;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for index in 0..extra {
+                let id = RecordId::generate().expect("record id");
+                if index == 0 {
+                    first_id = Some(id.clone());
+                }
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(id),
+                        pr_dsl::provider_repository_id.eq(&scope.provider_repository_id),
+                        pr_dsl::remote_pull_request_id.eq(format!("pr-{index}")),
+                        pr_dsl::number.eq(i32::try_from(index + 1).expect("fixture number")),
+                        pr_dsl::title.eq("title"),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                        pr_dsl::provider_updated_at.eq(Some(BASE_TIMESTAMP)),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let first_id = first_id.expect("fixture row");
+    assert_eq!(
+        cache_revision(&mut connection, &scope.provider_repository_id),
+        initial_revision + i64::try_from(extra).expect("fixture count")
+    );
+
+    let first_page = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert!(first_page.state.is_none());
+    let cursor = first_page.next_cursor.expect("next page");
+    let revision = cache_revision(&mut connection, &scope.provider_repository_id);
+    diesel::update(pr_dsl::pull_request.find(&first_id))
+        .set(pr_dsl::title.eq("renamed"))
+        .execute(&mut connection)
+        .unwrap();
+    assert_eq!(cache_revision(&mut connection, &scope.provider_repository_id), revision);
+    assert_eq!(
+        read_pull_request_cache(&mut connection, &scope, Some(&cursor)).unwrap().items.len(),
+        1
+    );
+
+    diesel::update(pr_dsl::pull_request.find(&first_id))
+        .set(pr_dsl::provider_updated_at.eq(Some(BASE_TIMESTAMP + 1)))
+        .execute(&mut connection)
+        .unwrap();
+    assert_eq!(cache_revision(&mut connection, &scope.provider_repository_id), revision + 1);
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&cursor)),
+        "cursor revision changed",
+    );
+
+    let fresh_cursor = read_pull_request_cache(&mut connection, &scope, None)
+        .unwrap()
+        .next_cursor
+        .expect("fresh next page");
+    diesel::delete(pr_dsl::pull_request.find(&first_id)).execute(&mut connection).unwrap();
+    assert_eq!(cache_revision(&mut connection, &scope.provider_repository_id), revision + 2);
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&fresh_cursor)),
         "cursor revision changed",
     );
 }

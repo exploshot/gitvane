@@ -15,6 +15,8 @@ const THEIRS_CONTENT: &str = "theirs\n";
 const MERGED_CONTENT: &[u8] = b"merged\n";
 const FILTERED_CONTENT: &[u8] = b"ours\r\n";
 const ATTRIBUTES: &str = "conflict.txt text eol=crlf\n";
+const IDENT_ATTRIBUTES: &str = "conflict.txt ident\n";
+const IDENT_CONTENT: &[u8] = b"$Id$\n";
 const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
@@ -337,6 +339,33 @@ fn resolve_merge_conflicts_applies_worktree_filters() {
     let entry = index.get_path(Path::new(CONFLICT_FILE), 0).expect("resolved path must be staged");
     let blob = fixture.repo.find_blob(entry.id).expect("resolved blob must exist");
     assert_eq!(blob.content(), OURS_CONTENT.as_bytes(), "index must retain canonical content");
+}
+
+#[test]
+fn resolve_merge_conflicts_expands_ident_with_resolved_blob_oid() {
+    let fixture = build_fixture("ident-filter");
+    std::fs::write(fixture.path.join(".gitattributes"), IDENT_ATTRIBUTES)
+        .expect("attributes must be writable");
+    let conflict = single_conflict(&fixture);
+    let resolutions = vec![ConflictResolution {
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Merged { content: IDENT_CONTENT.to_vec() },
+    }];
+
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("ident resolution must succeed");
+
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload from disk");
+    assert!(!index.has_conflicts(), "resolution must clear conflict stages");
+    let entry = index.get_path(Path::new(CONFLICT_FILE), 0).expect("resolved path must be staged");
+    let blob = fixture.repo.find_blob(entry.id).expect("resolved blob must exist");
+    assert_eq!(blob.content(), IDENT_CONTENT, "index must retain canonical content");
+    let expected = format!("$Id: {} $\n", entry.id);
+    assert_eq!(
+        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("resolved file must be readable"),
+        expected.as_bytes()
+    );
 }
 
 #[test]

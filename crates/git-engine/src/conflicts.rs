@@ -109,8 +109,11 @@ pub fn resolve_merge_conflicts(
         )
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
         for resolution in &prepared {
-            if let Some((entry, content)) = &resolution.content {
-                stage_conflict_path(&repo, &checkout_root, &resolution.path, entry, content)?;
+            if let Some((_, content)) = &resolution.content {
+                let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
+                    conflict_error(&resolution.path, "resolved index entry is missing")
+                })?;
+                stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
             }
         }
         for resolution in &prepared {
@@ -334,8 +337,11 @@ fn stage_conflict_path(
         SYMLINK_MODE => symlinkat(OsStr::from_bytes(content), &parent, &name)
             .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into())),
         REGULAR_MODE | EXECUTABLE_MODE => {
+            let blob = repo
+                .find_blob(entry.id)
+                .map_err(|err| conflict_err(path, "find_resolved_blob", err.message()))?;
             let filtered = repo
-                .filter_to_worktree(&relative, content)
+                .filter_to_worktree(&relative, &blob)
                 .map_err(|err| conflict_err(path, "filter_conflict", err.message()))?;
             let descriptor = openat(
                 &parent,

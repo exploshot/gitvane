@@ -73,6 +73,9 @@ const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} --`
 const RUST_TEST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
+const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
+const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']
+const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST]
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
@@ -538,8 +541,9 @@ export class Ci {
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
+    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS]))
+      .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       .stdout()
   }
 
@@ -806,10 +810,12 @@ export class Ci {
 
     if (tests) {
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      rust = this.rustTestContainer(rust).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
+      rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
-        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
+        .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
+      rust = this.rustTestContainer(rust)
+        .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       mcpRust = rust
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }

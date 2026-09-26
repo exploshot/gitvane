@@ -2312,38 +2312,45 @@ impl GraphPageStore {
             has_more,
             walk: resume,
         } = self.streamed_page_body(&walk, &snapshot, &position, request.limit, &mut checkpoint)?;
-        let next_cursor = if has_more {
-            let next = position
-                .index
-                .checked_add(nodes.len())
-                .ok_or_else(|| invalid("log cursor overflow"))?;
-            Some(GraphCursor {
-                snapshot_id: id.clone(),
-                position: encode_streamed_position(
-                    &id,
-                    &StreamedLogPosition {
-                        index: next,
-                        lanes,
-                        text_lanes,
-                        diagonal_lane,
-                        next_graph_parents,
-                        walk: resume,
-                    },
-                    &cursor_key,
-                )?,
-            })
-        } else {
-            None
-        };
-        let page = GraphPage {
-            snapshot_id: id,
+        let next = position
+            .index
+            .checked_add(nodes.len())
+            .ok_or_else(|| invalid("log cursor overflow"))?;
+        let mut page = GraphPage {
+            snapshot_id: id.clone(),
             nodes,
             layout,
             opening_rails,
-            next_cursor,
+            next_cursor: has_more
+                .then(|| GraphCursor { snapshot_id: id.clone(), position: String::new() }),
             has_more,
             truncation: truncated.then_some(GraphTruncation::ResponseSizeBudgetExhausted),
         };
+        if has_more {
+            let position_bytes =
+                self.limits
+                    .max_response_bytes
+                    .checked_sub(encoded_size(&page)?)
+                    .ok_or_else(|| invalid("graph response exceeds its byte budget"))?;
+            let encoded = encode_streamed_position(
+                &page.snapshot_id,
+                &StreamedLogPosition {
+                    index: next,
+                    lanes,
+                    text_lanes,
+                    diagonal_lane,
+                    next_graph_parents,
+                    walk: resume,
+                },
+                &cursor_key,
+                position_bytes,
+            )?;
+            let cursor = page
+                .next_cursor
+                .as_mut()
+                .ok_or_else(|| invalid("log page lost its next cursor"))?;
+            cursor.position = encoded;
+        }
         if encoded_size(&page)? > self.limits.max_response_bytes {
             return Err(invalid("graph response exceeds its byte budget"));
         }
@@ -2955,10 +2962,18 @@ fn encode_streamed_position(
     id: &str,
     state: &StreamedLogPosition,
     key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+    position_bytes: usize,
 ) -> Result<String, Error> {
+    let fixed_bytes =
+        TOKEN_PART_LENGTH + STREAMED_CURSOR_SEPARATOR_COUNT + STREAMED_CURSOR_MAC_BYTES * 2;
+    let payload_bytes = position_bytes
+        .checked_sub(fixed_bytes)
+        .ok_or_else(|| invalid("log cursor exceeds the response bound"))?
+        / 2;
+    let payload_bytes = payload_bytes.min(MAX_STREAMED_CURSOR_PAYLOAD_BYTES);
     let mut state_bytes = serde_json::to_vec(state)
         .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
-    if state_bytes.len() > MAX_STREAMED_CURSOR_PAYLOAD_BYTES
+    if state_bytes.len() > payload_bytes
         && matches!(&state.walk, Some(ResumeWalk::Dated(dated)) if !dated.roots.is_empty())
     {
         let mut replay = state.clone();
@@ -2966,8 +2981,8 @@ fn encode_streamed_position(
         state_bytes = serde_json::to_vec(&replay)
             .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
     }
-    if state_bytes.len() > MAX_STREAMED_CURSOR_PAYLOAD_BYTES {
-        return Err(invalid("log cursor exceeds the input bound"));
+    if state_bytes.len() > payload_bytes {
+        return Err(invalid("log cursor exceeds the response or input bound"));
     }
     let payload: String = state_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let unsigned = format!("{:016x}-{payload}", state.index);

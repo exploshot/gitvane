@@ -51,6 +51,7 @@ const MAX_DATED_FRONTIER_TIPS: usize = 4_096;
 const FULL_ROOTED_FRONTIER_TIPS: usize = MAX_DATED_FRONTIER_TIPS + 1;
 const ENCODED_ROOTED_FRONTIER_TIPS: usize = 4_000;
 const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
+const RESPONSE_BOUND_FIRST_MESSAGE_BYTES: usize = 32 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -2040,6 +2041,7 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
 fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
     const PAGE_LENGTH: u32 = 1;
     let fixture = Fixture::new();
+    let first_message = "m".repeat(RESPONSE_BOUND_FIRST_MESSAGE_BYTES);
     let positive = (0..RESPONSE_BOUND_ROOTED_FRONTIER_TIPS)
         .map(|index| {
             let root = fixture.commit(index as i64, &[], &format!("root {index}"));
@@ -2049,7 +2051,7 @@ fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
         })
         .chain(std::iter::once(
             fixture
-                .commit((2 * RESPONSE_BOUND_ROOTED_FRONTIER_TIPS) as i64, &[], "first")
+                .commit((2 * RESPONSE_BOUND_ROOTED_FRONTIER_TIPS) as i64, &[], &first_message)
                 .to_string(),
         ))
         .collect::<Vec<_>>();
@@ -2058,6 +2060,7 @@ fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
     let first =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
     assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
+    assert_eq!(first.nodes[0].summary.len(), RESPONSE_BOUND_FIRST_MESSAGE_BYTES);
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
     assert!(serde_json::to_vec(&first).unwrap().len() <= CURSOR_INPUT_BOUND);

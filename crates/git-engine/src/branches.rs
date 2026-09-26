@@ -163,7 +163,6 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
             }
         }
     }
-    walk.run()?;
 
     let word_bits = u64::BITS as usize;
     let word_count = tips.len().div_ceil(word_bits);

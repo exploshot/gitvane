@@ -1015,6 +1015,12 @@ fn visible_graph_parents_batch(
             return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
         }
     }
+    let mut parents = Vec::new();
+    for parent in parent_rows.iter().flatten() {
+        if !parents.contains(parent) {
+            parents.push(parent.clone());
+        }
+    }
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
@@ -1025,7 +1031,7 @@ fn visible_graph_parents_batch(
     let selected = first_matching_graph_parents(repo, &roots, hidden_refs, filter)?;
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
-        let mut visible: Vec<String> = Vec::new();
+        let mut visible = Vec::new();
         for parent in row {
             let root = crate::validation::validated_oid(parent)?;
             if let Some(oid) = selected.get(&root).copied().flatten() {

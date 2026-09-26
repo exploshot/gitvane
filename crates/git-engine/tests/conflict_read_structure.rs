@@ -74,6 +74,7 @@ fn conflict_hunks_read_from_a_checked_handle() {
     let opener = calls_in("conflict_workdir_file");
     let parent = calls_in("conflict_parent");
     let anchored = calls_in("anchored_conflict_parent");
+    let anchored_handle = calls_in("anchored_conflict_parent_fd");
 
     assert!(reader.names.contains(&"conflict_workdir_file".to_string()));
     assert_eq!(reader.handle_reads, 1);
@@ -83,8 +84,10 @@ fn conflict_hunks_read_from_a_checked_handle() {
     assert_eq!(opener.handle_metadata, 1);
     assert!(opener.nofollow >= 1);
     assert!(parent.names.contains(&"anchored_conflict_parent".to_string()));
-    assert!(anchored.names.contains(&"openat".to_string()));
+    assert!(anchored.names.contains(&"anchored_conflict_parent_fd".to_string()));
     assert!(anchored.nofollow >= 1);
+    assert!(anchored_handle.names.contains(&"openat".to_string()));
+    assert!(anchored_handle.nofollow >= 1);
 }
 
 #[test]
@@ -93,6 +96,7 @@ fn conflict_deletion_uses_a_checked_parent_handle() {
     let remover = calls_in("remove_conflict_path");
     let parent = calls_in("conflict_parent");
     let anchored = calls_in("anchored_conflict_parent");
+    let anchored_handle = calls_in("anchored_conflict_parent_fd");
 
     assert!(resolver.names.contains(&"remove_conflict_path".to_string()));
     assert_eq!(resolver.unchecked_removes, 0);
@@ -100,6 +104,8 @@ fn conflict_deletion_uses_a_checked_parent_handle() {
     assert!(remover.names.contains(&"unlinkat".to_string()));
     assert_eq!(remover.unchecked_removes, 0);
     assert!(parent.names.contains(&"anchored_conflict_parent".to_string()));
-    assert!(anchored.names.contains(&"openat".to_string()));
+    assert!(anchored.names.contains(&"anchored_conflict_parent_fd".to_string()));
     assert!(anchored.nofollow >= 1);
+    assert!(anchored_handle.names.contains(&"openat".to_string()));
+    assert!(anchored_handle.nofollow >= 1);
 }

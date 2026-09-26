@@ -22,10 +22,10 @@ mod commit_nodes;
 mod db;
 mod durable;
 mod error;
-mod job_sequence_ledger;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
+mod job_sequence_ledger;
 mod provider_profiles;
 mod recovery;
 mod redb_sqlite_migration;

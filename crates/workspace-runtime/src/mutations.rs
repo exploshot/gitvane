@@ -127,6 +127,9 @@ pub enum MutationOperation {
     RevertCommitRecoverable {
         request: RevertRequest,
     },
+    RevertNoCommit {
+        request: RevertRequest,
+    },
     ContinueRevert {},
     AbortRevert {},
     HistoryEdit {
@@ -242,6 +245,7 @@ pub enum MutationResult {
     ResetBranch(CommitOutcome),
     RevertCommit(CommitOutcome),
     RevertCommitRecoverable(CommitOutcome),
+    RevertNoCommit(CommitOutcome),
     ContinueRevert(CommitOutcome),
     AbortRevert(CommitOutcome),
     HistoryEdit(RebaseExecution),
@@ -309,6 +313,7 @@ impl MutationOperation {
             Self::ResetBranch { .. } => "reset_branch",
             Self::RevertCommit { .. } => "revert_commit",
             Self::RevertCommitRecoverable { .. } => "revert_commit_recoverable",
+            Self::RevertNoCommit { .. } => "revert_no_commit",
             Self::ContinueRevert { .. } => "continue_revert",
             Self::AbortRevert { .. } => "abort_revert",
             Self::HistoryEdit { .. } => "apply_history_edit",
@@ -362,6 +367,7 @@ impl MutationResult {
         into_reset_branch => ResetBranch: CommitOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
         into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
+        into_revert_no_commit => RevertNoCommit: CommitOutcome,
         into_continue_revert => ContinueRevert: CommitOutcome,
         into_abort_revert => AbortRevert: CommitOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
@@ -425,6 +431,7 @@ impl MutationResult {
                     Self::RevertCommitRecoverable(_),
                     MutationOperation::RevertCommitRecoverable { .. }
                 )
+                | (Self::RevertNoCommit(_), MutationOperation::RevertNoCommit { .. })
                 | (Self::ContinueRevert(_), MutationOperation::ContinueRevert { .. })
                 | (Self::AbortRevert(_), MutationOperation::AbortRevert { .. })
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
@@ -647,6 +654,9 @@ fn dispatch_mutation(
         }
         MutationOperation::RevertCommitRecoverable { request } => {
             git_engine::revert_commit(path, &request).map(MutationResult::RevertCommitRecoverable)
+        }
+        MutationOperation::RevertNoCommit { request } => {
+            git_engine::revert_no_commit(path, &request).map(MutationResult::RevertNoCommit)
         }
         MutationOperation::ContinueRevert {} => {
             git_engine::continue_revert(path).map(MutationResult::ContinueRevert)

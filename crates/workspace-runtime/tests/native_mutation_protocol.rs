@@ -33,8 +33,12 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
         MutationResult::AbortNativeRebase(commit.clone()),
     );
     assert_remote_pair(
-        MutationOperation::RevertCommitRecoverable { request },
+        MutationOperation::RevertCommitRecoverable { request: request.clone() },
         MutationResult::RevertCommitRecoverable(commit.clone()),
+    );
+    assert_remote_pair(
+        MutationOperation::RevertNoCommit { request },
+        MutationResult::RevertNoCommit(commit.clone()),
     );
     assert_remote_pair(
         MutationOperation::ContinueRevert {},

@@ -163,7 +163,7 @@ pub use repository::{
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
-    revert_commit_consequence,
+    revert_commit_consequence, revert_no_commit,
 };
 pub use review_diff::{
     checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffCompatibleFile,

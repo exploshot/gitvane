@@ -132,7 +132,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 12] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 13] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -142,6 +142,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 12] = [
     "ContinueNativeRebase",
     "AbortNativeRebase",
     "RevertCommitRecoverable",
+    "RevertNoCommit",
     "ContinueRevert",
     "AbortRevert",
     "StagePathspec",

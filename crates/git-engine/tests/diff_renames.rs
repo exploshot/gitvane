@@ -21,6 +21,8 @@ const CORRUPT_BODY: &str = "rename candidate body\nwith another line\n";
 const CORRUPT_EDITED_BODY: &str = "rename candidate body\nwith another line\nand an edit\n";
 const OBJECT_DIRECTORY: &str = "objects";
 const OBJECT_PREFIX_HEX_LEN: usize = 2;
+const SCOPED_ADDED_PATH: &str = "selected-added.txt";
+const SCOPED_DELETED_PATH: &str = "selected-deleted.txt";
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -151,6 +153,46 @@ fn selected_modified_file_does_not_read_unrelated_rename_candidate() {
     assert_eq!(selected[0].new_path.as_deref(), Some(SCOPED_PATH));
     let file = git_engine::get_diff_file(repo_path, &target, SCOPED_PATH).unwrap();
     assert_eq!(file.new_path.as_deref(), Some(SCOPED_PATH));
+}
+
+#[test]
+fn selected_addition_and_deletion_reuse_rename_lookup_for_the_same_tree_pair() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(SCOPED_DELETED_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, SCOPED_DELETED_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    std::fs::remove_file(temp.path().join(SCOPED_DELETED_PATH)).unwrap();
+    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), EDITED).unwrap();
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(SCOPED_DELETED_PATH)).unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(SCOPED_ADDED_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    let first = git_engine::get_diff_file(repo_path, &target, SCOPED_ADDED_PATH).unwrap();
+    assert_eq!(first.status, DiffFileStatus::Added);
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    assert!(git_engine::get_diff(repo_path, &target).is_err());
+    let added = git_engine::get_diff_file(repo_path, &target, SCOPED_ADDED_PATH).unwrap();
+    let deleted = git_engine::get_diff_file(repo_path, &target, SCOPED_DELETED_PATH).unwrap();
+    assert_eq!(added.status, DiffFileStatus::Added);
+    assert_eq!(deleted.status, DiffFileStatus::Deleted);
 }
 
 #[test]

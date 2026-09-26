@@ -1,6 +1,8 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 use git2::{
     AttrCheckFlags, AttrValue, Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions,
@@ -21,6 +23,18 @@ const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
 const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", "filter", "ident"];
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
+const RENAME_CONFIG: [&str; 2] = ["diff.renames", "diff.renameLimit"];
+const RENAME_CACHE_CAPACITY: usize = 8;
+
+struct RenameCacheEntry {
+    repository: PathBuf,
+    target: String,
+    state: Vec<Oid>,
+    config: Vec<Option<String>>,
+    pairs: Vec<(String, String)>,
+}
+
+static RENAME_CACHE: OnceLock<Mutex<VecDeque<RenameCacheEntry>>> = OnceLock::new();
 
 fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
@@ -538,28 +552,13 @@ fn get_diff_path_validated(
     let mut diff = pathspec_diff(&repo, target, &[path])?;
     if diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted)) {
         checkpoint()?;
-        let listed = match target {
-            DiffTarget::WorkdirToIndex => live_diff(&repo, false, false)?,
-            DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
-            DiffTarget::TreeToTree { old_sha, new_sha } => {
-                tree_diff(&repo, Some(old_sha), new_sha)?
-            }
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
-            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
-        };
+        let pairs = rename_pairs(&repo, target, snapshot, checkpoint)?;
         let mut paths = vec![path.to_owned()];
-        for delta in listed.deltas() {
+        for (old, new) in pairs {
             checkpoint()?;
-            if delta.status() != Delta::Renamed {
-                continue;
-            }
-            if let (Some(old), Some(new)) = (delta.old_file().path(), delta.new_file().path()) {
-                let old = old.to_string_lossy().into_owned();
-                let new = new.to_string_lossy().into_owned();
-                if path_component_matches(&old, path) || path_component_matches(&new, path) {
-                    paths.push(old);
-                    paths.push(new);
-                }
+            if path_component_matches(&old, path) || path_component_matches(&new, path) {
+                paths.push(old);
+                paths.push(new);
             }
         }
         if paths.len() > 1 {
@@ -615,6 +614,78 @@ fn get_diff_path_validated(
     checkpoint()?;
     attach_selected_context(&repo, &diff, &mut files, target, None, selected)?;
     Ok(files)
+}
+
+fn rename_pairs(
+    repo: &Repository,
+    target: &DiffTarget,
+    snapshot: Option<Oid>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut state = Vec::new();
+    match target {
+        DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
+            state.push(snapshot.ok_or_else(missing_diff_file)?);
+        }
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            state.push(resolve_tree(repo, old_sha)?.id());
+            state.push(resolve_tree(repo, new_sha)?.id());
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => {
+            state.push(resolve_tree(repo, new_sha)?.id());
+        }
+        DiffTarget::TreeToWorkdir { sha } => {
+            state.push(resolve_tree(repo, sha)?.id());
+            state.push(crate::staging::snapshot(repo)?);
+        }
+    }
+    let config = repo.config().map_err(|error| git_err("diff_rename_config", error))?;
+    let settings = RENAME_CONFIG
+        .iter()
+        .map(|key| config_identity_value(&config, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cache = RENAME_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
+    let mut entries = cache
+        .lock()
+        .map_err(|_| Error::Diff { detail: "Rename cache is unavailable".to_string() })?;
+    let target_key = format!("{target:?}");
+    if let Some(entry) = entries.iter().find(|entry| {
+        entry.repository == repo.path()
+            && entry.target == target_key
+            && entry.state == state
+            && entry.config == settings
+    }) {
+        return Ok(entry.pairs.clone());
+    }
+    checkpoint()?;
+    let listed = match target {
+        DiffTarget::WorkdirToIndex => live_diff(repo, false, false)?,
+        DiffTarget::IndexToHead => live_diff(repo, true, false)?,
+        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
+    };
+    let mut pairs = Vec::new();
+    for delta in listed.deltas() {
+        checkpoint()?;
+        if delta.status() == Delta::Renamed {
+            if let (Some(old), Some(new)) = (delta.old_file().path(), delta.new_file().path()) {
+                pairs
+                    .push((old.to_string_lossy().into_owned(), new.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    if entries.len() == RENAME_CACHE_CAPACITY {
+        entries.pop_front();
+    }
+    entries.push_back(RenameCacheEntry {
+        repository: repo.path().to_path_buf(),
+        target: target_key,
+        state,
+        config: settings,
+        pairs: pairs.clone(),
+    });
+    Ok(pairs)
 }
 
 fn path_component_matches(candidate: &str, path: &str) -> bool {

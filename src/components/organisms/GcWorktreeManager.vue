@@ -25,6 +25,7 @@ import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 
 const store = useRepositoryStore()
@@ -208,7 +209,7 @@ function requestBreakLease(leaseId: string): void {
                 :class="entry.row.state?.isCurrent ? 'border-ac bg-acbg' : 'border-bd bg-panel'"
               >
               <div class="flex flex-col gap-gc-8 p-gc-12">
-                <p class="break-all font-mono">{{ entry.row.worktree.path }}</p>
+                <p class="break-all font-mono">{{ visibleRepositoryText(entry.row.worktree.path) }}</p>
                 <p class="break-all text-tx2">{{ entry.row.worktree.branchName === null ? WORKTREE_COPY.detached : entry.row.worktree.branchName }}</p>
                 <p class="break-all font-mono text-gc-11 text-tx3">{{ entry.row.worktree.headOid === null ? WORKTREE_COPY.unborn : entry.row.worktree.headOid }}</p>
                 <div class="flex flex-wrap gap-gc-6">

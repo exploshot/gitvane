@@ -2,9 +2,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, encode_bootstrap_frame, encode_bootstrap_receipt,
-    BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapFrame, DaemonBootstrapReceipt,
-    BOOTSTRAP_TOKEN_BYTES, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+    decode_bootstrap_frame, encode_bootstrap_receipt, BootstrapInstallDisposition,
+    DaemonBootstrapReceipt, BOOTSTRAP_TOKEN_BYTES, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -21,12 +20,22 @@ use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
+const PIPE_LIBRARY: &str = "minimum-pipe.so";
+const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
 pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
-const FIXTURE_RUNTIME_BASE: &str = "/tmp/gv-1000";
-const FIXTURE_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const EARLY_REPOSITORY_PATH_BYTES: usize = 3900;
+const EARLY_PATH_SEGMENT_BYTES: usize = 200;
 const F_GETPIPE_SZ: i32 = 1032;
+const FIONREAD: u64 = 0x541b;
+const SESSION_ID_BYTES: usize = 32;
+const FRAME_HEADER_BYTES: usize = 4;
+const MAX_EARLY_PREFIX_BYTES: usize = 1024;
+const SESSION_FIELD: &[u8] = b"\"sessionId\":\"";
 unsafe extern "C" {
     fn fcntl(fd: i32, operation: i32, ...) -> i32;
+    fn getuid() -> u32;
+    fn ioctl(fd: i32, request: u64, ...) -> i32;
 }
 pub struct Fixture {
     pub root: tempfile::TempDir,
@@ -53,8 +62,15 @@ impl Fixture {
         for directory in [root.path(), home.as_path()] {
             fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let repo = root.path().join("repository");
-        fs::create_dir(&repo).unwrap();
+        let mut repo = root.path().join("repository");
+        if mode == "early" {
+            while repo.as_os_str().len() + EARLY_PATH_SEGMENT_BYTES + 1
+                <= EARLY_REPOSITORY_PATH_BYTES
+            {
+                repo.push("r".repeat(EARLY_PATH_SEGMENT_BYTES));
+            }
+        }
+        fs::create_dir_all(&repo).unwrap();
         fs::write(repo.join("tracked"), b"populated repository intent").unwrap();
         let target = match std::env::consts::ARCH {
             "aarch64" => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
@@ -75,16 +91,7 @@ impl Fixture {
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();
-        Self {
-            root,
-            config: SshStagingConfig {
-                ssh_binary,
-                known_hosts,
-                intent,
-                bootstrap_pipe_capacity_bytes: None,
-            },
-            artifact,
-        }
+        Self { root, config: SshStagingConfig { ssh_binary, known_hosts, intent }, artifact }
     }
     fn token(&self) -> DeploymentConsentToken {
         let target = RemoteDeploymentTarget::new(
@@ -110,33 +117,6 @@ impl Fixture {
         .unwrap();
         assert_eq!(self.stages().len(), 1);
         staged
-    }
-    pub fn bootstrap_frame_and_receipt(&self) -> (DaemonBootstrapFrame, Vec<u8>) {
-        let request_bytes = serde_json::to_vec(&serde_json::json!({
-            "schemaVersion": DAEMON_BOOTSTRAP_SCHEMA_VERSION,
-            "managedHome": self.root.path().join("home"),
-            "runtimeBase": FIXTURE_RUNTIME_BASE,
-            "sessionId": FIXTURE_SESSION_ID,
-            "artifactManifestJson": serde_json::to_string(self.artifact.manifest()).unwrap(),
-            "repositories": [{"label": self.config.intent.repository().label(), "path": self.config.intent.repository().path()}]
-        }))
-        .unwrap();
-        let request = shared_types::daemon_bootstrap::decode_bootstrap_request(
-            &request_bytes,
-            env!("CARGO_PKG_VERSION"),
-        )
-        .unwrap();
-        let frame = encode_bootstrap_frame(
-            &request,
-            &BootstrapToken::from_bytes([0; BOOTSTRAP_TOKEN_BYTES]),
-        )
-        .unwrap();
-        let receipt = encode_bootstrap_receipt(&DaemonBootstrapReceipt::prepared(
-            &request,
-            BootstrapInstallDisposition::Installed,
-        ))
-        .unwrap();
-        (frame, receipt)
     }
     pub fn stages(&self) -> Vec<PathBuf> {
         fs::read_dir(self.root.path().join("home"))
@@ -179,6 +159,85 @@ pub fn default_pipe_capacity() -> i32 {
     assert!(child.wait().unwrap().success());
     capacity
 }
+pub fn with_minimum_pipe(test_name: &str) -> bool {
+    if std::env::var_os(PIPE_TEST_CHILD).is_some() {
+        return false;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join(PIPE_LIBRARY);
+    let compiled = Command::new("cc")
+        .args(["-shared", "-fPIC", PIPE_SOURCE, "-o"])
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut preload = library.into_os_string();
+    if let Some(existing) = std::env::var_os("LD_PRELOAD") {
+        preload.push(":");
+        preload.push(existing);
+    }
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture"])
+        .env(PIPE_TEST_CHILD, "1")
+        .env("LD_PRELOAD", preload)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    true
+}
+fn early_receipt(root: &Path) {
+    let mut input = unsafe { fs::File::from_raw_fd(0) };
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert_eq!(capacity, MINIMUM_PIPE_CAPACITY_BYTES);
+    let mut header = [0; FRAME_HEADER_BYTES];
+    input.read_exact(&mut header).unwrap();
+    let frame_length =
+        FRAME_HEADER_BYTES + u32::from_be_bytes(header) as usize + BOOTSTRAP_TOKEN_BYTES;
+    assert!(frame_length > capacity as usize);
+    let mut prefix = Vec::new();
+    while !prefix.ends_with(SESSION_FIELD) {
+        assert!(prefix.len() < MAX_EARLY_PREFIX_BYTES);
+        let mut byte = [0];
+        input.read_exact(&mut byte).unwrap();
+        prefix.push(byte[0]);
+    }
+    let mut session = [0; SESSION_ID_BYTES];
+    input.read_exact(&mut session).unwrap();
+    let session = std::str::from_utf8(&session).unwrap();
+    let consumed = FRAME_HEADER_BYTES + prefix.len() + SESSION_ID_BYTES;
+    assert!(frame_length - consumed > capacity as usize);
+    let mut unread = 0;
+    assert_eq!(unsafe { ioctl(input.as_raw_fd(), FIONREAD, &mut unread) }, 0);
+    assert!(consumed + unread as usize < frame_length);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("bundle/manifest.json")).unwrap()).unwrap();
+    let hash = manifest["sha256"].as_str().unwrap();
+    let runtime = format!("/tmp/gv-{}/gv-{session}", unsafe { getuid() });
+    let executable = root.join(format!("home/.gitvane/bin/{hash}/gitvane-daemon"));
+    fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    fs::copy(root.join("bundle/gitvane-daemon"), &executable).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(Path::new(&runtime).join("token"), [0; BOOTSTRAP_TOKEN_BYTES]).unwrap();
+    fs::write(Path::new(&runtime).join("config.json"), b"{}").unwrap();
+    fs::write(root.join("runtime-path"), &runtime).unwrap();
+    let socket = format!("{runtime}/gitvane.sock");
+    let receipt = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+        "state": "prepared",
+        "sessionId": session,
+        "artifactSha256": hash,
+        "install": "installed",
+        "executablePath": executable,
+        "runtimeDirectory": runtime,
+        "socketPath": socket
+    }))
+    .unwrap();
+    let mut output = unsafe { fs::File::from_raw_fd(3) };
+    output.write_all(&receipt).unwrap();
+    output.flush().unwrap();
+    fs::write(root.join("early-receipt"), b"writer incomplete").unwrap();
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _release = fs::write(self.root.path().join("release"), b"release");
@@ -218,6 +277,10 @@ pub fn helper() {
     }
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
+    if mode == "early" {
+        early_receipt(&root);
+        return;
+    }
     let mut frame = Vec::new();
     if mode == "pipe-default" {
         let capacity = unsafe { fcntl(std::io::stdin().as_raw_fd(), F_GETPIPE_SZ) };

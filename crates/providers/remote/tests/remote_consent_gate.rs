@@ -313,7 +313,6 @@ async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts(
         ssh_binary: fixture.ssh_binary.clone(),
         known_hosts: fixture.known_hosts.clone(),
         intent: fixture.intent(),
-        bootstrap_pipe_capacity_bytes: None,
     };
     let outcome = discover_ssh_host(&staging, &token).await;
     match &outcome {

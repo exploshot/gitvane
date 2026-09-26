@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
     daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
-    stage_daemon, verify_daemon_artifact_bundle, write_bootstrap_frame, DaemonDeploymentConsent,
-    DeploymentConsentToken, SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
+    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
+    SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
-use shared_errors::RemoteConnectError;
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 #[path = "support/bootstrap.rs"]
 mod support;
@@ -83,6 +83,22 @@ fn exited(error: &RemoteConnectError) -> bool {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             exited(primary) || exited(cleanup)
         }
+        _ => false,
+    }
+}
+fn incomplete_writer(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "frame_incomplete",
+            source,
+        } => source.kind() == std::io::ErrorKind::UnexpectedEof,
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "upload_stdin",
+            source,
+        } => source.kind() == std::io::ErrorKind::BrokenPipe,
+        RemoteConnectError::CleanupFailed { primary, .. } => incomplete_writer(primary),
         _ => false,
     }
 }
@@ -212,41 +228,22 @@ async fn bootstrap_uses_kernel_default_pipe_capacity() {
 }
 
 #[tokio::test]
-async fn rounded_bootstrap_pipe_capacity_request_is_accepted() {
-    let mut fixture = Fixture::new("pipe-default", HELPER);
-    fixture.config.bootstrap_pipe_capacity_bytes = Some(support::MINIMUM_PIPE_CAPACITY_BYTES);
-    let staged = fixture.staged().await;
-    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
-    fixture.marker("bootstrap-pipe-capacity").await;
-    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(actual >= support::MINIMUM_PIPE_CAPACITY_BYTES);
-    owner.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete() {
-    use tokio::io::AsyncReadExt;
-    const WRITER_SINK_CAPACITY_BYTES: usize = 1;
-
-    let fixture = Fixture::new("normal", HELPER);
-    let (frame, receipt) = fixture.bootstrap_frame_and_receipt();
-    assert!(frame.as_bytes().len() > WRITER_SINK_CAPACITY_BYTES + 1);
-    let (mut input, mut output) = tokio::io::duplex(WRITER_SINK_CAPACITY_BYTES);
-    let writer = tokio::spawn(async move { write_bootstrap_frame(&mut input, &frame).await });
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let reader = tokio::spawn(async move {
-        let mut first = [0];
-        output.read_exact(&mut first).await.unwrap();
-        sender.send(receipt).unwrap();
-        output
-    });
-    let arrived_receipt = receiver.recv().await.unwrap();
-    assert!(!arrived_receipt.is_empty());
-    assert!(!writer.is_finished());
-    writer.abort();
-    assert!(writer.await.unwrap_err().is_cancelled());
-    drop(reader.await.unwrap());
+    if support::with_minimum_pipe(
+        "early_receipt_arrives_while_production_bootstrap_writer_is_incomplete",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new("early", HELPER);
+    let staged = fixture.staged().await;
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    fixture.marker("early-receipt").await;
+    let error = match result {
+        Ok(_) => panic!("early receipt launched before the bootstrap writer completed"),
+        Err(error) => error,
+    };
+    assert!(incomplete_writer(&error), "{error:?}");
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(fixture.runtime().join("token").exists());
 }

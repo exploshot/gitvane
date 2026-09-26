@@ -110,7 +110,7 @@ fn source_boundary_recognizes_linked_modules_and_conditional_test_attributes() {
 }
 
 #[test]
-fn bootstrap_write_hook_is_absent_under_every_feature() {
+fn bootstrap_fixture_controls_are_absent_under_every_feature() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo = fs::read_to_string(manifest.join("Cargo.toml")).unwrap();
     assert!(!cargo.contains("bootstrap-write-test-support"));
@@ -119,5 +119,7 @@ fn bootstrap_write_hook_is_absent_under_every_feature() {
         assert!(!source.contains("BootstrapWriteGate"), "{name}");
         assert!(!source.contains("BootstrapWithGate"), "{name}");
         assert!(!source.contains("prepare_and_launch_with_write_gate"), "{name}");
+        assert!(!source.contains("bootstrap_pipe_capacity_bytes"), "{name}");
+        assert!(!source.contains("F_SETPIPE_SZ"), "{name}");
     }
 }

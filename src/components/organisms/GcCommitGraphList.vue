@@ -264,7 +264,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :now="now" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
-        <GcUncommittedRow :lane="row.graph.lane" v-else :path="row.worktree.path" :branch-name="row.worktree.branchName" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount"
+        <GcUncommittedRow :lane="row.graph.lane" v-else :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount"
           :current="row.worktree.isCurrent" :selected="row.worktree.path === selectedWorktree" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />

@@ -32,6 +32,12 @@ describe('GcRefChip', () => {
     expect(wrapper.find('script').exists()).toBe(false)
   })
 
+  it('shows the worktree marker inside the ref pill', () => {
+    const wrapper = mount(GcRefChip, { props: { label: 'topic', tone: 'head', worktreeTitle: '/work/topic' } })
+    expect(wrapper.get('[data-worktree-marker]').attributes('title')).toBe('/work/topic')
+    expect(wrapper.get('[data-worktree-marker]').element.closest('[data-ref-tone]')).toBe(wrapper.element)
+  })
+
   it('lets a shrinking ancestor squeeze the chip instead of clipping it', () => {
     const wrapper = mount(GcRefChip, { props: { label: 'origin/main', tone: 'remote' } })
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['w-full', 'min-w-0']))

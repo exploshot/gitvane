@@ -9,12 +9,6 @@ import { INDEX_COPY, WIP_POSITION_CONCURRENCY } from '@/constants/indexedHistory
 import { commands } from '@/types/generated/bindings'
 import type { CommitNode } from '@/types/generated/bindings'
 
-/**
- * Resolves each worktree HEAD to its commit index, grouping worktrees that
- * share a HEAD. Before indexing starts it reads the bounded seed window;
- * once indexing is underway it looks up unique HEADs through the durable
- * index, bounded to two concurrent lookups and cached per snapshot.
- */
 export function useWorktreeRowGroups(
   path: Ref<string | null>,
   snapshot: Ref<string | null>,
@@ -31,6 +25,7 @@ export function useWorktreeRowGroups(
   const timers = new Set<ReturnType<typeof setTimeout>>()
   const seen = new Set<string>()
   const pendingRetry = new Set<string>()
+  const dirtyHeads = computed<ReadonlySet<string>>(() => new Set(worktrees.value.filter(tree => tree.changeCount > 0).map(tree => tree.headOid)))
   let generation = 0
   let physicalInFlight = 0
   let disposed = false
@@ -86,7 +81,7 @@ export function useWorktreeRowGroups(
 
   function enqueue(owned: number, heads: readonly string[]): void {
     if (disposed || owned !== generation) return
-    const desired = new Set(worktrees.value.map(tree => tree.headOid))
+    const desired = dirtyHeads.value
     for (const head of heads) {
       if (!desired.has(head)) continue
       if (positions.value.has(head) || notFound.has(head) || inFlight.has(head) || queue.includes(head)) continue
@@ -104,7 +99,7 @@ export function useWorktreeRowGroups(
       const dispatchedComplete = isComplete.value
       const result = await commands.getCommitPosition(repo, token, head)
       if (disposed || owned !== generation || token !== snapshot.value) return
-      const desired = new Set(worktrees.value.map(tree => tree.headOid))
+      const desired = dirtyHeads.value
       if (!desired.has(head)) return
       if (result.status === 'error') throw new Error(result.error.message)
       const index = result.data
@@ -132,13 +127,13 @@ export function useWorktreeRowGroups(
       report(null)
     } catch (reason: unknown) {
       if (disposed || owned !== generation) return
-      const desired = new Set(worktrees.value.map(tree => tree.headOid))
+      const desired = dirtyHeads.value
       if (!desired.has(head)) return
       report(errorMessage(reason, INDEX_COPY.indexUnavailable))
       const timer = setTimeout(() => {
         timers.delete(timer)
         if (disposed || owned !== generation) return
-        const currentDesired = new Set(worktrees.value.map(tree => tree.headOid))
+        const currentDesired = dirtyHeads.value
         if (!currentDesired.has(head)) return
         if (!queue.includes(head)) queue.push(head)
         pump(owned)
@@ -157,9 +152,9 @@ export function useWorktreeRowGroups(
   }
 
   watch([path, snapshot], () => reset())
-  watch([path, snapshot, indexedCount, worktrees], ([repo, token, count, list]) => {
+  watch([path, snapshot, indexedCount, worktrees], ([repo, token, count]) => {
     if (disposed || repo === null || token === null || count === 0) return
-    const desired = new Set(list.map(tree => tree.headOid))
+    const desired = dirtyHeads.value
     prune(desired)
     const fresh = [...desired].filter(head => !seen.has(head))
     for (const head of fresh) seen.add(head)
@@ -167,14 +162,14 @@ export function useWorktreeRowGroups(
   }, { immediate: true })
   watch([indexedCount, isComplete], ([count]) => {
     if (disposed || path.value === null || snapshot.value === null || count === 0) return
-    const desired = new Set(worktrees.value.map(tree => tree.headOid))
+    const desired = dirtyHeads.value
     prune(desired)
     enqueue(generation, [...pendingRetry])
   })
 
   const coldPositions = computed<ReadonlyMap<string, number>>(() => {
     const map = new Map<string, number>()
-    const desired = new Set(worktrees.value.map(tree => tree.headOid))
+    const desired = new Set(dirtyHeads.value)
     if (desired.size === 0) return map
     const seeds = seedCommits.value
     for (let index = 0; index < Math.min(seeds.length, GRAPH_HOVER_NODE_LIMIT); index += 1) {
@@ -189,6 +184,7 @@ export function useWorktreeRowGroups(
     const resolved = indexedCount.value === 0 ? coldPositions.value : positions.value
     const byPosition = new Map<number, GraphWorktree[]>()
     for (const tree of worktrees.value) {
+      if (tree.changeCount === 0) continue
       const position = resolved.get(tree.headOid)
       if (position === undefined) continue
       const attached = byPosition.get(position)

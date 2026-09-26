@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { COMMIT_GRAPH_LANE_COLORS, projectedGraphLane } from '@/constants/graph'
+import { COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, projectedGraphLane } from '@/constants/graph'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 
@@ -49,9 +49,9 @@ describe('graphEdgeIndex', () => {
   it('admits only distinct drawable geometry from 100k spanning overflow edges', () => {
     let sourceReads = 0
     const rows = Array.from({ length: 100_000 }, (_, index) => ({
-      ...row(index, [200_000 + index]), lane: 8 + index,
+      ...row(index, [200_000 + index]), lane: COMMIT_GRAPH_VISIBLE_LANE_LIMIT + index,
       get row() { sourceReads++; return index },
-      edges: [{ parentRow: 200_000 + index, parentLane: 8 + index, parentSha: `parent-${index}` }],
+      edges: [{ parentRow: 200_000 + index, parentLane: COMMIT_GRAPH_VISIBLE_LANE_LIMIT + index, parentSha: `parent-${index}` }],
     }))
     expect(rows.length).toBe(100_000)
     const query = graphEdgeIndex(rows)

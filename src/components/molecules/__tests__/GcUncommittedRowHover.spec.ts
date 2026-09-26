@@ -5,8 +5,10 @@ import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 
 describe('worktree inline action', () => {
   it('opens another worktree without selecting its inspection row and keeps explicit conflict counts', async () => {
-    const wrapper = mount(GcUncommittedRow, { props: { path: '/linked', selected: false, changeCount: 4, counts: { modified: 1, added: 1, deleted: 1, conflicted: 1 } } })
+    const wrapper = mount(GcUncommittedRow, { props: { path: '/workspace/linked', selected: false, changeCount: 4, counts: { modified: 1, added: 1, deleted: 1, conflicted: 1 } } })
     expect(wrapper.get('[data-worktree-counts]').text()).toContain('! 1')
+    expect(wrapper.get('[title="linked"]').text()).toBe('linked')
+    expect(wrapper.text()).not.toContain('/workspace/linked')
     await wrapper.get('[data-open-worktree]').trigger('click')
     expect(wrapper.emitted('open')).toHaveLength(1)
     expect(wrapper.emitted('select')).toBeUndefined()

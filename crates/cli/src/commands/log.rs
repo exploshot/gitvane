@@ -61,6 +61,53 @@ pub async fn run(
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
     let complete_history = limit.is_none() && cursor.is_none();
+    let mut combined: Option<GraphPage> = None;
+    let mut text = String::new();
+    walk(target, limit, cursor, graph, filter, oneline, refs, |page, rendered| {
+        text.push_str(&rendered);
+        if complete_history {
+            match &mut combined {
+                Some(all) => {
+                    all.nodes.extend(page.nodes);
+                    all.layout.extend(page.layout);
+                    all.next_cursor = page.next_cursor;
+                    all.has_more = page.has_more;
+                    all.truncation = page.truncation;
+                }
+                None => combined = Some(page),
+            }
+        } else {
+            combined = Some(page);
+        }
+        Ok(())
+    })
+    .await?;
+    let page = combined.ok_or_else(|| result_mismatch(COMMAND))?;
+    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+}
+
+pub async fn stream(
+    target: &Target,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    mut emit: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    walk(target, None, None, graph, filter, oneline, refs, |_, rendered| emit(&rendered)).await
+}
+
+async fn walk(
+    target: &Target,
+    limit: Option<u32>,
+    cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    mut emit: impl FnMut(GraphPage, String) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let complete_history = limit.is_none() && cursor.is_none();
     let limit = match limit {
         Some(limit) => limit,
         None => DEFAULT_LIMIT,
@@ -81,8 +128,6 @@ pub async fn run(
     };
     let decorations = if graph || oneline { None } else { Some(decorations(target).await?) };
     let mut cursor = cursor;
-    let mut combined: Option<GraphPage> = None;
-    let mut text = String::new();
     loop {
         let request = GraphPageRequest {
             seed_filter: selection.seed_filter.clone(),
@@ -112,6 +157,7 @@ pub async fn run(
         page.next_cursor =
             page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
         let hint = if complete_history { None } else { page.next_cursor.as_ref().map(cursor_hint) };
+        let mut text = String::new();
         if graph || oneline {
             let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
             text.push_str(
@@ -126,29 +172,20 @@ pub async fn run(
             let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
             text.push_str(&views::log(&page, decorations, hint.as_deref()));
         }
-        if !complete_history {
-            if let Some(reason) = page.truncation {
+        if let Some(reason) = page.truncation {
+            if !complete_history || next.is_none() {
                 append_truncation(&mut text, reason);
             }
-            return Output::new(COMMAND, &ReadResult::GraphPage(page), text);
         }
-        match &mut combined {
-            Some(all) => {
-                all.nodes.extend(page.nodes);
-                all.layout.extend(page.layout);
-                all.next_cursor = page.next_cursor;
-                all.has_more = page.has_more;
-                all.truncation = page.truncation;
-            }
-            None => combined = Some(page),
+        emit(page, text)?;
+        if !complete_history {
+            return Ok(());
         }
         match next {
             Some(next) => cursor = Some(next),
-            None => break,
+            None => return Ok(()),
         }
     }
-    let page = combined.ok_or_else(|| result_mismatch(COMMAND))?;
-    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
 }
 
 fn append_truncation(text: &mut String, reason: GraphTruncation) {

@@ -26,6 +26,19 @@ async fn main() -> Result<ExitCode, Error> {
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
+    if !json && matches!(&cli.command, commands::Command::Log { limit: None, cursor: None, .. }) {
+        let result = commands::stream_log(cli.command, &cli.global, |text| {
+            write_output(std::io::stdout().lock(), text).map_err(Failure::from)
+        })
+        .await;
+        return match result {
+            Ok(()) => Ok(ExitCode::SUCCESS),
+            Err(failure) => {
+                write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                Ok(ExitCode::from(failure.exit_code()))
+            }
+        };
+    }
     match commands::run(cli.command, &cli.global).await {
         Ok(output) if json => {
             write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;

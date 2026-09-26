@@ -650,6 +650,8 @@ pub struct WorktreeState {
 pub struct CommitRequest {
     pub message: String,
     pub author: Signature,
+    pub author_date: Option<String>,
+    pub committer_date: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

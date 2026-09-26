@@ -321,8 +321,13 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     }
     check!(
         CommitRequest,
-        CommitRequest { message: "subject\n\nbody".into(), author: signature() },
-        ["author", "message"]
+        CommitRequest {
+            message: "subject\n\nbody".into(),
+            author: signature(),
+            author_date: None,
+            committer_date: None,
+        },
+        ["author", "authorDate", "committerDate", "message"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
     check!(
@@ -897,7 +902,15 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             download_tags: false
         }
     );
-    check_input!(CommitRequest, CommitRequest { message: "subject".into(), author: signature() });
+    check_input!(
+        CommitRequest,
+        CommitRequest {
+            message: "subject".into(),
+            author: signature(),
+            author_date: None,
+            committer_date: None,
+        }
+    );
     check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });
     check_input!(
         WorkingFileSaveRequest,

@@ -32,6 +32,8 @@ fn request() -> CommitRequest {
             timestamp: TIMESTAMP,
             offset_minutes: OFFSET,
         },
+        author_date: None,
+        committer_date: None,
     }
 }
 

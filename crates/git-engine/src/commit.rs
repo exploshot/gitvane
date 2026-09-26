@@ -89,15 +89,32 @@ fn write_commit(
     command
         .env(COMMITTER_NAME_ENV, &request.author.name)
         .env(COMMITTER_EMAIL_ENV, &request.author.email)
-        .env(COMMITTER_DATE_ENV, &date)
         .stdin(Stdio::null());
+    match request.committer_date.as_deref() {
+        Some(committer_date) => {
+            command.env(COMMITTER_DATE_ENV, committer_date);
+        }
+        None => {
+            command.env(COMMITTER_DATE_ENV, &date);
+        }
+    }
+    match request.author_date.as_deref() {
+        Some(author_date) => {
+            command.env(AUTHOR_DATE_ENV, author_date);
+        }
+        None if amend => {
+            command.env_remove(AUTHOR_DATE_ENV);
+        }
+        None => {
+            command.env(AUTHOR_DATE_ENV, &date);
+        }
+    }
     if amend {
         command.arg(AMEND);
     } else {
         command
             .env(AUTHOR_NAME_ENV, &request.author.name)
-            .env(AUTHOR_EMAIL_ENV, &request.author.email)
-            .env(AUTHOR_DATE_ENV, &date);
+            .env(AUTHOR_EMAIL_ENV, &request.author.email);
     }
     let output = command
         .arg(MESSAGE_FLAG)

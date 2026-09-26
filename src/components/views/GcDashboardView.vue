@@ -41,7 +41,7 @@ onUnmounted(() => { clearInterval(clock) })
         <h1 class="text-gc-22 font-bold tracking-gc-heading">{{ WORKSPACE_COPY.title }}</h1>
         <p class="mt-gc-4 text-gc-12 text-tx2">{{ greeting }} · {{ date }}</p>
       </div>
-      <GcButton :disabled="opening || repository.loadState === 'loading'" @click="openRepository"><GcIcon name="folder" size="control" />{{ WORKSPACE_COPY.open }}</GcButton>
+      <GcButton data-ui="dashboard.openRepository" :disabled="opening || repository.loadState === 'loading'" @click="openRepository"><GcIcon name="folder" size="control" />{{ WORKSPACE_COPY.open }}</GcButton>
       <p v-if="error" role="alert" class="w-full text-gc-12 text-red">{{ error }}</p>
     </template>
     <template #repositories><GcRecentRepositories /></template>

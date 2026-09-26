@@ -72,6 +72,8 @@ const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
+const TAURI_WDIO_TARGET = 'x86_64-unknown-linux-gnu'
+const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const RUST_TEST_USER = 'rust-test'
@@ -921,6 +923,7 @@ export class Ci {
       hookTests: () => this.hookTests(source, runId),
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
+      tauriWdio: () => this.tauriWdio(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
@@ -1096,6 +1099,24 @@ export class Ci {
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
     return builder.file(`/cli-output/${CLI_BINARY}`)
+  }
+
+  @func()
+  async tauriWdio(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const target = TAURI_WDIO_TARGET
+    const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
+      'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
+    const runtime = this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
+      .withDirectory('/bundle', builder.directory(`${CARGO_TARGET_PATH}/${target}/debug/bundle/deb`))
+      .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
+      .withWorkdir('/src/tools/tauri-wdio')
+      .withExec(['apt-get', 'update'])
+      .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_WDIO_PACKAGES.join(' ')} /bundle/*.deb`])
+      .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
+      .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
+      .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
+      .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$"); test "$#" -eq 1; export GITVANE_E2E_APP_BINARY="$1"; dbus-run-session -- xvfb-run -a node run.mjs'])
+    return runtime.stdout()
   }
 
   @func()

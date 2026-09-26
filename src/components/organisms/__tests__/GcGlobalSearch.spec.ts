@@ -118,6 +118,25 @@ describe('GcGlobalSearch', () => {
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
+  it('activates the focused result on Enter when another result is active', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(results).toHaveLength(2)
+    expect(results[0]?.attributes('aria-selected')).toBe('true')
+    const focusedResult = results[1]
+    const button = focusedResult?.element as HTMLButtonElement
+    button.focus()
+    expect(document.activeElement).toBe(button)
+
+    await focusedResult?.trigger('keydown', { key: 'Enter' })
+
+    expect(repository.selectedSha).toBe(topic.targetSha)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
   it.each(['settings', 'home', 'review'] as const)(
     'returns to the owning repository history from %s before selecting a ref', async (view) => {
       const workspace = useWorkspaceStore()

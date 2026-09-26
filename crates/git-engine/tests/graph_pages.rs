@@ -595,6 +595,93 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
 }
 
 #[test]
+fn streamed_log_does_not_emit_a_newer_shared_ancestor_twice() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let shared = fixture.commit(40, &[root], "shared");
+    let older_child = fixture.commit(2, &[shared], "older child");
+    let newer_child = fixture.commit(50, &[shared], "newer child");
+    let merge = fixture.commit(60, &[newer_child, older_child], "merge");
+    fixture.tip("refs/heads/main", merge);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    let mut emitted = Vec::new();
+    loop {
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 },
+                &[merge.to_string()],
+                &LogFilter::default(),
+                false,
+                || Ok(()),
+            )
+            .unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        emitted.push(page.nodes[0].sha.clone());
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(emitted.len() <= 5);
+    }
+    assert_eq!(emitted.len(), 5);
+    assert_eq!(emitted.iter().filter(|oid| *oid == &shared.to_string()).count(), 1);
+}
+
+#[test]
+fn stock_log_rendering_resumes_from_the_cursor_frontier() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "first");
+    let middle = fixture.commit(2, &[root], "second");
+    let tip = fixture.commit(3, &[middle], "third").to_string();
+    fixture.tip("refs/heads/main", Oid::from_str(&tip).unwrap());
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            &[tip.clone()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    let cursor = first.next_cursor.unwrap();
+    let second = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor.clone()),
+                limit: 1,
+            },
+            &[tip.clone()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    for (graph, oneline) in [(true, false), (false, true)] {
+        let text = git_engine::render_stock_log(
+            fixture.path(),
+            graph,
+            oneline,
+            &second,
+            Some(&cursor),
+            true,
+            &[tip.clone()],
+            &[],
+            &LogFilter::default(),
+        )
+        .unwrap();
+        assert!(text.contains("second"));
+        assert!(!text.contains("third"));
+    }
+}
+
+#[test]
 fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

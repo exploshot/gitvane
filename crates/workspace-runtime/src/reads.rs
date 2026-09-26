@@ -26,8 +26,6 @@ const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for thi
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
-const LOG_CURSOR_RADIX: u32 = 16;
-const LOG_CURSOR_SEPARATOR: char = '-';
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -695,18 +693,10 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
             let text = if graph || oneline {
-                let skip = match request.cursor.as_ref() {
-                    Some(cursor) => {
-                        let (position, _) =
-                            cursor.position.split_once(LOG_CURSOR_SEPARATOR).ok_or_else(|| {
-                                Error::Validation { reason: "malformed log cursor".to_owned() }
-                            })?;
-                        usize::from_str_radix(position, LOG_CURSOR_RADIX).map_err(|_| {
-                            Error::Validation { reason: "malformed log cursor".to_owned() }
-                        })?
-                    }
-                    None => 0,
-                };
+                let portable = pages
+                    .lock()
+                    .map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?
+                    .is_portable();
                 let hidden = request
                     .seed_filter
                     .as_ref()
@@ -715,8 +705,9 @@ fn dispatch_read(
                     path,
                     graph,
                     oneline,
-                    page.nodes.len(),
-                    skip,
+                    &page,
+                    request.cursor.as_ref(),
+                    portable,
                     &positive_refs,
                     hidden,
                     &filter,

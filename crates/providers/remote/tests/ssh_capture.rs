@@ -119,6 +119,29 @@ fn trust_anchor_refuses_acl_write_grant_without_mode_write_bits() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn trust_anchor_refuses_parent_acl_write_grant_without_mode_write_bits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow write")
+        .arg(&parent)
+        .status()
+        .expect("chmod ACL");
+    assert!(status.success(), "chmod must install the ACL");
+    let mode = std::fs::metadata(&parent).expect("parent metadata").permissions().mode();
+    assert_eq!(mode & 0o022, 0, "mode bits must not expose the ACL grant");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
+    );
+}
+
 #[test]
 fn session_failure_classification_preserves_priority() {
     let cases = [

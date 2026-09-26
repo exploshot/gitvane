@@ -291,8 +291,8 @@ fn macos_acl_writable(path: &Path) -> Result<bool, TrustRefusal> {
         let mut entry_id = ACL_FIRST_ENTRY;
         loop {
             match unsafe { acl_get_entry(acl, entry_id, &mut entry) } {
-                0 => return Ok(false),
-                1 => {}
+                0 => {}
+                1 => return Ok(false),
                 _ => return Err(TrustRefusal { reason: TRUST_UNREADABLE }),
             }
             entry_id = ACL_NEXT_ENTRY;

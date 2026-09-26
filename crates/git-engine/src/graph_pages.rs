@@ -43,12 +43,13 @@ const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
 const CHECKPOINT_INTERVAL: usize = 256;
+const ROOT_CURSOR_BUDGET_CHECK_INTERVAL: usize = CHECKPOINT_INTERVAL / 4;
 const TOKEN_PART_LENGTH: usize = 16;
 const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v11";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v12";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
@@ -1369,13 +1370,9 @@ impl<'a> DatedScan<'a> {
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
         }
-        let inherited_roots = if parents.len() == 1 { self.roots.get(&oid).cloned() } else { None };
         for parent in &parents {
             if self.known.insert(*parent) {
                 self.queue.push(*parent);
-            }
-            if let Some(roots) = &inherited_roots {
-                self.roots.entry(*parent).or_default().extend(roots);
             }
         }
         self.popped.push((oid, time, parents));
@@ -1421,24 +1418,117 @@ impl<'a> DatedScan<'a> {
         let candidates = self
             .seen
             .into_iter()
-            .chain(self.popped.into_iter().map(|(oid, time, _)| (oid, time)))
+            .chain(self.popped.iter().map(|(oid, time, _)| (*oid, *time)))
             .filter(|(oid, _)| !descendants.contains(oid))
             .collect::<Vec<_>>();
         let mut roots = self.roots;
+        let mut root_cache = roots
+            .iter()
+            .map(|(oid, values)| (*oid, Arc::new(values.clone())))
+            .collect::<HashMap<_, _>>();
+        let mut root_steps = 0;
+        let mut frontier_merge_parents = HashSet::new();
+        let mut merge_parents = HashMap::new();
+        let popped_parents = self
+            .popped
+            .iter()
+            .flat_map(|(_, _, parents)| parents.iter().copied())
+            .collect::<HashSet<_>>();
         if repo.is_shallow() {
             roots.clear();
         } else if !candidates.is_empty() || !roots.is_empty() {
-            let mut root_cache = HashMap::new();
-            let mut root_steps = 0;
+            for (oid, _, parents) in &self.popped {
+                if parents.len() == 1 {
+                    if let Some(values) = roots.get(oid).cloned() {
+                        roots.entry(parents[0]).or_insert_with(|| values.clone());
+                        root_cache.entry(parents[0]).or_insert_with(|| Arc::new(values));
+                    }
+                } else if parents.len() > 1 {
+                    for parent in parents {
+                        if let hash_map::Entry::Vacant(entry) = roots.entry(*parent) {
+                            let Some(found) = commit_roots(
+                                repo,
+                                *parent,
+                                &mut root_cache,
+                                &mut merge_parents,
+                                &mut root_steps,
+                                checkpoint,
+                            )?
+                            else {
+                                return Ok(Some(ResumeWalk::Replay));
+                            };
+                            entry.insert(found);
+                            if roots.len().is_multiple_of(ROOT_CURSOR_BUDGET_CHECK_INTERVAL)
+                                && !rooted_cursor_fits(&queue, &roots)?
+                            {
+                                return Ok(Some(ResumeWalk::Replay));
+                            }
+                        }
+                    }
+                }
+            }
             for oid in frontier.iter().copied().chain(candidates.iter().map(|(oid, _)| *oid)) {
                 if let hash_map::Entry::Vacant(entry) = roots.entry(oid) {
-                    let Some(found) =
-                        commit_roots(repo, oid, &mut root_cache, &mut root_steps, checkpoint)?
+                    let Some(found) = commit_roots(
+                        repo,
+                        oid,
+                        &mut root_cache,
+                        &mut merge_parents,
+                        &mut root_steps,
+                        checkpoint,
+                    )?
                     else {
                         return Ok(Some(ResumeWalk::Replay));
                     };
                     entry.insert(found);
+                    if roots.len().is_multiple_of(ROOT_CURSOR_BUDGET_CHECK_INTERVAL)
+                        && !rooted_cursor_fits(&queue, &roots)?
+                    {
+                        return Ok(Some(ResumeWalk::Replay));
+                    }
                 }
+            }
+            for oid in &frontier {
+                let parents = if let Some(parents) = merge_parents.remove(oid) {
+                    parents
+                } else if popped_parents.contains(oid) {
+                    let commit =
+                        repo.find_commit(*oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                    commit.parent_ids().collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                if parents.len() > 1 {
+                    for parent in parents {
+                        frontier_merge_parents.insert(parent);
+                        if let hash_map::Entry::Vacant(entry) = roots.entry(parent) {
+                            let Some(found) = commit_roots(
+                                repo,
+                                parent,
+                                &mut root_cache,
+                                &mut merge_parents,
+                                &mut root_steps,
+                                checkpoint,
+                            )?
+                            else {
+                                return Ok(Some(ResumeWalk::Replay));
+                            };
+                            entry.insert(found);
+                            if roots.len().is_multiple_of(ROOT_CURSOR_BUDGET_CHECK_INTERVAL)
+                                && !rooted_cursor_fits(&queue, &roots)?
+                            {
+                                return Ok(Some(ResumeWalk::Replay));
+                            }
+                        }
+                    }
+                }
+            }
+            for parent in merge_parents.values().flat_map(|parents| parents.iter().copied()) {
+                let values = root_cache
+                    .get(&parent)
+                    .ok_or_else(|| invalid("commit root walk lost a merge parent"))?;
+                roots.entry(parent).or_insert_with(|| values.as_ref().clone());
+                frontier_merge_parents.insert(parent);
             }
         }
         let frontier_roots = frontier
@@ -1467,11 +1557,17 @@ impl<'a> DatedScan<'a> {
         if seen.len() > MAX_DATED_SEEN_COMMITS {
             return Ok(Some(ResumeWalk::Replay));
         }
-        let retained = frontier.iter().copied().chain(seen.iter().map(|(oid, _)| *oid));
+        let mut retained = frontier
+            .iter()
+            .copied()
+            .chain(seen.iter().map(|(oid, _)| *oid))
+            .collect::<HashSet<_>>();
+        retained.extend(frontier_merge_parents);
         let mut retained_roots = if roots.is_empty() {
             Vec::new()
         } else {
             retained
+                .into_iter()
                 .map(|oid| {
                     let values = roots
                         .remove(&oid)
@@ -1486,8 +1582,9 @@ impl<'a> DatedScan<'a> {
                 })
                 .collect::<Result<Vec<_>, Error>>()?
         };
-        if retained_roots.iter().map(|(_, values)| values.len()).sum::<usize>()
-            > MAX_ROOT_ASSOCIATIONS
+        if retained_roots.len() > MAX_ROOT_ASSOCIATIONS
+            || retained_roots.iter().map(|(_, values)| values.len()).sum::<usize>()
+                > MAX_ROOT_ASSOCIATIONS
         {
             return Ok(Some(ResumeWalk::Replay));
         }
@@ -1497,14 +1594,45 @@ impl<'a> DatedScan<'a> {
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
             roots: retained_roots,
         };
+        if !rooted_cursor_fits_dated(&dated)? {
+            return Ok(Some(ResumeWalk::Replay));
+        }
         Ok(Some(ResumeWalk::Dated(dated)))
     }
+}
+
+fn rooted_cursor_fits(queue: &[String], roots: &HashMap<Oid, HashSet<Oid>>) -> Result<bool, Error> {
+    let entries = roots
+        .iter()
+        .map(|(oid, values)| {
+            let values = if values.len() == 1 && values.contains(oid) {
+                Vec::new()
+            } else {
+                values.iter().map(Oid::to_string).collect()
+            };
+            (oid.to_string(), values)
+        })
+        .collect::<Vec<_>>();
+    rooted_cursor_fits_dated(&DatedWalk { queue: queue.to_vec(), seen: Vec::new(), roots: entries })
+}
+
+fn rooted_cursor_fits_dated(dated: &DatedWalk) -> Result<bool, Error> {
+    let position = StreamedLogPosition {
+        index: MAX_NODES,
+        lanes: Vec::new(),
+        text_lanes: Vec::new(),
+        diagonal_lane: None,
+        next_graph_parents: None,
+        walk: Some(ResumeWalk::Dated(dated.clone())),
+    };
+    Ok(encoded_size(&position)? <= MAX_STREAMED_CURSOR_PAYLOAD_BYTES)
 }
 
 fn commit_roots<F>(
     repo: &Repository,
     tip: Oid,
     cache: &mut HashMap<Oid, Arc<HashSet<Oid>>>,
+    merge_parents: &mut HashMap<Oid, Vec<Oid>>,
     steps: &mut usize,
     checkpoint: &mut F,
 ) -> Result<Option<HashSet<Oid>>, Error>
@@ -1543,6 +1671,9 @@ where
         *steps += 1;
         let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
         let parents = commit.parent_ids().collect::<Vec<_>>();
+        if parents.len() > 1 {
+            merge_parents.insert(oid, parents.clone());
+        }
         pending.push((oid, Some(parents.clone())));
         pending.extend(parents.into_iter().rev().map(|parent| (parent, None)));
     }

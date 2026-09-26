@@ -50,6 +50,8 @@ const MAX_SHARED_ROOT_STEPS: usize = SHARED_ROOT_CHAIN + 2 * SHARED_ROOT_TIPS;
 const MAX_DATED_FRONTIER_TIPS: usize = 4_096;
 const FULL_ROOTED_FRONTIER_TIPS: usize = MAX_DATED_FRONTIER_TIPS + 1;
 const ENCODED_ROOTED_FRONTIER_TIPS: usize = 4_000;
+const MAX_ENCODED_ROOT_WALK_STEPS: usize =
+    2 * ENCODED_ROOTED_FRONTIER_TIPS - ROOT_WALK_CHECKPOINT_INTERVAL / 8;
 const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
 const RESPONSE_BOUND_FIRST_MESSAGE_BYTES: usize = 32 * 1024;
 
@@ -1835,16 +1837,29 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let mut cursor = None;
     for oid in [first_root, tip, merge] {
-        let page = streamed_page(
-            &store,
-            &fixture,
-            &positive,
-            &LogFilter::default(),
-            false,
-            cursor,
-            PAGE_LENGTH,
-        );
+        let mut walk_steps = 0;
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor,
+                    limit: PAGE_LENGTH,
+                },
+                &positive,
+                &LogFilter::default(),
+                false,
+                || {
+                    walk_steps += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
         assert_eq!(page_shas(&page), vec![oid.to_string()]);
+        if oid == merge {
+            assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
+        }
         cursor = page.next_cursor;
         assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
     }
@@ -2019,8 +2034,26 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
     let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
     assert_eq!(expected.len(), 2 * ENCODED_ROOTED_FRONTIER_TIPS + 1);
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let first =
-        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
+    let mut walk_steps = 0;
+    let first = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: PAGE_LENGTH,
+            },
+            &positive,
+            &LogFilter::default(),
+            false,
+            || {
+                walk_steps += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(walk_steps <= MAX_ENCODED_ROOT_WALK_STEPS, "visited {walk_steps} commits");
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);

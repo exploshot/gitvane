@@ -2,8 +2,8 @@ use diesel::prelude::*;
 use shared_errors::Result;
 
 use crate::sql::db_models::DbWorktree;
-use crate::sql::error::map_backend_error;
-use crate::sql::limits::WORKTREE_LIST_LIMIT;
+use crate::sql::error::{list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, WORKTREE_LIST_LIMIT};
 use crate::sql::records::WorktreeRecord;
 use crate::sql::tables::WORKTREE_TABLE;
 use crate::sql::types::RecordId;
@@ -46,9 +46,12 @@ impl WorktreeRepository {
             .filter(worktree_dsl::repository_id.eq(repository_id))
             .select(DbWorktree::as_select())
             .order(worktree_dsl::last_seen_at.desc())
-            .limit(WORKTREE_LIST_LIMIT)
+            .limit(WORKTREE_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, WORKTREE_TABLE, error))?;
+        if rows.len() > WORKTREE_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(LIST_OPERATION, WORKTREE_TABLE, WORKTREE_LIST_LIMIT));
+        }
         Ok(rows.into_iter().map(DbWorktree::into_record).collect())
     }
 

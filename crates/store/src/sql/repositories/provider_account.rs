@@ -2,8 +2,10 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbProviderAccount;
-use crate::sql::error::{bounded_value, map_backend_error};
-use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
+use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{
+    LIST_OVERFLOW_PROBE_ROWS, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+};
 use crate::sql::records::{fold_login, ProviderAccountRecord};
 use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
@@ -93,9 +95,16 @@ impl ProviderAccountRepository {
         let rows: Vec<DbProviderAccount> = provider_account_dsl::provider_account
             .select(DbProviderAccount::as_select())
             .order(provider_account_dsl::host.asc())
-            .limit(PROVIDER_ACCOUNT_LIST_LIMIT)
+            .limit(PROVIDER_ACCOUNT_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
+        if rows.len() > PROVIDER_ACCOUNT_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_OPERATION,
+                PROVIDER_ACCOUNT_TABLE,
+                PROVIDER_ACCOUNT_LIST_LIMIT,
+            ));
+        }
         Ok(rows.into_iter().map(DbProviderAccount::into_record).collect())
     }
 
@@ -127,9 +136,16 @@ impl ProviderAccountRepository {
             .filter(provider_account_dsl::host.eq(host))
             .select(DbProviderAccount::as_select())
             .order(provider_account_dsl::id.asc())
-            .limit(PROVIDER_ACCOUNT_PER_HOST_LIMIT)
+            .limit(PROVIDER_ACCOUNT_PER_HOST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
+        if rows.len() > PROVIDER_ACCOUNT_PER_HOST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                FIND_OPERATION,
+                PROVIDER_ACCOUNT_TABLE,
+                PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+            ));
+        }
         Ok(rows.into_iter().map(DbProviderAccount::into_record).collect())
     }
 

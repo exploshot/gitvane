@@ -1,3 +1,4 @@
+pub(crate) const LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 pub const REPOSITORY_LIST_LIMIT: i64 = 512;
 pub const WORKTREE_LIST_LIMIT: i64 = 512;
 pub const PROVIDER_ACCOUNT_LIST_LIMIT: i64 = 256;

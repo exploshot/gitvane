@@ -2,8 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbRepository;
-use crate::sql::error::{bounded_value, map_backend_error};
-use crate::sql::limits::REPOSITORY_LIST_LIMIT;
+use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, REPOSITORY_LIST_LIMIT};
 use crate::sql::records::RepositoryRecord;
 use crate::sql::tables::REPOSITORY_TABLE;
 use crate::sql::types::{LocalDirectoryPath, RecordId};
@@ -60,9 +60,16 @@ impl RepositoryRepository {
         let rows: Vec<DbRepository> = repository_dsl::repository
             .select(DbRepository::as_select())
             .order(repository_dsl::last_opened_at.desc())
-            .limit(REPOSITORY_LIST_LIMIT)
+            .limit(REPOSITORY_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, REPOSITORY_TABLE, error))?;
+        if rows.len() > REPOSITORY_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_OPERATION,
+                REPOSITORY_TABLE,
+                REPOSITORY_LIST_LIMIT,
+            ));
+        }
         Ok(rows.into_iter().map(DbRepository::into_record).collect())
     }
 

@@ -29,6 +29,14 @@ pub(crate) fn sql_failure(operation: &'static str, subject: &'static str, detail
     Error::Store { operation, table: subject.to_string(), detail }
 }
 
+pub(crate) fn list_limit_exceeded(
+    operation: &'static str,
+    subject: &'static str,
+    limit: i64,
+) -> Error {
+    sql_failure(operation, subject, format!("list exceeds {limit} records"))
+}
+
 pub(crate) fn bounded_value(value: &str) -> String {
     let prefix: String = value
         .chars()

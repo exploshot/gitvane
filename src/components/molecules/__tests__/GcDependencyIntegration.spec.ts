@@ -77,6 +77,8 @@ beforeEach(() => {
 describe('dependency integration', () => {
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },
+    { line: 'serde = { "workspace" = true }', token: '{ "workspace" = true }' },
+    { line: "serde = { 'workspace' = true }", token: "{ 'workspace' = true }" },
     { line: 'serde = { workspace = true, features = ["derive"] }', token: '{ workspace = true, features = ["derive"] }' },
     { line: 'serde.workspace = true', token: 'true' },
     { line: 'workspace = true', token: 'workspace = true' },
@@ -113,6 +115,7 @@ describe('dependency integration', () => {
     'serde = { version = "2", features = ["workspace = true"] }',
     'serde = { version = "2", features = ["derive, workspace = true"] }',
     'serde = { version = "2", metadata = { workspace = true } }',
+    'serde = { "workspace" = "true" }',
   ])('does not decorate inherited Cargo metadata without a workspace field: %s', async (line) => {
     const path = 'crates/cli/Cargo.toml'
     const token = line.slice(line.indexOf('{'))

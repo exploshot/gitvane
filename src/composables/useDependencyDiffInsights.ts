@@ -26,6 +26,10 @@ export interface DependencyDiffContext {
   surface: 'pr' | 'history'
 }
 
+function isWorkspaceInheritanceField(field: string): boolean {
+  return /^(?:workspace|"workspace"|'workspace')\s*=\s*true$/.test(field)
+}
+
 function hasWorkspaceInheritanceField(declaration: string): boolean {
   if (!declaration.startsWith('{') || !declaration.endsWith('}')) return false
   const fields: string[] = []
@@ -53,13 +57,13 @@ function hasWorkspaceInheritanceField(declaration: string): boolean {
   }
   if (quote !== null || nesting.length !== 0) return false
   fields.push(declaration.slice(fieldStart, -1).trim())
-  return fields.some(field => /^workspace\s*=\s*true$/.test(field))
+  return fields.some(isWorkspaceInheritanceField)
 }
 
 function matchesConstraint(token: string, constraint: string, ecosystem: string, inherited: boolean): boolean {
   if (ecosystem === 'cratesIo' && inherited) {
     const declaration = token.trim()
-    return declaration === 'true' || /^workspace\s*=\s*true$/.test(declaration)
+    return declaration === 'true' || isWorkspaceInheritanceField(declaration)
       || hasWorkspaceInheritanceField(declaration)
   }
   if (token === constraint || token === JSON.stringify(constraint) || token === `'${constraint}'`) return true

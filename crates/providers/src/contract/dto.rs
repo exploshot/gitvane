@@ -38,12 +38,23 @@ pub struct ChangeRequest {
     pub web_url: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub native_stack: Option<NativeStackMembership>,
 }
 
 impl ChangeRequest {
     pub fn anchors_to(&self, head_oid: &str) -> bool {
         self.head_oid == head_oid
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeStackMembership {
+    pub id: u64,
+    pub number: u64,
+    pub base_ref: String,
+    pub base_oid: String,
+    pub size: u64,
+    pub position: u64,
 }
 
 // see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.

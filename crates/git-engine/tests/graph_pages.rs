@@ -37,7 +37,7 @@ const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 96;
 const FULL_WIDE_PAGE: u32 = 512;
 const FULL_WIDE_FRONTIER: usize = 1_024;
 const SINGLE_REACHABILITY_WALK: usize = 1;
-const ROOT_BOUND_TIPS: usize = 128;
+const ROOT_BOUND_TIPS: usize = 3_000;
 const ROOT_WALK_CHECKPOINT_INTERVAL: usize = 256;
 const ROOT_BOUND_CHAIN: usize = (MAX_RESUMED_ROOT_CHECKPOINTS + 1) * ROOT_WALK_CHECKPOINT_INTERVAL;
 const ROOT_BOUND_PAGE: u32 = 8;
@@ -47,6 +47,8 @@ const OVER_BUDGET_CHAIN: usize = ROOT_WALK_BUDGET + 2;
 const SHARED_ROOT_CHAIN: usize = 4_096;
 const SHARED_ROOT_TIPS: usize = 128;
 const MAX_SHARED_ROOT_STEPS: usize = SHARED_ROOT_CHAIN + 2 * SHARED_ROOT_TIPS;
+const MAX_DATED_FRONTIER_TIPS: usize = 4_096;
+const FULL_ROOTED_FRONTIER_TIPS: usize = MAX_DATED_FRONTIER_TIPS + 1;
 
 struct Fixture {
     directory: TempDir,
@@ -1817,13 +1819,33 @@ fn root_walk_over_the_commit_budget_uses_replay() {
         parent = Some(fixture.commit(index as i64, &parents, "chain"));
     }
     let tip = parent.unwrap();
-    let positive = vec![tip.to_string()];
+    let unrelated = fixture.commit(OVER_BUDGET_CHAIN as i64, &[], "unrelated");
+    let positive = vec![tip.to_string(), unrelated.to_string()];
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let first =
-        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
-    assert_eq!(page_shas(&first), positive);
+    let mut walk_steps = 0;
+    let first = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: PAGE_LENGTH,
+            },
+            &positive,
+            &LogFilter::default(),
+            false,
+            || {
+                walk_steps += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(page_shas(&first), vec![unrelated.to_string()]);
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor), vec![tip.to_string()]);
+    assert!(walk_steps >= ROOT_WALK_BUDGET);
     assert_eq!(cursor_state(&cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
@@ -1847,12 +1869,14 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
         parent = Some(fixture.commit(index as i64, &parents, "chain"));
     }
     let ancestor = parent.unwrap();
-    let positive = (0..SHARED_ROOT_TIPS)
+    let mut positive = (0..SHARED_ROOT_TIPS)
         .map(|index| {
             fixture.commit((SHARED_ROOT_CHAIN + index) as i64, &[ancestor], "tip").to_string()
         })
         .collect::<Vec<_>>();
-    assert_eq!(positive.len(), SHARED_ROOT_TIPS);
+    let unrelated = fixture.commit((SHARED_ROOT_CHAIN + SHARED_ROOT_TIPS) as i64, &[], "unrelated");
+    positive.push(unrelated.to_string());
+    assert_eq!(positive.len(), SHARED_ROOT_TIPS + 1);
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let mut walk_steps = 0;
     let first = store
@@ -1874,10 +1898,41 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
         )
         .unwrap();
     assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
+    assert_eq!(page_shas(&first), vec![unrelated.to_string()]);
     assert!(first.has_more);
-    assert!(cursor_state(first.next_cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert_eq!(frontier_queue(cursor).len(), SHARED_ROOT_TIPS);
+    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
     assert!(walk_steps >= SHARED_ROOT_CHAIN);
     assert!(walk_steps <= MAX_SHARED_ROOT_STEPS);
+}
+
+#[test]
+fn rooted_walk_at_the_frontier_tip_limit_stays_resumable() {
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let positive = (0..FULL_ROOTED_FRONTIER_TIPS)
+        .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), FULL_ROOTED_FRONTIER_TIPS);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
+    assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
+    assert!(first.has_more);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor).len(), MAX_DATED_FRONTIER_TIPS);
+    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        Some(cursor),
+        PAGE_LENGTH,
+    );
+    assert_eq!(second.nodes.len(), PAGE_LENGTH as usize);
 }
 
 #[test]

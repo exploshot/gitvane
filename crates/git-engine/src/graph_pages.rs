@@ -52,7 +52,10 @@ const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v11";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
-const MAX_ROOTED_WALK_BYTES: usize = MAX_RESPONSE_BYTES / 4;
+const SHA1_OID_HEX_BYTES: usize = 40;
+const ROOTED_WALK_JSON_OVERHEAD_BYTES_PER_TIP: usize = 16;
+const MAX_ROOTED_WALK_BYTES: usize =
+    MAX_FRONTIER_COMMITS * (2 * SHA1_OID_HEX_BYTES + ROOTED_WALK_JSON_OVERHEAD_BYTES_PER_TIP);
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
@@ -1324,13 +1327,16 @@ impl<'a> DatedScan<'a> {
             .roots
             .iter()
             .map(|(oid, roots)| {
-                Ok((
-                    crate::validation::validated_oid(oid)?,
+                let oid = crate::validation::validated_oid(oid)?;
+                let roots = if roots.is_empty() {
+                    HashSet::from([oid])
+                } else {
                     roots
                         .iter()
                         .map(|root| crate::validation::validated_oid(root))
-                        .collect::<Result<HashSet<_>, _>>()?,
-                ))
+                        .collect::<Result<HashSet<_>, _>>()?
+                };
+                Ok((oid, roots))
             })
             .collect::<Result<HashMap<_, _>, Error>>()?;
         let mut queue = WalkQueue::default();
@@ -1467,8 +1473,11 @@ impl<'a> DatedScan<'a> {
                     let values = roots
                         .remove(&oid)
                         .ok_or_else(|| invalid("dated walk lost ancestry roots"))?;
-                    let mut values =
-                        values.into_iter().map(|root| root.to_string()).collect::<Vec<_>>();
+                    let mut values = if values.len() == 1 && values.contains(&oid) {
+                        Vec::new()
+                    } else {
+                        values.into_iter().map(|root| root.to_string()).collect::<Vec<_>>()
+                    };
                     values.sort();
                     Ok((oid.to_string(), values))
                 })

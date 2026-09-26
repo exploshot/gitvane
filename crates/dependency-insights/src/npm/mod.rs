@@ -40,6 +40,11 @@ const URL_PREFIXES: [&str; 2] = ["https:", "http:"];
 const _: () = assert!(MAX_NPM_SPECIFIER_BYTES <= MAX_NPM_STRING_BYTES);
 const _: () = assert!(MAX_NPM_DOCUMENT_DEPTH < MAX_NPM_DOCUMENT_NODES);
 
+enum NpmConstraint {
+    Range(node_semver::Range),
+    Unsupported,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RegistryProvenance {
     #[default]
@@ -127,6 +132,10 @@ pub fn parse_manifest(
                 return Err(document.error(INVALID_SPECIFIER));
             }
             let (name, version_constraint, alias_of) = alias_identity(document, alias, raw)?;
+            let constraint = match node_semver::Range::parse(version_constraint) {
+                Ok(range) => NpmConstraint::Range(range),
+                Err(_) => NpmConstraint::Unsupported,
+            };
             let declared_source = source_from_specifier(version_constraint);
             let declared = DeclaredConstraint {
                 raw: raw.to_owned(),
@@ -164,11 +173,25 @@ pub fn parse_manifest(
                             document.error("resolved identity differs from declared identity")
                         );
                     }
-                    locked.version.as_ref().map(|version| ResolvedVersion {
-                        version: version.clone(),
-                        span: None,
-                        lockfile_path: lockfile.document.path.to_owned(),
-                    })
+                    match locked.version.as_ref() {
+                        Some(version) => {
+                            let parsed_version = node_semver::Version::parse(version)
+                                .map_err(|error| lockfile.document.error(error))?;
+                            if matches!(
+                                &constraint,
+                                NpmConstraint::Range(range) if range.satisfies(&parsed_version)
+                            ) {
+                                Some(ResolvedVersion {
+                                    version: version.clone(),
+                                    span: None,
+                                    lockfile_path: lockfile.document.path.to_owned(),
+                                })
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    }
                 }
                 _ => None,
             };

@@ -32,6 +32,7 @@ use stack_interop_support::{
 const OPERATION_ID: &str = "acceptance-restack";
 const REMOTE: &str = "origin";
 const TOOL_COUNT: usize = 3;
+const VERSIONED_TOOL_COUNT: usize = 2;
 
 type MatrixCase = (&'static str, fn());
 
@@ -66,8 +67,11 @@ fn matrix() -> Vec<MatrixCase> {
             "gitbutler_capture_imports_without_foreign_writes",
             gitbutler_capture_imports_without_foreign_writes,
         ),
-        ("unknown_import_versions_refuse_all_tools", unknown_import_versions_refuse_all_tools),
-        ("busy_foreign_tools_refuse_all_imports", busy_foreign_tools_refuse_all_imports),
+        (
+            "versioned_import_formats_reject_unknown_versions",
+            versioned_import_formats_reject_unknown_versions,
+        ),
+        ("busy_file_backed_tools_refuse_imports", busy_file_backed_tools_refuse_imports),
     ]
 }
 
@@ -503,11 +507,7 @@ fn assert_capture_import(tool: ForeignStackTool) {
     let fixture = captured(tool);
     let metadata = match tool {
         ForeignStackTool::GhStack => vec![git_dir(&fixture).join("gh-stack")],
-        ForeignStackTool::Graphite => vec![
-            git_dir(&fixture).join(".graphite_metadata.db"),
-            git_dir(&fixture).join(".graphite_repo_config"),
-            git_dir(&fixture).join(".graphite_pr_info"),
-        ],
+        ForeignStackTool::Graphite => vec![git_dir(&fixture).join(".graphite_repo_config")],
         ForeignStackTool::GitButler => {
             vec![git_dir(&fixture).join("gitbutler/but.sqlite"), git_dir(&fixture).join("config")]
         }
@@ -542,10 +542,9 @@ fn gitbutler_capture_imports_without_foreign_writes() {
 }
 
 #[test]
-fn unknown_import_versions_refuse_all_tools() {
-    let tools =
-        [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
-    assert_eq!(tools.len(), TOOL_COUNT);
+fn versioned_import_formats_reject_unknown_versions() {
+    let tools = [ForeignStackTool::GhStack, ForeignStackTool::GitButler];
+    assert_eq!(tools.len(), VERSIONED_TOOL_COUNT);
     for tool in tools {
         let fixture = captured(tool);
         match tool {
@@ -556,14 +555,7 @@ fn unknown_import_versions_refuse_all_tools() {
                 document["schemaVersion"] = serde_json::json!(99);
                 std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
             }
-            ForeignStackTool::Graphite => {
-                let connection =
-                    Connection::open(git_dir(&fixture).join(".graphite_metadata.db")).unwrap();
-                connection
-                    .execute("INSERT INTO kysely_migration VALUES ('future', 'future')", [])
-                    .unwrap();
-                connection.close().unwrap();
-            }
+            ForeignStackTool::Graphite => unreachable!(),
             ForeignStackTool::GitButler => {
                 let connection =
                     Connection::open(git_dir(&fixture).join("gitbutler/but.sqlite")).unwrap();
@@ -577,15 +569,14 @@ fn unknown_import_versions_refuse_all_tools() {
 }
 
 #[test]
-fn busy_foreign_tools_refuse_all_imports() {
-    let tools =
-        [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
-    assert_eq!(tools.len(), TOOL_COUNT);
+fn busy_file_backed_tools_refuse_imports() {
+    let tools = [ForeignStackTool::GhStack, ForeignStackTool::GitButler];
+    assert_eq!(tools.len(), VERSIONED_TOOL_COUNT);
     for tool in tools {
         let fixture = captured(tool);
         let busy_path = match tool {
             ForeignStackTool::GhStack => git_dir(&fixture).join("gh-stack-rebase-state"),
-            ForeignStackTool::Graphite => git_dir(&fixture).join(".graphite_metadata.db-journal"),
+            ForeignStackTool::Graphite => unreachable!(),
             ForeignStackTool::GitButler => git_dir(&fixture).join("gitbutler/but.sqlite-wal"),
         };
         std::fs::write(busy_path, b"busy").unwrap();

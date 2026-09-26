@@ -134,7 +134,7 @@ fn read_foreign(
     let git = repository.git_repository();
     match tool {
         ForeignStackTool::GhStack => gh_stack::read(git.path()),
-        ForeignStackTool::Graphite => graphite::read(git.commondir()),
+        ForeignStackTool::Graphite => graphite::read(git),
         ForeignStackTool::GitButler => git_butler::read(git),
     }
 }

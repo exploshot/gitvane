@@ -42,7 +42,7 @@ watch(history.error, error => {
   const key = `history-index:${props.repositoryKey}`
   if (error !== null) toasts.show({ key, kind: 'error', message: error })
   else toasts.remove(key)
-})
+}, { immediate: true })
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`

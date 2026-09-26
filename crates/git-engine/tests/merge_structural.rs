@@ -9,10 +9,14 @@ const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
 
 fn commit_file(repo: &Repository, content: &str) {
+    commit_file_at(repo, PATH, content);
+}
+
+fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(PATH), content).unwrap();
+    std::fs::write(workdir.join(path), content).unwrap();
     let mut index = repo.index().unwrap();
-    index.add_path(Path::new(PATH)).unwrap();
+    index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
@@ -36,21 +40,47 @@ fn scenario_contents(
     their_content: &str,
     enabled: bool,
 ) -> (tempfile::TempDir, Repository) {
+    scenario_contents_at(PATH, base_content, our_content, their_content, enabled)
+}
+
+fn scenario_contents_at(
+    path: &str,
+    base_content: &str,
+    our_content: &str,
+    their_content: &str,
+    enabled: bool,
+) -> (tempfile::TempDir, Repository) {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
-    commit_file(&repo, base_content);
+    commit_file_at(&repo, path, base_content);
     let original_head = repo.head().unwrap().name().unwrap().to_owned();
     let base = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch(BRANCH, &base, false).unwrap();
-    commit_file(&repo, our_content);
+    commit_file_at(&repo, path, our_content);
     repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    commit_file(&repo, their_content);
+    commit_file_at(&repo, path, their_content);
     repo.set_head(&original_head).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     repo.config().unwrap().set_bool(ENABLEMENT_KEY, enabled).unwrap();
     drop(base);
     (temp, repo)
+}
+
+#[test]
+fn structural_checkout_uses_exact_paths_with_special_prefixes() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+    let source = |side: &str| std::fs::read_to_string(fixture.join(format!("{side}.rs"))).unwrap();
+    let expected = std::fs::read(fixture.join("expected.rs")).unwrap();
+    for path in ["!sample.rs", "#sample.rs"] {
+        let (directory, repo) =
+            scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"), true);
+        let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+        assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
+        assert_eq!(outcome.structurally_resolved_paths, vec![path.to_owned()], "{path}");
+        assert!(!repo.index().unwrap().has_conflicts(), "{path}");
+        assert_eq!(std::fs::read(directory.path().join(path)).unwrap(), expected, "{path}");
+    }
 }
 
 #[test]

@@ -8,6 +8,7 @@ use crate::local_pull_request::{
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
+use crate::structural_replay;
 use crate::validation::canonical_oid;
 use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};
 
@@ -141,6 +142,9 @@ pub fn merge_local_pull_request(
         .map_err(|error| git_err("merge_local_pull_request_commits", error))?;
     if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));
+    }
+    if index.has_conflicts() && structural_replay::enabled(&repository)? {
+        structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
     }
     if index.has_conflicts() {
         let (paths, truncated) = conflict_paths(&index)?;

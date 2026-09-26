@@ -17,6 +17,9 @@ const BASE_REF: &str = "refs/heads/main";
 const HEAD_REF: &str = "refs/heads/review";
 const ROOT_REF: &str = "refs/heads/root";
 const FILE_NAME: &str = "fixture.txt";
+const STRUCTURAL_FILE_NAME: &str = "sample.rs";
+const STRUCTURAL_CORPUS: &str = "tests/fixtures/stack_restack_source/rs_adjacent_functions";
+const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const MANIFEST_NAME: &str = "manifest.json";
 const FILE_MODE: i32 = 0o100644;
 const ID: &str = "merge-review";
@@ -50,6 +53,49 @@ impl Fixture {
 
     fn conflicting() -> Self {
         Self::new(true)
+    }
+
+    fn structural(enabled: bool) -> Self {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join("repository");
+        let repository = Repository::init(&path).expect("repository");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+        let content = |side: &str| {
+            fs::read_to_string(source.join(format!("{side}.rs"))).expect("structural corpus")
+        };
+        let root = commit_named(
+            &repository,
+            Some(ROOT_REF),
+            &[],
+            STRUCTURAL_FILE_NAME,
+            &content("base"),
+            "root",
+        );
+        let base = commit_named(
+            &repository,
+            Some(BASE_REF),
+            &[root],
+            STRUCTURAL_FILE_NAME,
+            &content("ours"),
+            "base",
+        );
+        let head = commit_named(
+            &repository,
+            Some(HEAD_REF),
+            &[root],
+            STRUCTURAL_FILE_NAME,
+            &content("theirs"),
+            "review",
+        );
+        repository.set_head(HEAD_REF).expect("head");
+        repository
+            .config()
+            .expect("config")
+            .set_bool(STRUCTURAL_ENABLEMENT_KEY, enabled)
+            .expect("structural enablement");
+        let fixture = Self { _directory: directory, repository, path, root, base, head };
+        fixture.create_pull_request();
+        fixture
     }
 
     fn new(conflicting: bool) -> Self {
@@ -141,9 +187,20 @@ fn commit(
     content: &str,
     message: &str,
 ) -> Oid {
+    commit_named(repository, reference, parents, FILE_NAME, content, message)
+}
+
+fn commit_named(
+    repository: &Repository,
+    reference: Option<&str>,
+    parents: &[Oid],
+    path: &str,
+    content: &str,
+    message: &str,
+) -> Oid {
     let blob = repository.blob(content.as_bytes()).expect("blob");
     let mut builder = repository.treebuilder(None).expect("tree builder");
-    builder.insert(FILE_NAME, blob, FILE_MODE).expect("tree entry");
+    builder.insert(path, blob, FILE_MODE).expect("tree entry");
     let tree_oid = builder.write().expect("tree");
     let tree = repository.find_tree(tree_oid).expect("find tree");
     let parent_commits =
@@ -153,6 +210,69 @@ fn commit(
     repository
         .commit(reference, &signature, &signature, message, &tree, &parent_refs)
         .expect("commit")
+}
+
+#[test]
+fn desktop_merge_resolves_independent_functions_only_when_enabled() {
+    let fixture = Fixture::structural(true);
+    let before_index = fixture.repository.index().expect("index").write_tree().expect("tree");
+    let expected = fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS).join("expected.rs"),
+    )
+    .expect("expected merge");
+    let oid = merged_oid(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+        )
+        .expect("desktop merge"),
+    );
+    let commit = fixture.repository.find_commit(oid).expect("merged commit");
+    let tree = commit.tree().expect("merged tree");
+    let entry = tree.get_name(STRUCTURAL_FILE_NAME).expect("merged path");
+    let blob = fixture.repository.find_blob(entry.id()).expect("merged blob");
+    assert_eq!(blob.content(), expected);
+    assert_eq!(
+        fixture.repository.index().expect("index").write_tree().expect("tree"),
+        before_index
+    );
+    assert!(!fixture.path.join(STRUCTURAL_FILE_NAME).exists());
+
+    let disabled = Fixture::structural(false);
+    let target = disabled.target_oid();
+    let reason = refused(
+        merge_local_pull_request(
+            disabled.path(),
+            &disabled.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+        )
+        .expect("stock conflict"),
+    );
+    assert!(matches!(reason, LocalMergeRefusal::Conflicts { .. }));
+    assert_eq!(disabled.target_oid(), target);
+}
+
+#[test]
+fn desktop_merge_refuses_remaining_conflicts_when_enabled() {
+    let fixture = Fixture::conflicting();
+    fixture
+        .repository
+        .config()
+        .expect("config")
+        .set_bool(STRUCTURAL_ENABLEMENT_KEY, true)
+        .expect("structural enablement");
+    let target = fixture.target_oid();
+    let reason = refused(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+        )
+        .expect("remaining conflict"),
+    );
+    assert!(matches!(reason, LocalMergeRefusal::Conflicts { .. }));
+    assert_eq!(fixture.target_oid(), target);
 }
 
 fn green_gate() -> LocalMergeGate {

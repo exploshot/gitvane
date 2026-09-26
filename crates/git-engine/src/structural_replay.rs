@@ -23,6 +23,21 @@ pub(crate) fn resolve_merge_conflicts(
     repository: &Repository,
     index: &mut Index,
 ) -> Result<Vec<String>> {
+    resolve_merge_conflicts_with_checkout(repository, index, true)
+}
+
+pub(crate) fn resolve_merge_conflicts_in_memory(
+    repository: &Repository,
+    index: &mut Index,
+) -> Result<Vec<String>> {
+    resolve_merge_conflicts_with_checkout(repository, index, false)
+}
+
+fn resolve_merge_conflicts_with_checkout(
+    repository: &Repository,
+    index: &mut Index,
+    checkout_resolutions: bool,
+) -> Result<Vec<String>> {
     let mut resolutions = Vec::new();
     let mut source_bytes = 0usize;
     for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
@@ -90,14 +105,14 @@ pub(crate) fn resolve_merge_conflicts(
     }
     let mut paths = Vec::with_capacity(resolutions.len());
     let mut checkout = CheckoutBuilder::new();
-    checkout.force();
+    checkout.force().disable_pathspec_match(true);
     for (path, mut entry, bytes) in resolutions {
         entry.flags &= !INDEX_STAGE_MASK;
         index.add_frombuffer(&entry, &bytes).map_err(|error| git_err(OPERATION, error))?;
-        checkout.path(literal_checkout_pathspec(&path));
+        checkout.path(path.as_str());
         paths.push(path);
     }
-    if !paths.is_empty() {
+    if checkout_resolutions && !paths.is_empty() {
         repository
             .checkout_index(Some(index), Some(&mut checkout))
             .map_err(|error| git_err(OPERATION, error))?;
@@ -346,15 +361,4 @@ pub(crate) fn safe_path(path: &str) -> bool {
         && !path.contains('\\')
         && !path.contains('\0')
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
-}
-
-fn literal_checkout_pathspec(path: &str) -> String {
-    let mut escaped = String::with_capacity(path.len());
-    for (offset, character) in path.char_indices() {
-        if matches!(character, '\\' | '*' | '?' | '[' | ']') || (offset == 0 && character == ':') {
-            escaped.push('\\');
-        }
-        escaped.push(character);
-    }
-    escaped
 }

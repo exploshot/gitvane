@@ -1760,13 +1760,14 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
     assert_eq!(chain.len(), ROOT_BOUND_CHAIN);
     let mut positive = (0..ROOT_BOUND_TIPS)
         .map(|index| {
-            fixture.commit((ROOT_BOUND_CHAIN + index) as i64, &[], "independent").to_string()
+            let root = fixture.commit(index as i64, &[], &format!("root {index}"));
+            fixture.commit((ROOT_BOUND_CHAIN + index) as i64, &[root], "independent").to_string()
         })
         .collect::<Vec<_>>();
     positive.push(chain[ROOT_BOUND_CHAIN - 1].to_string());
     assert_eq!(positive.len(), ROOT_BOUND_TIPS + 1);
     let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
-    assert_eq!(expected.len(), ROOT_BOUND_TIPS + ROOT_BOUND_CHAIN);
+    assert_eq!(expected.len(), 2 * ROOT_BOUND_TIPS + ROOT_BOUND_CHAIN);
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let mut cursor = None;
     let mut actual = Vec::new();
@@ -1793,7 +1794,9 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
         assert_eq!(page.nodes.len(), ROOT_BOUND_PAGE as usize);
         assert!(page.has_more);
         cursor = page.next_cursor;
-        assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+        let next = cursor.as_ref().unwrap();
+        assert!(next.position.len() < CURSOR_INPUT_BOUND);
+        assert!(cursor_state(next)["walk"].get("dated").is_some());
         if page_index == 0 {
             assert!(walk_steps >= ROOT_BOUND_CHAIN);
         } else {

@@ -173,7 +173,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
     let new_tip =
-        fixture.commit(INCREMENTAL_GRAPH_POPULATION as i64, commits.last().as_slice(), "new");
+        fixture.commit(INCREMENTAL_GRAPH_POPULATION as i64, &commits[commits.len() - 1..], "new");
     fixture.tip("refs/heads/main", new_tip);
     let mut actual = Vec::new();
     loop {

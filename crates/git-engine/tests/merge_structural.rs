@@ -8,10 +8,6 @@ const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
 
-fn commit_file(repo: &Repository, content: &str) {
-    commit_file_at(repo, PATH, content);
-}
-
 fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     let workdir = repo.workdir().unwrap();
     std::fs::write(workdir.join(path), content).unwrap();

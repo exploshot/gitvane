@@ -1567,7 +1567,8 @@ fn typed_daemon_refusals_round_trip_each_payload_kind() {
                 code: RpcFailureCode::ExecutionFailed,
                 message: ProtocolText::try_from(code.to_owned()).unwrap(),
                 data: None,
-                typed: Some(RpcTypedFailure::new(code, class).unwrap()),
+                git_exit: None,
+                typed: Some(Box::new(RpcTypedFailure::new(code, class).unwrap())),
             },
         };
         let mut wire = serde_json::to_value(failure).unwrap();
@@ -1605,7 +1606,8 @@ fn daemon_stash_entry_moved_refusal_reaches_the_desktop() {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from(error.to_string()).unwrap(),
             data: None,
-            typed: Some(typed),
+            git_exit: None,
+            typed: Some(Box::new(typed)),
         },
     };
     let wire = serde_json::to_value(failure).unwrap();

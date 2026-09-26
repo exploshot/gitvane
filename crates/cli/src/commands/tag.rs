@@ -5,13 +5,25 @@ use crate::views;
 use clap::Subcommand;
 use shared_types::{TagAnnotation, TagCreateRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const LIST_ABOUT: &str = "List tags";
+const DELETE_ABOUT: &str = "Delete a tag";
 const CREATE_ABOUT: &str = "Create a tag";
+const LIST_COMMAND: &str = "tag.list";
+const DELETE_COMMAND: &str = "tag.delete";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TagCommand {
+    #[command(about = LIST_ABOUT)]
+    List,
+    #[command(about = DELETE_ABOUT)]
+    Delete {
+        #[arg(value_parser = crate::parse_text)]
+        name: String,
+    },
     #[command(about = CREATE_ABOUT)]
     Create {
         #[arg(value_parser = crate::parse_text)]
@@ -25,6 +37,20 @@ pub enum TagCommand {
 
 pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        TagCommand::List => {
+            let result = target.read(ReadOperation::Tags {}).await?;
+            let ReadResult::Tags(tags) = &result else {
+                return Err(result_mismatch(LIST_COMMAND));
+            };
+            Output::new(LIST_COMMAND, &result, views::tags(tags))
+        }
+        TagCommand::Delete { name } => {
+            let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
+            let MutationResult::DeleteTag(()) = &result else {
+                return Err(result_mismatch(DELETE_COMMAND));
+            };
+            Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))
+        }
         TagCommand::Create { name, target: revision, message } => {
             create(target, name, revision, message).await
         }

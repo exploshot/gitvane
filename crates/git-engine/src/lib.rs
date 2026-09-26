@@ -190,7 +190,7 @@ pub use submodules::{
     update_submodule_to_recorded_commit,
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
-pub use tags::create_tag;
+pub use tags::{create_tag, delete_tag, list_tags};
 pub use validation::is_canonical_oid;
 pub use watch_paths::{
     repository_recovery_ref_watch_root, repository_recovery_watch_roots, repository_watch_paths,

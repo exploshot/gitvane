@@ -91,6 +91,7 @@ pub enum ReadOperation {
         seed_filter: Option<GraphSeedFilter>,
     },
     Branches {},
+    Tags {},
     ResolveRevision {
         revision: String,
     },
@@ -167,6 +168,7 @@ pub enum ReadResult {
 
     CommitGraph(Vec<CommitNode>),
     Branches(Vec<BranchRef>),
+    Tags(Vec<String>),
     ResolveRevision(String),
     Status(RepositoryStatus),
     StatusSnapshot(git_engine::StatusSnapshot),
@@ -212,6 +214,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
+            Self::Tags { .. } => "list_tags",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::Status { .. } => "get_repository_status",
             Self::StatusSnapshot { .. } => "get_status_snapshot",
@@ -253,6 +256,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
+            Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
@@ -295,6 +299,7 @@ impl ReadResult {
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_commit_graph => CommitGraph: Vec<CommitNode>,
         into_branches => Branches: Vec<BranchRef>,
+        into_tags => Tags: Vec<String>,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
         into_change_token => ChangeToken: String,
@@ -333,6 +338,7 @@ impl ReadResult {
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
+                | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
                 | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
@@ -604,6 +610,7 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }

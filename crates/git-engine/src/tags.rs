@@ -14,6 +14,27 @@ const INVALID_TAGGER_SIGNATURE: &str = "tag signature is malformed";
 const TAG_SIGNATURE: &str = "tag_signature";
 const MISSING_TAG_IDENTITY: &str =
     "configure repository user.name and user.email before creating an annotated tag";
+const MISSING_TAG_NAME: &str = "tag name is missing";
+
+pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let names = repo.tag_names(None).map_err(|err| git_err("list_tags", err))?;
+    let mut tags = Vec::with_capacity(names.len());
+    for name in names.iter() {
+        let name = name.map_err(|err| git_err("list_tag_name", err))?.ok_or_else(|| {
+            Error::Git { operation: "list_tag_name", detail: MISSING_TAG_NAME.to_owned() }
+        })?;
+        tags.push(name.to_owned());
+    }
+    tags.sort();
+    Ok(tags)
+}
+
+pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
+    validated_tag_name(tag_name)?;
+    let repo = open_repository(repo_path)?;
+    repo.tag_delete(tag_name).map_err(|err| git_err("delete_tag", err))
+}
 
 pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;

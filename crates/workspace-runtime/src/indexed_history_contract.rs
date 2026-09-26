@@ -70,6 +70,7 @@ impl ReadOperation {
             | Self::DestructivePreview { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
+            | Self::Tags { .. }
             | Self::Status { .. }
             | Self::StatusSnapshot { .. }
             | Self::ChangeToken { .. }
@@ -167,6 +168,7 @@ impl ReadResult {
                 | Self::DestructivePreview(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
+                | Self::Tags(_)
                 | Self::Status(_)
                 | Self::StatusSnapshot(_)
                 | Self::ChangeToken(_)

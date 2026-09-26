@@ -81,13 +81,6 @@ impl Ecosystem {
             Self::CratesIo => "Cargo.toml",
         }
     }
-
-    pub fn lockfile_file_name(self) -> &'static str {
-        match self {
-            Self::Npm => "pnpm-lock.yaml",
-            Self::CratesIo => "Cargo.lock",
-        }
-    }
 }
 
 pub fn default_enabled_ecosystems() -> Vec<Ecosystem> {

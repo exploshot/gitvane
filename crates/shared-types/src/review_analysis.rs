@@ -921,18 +921,6 @@ impl ReviewAnalysis {
         Ok(())
     }
 
-    pub fn validated_against_rules(
-        &self,
-        inventory: &ReviewAnalysisInventory,
-        table: &ReviewOrderRuleTable,
-    ) -> Result<&Self> {
-        self.validated_against(inventory)?;
-        if self.order_rule_digest != table.digest() {
-            return Err(invalid("review analysis order rule digest does not match its rule table"));
-        }
-        Ok(self)
-    }
-
     pub fn to_validated_json(&self, inventory: &ReviewAnalysisInventory) -> Result<String> {
         self.validated_against(inventory)?;
         let mut writer = BoundedJsonWriter::new();

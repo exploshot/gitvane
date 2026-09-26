@@ -209,6 +209,29 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '/home' }))
   })
 
+  it('cancels a different parent queued before returning to a cached parent', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce(ok('/home', [{ name: 'alpha', kind: 'directory', isGitRepository: true }]))
+      .mockResolvedValueOnce(ok('/srv', [{ name: 'a', kind: 'directory', isGitRepository: true }]))
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('alpha')
+
+    await input.setValue('/srv/')
+    await input.setValue('/home/a')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home')
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('alpha')
+    await input.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('/home/alpha')
+  })
+
   it('shows only the new host listing when the previous host responds late', async () => {
     let resolveOldHost: (value: unknown) => void = () => {}
     mockCommands.listRemoteDirectory

@@ -117,6 +117,11 @@ function onInput(event: Event): void {
   if (split === null || !browsable.value) { panelOpen.value = false; return }
   panelOpen.value = true
   if (split.parent === lastRequestedParent) {
+    debouncedFetch.cancel()
+    if (browser.state.value === 'idle') {
+      void runList(split.parent)
+      return
+    }
     highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
     return
   }

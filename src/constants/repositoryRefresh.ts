@@ -4,6 +4,17 @@ export const REPOSITORY_REFRESH = {
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 
+const MILLISECONDS_PER_SECOND = 1_000
+
+export const REPOSITORY_WATCH_COPY = {
+  polling: `Native change notifications unavailable; checking for changes every ${REPOSITORY_REFRESH.intervalMs / MILLISECONDS_PER_SECOND} seconds.`,
+  starting: 'Starting native change notifications…',
+  active: 'Native change notifications active; periodic reconciliation enabled.',
+  invalidSubscription: 'Invalid native watcher subscription.',
+  mismatchedSubscription: 'Native watcher subscription does not match the repository.',
+  invalidEvent: 'Invalid native watcher event.',
+} as const
+
 export function isRepositoryChangeToken(value: unknown): value is string {
   return typeof value === 'string' && REPOSITORY_REFRESH.tokenPattern.test(value)
 }

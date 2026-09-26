@@ -9,6 +9,7 @@ vi.mock('@/api/remoteBranchReview', async () => ({
 }))
 
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
+import { REMOTE_BRANCH_REVIEW_COPY, REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY } from '@/constants/remoteBranchReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -20,22 +21,7 @@ const account: ProviderAccountView = {
   providerAccountId: 'provider-account:one',
 }
 
-const UNAVAILABLE_OUTCOMES = [
-  ['invalidRemoteReference', 'The selected reference is not a remote branch.'],
-  ['missingSelectedRemote', 'The selected remote is no longer configured.'],
-  ['staleExpectedOid', 'The selected remote branch changed. Open the menu again.'],
-  ['unrecognizedSelectedRemote', 'The selected remote is not connected to a provider.'],
-  ['disconnectedAccount', 'The provider account is disconnected.'],
-  ['providerRepositoryNotCached', 'The provider repository is not available.'],
-  ['repositoryNotLinked', 'This repository is not linked to the selected provider remote.'],
-  ['ambiguousProviderRepository', 'The selected provider repository is ambiguous.'],
-  ['noMatchingOpenPullRequest', 'No open pull request matches this remote branch.'],
-  ['ambiguousMatchingPullRequests', 'More than one pull request matches this remote branch.'],
-  ['forkPullRequest', 'Fork pull requests are not available from this menu.'],
-  ['invalidInventoryCursor', 'The provider returned an invalid pull request inventory.'],
-  ['repeatedInventoryCursor', 'The provider returned a repeated pull request inventory page.'],
-  ['inventoryTruncated', 'The provider pull request inventory is incomplete.'],
-] as const
+const UNAVAILABLE_OUTCOMES = Object.entries(REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY)
 
 function branch(oid = 'a'.repeat(40), remote = 'origin/topic'): BranchRef {
   return {
@@ -66,6 +52,14 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('useRemoteBranchReview', () => {
+  it('uses the shared copy for a selection that is not a remote branch', async () => {
+    const state = fixture()
+    state.selected.value = { ...branch(), kind: 'localBranch' }
+    await state.consumer.open()
+    expect(state.consumer.unavailable.value).toBe(REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY.invalidRemoteReference)
+    state.scope.stop()
+  })
+
   it.each(UNAVAILABLE_OUTCOMES)('keeps View pull request unavailable for %s', async (reason, copy) => {
     api.resolveRemoteBranchReview.mockResolvedValue({ kind: 'unavailable', reason })
     const state = fixture()
@@ -113,6 +107,14 @@ describe('useRemoteBranchReview', () => {
     await state.consumer.open()
     expect(state.consumer.state.value).toBe('error')
     expect(state.consumer.error.value).toBe('Provider transport is unavailable')
+    state.scope.stop()
+  })
+
+  it('uses the shared copy when a resolver failure has no message', async () => {
+    api.resolveRemoteBranchReview.mockRejectedValue({ code: 'ipc' })
+    const state = fixture()
+    await state.consumer.open()
+    expect(state.consumer.error.value).toBe(REMOTE_BRANCH_REVIEW_COPY.resolveFailed)
     state.scope.stop()
   })
 
@@ -164,6 +166,7 @@ describe('useRemoteBranchReview', () => {
     state.consumer.openReview()
     expect(openReviewTab).not.toHaveBeenCalled()
     expect(state.consumer.state.value).toBe('unavailable')
+    expect(state.consumer.unavailable.value).toBe(REMOTE_BRANCH_REVIEW_COPY.connectionUnavailable)
     state.scope.stop()
   })
 

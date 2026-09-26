@@ -2,10 +2,10 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
-  remoteBranchReviewUnavailableCopy,
   openChangeRequestInBrowser,
   resolveRemoteBranchReview,
 } from '@/api/remoteBranchReview'
+import { REMOTE_BRANCH_REVIEW_COPY, REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY } from '@/constants/remoteBranchReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewTabsStore, type ReviewTabSection } from '@/stores/reviewTabs'
@@ -75,7 +75,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     const request = snapshot()
     if (request === null) {
       state.value = 'unavailable'
-      unavailable.value = 'The selected reference is not a remote branch.'
+      unavailable.value = REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY.invalidRemoteReference
       return
     }
     const owned = token
@@ -90,7 +90,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
       if (owned !== token || !current(request)) return
       if (resolution.kind === 'unavailable') {
         state.value = 'unavailable'
-        unavailable.value = remoteBranchReviewUnavailableCopy(resolution.reason)
+        unavailable.value = REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY[resolution.reason]
         return
       }
       review.value = resolution.review
@@ -98,7 +98,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     } catch (reason: unknown) {
       if (owned !== token || !current(request)) return
       state.value = 'error'
-      error.value = errorMessage(reason, 'Unable to resolve this pull request.')
+      error.value = errorMessage(reason, REMOTE_BRANCH_REVIEW_COPY.resolveFailed)
     }
   }
 
@@ -109,7 +109,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
       || !providers.accounts.some((account) => account.connectionId === target.connectionId)) {
       review.value = null
       state.value = 'unavailable'
-      unavailable.value = 'The provider connection is no longer available.'
+      unavailable.value = REMOTE_BRANCH_REVIEW_COPY.connectionUnavailable
       return null
     }
     return target

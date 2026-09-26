@@ -2539,6 +2539,47 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
 }
 
 #[test]
+fn deep_merge_chain_keeps_one_commit_pages_resumable() {
+    const MERGE_COUNT: usize = 220;
+    const MERGE_PARENT_COUNT: usize = 2;
+    const PAGE_COUNT: usize = 16;
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let mut tip = fixture.commit(0, &[], "base");
+    for index in 0..MERGE_COUNT {
+        let side = fixture.commit((2 * index + 1) as i64, &[], "side");
+        tip = fixture.commit((2 * index + 2) as i64, &[tip, side], "merge");
+    }
+    let first = fixture.commit((2 * MERGE_COUNT + 1) as i64, &[], "first");
+    let positive = vec![tip.to_string(), first.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), 2 * MERGE_COUNT + 2);
+    assert_eq!(expected[0], first.to_string());
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    for index in 0..PAGE_COUNT {
+        let page = streamed_page(
+            &store,
+            &fixture,
+            &positive,
+            &LogFilter::default(),
+            false,
+            cursor,
+            PAGE_LENGTH,
+        );
+        assert_eq!(page_shas(&page), expected[index..index + PAGE_LENGTH as usize]);
+        let next = page.next_cursor.as_ref().unwrap();
+        let state = cursor_state(next);
+        let dated = state["walk"]["dated"].as_object().unwrap();
+        let frontier = dated["queue"].as_array().unwrap();
+        let roots = dated["roots"].as_array().unwrap();
+        assert!(!frontier.is_empty());
+        assert!(roots.len() <= frontier.len() * (MERGE_PARENT_COUNT + 1));
+        cursor = page.next_cursor;
+    }
+}
+
+#[test]
 fn root_walk_over_the_commit_budget_uses_replay() {
     const PAGE_LENGTH: u32 = 1;
     let fixture = Fixture::new();

@@ -19,8 +19,7 @@ use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
-const PIPE_CAPACITY_BYTES: i32 = 4096;
-const F_SETPIPE_SZ: i32 = 1031;
+pub const PIPE_CAPACITY_BYTES: i32 = 4096;
 const F_GETPIPE_SZ: i32 = 1032;
 const FIONREAD: usize = 0x541b;
 const LONG_REPOSITORY_SEGMENTS: usize = 38;
@@ -151,6 +150,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _release = fs::write(self.root.path().join("release"), b"release");
+        let _holder_release = fs::write(self.root.path().join("holder-release"), b"release");
         if let Ok(path) = fs::read_to_string(self.root.path().join("runtime-path")) {
             let _cleanup = fs::remove_dir_all(path);
         }
@@ -191,7 +191,6 @@ pub fn helper() {
     if mode == "early-blocked" {
         let stdin = std::io::stdin();
         let fd = stdin.as_raw_fd();
-        assert_eq!(unsafe { fcntl(fd, F_SETPIPE_SZ, PIPE_CAPACITY_BYTES) }, PIPE_CAPACITY_BYTES);
         assert_eq!(unsafe { fcntl(fd, F_GETPIPE_SZ) }, PIPE_CAPACITY_BYTES);
         let mut header = [0; 4];
         std::io::stdin().read_exact(&mut header).unwrap();
@@ -224,26 +223,34 @@ pub fn helper() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(POLL);
         }
-        assert!(
-            length - request_bytes.len() + BOOTSTRAP_TOKEN_BYTES > PIPE_CAPACITY_BYTES as usize
-        );
+        let remaining = length - request_bytes.len() + BOOTSTRAP_TOKEN_BYTES;
+        assert!(remaining > PIPE_CAPACITY_BYTES as usize);
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!(
+                "exec 3>&-; while [ ! -f \"$1\" ]; do sleep {}; done; printf done > \"$2\"",
+                POLL.as_secs_f64()
+            ))
+            .arg("sh")
+            .arg(root.join("holder-release"))
+            .arg(root.join("holder-done"))
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let receipt =
             DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
         let mut output = unsafe { fs::File::from_raw_fd(3) };
         output.write_all(&encode_bootstrap_receipt(&receipt).unwrap()).unwrap();
         output.flush().unwrap();
-        fs::write(root.join("receipt-while-writer-blocked"), b"sent").unwrap();
+        fs::write(root.join("receipt-while-writer-blocked"), remaining.to_string()).unwrap();
         let deadline = Instant::now() + WAIT;
         while !root.join("release").exists() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
         assert!(root.join("release").exists());
-        let remaining = length - request_bytes.len();
-        let mut tail = vec![0; remaining + BOOTSTRAP_TOKEN_BYTES];
-        std::io::stdin().read_exact(&mut tail).unwrap();
-        frame.extend_from_slice(&header);
-        frame.extend_from_slice(&request_bytes);
-        frame.extend_from_slice(&tail);
+        return;
     } else {
         std::io::stdin().read_to_end(&mut frame).unwrap();
     }

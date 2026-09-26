@@ -35,6 +35,8 @@ const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V1";
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
+#[cfg(target_os = "linux")]
+const BOOTSTRAP_PIPE_CAPACITY_BYTES: i32 = 4096;
 
 #[derive(Clone)]
 pub struct SshStagingConfig {
@@ -345,9 +347,24 @@ async fn execute(
     stop: Cancellation,
     phase: Phase,
 ) -> Result<Capture> {
-    let mut child = command(trust, script, arguments)?
-        .spawn()
-        .map_err(|error| io(phase, "spawn_ssh", error))?;
+    let mut command = command(trust, script, arguments)?;
+    #[cfg(target_os = "linux")]
+    if matches!(&payload, Input::Bootstrap(_)) {
+        unsafe {
+            command.pre_exec(|| {
+                let capacity = libc::fcntl(
+                    libc::STDIN_FILENO,
+                    libc::F_SETPIPE_SZ,
+                    BOOTSTRAP_PIPE_CAPACITY_BYTES,
+                );
+                if capacity != BOOTSTRAP_PIPE_CAPACITY_BYTES {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = command.spawn().map_err(|error| io(phase, "spawn_ssh", error))?;
     let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

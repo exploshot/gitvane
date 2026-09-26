@@ -197,20 +197,40 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
 }
 
 #[tokio::test]
-async fn receipt_while_bootstrap_writer_is_blocked_does_not_launch_until_upload_completes() {
+async fn early_receipt_with_incomplete_bootstrap_writer_cannot_launch() {
     let mut fixture = Fixture::new("early-blocked", HELPER);
     fixture.long_repository();
     let staged = fixture.staged().await;
     let intent = fixture.config.intent.clone();
     let task = tokio::spawn(prepare_and_launch(staged, intent));
     fixture.marker("receipt-while-writer-blocked").await;
-    assert!(!task.is_finished());
+    let remaining: usize =
+        fs::read_to_string(fixture.root.path().join("receipt-while-writer-blocked"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert!(remaining > support::PIPE_CAPACITY_BYTES as usize);
     assert!(!fixture.root.path().join("serving").exists());
     assert!(!fixture.root.path().join("prepared").exists());
     fs::write(fixture.root.path().join("release"), b"release").unwrap();
-    let owner = task.await.unwrap().unwrap();
-    fixture.marker("serving").await;
-    assert!(owner.is_running());
-    owner.shutdown().await.unwrap();
+    let error = match task.await.unwrap() {
+        Ok(_) => panic!("incomplete bootstrap frame accepted"),
+        Err(error) => error,
+    };
+    fs::write(fixture.root.path().join("holder-release"), b"release").unwrap();
+    fixture.marker("holder-done").await;
+    assert!(frame_incomplete(&error));
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(!fixture.root.path().join("prepared").exists());
     fixture.no_stage().await;
+}
+
+fn frame_incomplete(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Io { operation: "frame_incomplete", .. } => true,
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            frame_incomplete(primary) || frame_incomplete(cleanup)
+        }
+        _ => false,
+    }
 }

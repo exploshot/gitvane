@@ -8,7 +8,7 @@ use common::bare_remote::{
 };
 use git2::{BranchType, Oid};
 use git_engine::{checkout_branch, create_branch, delete_branch};
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 
 const TOPIC: &str = "topic";
@@ -193,10 +193,36 @@ fn delete_refuses_current_head_even_with_opt_in() {
 }
 
 #[test]
+fn delete_missing_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing");
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "delete_branch", git_ref } if git_ref == TOPIC_REF
+    ));
+}
+
+#[test]
+fn checkout_missing_explicit_local_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("checkout-missing-local-branch");
+    let error = checkout(&fixture, TOPIC_REF).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "checkout", git_ref } if git_ref == TOPIC_REF
+    ));
+}
+
+#[test]
 fn delete_unmerged_branch_requires_explicit_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-unmerged");
     let oid = remote_topic(&fixture);
-    assert!(delete(&fixture, TOPIC, false).is_err());
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, detail }
+            if branch_name == TOPIC && detail.contains("not merged")
+    ));
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(oid)
@@ -218,6 +244,50 @@ fn delete_merged_branch_without_opt_in() {
         fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
+}
+
+#[test]
+fn delete_config_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-config-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    fixture.local.config().unwrap().set_str("branch.topic.remote", ORIGIN).unwrap();
+    let lock = fixture.local.path().join("config.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_ref_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-ref-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let lock = fixture.local.path().join("refs/heads/topic.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_branch_in_linked_worktree_is_refused() {
+    let fixture = BareRemoteFixture::new("branch-delete-linked-worktree");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let linked =
+        git_engine::add_worktree(repo_path(&fixture), "occupied", "occupied", TOPIC).unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, .. } if branch_name == TOPIC
+    ));
+    assert!(Path::new(&linked.worktree.path).is_dir());
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 
 #[test]

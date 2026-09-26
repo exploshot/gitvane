@@ -697,15 +697,40 @@ fn dispatch_read(
                     .seed_filter
                     .as_ref()
                     .map_or(&[][..], |filter| filter.hidden_refs.as_slice());
-                Some(git_engine::render_stock_log(
-                    path,
-                    graph,
-                    oneline,
-                    &page,
-                    &positive_refs,
-                    hidden,
-                    &filter,
-                )?)
+                if page.nodes.is_empty() {
+                    Some(String::new())
+                } else {
+                    let row = page
+                        .layout
+                        .first()
+                        .ok_or_else(|| Error::Validation {
+                            reason: "log page has no layout".to_owned(),
+                        })?
+                        .row;
+                    let anchored = positive_refs.len() <= 1
+                        && hidden.is_empty()
+                        && filter.author.is_none()
+                        && filter.since.is_none()
+                        && filter.until.is_none()
+                        && page.opening_rails.len() <= 1;
+                    let render_refs = if anchored {
+                        std::slice::from_ref(&page.nodes[0].sha)
+                    } else {
+                        positive_refs.as_slice()
+                    };
+                    Some(git_engine::render_stock_log(
+                        path,
+                        git_engine::StockLogOptions {
+                            graph,
+                            oneline,
+                            limit: page.nodes.len(),
+                            skip: if anchored { 0 } else { row },
+                        },
+                        render_refs,
+                        hidden,
+                        &filter,
+                    )?)
+                }
             } else {
                 None
             };
@@ -768,9 +793,7 @@ fn log_page(
             git_engine::GraphPageLimits::default(),
             request.limit,
             request.seed_filter.as_ref(),
-            positive_refs,
-            filter,
-            graph,
+            git_engine::LogPageSelection { positive_refs, filter, graph },
             checkpoint,
         )?;
         let mut pages =

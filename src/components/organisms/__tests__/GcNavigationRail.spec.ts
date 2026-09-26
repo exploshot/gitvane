@@ -122,13 +122,13 @@ describe('GcNavigationRail', () => {
     }
   })
 
-  it('marks a destination that declares a blocking ticket as visibly unavailable while keeping it navigable', async () => {
+  it('marks unavailable destinations without exposing tracker IDs in text or accessibility labels', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     const shell = useShellStore(pinia)
     repository.repoPath = '/repository'
     const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
-    const blocked = RAIL_DESTINATIONS.filter(destination => destination.blockedBy !== null)
+    const blocked = RAIL_DESTINATIONS.filter(destination => destination.comingSoon)
 
     expect(blocked.length).toBeGreaterThan(0)
     expect(blocked.map(destination => destination.view)).toContain('agents')
@@ -139,8 +139,11 @@ describe('GcNavigationRail', () => {
       const badge = item.element.parentElement!.querySelector('[data-ui="rail-item.blocked-badge"]')
 
       expect(badge).not.toBeNull()
-      expect(badge!.textContent).toContain(destination.blockedBy)
-      expect(item.props('label')).toContain(destination.blockedBy)
+      expect(badge!.textContent).toBe('Soon')
+      expect(item.props('label')).toContain('Coming soon')
+      expect(item.element.parentElement!.textContent).not.toMatch(/NGG-\d+/)
+      expect(item.get('button').attributes('aria-label')).not.toMatch(/NGG-\d+/)
+      expect(item.get('button').attributes('aria-label')).not.toMatch(/not implemented/i)
       expect(item.get('button').element.disabled).toBe(false)
 
       await item.get('button').trigger('click')

@@ -95,11 +95,24 @@ fn commit_creates_commit_from_staged_tree() {
 
 #[test]
 fn commit_refuses_when_nothing_is_staged() {
-    let fixture = repository();
-    configure_identity(&fixture.repo);
-    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
-    assert_eq!(exit, 1);
-    common::assert_failure(&reply, "commit", "internal");
+    let stock = repository();
+    let gv = repository();
+    for fixture in [&stock, &gv] {
+        configure_identity(&fixture.repo);
+    }
+    let stock_result = Command::new("git")
+        .args(["commit", "-m", MESSAGE])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["commit", "-m", MESSAGE]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(String::from_utf8_lossy(&stock_result.stdout).contains("nothing to commit"));
+    assert!(reply["message"].as_str().unwrap().contains("no changes"));
+    assert_eq!(stock.repo.head().unwrap().target(), Some(stock.head));
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv.head));
 }
 
 #[test]

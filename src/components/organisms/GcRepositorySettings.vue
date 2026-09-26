@@ -48,7 +48,7 @@ const emit = defineEmits<{
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   reloadSubmodules: []
 }>()
-const { repoPath, repositoryName, currentBranch, remoteNames } = storeToRefs(useRepositoryStore())
+const { repoPath, displayRepositoryPath, repositoryName, currentBranch, remoteNames } = storeToRefs(useRepositoryStore())
 const tab = ref<RepoSettingsTab>('general')
 </script>
 
@@ -64,7 +64,7 @@ const tab = ref<RepoSettingsTab>('general')
       <GcRepositoryGrantsPanel v-if="tab === 'access'" />
       <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
       <dl v-else-if="tab === 'general'">
-        <dt>{{ copy.path }}</dt><dd>{{ repoPath }}</dd>
+        <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ remoteNames.length ? remoteNames.join(', ') : copy.noRemotes }}</dd>
       </dl>

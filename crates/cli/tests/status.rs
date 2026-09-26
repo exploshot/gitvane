@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_success, gv_in, json_in, TRACKED};
+use common::{assert_failure, assert_success, gv_in, json_in, TRACKED};
 use std::process::{Command, Stdio};
 
 const UNTRACKED: &str = "new file.txt";
@@ -77,13 +77,15 @@ fn concurrent_status_processes_return_the_same_repository_snapshot() {
 }
 
 #[test]
-fn a_directory_without_a_repository_is_refused_with_a_nonzero_exit() {
+fn a_directory_without_a_repository_is_not_found_like_git() {
     let temp = tempfile::tempdir().unwrap();
+    let stock = Command::new("git").arg("status").current_dir(temp.path()).output().unwrap();
+    assert!(!stock.status.success());
+    assert!(String::from_utf8_lossy(&stock.stderr).contains("not a git repository"));
     let (exit, reply) = json_in(temp.path(), ["status"]);
-    assert_ne!(exit, 0);
-    assert_eq!(reply["status"], "failure");
-    assert!(reply["code"].as_str().is_some_and(|code| !code.is_empty()));
-    assert!(reply["message"].as_str().is_some_and(|message| message.contains("discover")));
+    assert_eq!(exit, 3);
+    assert_failure(&reply, "repository_not_found", "not_found");
+    assert!(reply["message"].as_str().unwrap().contains("no git repository"));
 }
 
 #[test]

@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { INDEX_COPY } from '@/constants/indexedHistory'
+import { UI_LOCALE } from '@/constants/locale'
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
@@ -16,7 +17,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
-const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
+const { repoPath, displayRepositoryPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
@@ -51,7 +52,7 @@ const indexingDescription = computed(() => {
   const progress = indexing.value
   if (progress === null) return ''
   const total = progress.totalCount
-  return `${progress.indexedCount.toLocaleString()}${total !== null && total > 0 ? ` / ${total.toLocaleString()}` : ''} ${INDEX_COPY.indexed}. ${INDEX_COPY.indexingDetail}`
+  return `${progress.indexedCount.toLocaleString(UI_LOCALE)}${total !== null && total > 0 ? ` / ${total.toLocaleString(UI_LOCALE)}` : ''} ${INDEX_COPY.indexed}. ${INDEX_COPY.indexingDetail}`
 })
 
 function openSessionSettings(): void {
@@ -69,7 +70,7 @@ function openSessionSettings(): void {
       <GcAheadBehind :ahead="currentBranch?.ahead" :behind="currentBranch?.behind" :changes="status.entries.length" />
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
-    <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
+    <span v-else class="truncate font-mono">{{ displayRepositoryPath ?? SHELL_COPY.noRepository }}</span>
     <span v-if="sessionError !== null" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>

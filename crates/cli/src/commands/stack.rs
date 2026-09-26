@@ -51,7 +51,7 @@ pub enum StackCommand {
     List,
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stack to show", value_parser = crate::parse_text)]
         stack_id: String,
     },
     #[command(about = CREATE_ABOUT)]
@@ -61,12 +61,12 @@ pub enum StackCommand {
     },
     #[command(about = DELETE_ABOUT)]
     Delete {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stack to delete", value_parser = crate::parse_text)]
         stack_id: String,
     },
     #[command(about = PREVIEW_ABOUT)]
     Preview {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stack to preview", value_parser = crate::parse_text)]
         stack_id: String,
         #[arg(long, help = SHOW_BEFORE_HELP)]
         show_before: bool,
@@ -75,36 +75,36 @@ pub enum StackCommand {
     },
     #[command(about = RESTACK_ABOUT)]
     Restack {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stack to restack", value_parser = crate::parse_text)]
         stack_id: String,
     },
     #[command(about = CONTINUE_ABOUT)]
     Continue {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Paused restack operation to continue", value_parser = crate::parse_text)]
         operation_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Resolved branch to continue past", value_parser = crate::parse_text)]
         branch_name: String,
     },
     #[command(about = SKIP_ABOUT)]
     Skip {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Paused restack operation to skip", value_parser = crate::parse_text)]
         operation_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Branch to skip", value_parser = crate::parse_text)]
         branch_name: String,
     },
     #[command(about = ABORT_ABOUT)]
     Abort {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Restack operation to abort", value_parser = crate::parse_text)]
         operation_id: String,
     },
     #[command(about = RESTORE_POINTS_ABOUT)]
     RestorePoints {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stack whose restore points to list", value_parser = crate::parse_text)]
         stack_id: String,
     },
     #[command(about = RESTORE_ABOUT)]
     Restore {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Restack operation to restore", value_parser = crate::parse_text)]
         operation_id: String,
     },
 }

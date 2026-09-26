@@ -1,4 +1,5 @@
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { PATH_SEPARATOR_PATTERN } from '@/constants/repositoryView'
 import {
   LAST_PATH_SEGMENT_INDEX,
@@ -27,6 +28,14 @@ export function repositoryPathSegment(path: string): string | null {
   return segments.at(LAST_PATH_SEGMENT_INDEX) ?? null
 }
 
+export function repositoryDisplay(path: string): { displayPath: string; displayName: string | null } {
+  const name = repositoryPathSegment(path)
+  return {
+    displayPath: visibleRepositoryText(path),
+    displayName: name === null ? null : visibleRepositoryText(name),
+  }
+}
+
 export function repositoryTabLabel(path: string): string {
-  return repositoryPathSegment(path) ?? WORKSPACE_TAB_COPY.unnamedRepository
+  return repositoryDisplay(path).displayName ?? WORKSPACE_TAB_COPY.unnamedRepository
 }

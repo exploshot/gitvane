@@ -57,6 +57,19 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('clears branch and graph load failures when refresh restores both sections', async () => {
+    const store = ready()
+    store.$patch({
+      branchLoadError: { code: 'git', message: 'Branch scan failed' },
+      graphLoadError: { code: 'git', message: 'Graph scan failed' },
+    })
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.branchLoadError).toBeNull()
+    expect(store.graphLoadError).toBeNull()
+    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+  })
+
   it('passes the refreshed branch target for a non-first pin', async () => {
     const store = ready()
     const branch = makeBranch('main', rootCommit.sha)

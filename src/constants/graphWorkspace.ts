@@ -32,6 +32,7 @@ export const GRAPH_WORKSPACE_COPY = {
   history: 'Commit history',
   revealUnavailable: 'The selected item is not in the loaded history.',
   noMatches: 'No commits or worktrees match your search.',
+  searchIncomplete: 'Search is incomplete; results include only loaded history.',
   resize: (label: string) => `Resize ${label} column`,
   additionalRefs: (count: number) => `+${count}`,
 } as const

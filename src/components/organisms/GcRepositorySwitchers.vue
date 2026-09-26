@@ -7,7 +7,6 @@ import { trapTab } from '@/composables/useFocusTrap'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
 import type { BranchRef } from '@/types/generated/bindings'
@@ -32,11 +31,12 @@ const panelId = `repository-switcher-${useId()}`
 const branchBusy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
 const repositoryBusy = computed(() => picker.opening.value)
-const entries = computed(() => recent.repositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
-const branches = computed(() => repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
-  .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name)))
-const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message : picker.error.value ?? repository.error?.message)
-function name(path: string): string { return repositoryPathSegment(path) ?? path }
+const entries = computed(() => recent.displayRepositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
+const branches = computed(() => repository.branchLoadError === null
+  ? repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
+    .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name))
+  : [])
+const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message ?? repository.branchLoadError?.message : picker.error.value ?? repository.error?.message)
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -123,18 +123,18 @@ onBeforeUnmount(removeListeners)
 
 <template>
   <div class="repository-switchers">
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.repoPath ?? ''}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.displayRepositoryPath ?? ''}`">
       <button ref="repositoryButton" type="button" data-ui="repo.switch" :aria-describedby="describedBy" :aria-label="copy.repositories"
         aria-haspopup="dialog" :aria-expanded="active === 'repositories'" :aria-controls="active === 'repositories' ? panelId : undefined"
         :disabled="repositoryBusy" @click="toggle('repositories')">
-        <strong>{{ repository.repositoryName ?? copy.noRepository }}</strong><GcIcon name="chevron" size="tiny" />
+        <strong>{{ repository.repositoryName === null ? copy.noRepository : repository.repositoryName }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.currentBranch?.name ?? copy.detached}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? repository.currentBranch?.name ?? copy.detached}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
-        <GcIcon name="branch" size="branch" /><span>{{ repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
+        <GcIcon name="branch" size="branch" /><span>{{ repository.branchLoadError ? copy.branchesUnavailable : repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
     <span v-if="repository.branchCheckoutPending" role="status">{{ copy.switching }}</span>
@@ -150,9 +150,9 @@ onBeforeUnmount(removeListeners)
       <p v-if="error" role="alert" class="switch-error">{{ error }}</p>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
-          <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.path">
+          <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
           <button type="button" :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" @click="openPath(entry.path)">
-            <GcIcon name="folder" size="control" /><span><b>{{ name(entry.path) }}</b><small>{{ entry.path }}</small></span><em v-if="entry.path === repository.repoPath">{{ copy.current }}</em>
+            <GcIcon name="folder" size="control" /><span><b>{{ entry.displayName }}</b><small>{{ entry.displayPath }}</small></span><em v-if="entry.path === repository.repoPath">{{ copy.current }}</em>
           </button>
           </GcTooltip>
           <p v-if="!entries.length">{{ copy.noRepositories }}</p>
@@ -164,7 +164,7 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
           </GcTooltip>
-          <p v-if="!branches.length">{{ copy.noBranches }}</p>
+          <p v-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
       <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>

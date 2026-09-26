@@ -7,6 +7,7 @@ import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { DASHBOARD_CONNECTION_COPY, DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
+import { UI_LOCALE } from '@/constants/locale'
 import { CLOCK_REFRESH_MS, DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -35,7 +36,7 @@ describe('GcDashboardView', () => {
     const workspaceTitleOccurrences = wrapper.text().split(WORKSPACE_COPY.title).length - 1
     expect(workspaceTitleOccurrences).toBeGreaterThan(0)
     expect(workspaceTitleOccurrences).toBe(1)
-    expect(wrapper.get('h1 + p').text()).toContain(new Intl.DateTimeFormat(undefined, DATE_FORMAT).format(now))
+    expect(wrapper.get('h1 + p').text()).toContain(new Intl.DateTimeFormat(UI_LOCALE, DATE_FORMAT).format(now))
     expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
       WORKSPACE_COPY.recent, WORKSPACE_COPY.attention, WORKSPACE_COPY.connections,
     ])
@@ -85,6 +86,21 @@ describe('GcDashboardView', () => {
     await wrapper.get('input[type="search"]').setValue('absent')
     expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(0)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
+  })
+
+  it('renders no empty toolbar card when no repository is open', () => {
+    const { wrapper } = mountDashboard()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
+  })
+
+  it('shows and hides the toolbar card as a repository opens and closes', async () => {
+    const { wrapper, repository } = mountDashboard()
+    repository.$patch({ repoPath: '/work/repo' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(true)
+    repository.$patch({ repoPath: null })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
   })
 
   it('does not show a stale clean badge on the current repository after a refresh failure', async () => {

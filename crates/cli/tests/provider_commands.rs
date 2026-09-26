@@ -75,6 +75,8 @@ fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "record_not_found", "not_found");
+    assert!(!reply["message"].as_str().unwrap().contains("provider_account"));
+    assert!(reply["message"].as_str().unwrap().contains("no provider account"));
     assert_eq!(reply.as_object().unwrap().len(), 5);
 }
 

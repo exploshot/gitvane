@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -39,6 +40,7 @@ import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
@@ -69,6 +71,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
+const refreshErrorId = useId()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
@@ -226,7 +229,7 @@ const diffContextKey = computed(() => JSON.stringify([repoPath.value,
   selectedSha.value,
   inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value]))
 const comparisonLabel = computed(() => inspectionPath.value !== null
-  ? `${inspectionRow.value?.worktree.branchName ?? inspectionPath.value} · ${DIFF_COPY[inspectionComparison.value]}`
+  ? `${visibleRepositoryText(inspectionRow.value?.worktree.branchName ?? inspectionPath.value)} · ${DIFF_COPY[inspectionComparison.value]}`
   : selectedSha.value !== null ? `${selectedSha.value} · ${copy.history}` : DIFF_COPY[diffTarget.value.kind])
 const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
 const fileQuery = ref('')
@@ -712,7 +715,7 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
+  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
@@ -720,11 +723,12 @@ watch(tab, async value => {
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit @focus-commit="focusCommit" />
       </div>
-      <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
+      <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || copy.noRemotes }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
-      <button v-if="repository.refreshError" role="alert" class="refresh-note text-red" :title="repository.refreshError.message" @click="refresh">{{ REFRESH_COPY.retry }}</button>
+      <button v-if="repository.refreshError" data-ui="repo.refresh-retry" class="refresh-note text-red" :aria-describedby="refreshErrorId" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
+    <p v-if="repository.refreshError" :id="refreshErrorId" data-ui="repo.refresh-error" role="alert" class="refresh-error">{{ repository.refreshError.message }}</p>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
@@ -813,7 +817,7 @@ watch(tab, async value => {
           </div>
           <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
-              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
+              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
@@ -889,6 +893,7 @@ watch(tab, async value => {
 .view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-toolbar { white-space: nowrap; }
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
+.refresh-error { flex: none; padding: var(--gc-size-4) var(--gc-size-12); color: var(--gc-red); overflow-wrap: anywhere; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-tools { display: flex; margin: 0 auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }

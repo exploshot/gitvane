@@ -35,38 +35,38 @@ pub enum WorktreeCommand {
     List,
     #[command(about = ADD_ABOUT)]
     Add {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Directory for the new worktree", value_parser = crate::parse_text)]
         path: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Existing branch to check out", long, value_parser = crate::parse_text)]
         branch: Option<String>,
-        #[arg(short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
+        #[arg(help = "Create and check out a new branch", short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Check out revision without -b, or start a new branch with -b", value_parser = crate::parse_text)]
         start: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
         name: Option<String>,
     },
     #[command(about = REMOVE_ABOUT)]
     Remove {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Worktree directory to remove", value_parser = crate::parse_text)]
         path: String,
-        #[arg(long)]
+        #[arg(help = "Also delete the worktree branch", long)]
         with_branch: bool,
-        #[arg(short = 'f', long, action = clap::ArgAction::Count)]
+        #[arg(help = "Force removal; repeat for a locked worktree", short = 'f', long, action = clap::ArgAction::Count)]
         force: u8,
     },
     #[command(about = PRUNE_ABOUT)]
     Prune,
     #[command(about = LOCK_ABOUT)]
     Lock {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Worktree directory to lock", value_parser = crate::parse_text)]
         path: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Reason for the lock", long, value_parser = crate::parse_text)]
         reason: Option<String>,
     },
     #[command(about = UNLOCK_ABOUT)]
     Unlock {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Worktree directory to unlock", value_parser = crate::parse_text)]
         path: String,
     },
 }

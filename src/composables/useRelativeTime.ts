@@ -1,4 +1,5 @@
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { UI_LOCALE } from '@/constants/locale'
 import {
   MILLISECONDS_PER_SECOND,
   RELATIVE_TIME_LONGEST_UNIT,
@@ -6,7 +7,7 @@ import {
   RELATIVE_TIME_UNITS,
 } from '@/constants/repositoryView'
 
-const longFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+const longFormatter = new Intl.RelativeTimeFormat(UI_LOCALE, { numeric: 'auto' })
 
 function elapsedSeconds(timestampSeconds: number, nowMilliseconds: number): number {
   return Math.max(0, Math.floor(nowMilliseconds / MILLISECONDS_PER_SECOND) - timestampSeconds)

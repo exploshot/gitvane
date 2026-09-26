@@ -30,39 +30,39 @@ const DEFAULT_START: &str = "HEAD";
 pub enum BranchCommand {
     #[command(about = HYGIENE_ABOUT)]
     Hygiene {
-        #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
+        #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
         base: String,
     },
     #[command(about = LIST_ABOUT)]
     List,
     #[command(about = CREATE_ABOUT)]
     Create {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Name of the new branch", value_parser = crate::parse_text)]
         name: String,
-        #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_START)]
+        #[arg(help = "Revision where the new branch starts", long, value_parser = crate::parse_text, default_value = DEFAULT_START)]
         start: String,
-        #[arg(long)]
+        #[arg(help = "Check out the branch after creating it", long)]
         checkout: bool,
     },
     #[command(about = DELETE_ABOUT)]
     Delete {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Branch to delete", value_parser = crate::parse_text)]
         name: String,
-        #[arg(short = 'D', long)]
+        #[arg(help = "Delete the branch even when it is not merged", short = 'D', long)]
         force: bool,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Current branch name", value_parser = crate::parse_text)]
         old_name: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "New branch name", value_parser = crate::parse_text)]
         new_name: String,
     },
     #[command(about = UPSTREAM_ABOUT)]
     Upstream {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Local branch to update", value_parser = crate::parse_text)]
         name: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Upstream reference to track", value_parser = crate::parse_text)]
         upstream: String,
     },
 }
@@ -75,7 +75,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
             })?;
             let report = gitvane_core::branch_hygiene::classify_branch_hygiene_impl(path, &base)?;
-            Output::new(HYGIENE_COMMAND, &report, format!("{} branches", report.entries.len()))
+            Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
         }
         BranchCommand::List => list(target).await,
         BranchCommand::Create { name, start, checkout } => {

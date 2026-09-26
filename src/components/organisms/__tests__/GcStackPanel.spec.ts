@@ -30,6 +30,7 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
+import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import {
@@ -327,6 +328,31 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('explains how to find a stack when no import offer is available', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-empty]').text()).toBe(
+      'No stacks yet. Open a repository with a chain of pull requests or a supported local stack.',
+    )
+  })
+
+  it('points to the visible import offer when a local stack is detected', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
+      ok(tool === GRAPHITE_TOOL ? graphiteImportPreviewFixture() : null),
+    )
+
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
+    expect(wrapper.get('[data-stack-empty]').text()).toBe('No stacks yet. Review the import offer above.')
+  })
+
   it('shows frozen state beside the persisted branch', async () => {
     const frozenBranch = 'feature/a'
     const candidate = diamondStackFixture({ frozenBranches: [frozenBranch] })
@@ -369,7 +395,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
       .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged, STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied])
-    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString()))
+    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString(UI_LOCALE)))
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 

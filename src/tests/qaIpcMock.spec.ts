@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { JobId, StashEntry, StashListing } from '@/types/generated/bindings'
 
 import { registeredCommandNames } from '@/tests/support/rustSource'
+import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 
 import { control, fixtures, internals, noFixtureMessage } from '../../qa/ipc-mock'
 import viteConfig from '../../vite.config'
@@ -14,7 +15,6 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const QA_MOCK_COMMAND_COUNT_FLOOR = 20
-const NON_SPECTA_FIXTURE_KEYS = new Set(['plugin:dialog|open'])
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const STASH_REPO = '/qa/stash-fixture'
 const STASH_JOB = { queryKey: 'qa-stash-list', sequence: 1 } satisfies JobId
@@ -70,6 +70,18 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('opens the selected QA repository and returns a valid change token', async () => {
+    const selected = await internals.invoke('open_repository')
+    expect(selected).toEqual({ kind: 'local', path: '/qa/gitvane' })
+    const token = await internals.invoke('get_repository_change_token', { repoPath: '/qa/gitvane' })
+    expect(isRepositoryChangeToken(token)).toBe(true)
+
+    control.dialogPath = '/qa/another-repository'
+    expect(await internals.invoke('open_repository')).toEqual({ kind: 'local', path: '/qa/another-repository' })
+    control.dialogPath = null
+    expect(await internals.invoke('open_repository')).toBeNull()
+  })
+
   it('models a private bounded worker channel and cumulative ACKs without retaining task input', async () => {
     control.reset()
     const received: unknown[] = []
@@ -110,7 +122,7 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
 
   it('every literal fixture key names a command actually registered in collect_commands!', () => {
     const registered = registeredCommands()
-    const specificFixtureKeys = Object.keys(fixtures).filter((key) => !NON_SPECTA_FIXTURE_KEYS.has(key))
+    const specificFixtureKeys = Object.keys(fixtures)
     for (const key of specificFixtureKeys) expect(registered).toContain(key)
   })
 
@@ -122,9 +134,9 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(covered.length).toBe(registered.length)
   })
 
-  it('has no fixture keys beyond the registered commands and the dialog plugin', () => {
+  it('has no fixture keys beyond the registered commands', () => {
     const registered = new Set(registeredCommands())
-    const specificFixtureKeys = Object.keys(fixtures).filter((key) => !NON_SPECTA_FIXTURE_KEYS.has(key))
+    const specificFixtureKeys = Object.keys(fixtures)
     expect(specificFixtureKeys.filter((key) => !registered.has(key))).toEqual([])
     expect(specificFixtureKeys.length).toBe(registered.size)
   })

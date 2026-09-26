@@ -129,6 +129,26 @@ fn stack() -> Stack {
 }
 
 #[tokio::test]
+async fn missing_stack_during_binding_update_identifies_the_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let fixture_stack = stack();
+    let binding = fixture_stack.nodes[0].provider_binding.clone();
+    let layer = StackSubmissionLayer {
+        branch_name: BRANCH.to_string(),
+        tip_oid: OID.to_string(),
+        provider_binding: binding,
+    };
+    let identity = fixture_stack.repository_identity.clone();
+    let error = tokio::task::spawn_blocking(move || {
+        record_pushed_binding(&store, &identity, &fixture_stack, &layer).unwrap_err()
+    })
+    .await
+    .unwrap();
+    assert_eq!(error.to_string(), format!("{STACK_NOT_FOUND}: {STACK_ID}"));
+}
+
+#[tokio::test]
 async fn preview_refuses_a_binding_whose_account_is_not_connected() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
@@ -1095,7 +1115,7 @@ async fn prepared_fixture() -> (
     }
     crate::desktop_workers::current().unwrap();
     let admission = dispatch::repository_identity_from_directory(&fixture.local).unwrap();
-    dispatch::grant_repository_identity(
+    dispatch::grant_repository_to_scope(
         admission,
         &fixture.local,
         dispatch::GrantSource::UserDialog,

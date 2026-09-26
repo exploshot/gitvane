@@ -810,7 +810,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_commit_position: (): null => null,
   get_commit_graph_page: (): GraphPage => ({
-    snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, nextCursor: null, hasMore: false, truncation: null,
+    snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),
   get_job_progress: (): JobProgress => ({
     job: { queryKey: '', sequence: 0 }, phase: { kind: 'succeeded' }, completedUnits: 0, totalUnits: null,
@@ -876,7 +876,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     headOid: null, status: 'upToDate', refusalReason: null, rebase: null,
   }),
   get_repository_status: () => status,
-  get_repository_change_token: (): string => '',
+  get_repository_change_token: (): string => HEAD_SHA,
   watch_repository: (): RepositoryWatchSubscription => ({
     subscription: 0, repoPath: DEFAULT_PATH, generation: 0, watchedDirectories: 0,
   }),
@@ -970,7 +970,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     worktreeViewStateRows: 0, appSettingsRows: 1, workspaceSessionRows: 1,
   }),
   get_application_identity: (): ApplicationIdentity => ({ name: 'GitVane', version: '0.0.0-qa' }),
-  open_repository: (): null => null,
+  open_repository: (): { kind: 'local'; path: string } | null => control.dialogPath === null
+    ? null
+    : { kind: 'local', path: control.dialogPath },
   list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
   revoke_repository_grant: (): boolean => false,
   resolve_repository_provider_link: (): ForwardRepositoryLinkOutcome => ({
@@ -1024,7 +1026,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_remote_deployment_consent: (): RemoteDeploymentConsentList => ({
     schemaVersion: 0, grants: [], unreadableCount: 0,
   }),
-  'plugin:dialog|open': () => control.dialogPath,
 }
 
 export const internals = {

@@ -20,7 +20,7 @@ use shared_types::{
 
 use super::*;
 use crate::ipc::dispatch::{
-    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
 use crate::provider_commands::Connection;
@@ -180,7 +180,7 @@ fn admitted_tracking_repository() -> (tempfile::TempDir, String, String) {
     let path = temp.path().to_str().unwrap().to_string();
     let canonical = temp.path().canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
-    grant_repository_identity(identity, &canonical, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog).unwrap();
     (temp, path, oid.to_string())
 }
 

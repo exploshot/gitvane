@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { ISSUE_INTAKE_BRANCH, ISSUE_INTAKE_COPY as copy } from '@/constants/issueTracker'
+import { UI_LOCALE } from '@/constants/locale'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { commands } from '@/types/generated/bindings'
 import type { TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
@@ -99,7 +100,7 @@ async function start(issue: TrackerIssuePreview): Promise<void> {
       <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="outcome?.kind === 'missingMapping'" role="alert">{{ copy.missingMapping }}</p>
       <p v-if="failure && outcome?.kind === 'unavailable'" role="alert">{{ copy[failure] }}</p>
-      <p v-if="outcome?.kind === 'stale'" role="status">{{ copy.stale }} {{ new Date(outcome.fetchedAtMillis).toLocaleString() }}. {{ copy[outcome.reason] }}</p>
+      <p v-if="outcome?.kind === 'stale'" role="status">{{ copy.stale }} {{ new Date(outcome.fetchedAtMillis).toLocaleString(UI_LOCALE) }}. {{ copy[outcome.reason] }}</p>
       <p v-if="actionMessage" role="status">{{ actionMessage }}</p>
       <p v-if="outcome && (outcome.kind === 'fresh' || outcome.kind === 'stale') && issues.length === 0">{{ copy.empty }}</p>
       <ul v-if="issues.length">

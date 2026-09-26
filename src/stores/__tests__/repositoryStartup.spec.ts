@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
@@ -122,9 +123,11 @@ it('renders initial history before slow branch enrichment finishes and retains i
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit]) })
-  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false,
+    entries: [{ path: 'changed.txt', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } })
   const store = useRepositoryStore()
   const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
+  const statusPanel = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
   const load = store.loadRepository('/slow-branches')
   await flushPromises()
   expect(wrapper.find('[data-history-ready]').exists()).toBe(true)
@@ -133,9 +136,44 @@ it('renders initial history before slow branch enrichment finishes and retains i
   const error = { code: 'git', message: 'Branch enrichment failed' }
   finishBranches({ status: 'error', error })
   await load
-  expect(store.error).toEqual(error)
-  expect(store.loadState).toBe('error')
+  await flushPromises()
+  expect(store.error).toBeNull()
+  expect(store.loadState).toBe('ready')
+  expect(store.branchLoadError).toEqual(error)
+  expect(store.graphLoadError).toBeNull()
+  expect(statusPanel.text()).toContain('changed.txt')
+  expect(statusPanel.text()).not.toContain('Failed to load repository')
+  statusPanel.unmount()
   wrapper.unmount()
+})
+
+it('keeps a failed graph distinct from a successful branch list and clears it on retry', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const failure = { code: 'git', message: 'Graph scan failed' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false,
+    entries: [{ path: 'changed.txt', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } })
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: failure })
+    .mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit]) })
+  const store = useRepositoryStore()
+  const statusPanel = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
+  const graphView = mount(GcCommitGraphView, { global: { plugins: [pinia] } })
+  await store.loadRepository('/failed-graph')
+  await flushPromises()
+  expect(store.graphLoadError).toEqual(failure)
+  expect(store.branchLoadError).toBeNull()
+  expect(store.branches).toHaveLength(1)
+  expect(store.loadState).toBe('ready')
+  expect(store.error).toBeNull()
+  expect(statusPanel.text()).toContain('changed.txt')
+  expect(graphView.get('[role="alert"]').text()).toContain(failure.message)
+  await store.loadRepository('/failed-graph')
+  expect(store.graphLoadError).toBeNull()
+  expect(store.loadState).toBe('ready')
+  statusPanel.unmount()
+  graphView.unmount()
 })
 
 it('does not publish delayed graph, branches or status into a replacement repository', async () => {
@@ -191,7 +229,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   expect(store.error).toBeNull()
 })
 
-it('waits for startup branches before fetching the pinned graph and retains branch failure', async () => {
+it('keeps a pinned branch-list failure out of history when no graph was requested', async () => {
   commands.getCommitGraph.mockClear()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -212,9 +250,42 @@ it('waits for startup branches before fetching the pinned graph and retains bran
   finishBranches({ status: 'error', error })
   await load
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
-  expect(store.error).toEqual(error)
-  expect(store.loadState).toBe('error')
+  expect(store.error).toBeNull()
+  expect(store.branchLoadError).toEqual(error)
+  expect(store.graphLoadError).toBeNull()
+  expect(store.loadState).toBe('ready')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   wrapper.unmount()
+})
+
+it('reports a rejected startup branch read only as a branch failure', async () => {
+  commands.getCommitGraph.mockClear()
+  setActivePinia(createPinia())
+  seedGraphPin('/pinned-rejected-branches', makeBranch('main', childCommit.sha).fullName)
+  commands.listBranches.mockRejectedValueOnce(new Error('Branch IPC rejected'))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  await store.loadRepository('/pinned-rejected-branches')
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.loadState).toBe('ready')
+  expect(store.branchLoadError).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
+  expect(store.graphLoadError).toBeNull()
+})
+
+it('does not report a graph failure for an invalid pinned branch list', async () => {
+  commands.getCommitGraph.mockClear()
+  setActivePinia(createPinia())
+  seedGraphPin('/pinned-invalid-branches', makeBranch('main', childCommit.sha).fullName)
+  commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [{ name: 'main' }] })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  await store.loadRepository('/pinned-invalid-branches')
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.loadState).toBe('ready')
+  expect(store.branchLoadError?.code).toBe('validation')
+  expect(store.graphLoadError).toBeNull()
 })
 
 it('shares one startup branch read between branch state and the pinned graph request', async () => {

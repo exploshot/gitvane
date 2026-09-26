@@ -106,6 +106,28 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, REFUSAL_EXIT, result.stderr)
         self.assertEqual(config.read_bytes(), before)
 
+    def test_gitdir_scoped_push_rewrite_preserves_scratch_origin(self):
+        included_config = self.base / 'clone.gitconfig'
+        git_directory = self.clone / '.git'
+        self.git('config', '--file', str(included_config),
+                 f'url.{FOREIGN_ORIGIN}.pushInsteadOf', CHANGED_SCRATCH_ORIGIN)
+        self.git('config', '--file', str(self.global_config),
+                 f'includeIf.gitdir:{git_directory}.path', str(included_config))
+        self.git('-C', str(self.clone), 'remote', 'add', 'gv-e2e-probe',
+                 CHANGED_SCRATCH_ORIGIN)
+        resolved = subprocess.run(
+            ['git', '-C', str(self.clone), 'remote', 'get-url', '--push',
+             'gv-e2e-probe'],
+            env=self.environment, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(resolved.stdout.strip(), FOREIGN_ORIGIN)
+        self.git('-C', str(self.clone), 'remote', 'remove', 'gv-e2e-probe')
+        config = git_directory / 'config'
+        before = config.read_bytes()
+        result = self.run_guard('--git-remote-set-url', CHANGED_SCRATCH_ORIGIN)
+        self.assertEqual(result.returncode, REFUSAL_EXIT, result.stderr)
+        self.assertEqual(config.read_bytes(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

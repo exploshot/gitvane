@@ -21,6 +21,7 @@ export const SWITCHER_COPY = {
   changedDuringReload: 'The branch changed again while refreshing. Review the current branch before continuing.',
   refreshFailed: 'Branch switched, but the repository could not be reloaded. Refresh to see its current state.',
   detached: 'Detached HEAD',
+  branchesUnavailable: 'Branches unavailable',
   noRepository: 'Open repository',
 } as const
 

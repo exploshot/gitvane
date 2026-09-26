@@ -1,7 +1,7 @@
 use std::collections::{hash_map::RandomState, HashMap};
 use std::hash::BuildHasher;
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,13 @@ const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
 const MAX_STORE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_SESSIONS: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const REMOTE_RESPONSE_ENVELOPE_BYTES: usize = 1024 * 1024;
+const MAX_JSON_BYTES_PER_TEXT_BYTE: usize = 6;
+const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPONSE_BYTES
+    - MAX_RESPONSE_BYTES
+    - REMOTE_RESPONSE_ENVELOPE_BYTES)
+    / MAX_JSON_BYTES_PER_TEXT_BYTE;
+const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
@@ -37,6 +44,14 @@ const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v7";
 const STREAMED_CURSOR_FIELDS: usize = 3;
+const STREAMED_CURSOR_KEY_BYTES: usize = 32;
+const STREAMED_CURSOR_MAC_BYTES: usize = 16;
+const SHA256_BLOCK_BYTES: usize = 64;
+const HMAC_INNER_PAD: u8 = 0x36;
+const HMAC_OUTER_PAD: u8 = 0x5c;
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
+const STREAMED_CURSOR_KEY_FILE: &str = "gitvane-log-cursor-key";
 const MIN_ABBREVIATED_OID_LENGTH: usize = 4;
 const GRAPH_RAIL_CHARACTERS: &str = " |/\\_-.*";
 const GRAPH_COMMIT_MARK: char = '*';
@@ -58,6 +73,29 @@ pub struct LogFilter {
 struct StreamedLogPosition {
     index: usize,
     lanes: Vec<Option<String>>,
+    next_oid: Option<String>,
+}
+
+pub struct LogPageSelection<'a> {
+    pub positive_refs: &'a [String],
+    pub filter: &'a LogFilter,
+    pub graph: bool,
+}
+
+pub struct StockLogOptions {
+    pub graph: bool,
+    pub oneline: bool,
+    pub limit: usize,
+    pub skip: usize,
+}
+
+struct CaptureSelection<'a> {
+    seed_filter: Option<&'a GraphSeedFilter>,
+    positive_refs: &'a [String],
+    pinned_sha: Option<&'a str>,
+    log_exclusions: bool,
+    log_graph: bool,
+    log_filter: &'a LogFilter,
 }
 
 #[derive(Debug, Clone)]
@@ -155,12 +193,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            &[],
-            pinned_sha,
-            false,
-            false,
-            &LogFilter::default(),
+            CaptureSelection {
+                seed_filter,
+                positive_refs: &[],
+                pinned_sha,
+                log_exclusions: false,
+                log_graph: false,
+                log_filter: &LogFilter::default(),
+            },
             checkpoint,
         )
     }
@@ -170,9 +210,7 @@ impl GraphPageSession {
         limits: GraphPageLimits,
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
-        positive_refs: &[String],
-        log_filter: &LogFilter,
-        graph: bool,
+        selection: LogPageSelection<'_>,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -187,12 +225,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            positive_refs,
-            None,
-            true,
-            graph,
-            log_filter,
+            CaptureSelection {
+                seed_filter,
+                positive_refs: selection.positive_refs,
+                pinned_sha: None,
+                log_exclusions: true,
+                log_graph: selection.graph,
+                log_filter: selection.filter,
+            },
             checkpoint,
         )
     }
@@ -220,12 +260,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            &[],
-            None,
-            false,
-            false,
-            &LogFilter::default(),
+            CaptureSelection {
+                seed_filter,
+                positive_refs: &[],
+                pinned_sha: None,
+                log_exclusions: false,
+                log_graph: false,
+                log_filter: &LogFilter::default(),
+            },
             checkpoint,
         )
     }
@@ -233,17 +275,20 @@ impl GraphPageSession {
     fn capture_filtered_pinned<F>(
         repo_path: &str,
         limits: GraphPageLimits,
-        seed_filter: Option<&GraphSeedFilter>,
-        positive_refs: &[String],
-        pinned_sha: Option<&str>,
-        log_exclusions: bool,
-        log_graph: bool,
-        log_filter: &LogFilter,
+        selection: CaptureSelection<'_>,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
+        let CaptureSelection {
+            seed_filter,
+            positive_refs,
+            pinned_sha,
+            log_exclusions,
+            log_graph,
+            log_filter,
+        } = selection;
         limits.validate()?;
         if let Some(sha) = pinned_sha {
             Oid::from_str(sha).map_err(|_| invalid("pinned commit is not an object id"))?;
@@ -288,7 +333,7 @@ impl GraphPageSession {
             return Err(invalid("graph references exceed the session byte budget"));
         }
         let mut truncation = None;
-        let mut visited = 0;
+        let mut visited: usize = 0;
         while let Some(oid) = match &mut frontier {
             Some(frontier) => frontier.pop(),
             None => log_oids.next(),
@@ -452,14 +497,12 @@ fn git_log_rejected(stderr: &[u8]) -> Error {
 
 pub fn render_stock_log(
     repo_path: &str,
-    graph: bool,
-    oneline: bool,
-    page: &GraphPage,
+    options: StockLogOptions,
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
 ) -> Result<String, Error> {
-    let count = page.nodes.len();
+    let StockLogOptions { graph, oneline, limit: count, skip: start } = options;
     if count == 0 {
         return Ok(String::new());
     }
@@ -472,18 +515,16 @@ pub fn render_stock_log(
     {
         return Err(invalid("invalid log rendering selection"));
     }
-    let start = log_page_start(page)?;
     let end = start.checked_add(count).ok_or_else(|| invalid("log rendering overflow"))?;
     let repo = open_repository(repo_path)?;
     let mut options = vec!["--no-decorate".to_owned()];
     if oneline {
         options.push("--oneline".to_owned());
     }
-    let page_oids = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
     if !graph {
         options.extend([format!("--skip={start}"), format!("--max-count={count}")]);
         let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
-        return render_log_slice(command, &page_oids, 0, count, graph, oneline);
+        return render_log_slice(command, &[], 0, count, graph, oneline);
     }
     let window = end.checked_add(1).ok_or_else(|| invalid("log rendering overflow"))?;
     let expected =
@@ -491,9 +532,6 @@ pub fn render_stock_log(
             .iter()
             .map(Oid::to_string)
             .collect::<Vec<_>>();
-    if expected.get(start..end) != Some(page_oids.as_slice()) {
-        return Err(invalid("log graph differs from the selected page"));
-    }
     options.extend([
         "--graph".to_owned(),
         "--topo-order".to_owned(),
@@ -501,18 +539,6 @@ pub fn render_stock_log(
     ]);
     let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
     render_log_slice(command, &expected, start, end, graph, oneline)
-}
-
-fn log_page_start(page: &GraphPage) -> Result<usize, Error> {
-    let first = page.layout.first().ok_or_else(|| invalid("log page has no layout"))?;
-    if page.layout.len() != page.nodes.len()
-        || page.layout.iter().zip(&page.nodes).enumerate().any(|(offset, (row, node))| {
-            row.sha != node.sha || first.row.checked_add(offset) != Some(row.row)
-        })
-    {
-        return Err(invalid("log page layout does not match its commits"));
-    }
-    Ok(first.row)
 }
 
 fn render_log_slice(
@@ -523,10 +549,11 @@ fn render_log_slice(
     graph: bool,
     oneline: bool,
 ) -> Result<String, Error> {
+    let mut stderr = tempfile::tempfile().map_err(git_log_failure)?;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(stderr.try_clone().map_err(git_log_failure)?)
         .spawn()
         .map_err(git_log_failure)?;
     let stdout = child.stdout.take().ok_or_else(|| invalid("log rendering has no output"))?;
@@ -538,8 +565,19 @@ fn render_log_slice(
     let mut finished = false;
     loop {
         buffer.clear();
-        if reader.read_until(LINE_TERMINATOR, &mut buffer).map_err(git_log_failure)? == 0 {
+        let read = reader
+            .by_ref()
+            .take((MAX_RENDERED_LOG_BYTES + 1) as u64)
+            .read_until(LINE_TERMINATOR, &mut buffer)
+            .map_err(git_log_failure)?;
+        if read == 0 {
             break;
+        }
+        if buffer.len() > MAX_RENDERED_LOG_BYTES
+            || (copying && text.len() + buffer.len() > MAX_RENDERED_LOG_BYTES)
+        {
+            stop_git_log(&mut child)?;
+            return Err(invalid("rendered log exceeds the remote response budget"));
         }
         let line = std::str::from_utf8(&buffer).map_err(git_log_failure)?;
         if expected.get(matched).is_some_and(|oid| is_log_commit_line(line, oid, graph, oneline)) {
@@ -551,18 +589,25 @@ fn render_log_slice(
             matched += 1;
         }
         if copying {
+            if text.len() + buffer.len() > MAX_RENDERED_LOG_BYTES {
+                stop_git_log(&mut child)?;
+                return Err(invalid("rendered log exceeds the remote response budget"));
+            }
             text.push_str(line);
         }
     }
     drop(reader);
-    let output = child.wait_with_output().map_err(git_log_failure)?;
+    let status = child.wait().map_err(git_log_failure)?;
     if finished {
         return Ok(text);
     }
-    if !output.status.success() {
-        return Err(git_log_rejected(&output.stderr));
+    if !status.success() {
+        stderr.rewind().map_err(git_log_failure)?;
+        let mut detail = Vec::new();
+        stderr.take(MAX_GIT_LOG_ERROR_BYTES).read_to_end(&mut detail).map_err(git_log_failure)?;
+        return Err(git_log_rejected(&detail));
     }
-    if matched != end || expected.len() != end {
+    if graph && (matched != end || expected.len() != end) {
         return Err(invalid("log rendering omits a selected commit"));
     }
     Ok(text)
@@ -572,7 +617,13 @@ fn is_log_commit_line(line: &str, oid: &str, graph: bool, oneline: bool) -> bool
     let content = if graph {
         let content =
             line.trim_start_matches(|character| GRAPH_RAIL_CHARACTERS.contains(character));
-        if !line.strip_suffix(content).is_some_and(|rails| rails.contains(GRAPH_COMMIT_MARK)) {
+        if !line.strip_suffix(content).is_some_and(|rails| {
+            rails.contains(GRAPH_COMMIT_MARK)
+                && rails
+                    .split(GRAPH_COMMIT_MARK)
+                    .next()
+                    .is_some_and(|prefix| !prefix.ends_with("    "))
+        }) {
             return false;
         }
         content
@@ -583,6 +634,16 @@ fn is_log_commit_line(line: &str, oid: &str, graph: bool, oneline: bool) -> bool
     content
         .and_then(|content| content.split_whitespace().next())
         .is_some_and(|token| token.len() >= MIN_ABBREVIATED_OID_LENGTH && oid.starts_with(token))
+}
+
+fn stop_git_log(child: &mut Child) -> Result<(), Error> {
+    match child.kill() {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {}
+        Err(error) => return Err(git_log_failure(error)),
+    }
+    child.wait().map_err(git_log_failure)?;
+    Ok(())
 }
 
 fn validate_log_hidden_refs(seed_filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
@@ -672,15 +733,16 @@ impl GraphPageStore {
             filter,
             graph,
         )?;
+        let repo = open_repository(snapshot.repository_id())?;
+        let cursor_key = streamed_cursor_key(&repo)?;
         let position = if let Some(cursor) = &request.cursor {
             if cursor.snapshot_id != id {
                 return Err(rejected(cursor, "repository history or log selection changed"));
             }
-            decode_streamed_position(cursor, &id)?
+            decode_streamed_position(cursor, &id, &cursor_key)?
         } else {
-            StreamedLogPosition { index: 0, lanes: Vec::new() }
+            StreamedLogPosition { index: 0, lanes: Vec::new(), next_oid: None }
         };
-        let repo = open_repository(snapshot.repository_id())?;
         let hidden =
             request.seed_filter.as_ref().map_or(&[][..], |seed| seed.hidden_refs.as_slice());
         let count = usize::try_from(request.limit)
@@ -690,8 +752,29 @@ impl GraphPageStore {
         let tips =
             snapshot.tips().iter().map(|tip| tip.target_oid().to_owned()).collect::<Vec<_>>();
         let starts = if positive_refs.is_empty() { tips.as_slice() } else { positive_refs };
-        let oids =
-            log_commit_order_window(&repo, starts, hidden, filter, graph, position.index, count)?;
+        let anchor_eligible = starts.len() == 1
+            && hidden.is_empty()
+            && filter.author.is_none()
+            && filter.since.is_none()
+            && filter.until.is_none();
+        let anchored = anchor_eligible
+            && position.lanes.iter().flatten().count() <= 1
+            && position.next_oid.is_some();
+        let oids = if anchored {
+            let anchor =
+                position.next_oid.as_ref().ok_or_else(|| invalid("log cursor has no anchor"))?;
+            log_commit_order_window(
+                &repo,
+                std::slice::from_ref(anchor),
+                hidden,
+                filter,
+                graph,
+                0,
+                count,
+            )?
+        } else {
+            log_commit_order_window(&repo, starts, hidden, filter, graph, position.index, count)?
+        };
         if position.index > 0 && oids.is_empty() {
             return Err(invalid("log cursor exceeds the revision walk"));
         }
@@ -774,11 +857,20 @@ impl GraphPageStore {
         let next_cursor = if has_more {
             let next =
                 position.index.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
+            let next_oid = if anchor_eligible
+                && lanes.iter().flatten().count() <= 1
+                && nodes.last().is_some_and(|node| node.parents.len() <= 1)
+            {
+                oids.get(end).map(Oid::to_string)
+            } else {
+                None
+            };
             Some(GraphCursor {
                 snapshot_id: id.clone(),
                 position: encode_streamed_position(
                     &id,
-                    &StreamedLogPosition { index: next, lanes },
+                    &StreamedLogPosition { index: next, lanes, next_oid },
+                    &cursor_key,
                 )?,
             })
         } else {
@@ -900,9 +992,7 @@ impl GraphPageStore {
                     self.limits.clone(),
                     request.limit,
                     request.seed_filter.as_ref(),
-                    positive_refs,
-                    log_filter,
-                    log_graph,
+                    LogPageSelection { positive_refs, filter: log_filter, graph: log_graph },
                     || Ok(()),
                 )?
             } else {
@@ -1130,12 +1220,55 @@ fn portable_position_token(id: &str, index: usize) -> String {
     format!("{index:016x}-{checksum}")
 }
 
-fn encode_streamed_position(id: &str, state: &StreamedLogPosition) -> Result<String, Error> {
+fn streamed_cursor_key(repo: &Repository) -> Result<[u8; STREAMED_CURSOR_KEY_BYTES], Error> {
+    let path = repo.commondir().join(STREAMED_CURSOR_KEY_FILE);
+    let mut key = [0; STREAMED_CURSOR_KEY_BYTES];
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            if bytes.len() != key.len() {
+                return Err(invalid("log cursor key has an invalid length"));
+            }
+            key.copy_from_slice(&bytes);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            getrandom::fill(&mut key).map_err(git_log_failure)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(PRIVATE_FILE_MODE);
+            }
+            match options.open(&path) {
+                Ok(mut file) => {
+                    file.write_all(&key).map_err(git_log_failure)?;
+                    file.sync_all().map_err(git_log_failure)?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let bytes = std::fs::read(&path).map_err(git_log_failure)?;
+                    if bytes.len() != key.len() {
+                        return Err(invalid("log cursor key has an invalid length"));
+                    }
+                    key.copy_from_slice(&bytes);
+                }
+                Err(error) => return Err(git_log_failure(error)),
+            }
+        }
+        Err(error) => return Err(git_log_failure(error)),
+    }
+    Ok(key)
+}
+
+fn encode_streamed_position(
+    id: &str,
+    state: &StreamedLogPosition,
+    key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+) -> Result<String, Error> {
     let state_bytes = serde_json::to_vec(state)
         .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
     let payload: String = state_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let unsigned = format!("{:016x}-{payload}", state.index);
-    let checksum = streamed_position_checksum(id, &unsigned);
+    let checksum = streamed_position_checksum(id, &unsigned, key);
     Ok(format!("{unsigned}-{checksum}"))
 }
 
@@ -1160,19 +1293,29 @@ fn streamed_opening_rails(
         .collect()
 }
 
-fn decode_streamed_position(cursor: &GraphCursor, id: &str) -> Result<StreamedLogPosition, Error> {
+fn decode_streamed_position(
+    cursor: &GraphCursor,
+    id: &str,
+    key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+) -> Result<StreamedLogPosition, Error> {
     if cursor.position.len() > MAX_RESPONSE_BYTES {
         return Err(rejected(cursor, "graph position exceeds the input bound"));
     }
     let fields: Vec<_> = cursor.position.split(CURSOR_SEPARATOR).collect();
     if fields.len() != STREAMED_CURSOR_FIELDS
         || fields[0].len() != TOKEN_PART_LENGTH
-        || fields[2].len() != TOKEN_PART_LENGTH
+        || fields[2].len() != STREAMED_CURSOR_MAC_BYTES * 2
     {
         return Err(rejected(cursor, "malformed graph position"));
     }
     let unsigned = format!("{}-{}", fields[0], fields[1]);
-    if fields[2] != streamed_position_checksum(id, &unsigned) {
+    let expected_checksum = streamed_position_checksum(id, &unsigned, key);
+    if fields[2]
+        .bytes()
+        .zip(expected_checksum.bytes())
+        .fold(0u8, |difference, (left, right)| difference | (left ^ right))
+        != 0
+    {
         return Err(rejected(cursor, "graph position is invalid for this snapshot"));
     }
     let bytes = fields[1].as_bytes();
@@ -1195,19 +1338,33 @@ fn decode_streamed_position(cursor: &GraphCursor, id: &str) -> Result<StreamedLo
         || index == 0
         || state.lanes.len() > MAX_SEED_TIPS
         || state.lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
+        || state.next_oid.as_ref().is_some_and(|oid| Oid::from_str(oid).is_err())
     {
         return Err(rejected(cursor, "graph position is invalid for this snapshot"));
     }
     Ok(state)
 }
 
-fn streamed_position_checksum(id: &str, unsigned: &str) -> String {
-    let mut hasher = Sha256::new();
-    hash_field(&mut hasher, STREAMED_LOG_CURSOR_VERSION);
-    hash_field(&mut hasher, id.as_bytes());
-    hash_field(&mut hasher, unsigned.as_bytes());
-    let digest = hasher.finalize();
-    digest[..TOKEN_PART_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect()
+fn streamed_position_checksum(
+    id: &str,
+    unsigned: &str,
+    key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+) -> String {
+    let mut inner_pad = [HMAC_INNER_PAD; SHA256_BLOCK_BYTES];
+    let mut outer_pad = [HMAC_OUTER_PAD; SHA256_BLOCK_BYTES];
+    for (index, byte) in key.iter().enumerate() {
+        inner_pad[index] ^= byte;
+        outer_pad[index] ^= byte;
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    hash_field(&mut inner, STREAMED_LOG_CURSOR_VERSION);
+    hash_field(&mut inner, id.as_bytes());
+    hash_field(&mut inner, unsigned.as_bytes());
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner.finalize());
+    outer.finalize()[..STREAMED_CURSOR_MAC_BYTES].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn hash_field(hasher: &mut Sha256, value: &[u8]) {

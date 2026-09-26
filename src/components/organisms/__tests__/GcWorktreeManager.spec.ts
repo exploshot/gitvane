@@ -133,6 +133,19 @@ async function mountManager() {
   return { wrapper, store, workspace, pinia }
 }
 
+it('escapes bidi controls in manager path text while retaining the worktree identity', async () => {
+  const { wrapper, store } = await mountManager()
+  const path = '/repo/\u202Elinked'
+  store.worktreeRows = store.worktreeRows.map(row => row.worktree.path === linked.path
+    ? { ...row, worktree: { ...row.worktree, path } }
+    : row)
+  await flushPromises()
+
+  const row = wrapper.get(`[data-worktree-path="${path}"]`)
+  expect(row.get('p.font-mono').text()).toBe('/repo/\\u202Elinked')
+  expect(row.attributes('data-worktree-path')).toBe(path)
+})
+
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
 
 async function mountTabbedManager() {

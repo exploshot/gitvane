@@ -330,6 +330,26 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).not.toContain('Claude')
   })
 
+  it('escapes bidi controls in worktree path text and titles while inspecting the original path', async () => {
+    const path = '/tmp/\u202Elinked'
+    seedWorktrees([{ ...worktrees[0]!, path }])
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+
+    const row = wrapper.get(ui('explorer-worktree'))
+    const pathText = row.get('p[title]')
+    expect(pathText.text()).toBe('/tmp/\\u202Elinked')
+    expect(pathText.attributes('title')).toBe('/tmp/\\u202Elinked')
+    const action = row.get(ui('explorer-inspect-worktree'))
+    expect(action.attributes('title')).toBe('/tmp/\\u202Elinked')
+    const badge = row.get(ui('explorer-worktree-badge'))
+    expect(badge.attributes('title')).toContain('/tmp/\\u202Elinked')
+    expect(badge.attributes('aria-label')).toContain('/tmp/\\u202Elinked')
+    expect(badge.attributes('data-worktree-path')).toBe(path)
+    await action.trigger('click')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([[path]])
+  })
+
   it('does not call a failed worktree status clean', async () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Permission denied' } })
     const { wrapper } = mountSidebar(true)

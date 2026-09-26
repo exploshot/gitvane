@@ -88,6 +88,30 @@ fn branch_create_without_start_uses_head() {
 }
 
 #[test]
+fn duplicate_branch_creation_is_refused_and_preserves_the_ref_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch("occupied", &commit, false).unwrap();
+    }
+    let stock_result =
+        Command::new("git").args(["branch", "occupied"]).current_dir(&stock.path).output().unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "create", "occupied"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(String::from_utf8_lossy(&stock_result.stderr).contains("already exists"));
+    assert!(reply["message"].as_str().unwrap().contains("already exists"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
 fn branch_create_with_start_resolves_an_existing_branch_name() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -135,23 +159,79 @@ fn branch_delete_removes_a_merged_non_current_branch() {
 }
 
 #[test]
-fn branch_delete_refuses_the_checked_out_branch_as_a_generic_git_error() {
-    let fixture = common::repository();
-    let current = fixture.repo.head().unwrap().shorthand().unwrap().to_string();
-    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", &current]);
-    assert_eq!(exit, 1);
-    assert_failure(&reply, "git", "internal");
-    assert!(reply["message"].as_str().unwrap().contains("delete"));
-    let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert!(repo.find_branch(&current, BranchType::Local).is_ok());
+fn branch_delete_refuses_the_checked_out_branch_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    let current = gv.repo.head().unwrap().shorthand().unwrap().to_string();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", &current])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", &current]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(String::from_utf8_lossy(&stock_result.stderr)
+        .to_lowercase()
+        .contains("cannot delete branch"));
+    assert!(reply["message"].as_str().unwrap().contains("cannot delete"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch(&current, BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
 }
 
 #[test]
-fn branch_delete_of_an_unknown_branch_is_a_generic_git_error_not_a_typed_not_found() {
+fn branch_delete_refuses_a_branch_checked_out_in_a_linked_worktree_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let linked = fixture.temp.path().join("linked");
+        let added = Command::new("git")
+            .args(["worktree", "add", "-b", "occupied"])
+            .arg(&linked)
+            .arg("HEAD")
+            .current_dir(&fixture.path)
+            .output()
+            .unwrap();
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+        let linked_repo = git2::Repository::open(&linked).unwrap();
+        assert_eq!(linked_repo.head().unwrap().shorthand().unwrap(), "occupied");
+    }
+    let stock_result = Command::new("git")
+        .args(["branch", "-D", "occupied"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", "occupied", "--force"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("occupied"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
+fn branch_delete_of_an_unknown_branch_is_not_found() {
     let fixture = common::repository();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", "does-not-exist"])
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
     let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "does-not-exist"]);
-    assert_eq!(exit, 1);
-    assert_failure(&reply, "git", "internal");
+    assert_eq!(exit, 3);
+    assert_failure(&reply, "git_ref_not_found", "not_found");
+    assert!(reply["message"].as_str().unwrap().contains("does-not-exist"));
 }
 
 fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
@@ -169,6 +249,41 @@ fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
     fixture.repo.branch(name, &tip_commit, false).unwrap();
 }
 
+#[test]
+fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-topic", &head_commit, false).unwrap();
+    create_unmerged_branch(&fixture, "diverged-topic");
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let local_count = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert_eq!(local_count, 3);
+
+    let (json_exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(json_exit, 0, "{reply}");
+    let entries = reply["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), local_count - 1);
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), entries.len() + 2);
+    assert_eq!(lines[0], "Branch hygiene");
+    assert_eq!(lines[1], "BRANCH          VERDICT");
+    for (line, entry) in lines[2..].iter().zip(entries) {
+        let branch = entry["branchName"].as_str().unwrap();
+        let verdict = entry["verdict"]["kind"].as_str().unwrap();
+        assert_eq!(line.split_whitespace().collect::<Vec<_>>(), [branch, verdict]);
+    }
+    assert_eq!(entries[0]["branchName"], "diverged-topic");
+    assert_eq!(entries[0]["verdict"]["kind"], "diverged");
+    assert_eq!(entries[1]["branchName"], "landed-topic");
+    assert_eq!(entries[1]["verdict"]["kind"], "landed");
+}
+
 // NGG-597
 #[test]
 fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
@@ -184,8 +299,10 @@ fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
         .output()
         .unwrap();
     let (gv_plain_exit, gv_plain_reply) = json_in(&gv.path, ["branch", "delete", "doomed"]);
-    assert_eq!(gv_plain_exit, stock_plain.status.code().unwrap());
-    assert_failure(&gv_plain_reply, "git", "internal");
+    assert!(!stock_plain.status.success());
+    assert_eq!(gv_plain_exit, 4);
+    assert_failure(&gv_plain_reply, "branch_mutation_refused", "refused");
+    assert!(gv_plain_reply["message"].as_str().unwrap().contains("not merged"));
     assert!(git2::Repository::open(&stock.path)
         .unwrap()
         .find_branch("doomed", BranchType::Local)

@@ -13,6 +13,7 @@ import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
+import { UI_LOCALE } from '@/constants/locale'
 import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
@@ -307,7 +308,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <div v-for="point in state.restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
               <p class="text-gc-12 font-semibold text-tx">{{ point.stackId ?? STACK_COPY.restorePointUnknownStack }} — {{ point.operationId }}</p>
               <p v-if="point.writtenAtUnixMs !== null" class="text-gc-12 text-tx2">
-                {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString()) }}
+                {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString(UI_LOCALE)) }}
               </p>
               <p v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">
                 {{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}
@@ -348,7 +349,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
-          <GcEmptyState v-else-if="state.stacks.length === 0" icon="branch" :line="STACK_COPY.empty" data-stack-empty />
+          <GcEmptyState
+            v-else-if="state.stacks.length === 0" icon="branch"
+            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
+            data-stack-empty
+          />
           <template v-else>
             <nav aria-label="Stacks" data-ui="stacks.list" class="flex flex-col gap-gc-4">
               <button

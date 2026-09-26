@@ -32,6 +32,7 @@ use gitvane_core::stack_journal::{block_on, SqlStackOperationJournal};
 const PREVIEW_COMMAND: &str = "preview_stack_submission";
 const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
+const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const PREFERRED_REMOTE: &str = "origin";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
@@ -459,10 +460,11 @@ fn terminalize_orphan(
         return Ok(());
     };
     let record_id = store::RecordId::parse(&id)?;
-    let record =
-        block_on(store.find_stack_operation(record_id, identity.to_string()))?.ok_or_else(
-            || Error::RecordNotFound { table: store::STACK_OPERATION_TABLE, detail: id.clone() },
-        )?;
+    let record = block_on(store.find_stack_operation(record_id, identity.to_string()))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_OPERATION_TABLE,
+            detail: format!("{STACK_OPERATION_NOT_FOUND}: {id}"),
+        })?;
     let operation = stored_stack_operation_to_dto(record)?;
     if operation.kind != StackOperationKind::Submit
         || operation.state != StackOperationState::Running
@@ -590,7 +592,7 @@ fn record_pushed_binding(
     )?
     .ok_or_else(|| Error::RecordNotFound {
         table: store::STACK_TABLE,
-        detail: stack.id.as_str().to_string(),
+        detail: format!("{STACK_NOT_FOUND}: {}", stack.id.as_str()),
     })?;
     let node = stored
         .stack

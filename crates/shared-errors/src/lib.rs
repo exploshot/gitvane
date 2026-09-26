@@ -143,6 +143,9 @@ pub enum Error {
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
+    #[error("no git repository found at or above '{}'", path.display())]
+    RepositoryNotFound { path: PathBuf },
+
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
@@ -202,7 +205,7 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' failed: {detail}")]
     Store { operation: &'static str, table: String, detail: String },
 
-    #[error("record not found in table '{table}': {detail}")]
+    #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },
 
     #[error("on-disk schema mismatch: found version {version_found}, expected {version_expected}")]
@@ -271,6 +274,11 @@ pub enum Error {
 
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
+
+    #[error(
+        "revision '{revision}' is invalid; dependency analysis requires a full commit object ID"
+    )]
+    RevisionInvalid { revision: String },
 
     #[error("revision '{revision}' is ambiguous")]
     RevisionAmbiguous { revision: String },
@@ -348,6 +356,9 @@ pub enum Error {
     #[error("rename of branch '{branch_name}' refused: {detail}")]
     BranchRenameRefused { branch_name: String, detail: String },
 
+    #[error("branch '{branch_name}' refused: {detail}")]
+    BranchMutationRefused { branch_name: String, detail: String },
+
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
 
@@ -417,6 +428,9 @@ pub enum Error {
     #[error("review repository rejected: {reason}")]
     ReviewRepository { reason: ReviewRepositoryRejection },
 
+    #[error("local review refused: {reason}")]
+    LocalReviewRefused { reason: String },
+
     #[error("start pull request refused: {reason}")]
     PullRequestStart { reason: PullRequestStartRejection },
 
@@ -477,7 +491,7 @@ pub enum Error {
     #[error("submodule removal at '{path}' refused: {reason}")]
     SubmoduleRemovalRefused { path: String, reason: SubmoduleRemovalRefusal },
 
-    #[error("stash {operation} refused: {reason}")]
+    #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
     // see NGG-193: a rollback attempted after another failure also failed;

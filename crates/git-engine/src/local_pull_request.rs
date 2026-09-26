@@ -1,3 +1,4 @@
+use std::process::{Command, Stdio};
 use std::str;
 
 use git2::{Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time};
@@ -6,6 +7,7 @@ use shared_errors::Error;
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
+    git_environment::scrub_repository_location,
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, observed_ref_target, open_repository},
     validation::{canonical_oid, parsed_canonical_oid},
@@ -46,6 +48,65 @@ const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
 const NON_CANONICAL_REVISION_OID: &str = "local pull request revision oid is not canonical";
 const OBSERVE_REF_OPERATION: &str = "observe_local_pull_request_ref";
+const GIT_PROGRAM: &str = "git";
+const GIT_UPDATE_REF: &str = "update-ref";
+const GIT_NO_DEREF: &str = "--no-deref";
+const GIT_REFLOG_FLAG: &str = "-m";
+const MAX_REF_ERROR_CHARS: usize = 4096;
+
+enum RefUpdateOutcome {
+    Updated,
+    Changed(Option<String>),
+    Busy,
+}
+
+fn update_local_pull_request_ref(
+    repository: &Repository,
+    name: &str,
+    new_oid: Oid,
+    expected: Option<Oid>,
+    operation: &'static str,
+) -> Result<RefUpdateOutcome, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    scrub_repository_location(&mut command, repository)?;
+    let old_oid = match expected {
+        Some(oid) => oid,
+        None => Oid::ZERO_SHA1,
+    };
+    let output = command
+        .args([GIT_UPDATE_REF, GIT_NO_DEREF, GIT_REFLOG_FLAG, REFLOG_MESSAGE, name])
+        .arg(new_oid.to_string())
+        .arg(old_oid.to_string())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    if output.status.success() {
+        return Ok(RefUpdateOutcome::Updated);
+    }
+    let observed_reference = match repository.find_reference(name) {
+        Ok(reference) => Some(reference),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OBSERVE_REF_OPERATION, error)),
+    };
+    let observed = observed_reference.as_ref().and_then(|reference| reference.target());
+    let expected_text = expected.map(|oid| oid.to_string());
+    if observed_reference.is_some() != expected.is_some()
+        || observed.map(|oid| oid.to_string()) != expected_text
+    {
+        return Ok(RefUpdateOutcome::Changed(observed.map(|oid| oid.to_string())));
+    }
+    let lock_path = repository.commondir().join(format!("{name}.lock"));
+    if lock_path.try_exists().map_err(|error| Error::Repo {
+        operation,
+        path: Some(lock_path.clone()),
+        detail: error.to_string(),
+    })? {
+        return Ok(RefUpdateOutcome::Busy);
+    }
+    let detail =
+        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_REF_ERROR_CHARS).collect();
+    Err(Error::Git { operation, detail })
+}
 
 const _: () = assert!(PREVIOUS_SCHEMA_VERSION < SCHEMA_VERSION);
 const _: () = assert!(
@@ -342,23 +403,24 @@ pub fn create_local_pull_request(
     let parent_oids = unique_oids(&[base.id(), head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parent_oids)?;
     let ref_name = ref_name(&request.id);
-    let reference_result =
-        repository.reference(&ref_name, metadata_oid, false, REFLOG_MESSAGE).map(|_| ());
-    match reference_result {
-        Ok(_) => Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?)),
-        Err(error) if error.code() == ErrorCode::Exists => Ok(
-            CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::AlreadyExists {
-                observed_revision_oid: observed_ref_target(
-                    &repository,
-                    &ref_name,
-                    OBSERVE_REF_OPERATION,
-                )?,
-            }),
-        ),
-        Err(error) if error.code() == ErrorCode::Locked => {
+    match update_local_pull_request_ref(
+        &repository,
+        &ref_name,
+        metadata_oid,
+        None,
+        "create_local_pull_request_ref",
+    )? {
+        RefUpdateOutcome::Updated => {
+            Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?))
+        }
+        RefUpdateOutcome::Changed(observed_revision_oid) => {
+            Ok(CreateLocalPullRequestOutcome::Refused(
+                LocalPullRequestCreateRefusal::AlreadyExists { observed_revision_oid },
+            ))
+        }
+        RefUpdateOutcome::Busy => {
             Ok(CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::Busy))
         }
-        Err(error) => Err(git_err("create_local_pull_request_ref", error)),
     }
 }
 
@@ -557,28 +619,28 @@ where
     let parents = unique_oids(&[expected, base_oid, head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parents)?;
     rendezvous()?;
-    let reference_result = repository
-        .reference_matching(&name, metadata_oid, true, expected, REFLOG_MESSAGE)
-        .map(|_| ());
-    match reference_result {
-        Ok(_) => Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(&manifest, metadata_oid)?)),
-        Err(error) if error.code() == ErrorCode::Modified => Ok(
-            AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {
-                expected_revision_oid: expected.to_string(),
-                observed_revision_oid: observed_ref_target(
-                    &repository,
-                    &name,
-                    OBSERVE_REF_OPERATION,
-                )?,
-            }),
-        ),
-        Err(error) if error.code() == ErrorCode::Locked => {
-            Ok(AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Busy))
+    match update_local_pull_request_ref(
+        &repository,
+        &name,
+        metadata_oid,
+        Some(expected),
+        "advance_local_pull_request_ref",
+    )? {
+        RefUpdateOutcome::Updated => {
+            Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(&manifest, metadata_oid)?))
         }
-        Err(error) if error.code() == ErrorCode::NotFound => {
+        RefUpdateOutcome::Changed(None) => {
             Ok(AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Missing))
         }
-        Err(error) => Err(git_err("advance_local_pull_request_ref", error)),
+        RefUpdateOutcome::Changed(observed_revision_oid) => Ok(
+            AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {
+                expected_revision_oid: expected.to_string(),
+                observed_revision_oid,
+            }),
+        ),
+        RefUpdateOutcome::Busy => {
+            Ok(AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Busy))
+        }
     }
 }
 
@@ -826,32 +888,29 @@ fn write_thread_mutation(
         })?;
     let parents = unique_oids(&[context.expected, context.base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(&context.repository, &context.manifest, &parents)?;
-    let result = context
-        .repository
-        .reference_matching(&context.name, metadata_oid, true, context.expected, REFLOG_MESSAGE)
-        .map(|_| ());
-    match result {
-        Ok(()) => Ok(LocalReviewThreadMutationOutcome::Updated {
+    match update_local_pull_request_ref(
+        &context.repository,
+        &context.name,
+        metadata_oid,
+        Some(context.expected),
+        "update_local_review_thread_ref",
+    )? {
+        RefUpdateOutcome::Updated => Ok(LocalReviewThreadMutationOutcome::Updated {
             pull_request: record(&context.manifest, metadata_oid)?,
             thread: Box::new(thread),
         }),
-        Err(error) if error.code() == ErrorCode::Modified => {
+        RefUpdateOutcome::Changed(None) => Ok(LocalReviewThreadMutationOutcome::Refused(
+            LocalReviewThreadRefusal::PullRequestMissing,
+        )),
+        RefUpdateOutcome::Changed(observed_revision_oid) => {
             Ok(LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::Changed {
                 expected_revision_oid: context.expected.to_string(),
-                observed_revision_oid: observed_ref_target(
-                    &context.repository,
-                    &context.name,
-                    OBSERVE_REF_OPERATION,
-                )?,
+                observed_revision_oid,
             }))
         }
-        Err(error) if error.code() == ErrorCode::Locked => {
+        RefUpdateOutcome::Busy => {
             Ok(LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::Busy))
         }
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(
-            LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::PullRequestMissing),
-        ),
-        Err(error) => Err(git_err("update_local_review_thread_ref", error)),
     }
 }
 
@@ -1627,19 +1686,17 @@ pub(crate) fn mark_local_pull_request_merged(
     let parents = unique_oids(&[expected, base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(repository, &manifest, &parents)?;
     let name = ref_name(&current.id);
-    let result = repository.reference_matching(&name, metadata_oid, true, expected, REFLOG_MESSAGE);
-    match result {
-        Ok(_) => Ok(MarkLocalPullRequestMergedOutcome::Marked),
-        Err(error) if error.code() == ErrorCode::Modified => {
-            Ok(MarkLocalPullRequestMergedOutcome::Changed)
-        }
-        Err(error) if error.code() == ErrorCode::Locked => {
-            Ok(MarkLocalPullRequestMergedOutcome::Busy)
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            Ok(MarkLocalPullRequestMergedOutcome::Missing)
-        }
-        Err(error) => Err(git_err("merge_local_pull_request_metadata_ref", error)),
+    match update_local_pull_request_ref(
+        repository,
+        &name,
+        metadata_oid,
+        Some(expected),
+        "merge_local_pull_request_metadata_ref",
+    )? {
+        RefUpdateOutcome::Updated => Ok(MarkLocalPullRequestMergedOutcome::Marked),
+        RefUpdateOutcome::Changed(None) => Ok(MarkLocalPullRequestMergedOutcome::Missing),
+        RefUpdateOutcome::Changed(Some(_)) => Ok(MarkLocalPullRequestMergedOutcome::Changed),
+        RefUpdateOutcome::Busy => Ok(MarkLocalPullRequestMergedOutcome::Busy),
     }
 }
 

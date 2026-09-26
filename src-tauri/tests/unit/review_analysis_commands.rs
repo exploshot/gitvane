@@ -38,7 +38,7 @@ use store::{
 };
 
 use crate::ipc::dispatch::{
-    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
 
@@ -58,6 +58,7 @@ const PULL_REQUEST_NUMBER: i32 = 7;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const ABBREVIATED_OID_LENGTH: usize = 8;
 
 type CaptureCorruption = Box<dyn Fn(&mut CapturedReview)>;
 type CaptureRejectionClause = (ReviewCaptureRejection, CaptureCorruption);
@@ -250,6 +251,46 @@ fn target_with_head(head_oid: String) -> ResolvedReviewTarget {
     target
 }
 
+#[tokio::test]
+async fn dependency_review_rejects_abbreviated_revisions_as_invalid() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let mut target = target();
+    target.pull_request.base_oid = Some(CommitOid::parse(BASE_OID).unwrap());
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let provider =
+        connected_service(Arc::clone(&store), &target.account, connection(&scope())).await;
+    let service = ReviewRepositoryService::new(directory.path().join("app"));
+    let valid_scope = shared_types::DependencyAnalysisScope {
+        selection_id: "review-revisions".to_owned(),
+        generation: 1,
+        head_revision: HEAD_OID.to_owned(),
+        base_revision: Some(BASE_OID.to_owned()),
+        ecosystems: vec![shared_types::Ecosystem::CratesIo],
+    };
+    for invalid_scope in [
+        shared_types::DependencyAnalysisScope {
+            head_revision: HEAD_OID[..ABBREVIATED_OID_LENGTH].to_owned(),
+            ..valid_scope.clone()
+        },
+        shared_types::DependencyAnalysisScope {
+            base_revision: Some(BASE_OID[..ABBREVIATED_OID_LENGTH].to_owned()),
+            ..valid_scope.clone()
+        },
+    ] {
+        let result =
+            dependency_repository(&workspace_review(), &invalid_scope, &store, &provider, &service)
+                .await;
+        let Err(error) = result else {
+            panic!("abbreviated review revision must be invalid");
+        };
+        assert_eq!(error.code, IpcErrorCode::RevisionInvalid);
+        assert!(!error.message.contains("manifest"));
+    }
+}
+
 fn committed_repository(directory: &Path) -> String {
     let repository = git2::Repository::init(directory).unwrap();
     std::fs::write(directory.join("src.rs"), "before\n").unwrap();
@@ -293,7 +334,7 @@ async fn link_admitted_repository(
 ) -> FixtureRepositoryGrant {
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
-    grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
     let common = git_engine::repository_identity(canonical.to_str().unwrap()).unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),

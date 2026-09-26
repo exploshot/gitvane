@@ -43,6 +43,36 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 }
 
 describe('GcGlobalSearch', () => {
+  it('shows escaped bidi controls in recent repository results and opens the original path', async () => {
+    const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
+    const path = `/qa/${controls.join('')}evil`
+    const escaped = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
+    useRecentRepositories().recordRepository(path)
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const wrapper = mountSearch()
+    await open(wrapper)
+
+    const result = wrapper.find('[data-ui="global-search.result"]')
+    expect(result.find('span').text()).toBe(`${escaped}evil`)
+    expect(result.find('small').text()).toBe(`/qa/${escaped}evil`)
+    for (const control of controls) expect(result.text()).not.toContain(control)
+
+    await result.trigger('click')
+    await flushPromises()
+    const opened = useWorkspaceStore().repositoryTabFor(path)
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith(path, opened?.id)
+  })
+
+  it('inherits a responsive class onto its root element instead of dropping it', () => {
+    const wrapper = mount(GcGlobalSearch, {
+      attrs: { class: 'hidden lg:flex' },
+      global: { stubs: { teleport: true } },
+    })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['hidden', 'lg:flex']))
+  })
+
   it('opens and focuses the query input on Cmd+K from anywhere', async () => {
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))

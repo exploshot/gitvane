@@ -92,6 +92,7 @@ describe('GcCommitComposer', () => {
     expect(commands.createCommit).toHaveBeenCalledWith(REPO, {
       message: 'Add configured identity\n\nKeep the effective repository author.\nAllow an explicit override.',
       author: { ...configured, timestamp: expect.any(Number), offsetMinutes: expect.any(Number) },
+      authorDate: null, committerDate: null, noVerify: false,
     })
     expect(commands.amendCommit).not.toHaveBeenCalled()
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -115,6 +116,7 @@ describe('GcCommitComposer', () => {
     expect(commands.amendCommit).toHaveBeenCalledWith(REPO, {
       message: 'Amended summary', author: { name: 'Other Author', email: 'other@example.test',
         timestamp: expect.any(Number), offsetMinutes: expect.any(Number) },
+      authorDate: null, committerDate: null, noVerify: false,
     })
     expect(commands.getCommitIdentity).toHaveBeenCalledTimes(2)
     expect(wrapper.get(field('identity')).text()).toContain(configured.email)

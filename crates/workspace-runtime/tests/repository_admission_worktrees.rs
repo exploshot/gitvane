@@ -177,10 +177,10 @@ fn a_stale_saved_checkout_has_a_specific_error_and_cannot_be_admitted() {
     std::fs::remove_dir_all(&linked).expect("remove linked checkout");
     assert!(!linked.exists());
     let error = scope.admit(&linked).expect_err("stale selection");
-    assert!(matches!(error, Error::RepositoryPathUnavailable { path } if path == linked));
+    assert!(matches!(error, Error::RepositoryNotInSession { path: Some(path) } if path == linked));
     assert!(scope.admit(&main).is_ok());
     assert!(matches!(
         scope.admit(&root.path().join("unrelated")),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(Error::RepositoryNotInSession { .. })
     ));
 }

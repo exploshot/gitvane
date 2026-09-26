@@ -88,4 +88,18 @@ describe('useRecentRepositories', () => {
     expect(recent).toHaveLength(2)
     expect(recent).toEqual([{ path: '/beta', openedAt: 3 }, { path: '/alpha', openedAt: 2 }])
   })
+
+  it('provides escaped display text for persisted paths without changing their identity', () => {
+    const path = '/qa/\u202eevil'
+    storage.set(RECENT_REPOSITORIES_KEY, JSON.stringify([{ path, openedAt: 1 }]))
+    const recent = useRecentRepositories()
+
+    expect(recent.repositories).toEqual([{ path, openedAt: 1 }])
+    expect(recent.displayRepositories).toEqual([{
+      path,
+      openedAt: 1,
+      displayPath: '/qa/\\u202Eevil',
+      displayName: '\\u202Eevil',
+    }])
+  })
 })

@@ -27,26 +27,26 @@ pub enum RemoteCommand {
     List,
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Remote to inspect", value_parser = crate::parse_text)]
         name: String,
     },
     #[command(about = ADD_ABOUT)]
     Add {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Name of the new remote", value_parser = crate::parse_text)]
         name: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "URL of the new remote", value_parser = crate::parse_text)]
         url: String,
     },
     #[command(about = REMOVE_ABOUT)]
     Remove {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Remote to remove", value_parser = crate::parse_text)]
         name: String,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Current remote name", value_parser = crate::parse_text)]
         old_name: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "New remote name", value_parser = crate::parse_text)]
         new_name: String,
     },
 }

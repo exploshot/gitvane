@@ -28,6 +28,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
@@ -67,6 +68,55 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Branch scan failed' },
+      branchLoadError: { code: 'git', message: 'Branch scan failed' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="explorer-branches-error"]').text()).toContain('Branch scan failed')
+    expect(wrapper.text()).not.toContain('No local branches')
+    expect(wrapper.text()).not.toContain('No remote branches')
+    expect(wrapper.text()).not.toContain('Detached HEAD')
+    await wrapper.get('[data-ui="explorer-branches-retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
+  it('shows a graph failure in the history viewport and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Graph scan failed' },
+      graphLoadError: { code: 'git', message: 'Graph scan failed' }, commitGraph: [childCommit],
+      commitGraphLayout: graphData([childCommit]).layout })
+    await flushPromises()
+    const panel = wrapper.getComponent(GcCommitGraphPanel)
+    expect(panel.get('[role="alert"]').text()).toContain('Graph scan failed')
+    expect(panel.find('[data-index-row]').exists()).toBe(false)
+    await panel.get('[data-ui="graph.retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
+  it('shows a refresh failure reason and associates it with Retry refresh', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ refreshState: 'error', refreshError: { code: 'validation', message: REFRESH_COPY.invalid } })
+    await nextTick()
+
+    const alert = wrapper.get('[data-ui="repo.refresh-error"]')
+    const retry = wrapper.get('[data-ui="repo.refresh-retry"]')
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('error')
+    expect(alert.isVisible()).toBe(true)
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toBe(REFRESH_COPY.invalid)
+    expect(alert.attributes('id')).toBeTruthy()
+    expect(retry.attributes('aria-describedby')).toBe(alert.attributes('id'))
+
+    store.$patch({ refreshState: 'ready', refreshError: null })
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('ready')
+    expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.refresh-retry"]').exists()).toBe(false)
+  })
+
   it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
@@ -954,6 +1004,23 @@ describe('remote worktree inspection and submodule coherence', () => {
   const PARENT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
   const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
   const REMOTE_WT_PATH = '/remote/worktree'
+
+  it('escapes bidi controls in the inspection path while opening the original path', async () => {
+    const path = '/linked/\u202Eevil'
+    const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
+      worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
+    } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
+    await flushPromises()
+    expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', path)
+  })
 
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {
     const { store, wrapper } = mountView()

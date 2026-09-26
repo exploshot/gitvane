@@ -73,6 +73,20 @@ describe('Dashboard attention', () => {
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
+  it('escapes bidi controls in the active repository name and path tooltip', async () => {
+    const { wrapper, repository } = attention()
+    const path = '/qa/\u202eevil'
+    repository.repoPath = path
+    await wrapper.vm.$nextTick()
+
+    const heading = wrapper.get('p[title]')
+    expect(heading.text()).toBe('\\u202Eevil')
+    expect(heading.attributes('title')).toBe('/qa/\\u202Eevil')
+    expect(heading.text()).not.toContain('\u202e')
+    expect(heading.attributes('title')).not.toContain('\u202e')
+    expect(repository.repoPath).toBe(path)
+  })
+
   it('hides previous attention while loading or after a repository error', async () => {
     const { wrapper, repository } = attention([conflict])
     expect(wrapper.findAll('li')).toHaveLength(1)

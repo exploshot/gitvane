@@ -5,18 +5,18 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'repo', 'git', 'structural_helper_unavailable', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase', 'conflict', 'worktree',
+  'repo', 'repository_not_found', 'git', 'structural_helper_unavailable', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase', 'conflict', 'worktree',
   'repository_path_unavailable',
-  'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'not_found', 'unknown',
+  'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'revision_invalid', 'not_found', 'unknown',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
-  'review_repository_rejected', 'review_capture_rejected', 'saved_pr_view', 'stack', 'branch_hygiene', 'lease_settlement',
+  'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'lease_settlement',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
-  'reset_refused', 'branch_rename_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
+  'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',

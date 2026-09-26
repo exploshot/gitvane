@@ -132,7 +132,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 10] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 11] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -143,6 +143,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 10] = [
     "RevertCommitRecoverable",
     "ContinueRevert",
     "AbortRevert",
+    "StagePathspec",
 ];
 const IPC_TRANSPORT_VARIANTS: [&str; 4] =
     ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];

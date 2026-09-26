@@ -12,6 +12,9 @@ pub fn unstaged(paths: &[String]) -> String {
 }
 
 fn render(verb: &str, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
     let list = paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ");
     format!("{verb} {list}\n")
 }

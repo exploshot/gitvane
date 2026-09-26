@@ -46,6 +46,14 @@ pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {
     Ok(candidate.to_path_buf())
 }
 
+pub(crate) fn validated_pathspec(pathspec: &str) -> Result<String, Error> {
+    if pathspec.is_empty() {
+        return Ok(String::new());
+    }
+    validated_path(pathspec)?;
+    Ok(pathspec.to_owned())
+}
+
 pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
     let relative_path = validated_path(path)?;
     let root = canonical_repository_workdir(repo)?;

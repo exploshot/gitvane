@@ -51,6 +51,8 @@ const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
+const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
+const CURRENT_DIRECTORY_PREFIX: &str = "./";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -156,7 +158,7 @@ impl Target {
     pub fn path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.path_argument(value),
-            Self::Remote(_) => Ok(value.to_owned()),
+            Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
         }
     }
 
@@ -240,6 +242,16 @@ impl Target {
             Self::Local(_) => Ok(()),
             Self::Remote(remote) => Ok(remote.client.shutdown().await?),
         }
+    }
+}
+
+fn normalized_remote_pathspec(value: &str) -> String {
+    if value == CURRENT_DIRECTORY_PATHSPEC {
+        return String::new();
+    }
+    match value.strip_prefix(CURRENT_DIRECTORY_PREFIX) {
+        Some(rest) if !rest.is_empty() => rest.to_owned(),
+        _ => value.to_owned(),
     }
 }
 

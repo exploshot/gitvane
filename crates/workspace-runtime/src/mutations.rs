@@ -131,6 +131,9 @@ pub enum MutationOperation {
     UnstageFile {
         path: String,
     },
+    StagePathspec {
+        paths: Vec<String>,
+    },
     StageHunk {
         selection: HunkSelection,
     },
@@ -233,6 +236,7 @@ pub enum MutationResult {
 
     StageFile(()),
     UnstageFile(()),
+    StagePathspec(Vec<String>),
     StageHunk(()),
     UnstageHunk(()),
     CreateCommit(CommitOutcome),
@@ -296,6 +300,7 @@ impl MutationOperation {
             Self::HistoryEdit { .. } => "apply_history_edit",
             Self::StageFile { .. } => "stage_file",
             Self::UnstageFile { .. } => "unstage_file",
+            Self::StagePathspec { .. } => "stage_pathspec",
             Self::StageHunk { .. } => "stage_hunk",
             Self::UnstageHunk { .. } => "unstage_hunk",
             Self::CreateCommit { .. } => "create_commit",
@@ -348,6 +353,7 @@ impl MutationResult {
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),
+        into_stage_pathspec => StagePathspec: Vec<String>,
         into_stage_hunk => StageHunk: (),
         into_unstage_hunk => UnstageHunk: (),
         into_create_commit => CreateCommit: CommitOutcome,
@@ -407,6 +413,7 @@ impl MutationResult {
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
                 | (Self::StageFile(_), MutationOperation::StageFile { .. })
                 | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
+                | (Self::StagePathspec(_), MutationOperation::StagePathspec { .. })
                 | (Self::StageHunk(_), MutationOperation::StageHunk { .. })
                 | (Self::UnstageHunk(_), MutationOperation::UnstageHunk { .. })
                 | (Self::CreateCommit(_), MutationOperation::CreateCommit { .. })
@@ -637,6 +644,15 @@ fn dispatch_mutation(
             checkpoint,
         )
         .map(MutationResult::UnstageFile),
+        MutationOperation::StagePathspec { paths: pathspecs } => {
+            git_engine::stage_pathspec_with_retry(
+                path,
+                &pathspecs,
+                &mut git_engine::SystemIndexLockWait,
+                checkpoint,
+            )
+            .map(MutationResult::StagePathspec)
+        }
         MutationOperation::StageHunk { selection } => {
             git_engine::stage_hunk(path, &selection).map(MutationResult::StageHunk)
         }

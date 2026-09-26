@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Oid, Patch,
-    Repository,
+    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index,
+    IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository,
 };
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
@@ -13,7 +13,7 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, selection_id},
     repository::{git_err, open_repository},
-    validation::{validated_index_entry_path, validated_repo_path},
+    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
 const SELECTION_ID_BYTES: usize = 40;
@@ -41,6 +41,9 @@ const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
+const PATHSPEC_COMMENT_MARKER: char = '#';
+const PATHSPEC_ESCAPE: char = '\\';
+const PATHSPEC_TRAILING_SPACE: char = ' ';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -142,6 +145,110 @@ pub fn unstage_file_with_retry(
             Err(error) => Err(staging_err("index_write", error)),
         }
     })
+}
+
+pub fn stage_pathspec_with_retry(
+    repo_path: &str,
+    pathspecs: &[String],
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let specs =
+        pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
+    let compiled: Vec<String> = specs.iter().map(|spec| escaped_libgit2_pathspec(spec)).collect();
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let mut original_index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        original_index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let mut touched: Vec<String> = Vec::new();
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
+            let mut spec_touched: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            {
+                let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
+                    spec_touched.insert(path.to_string_lossy().into_owned());
+                    0
+                };
+                index
+                    .add_all(
+                        [compiled.as_str()],
+                        IndexAddOption::DEFAULT,
+                        Some(&mut record_touched),
+                    )
+                    .map_err(|err| staging_err("index_add_all", err))?;
+            }
+            if spec_touched.is_empty()
+                && !spec.is_empty()
+                && !pathspec_matches(&repo, &original_index, compiled)?
+            {
+                return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
+            }
+            for path in spec_touched {
+                if seen.insert(path.clone()) {
+                    touched.push(path);
+                }
+            }
+        }
+        checkpoint()?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(touched)),
+            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(staging_err("index_write", error)),
+        }
+    })
+}
+
+fn escaped_libgit2_pathspec(spec: &str) -> String {
+    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER) {
+        format!("{PATHSPEC_ESCAPE}{spec}")
+    } else {
+        spec.to_owned()
+    };
+    escape_trailing_pathspec_spaces(commented)
+}
+
+fn escape_trailing_pathspec_spaces(spec: String) -> String {
+    let bytes = spec.as_bytes();
+    let mut end = bytes.len();
+    let mut trailing_spaces = 0usize;
+    loop {
+        if end >= 2 && bytes[end - 2] == PATHSPEC_ESCAPE as u8 && bytes[end - 1] == b' ' {
+            end -= 2;
+            trailing_spaces += 1;
+        } else if end >= 1 && bytes[end - 1] == b' ' {
+            end -= 1;
+            trailing_spaces += 1;
+        } else {
+            break;
+        }
+    }
+    if trailing_spaces == 0 {
+        return spec;
+    }
+    let mut escaped = String::with_capacity(end + trailing_spaces * 2);
+    escaped.push_str(&spec[..end]);
+    for _ in 0..trailing_spaces {
+        escaped.push(PATHSPEC_ESCAPE);
+        escaped.push(PATHSPEC_TRAILING_SPACE);
+    }
+    escaped
+}
+
+fn pathspec_matches(repo: &Repository, index: &Index, compiled: &str) -> Result<bool, Error> {
+    let pathspec = Pathspec::new([compiled]).map_err(|err| staging_err("pathspec_compile", err))?;
+    let index_matches = pathspec
+        .match_index(index, PathspecFlags::DEFAULT)
+        .map_err(|err| staging_err("pathspec_match_index", err))?;
+    if index_matches.entries().next().is_some() {
+        return Ok(true);
+    }
+    let workdir_matches = pathspec
+        .match_workdir(repo, PathspecFlags::DEFAULT)
+        .map_err(|err| staging_err("pathspec_match_workdir", err))?;
+    Ok(workdir_matches.entries().next().is_some())
 }
 
 fn gitignore_pattern(path: &str) -> String {

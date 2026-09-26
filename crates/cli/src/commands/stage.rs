@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use shared_types::DiffTarget;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const STAGE_COMMAND: &str = "stage";
@@ -31,11 +31,19 @@ pub async fn stage(args: PathsArgs, target: &Target) -> Result<Output, Failure> 
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
     }
-    let paths =
+    let pathspecs =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
-    let paths = apply(paths, target, |path| MutationOperation::StageFile { path }).await?;
+    let paths = stage_pathspecs(pathspecs, target).await?;
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
+}
+
+async fn stage_pathspecs(pathspecs: Vec<String>, target: &Target) -> Result<Vec<String>, Failure> {
+    let result = target.mutate(MutationOperation::StagePathspec { paths: pathspecs }).await?;
+    let MutationResult::StagePathspec(touched) = result else {
+        return Err(crate::reply::result_mismatch(STAGE_COMMAND));
+    };
+    Ok(touched)
 }
 
 pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {

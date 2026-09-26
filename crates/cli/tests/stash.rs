@@ -313,7 +313,7 @@ fn stash_apply_excludes_paths_whose_status_did_not_change() {
 #[test]
 fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
     const BASE: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
-    const STASHED: &str = "stash\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
+    const STASHED: &str = "stashed\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
     const LOCAL: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
 
     for operation in ["apply", "pop"] {
@@ -335,6 +335,11 @@ fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
 
         dirty(&fixture, STASHED);
         save(&fixture, "different content");
+        let saved = fixture.repo.find_reference("refs/stash").unwrap().peel_to_commit().unwrap();
+        let saved_tree = saved.tree().unwrap();
+        let saved_entry = saved_tree.get_path(std::path::Path::new(TRACKED)).unwrap();
+        let saved_blob = saved_entry.to_object(&fixture.repo).unwrap().peel_to_blob().unwrap();
+        assert_eq!(saved_blob.content(), STASHED.as_bytes());
         dirty(&fixture, LOCAL);
         let before_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
         assert!(before_status.contains(git2::Status::WT_MODIFIED));

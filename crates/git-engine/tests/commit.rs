@@ -19,6 +19,7 @@ const EMAIL: &str = "commit@example.test";
 const TIMESTAMP: i64 = 1_700_000_000;
 const OFFSET: i32 = 60;
 const AMENDED_CONTENT: &str = "amended content\n";
+const AMENDED_MESSAGE: &str = "corrected commit message";
 const UNSTAGED_CONTENT: &str = "unstaged content\n";
 const FIRST_PARENT: usize = 0;
 
@@ -74,7 +75,7 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     assert_eq!(head.tree_id(), expected_tree);
     assert_eq!(head.parent_count(), 1);
     assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), parent);
-    assert_eq!(head.message().unwrap(), MESSAGE);
+    assert_eq!(head.message().unwrap().trim_end(), MESSAGE);
     assert_eq!(head.author().name().unwrap(), AUTHOR);
     assert_eq!(head.author().email().unwrap(), EMAIL);
     assert_eq!(head.author().when().seconds(), TIMESTAMP);
@@ -137,11 +138,50 @@ fn amend_root_preserves_root_topology() {
 }
 
 #[test]
-fn unchanged_index_refuses_commit_and_amend() {
+fn unchanged_index_refuses_new_commit() {
     let fixture = BareRemoteFixture::new("commit-empty-index");
     fixture.dirty_worktree();
     assert_refused(&fixture.local, false, &request());
-    assert_refused(&fixture.local, true, &request());
+}
+
+#[test]
+fn message_only_amend_preserves_tree_and_parent() {
+    let fixture = BareRemoteFixture::new("commit-message-only-amend");
+    let repo = &fixture.local;
+    let previous = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(previous.parent_count(), 1);
+    let previous_oid = previous.id();
+    let previous_tree = previous.tree_id();
+    let previous_parent = previous.parent_id(FIRST_PARENT).unwrap();
+    let mut input = request();
+    input.message = AMENDED_MESSAGE.to_string();
+    let amended = amend_commit(repo_path(repo), &input).unwrap();
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_ne!(head.id(), previous_oid);
+    assert_eq!(head.id().to_string(), amended.commit_oid);
+    assert_eq!(head.message().unwrap().trim_end(), AMENDED_MESSAGE);
+    assert_eq!(head.tree_id(), previous_tree);
+    assert_eq!(head.parent_count(), 1);
+    assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), previous_parent);
+}
+
+#[test]
+fn message_only_amend_preserves_root_topology() {
+    let fixture = BareRemoteFixture::new("commit-root-message-only-amend");
+    let repo = &fixture.local;
+    let previous = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(previous.parent_count(), 0);
+    let previous_oid = previous.id();
+    let previous_tree = previous.tree_id();
+    let mut input = request();
+    input.message = AMENDED_MESSAGE.to_string();
+    let amended = amend_commit(repo_path(repo), &input).unwrap();
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_ne!(head.id(), previous_oid);
+    assert_eq!(head.id().to_string(), amended.commit_oid);
+    assert_eq!(head.message().unwrap().trim_end(), AMENDED_MESSAGE);
+    assert_eq!(head.tree_id(), previous_tree);
+    assert_eq!(head.parent_count(), 0);
 }
 
 #[test]

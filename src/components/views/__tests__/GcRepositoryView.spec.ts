@@ -103,6 +103,7 @@ describe('GcRepositoryView', () => {
 
     const alert = wrapper.get('[data-ui="repo.refresh-error"]')
     const retry = wrapper.get('[data-ui="repo.refresh-retry"]')
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('error')
     expect(alert.isVisible()).toBe(true)
     expect(alert.attributes('role')).toBe('alert')
     expect(alert.text()).toBe(REFRESH_COPY.invalid)
@@ -111,6 +112,7 @@ describe('GcRepositoryView', () => {
 
     store.$patch({ refreshState: 'ready', refreshError: null })
     await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('ready')
     expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.refresh-retry"]').exists()).toBe(false)
   })

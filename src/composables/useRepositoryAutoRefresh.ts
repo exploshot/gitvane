@@ -85,6 +85,7 @@ function createTabController(
     const remote = isRemoteRepository(path)
     if (remote && (closed.has(path) || (!pendingInvalidation && trigger !== 'manual'))) return
     let deferred = false
+    let refreshSkipped = false
     const generationAtStart = loadGeneration.value
     const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
     running = current
@@ -94,6 +95,7 @@ function createTabController(
     try {
       if (nativeInvalidation || (remote && trigger === 'manual')) {
         const refreshed = await store.refreshRepository(tabId)
+        refreshSkipped = !refreshed
         if (refreshed && alive && current === generation && path === repoPath.value) {
           accepted = null
           if (!remote) void nativeWatch.rebuild()
@@ -104,6 +106,10 @@ function createTabController(
         }
         return
       }
+      const checking = store.resolveTab(tabId)
+      if (checking !== null && checking.state.refreshState !== 'error') {
+        checking.state.refreshState = 'loading'
+      }
       const result = await commands.getRepositoryChangeToken(path)
       if (!alive || !visible() || current !== generation || path !== repoPath.value) return
       if (result.status === 'error') throw result.error
@@ -113,7 +119,13 @@ function createTabController(
       const tab = store.resolveTab(tabId)
       if (trigger === 'reconcile' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
         const refreshed = await store.refreshRepository(tabId)
+        refreshSkipped = !refreshed
         if (refreshed && alive && current === generation && path === repoPath.value) {
+          const settled = store.resolveTab(tabId)
+          if (settled !== null) {
+            settled.state.refreshError = null
+            settled.state.refreshState = 'ready'
+          }
           accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
         }
@@ -133,6 +145,10 @@ function createTabController(
     } finally {
       if (running === current) running = null
       if (current === generation) {
+        const settled = store.resolveTab(tabId)
+        if (settled !== null && path === settled.state.repoPath && settled.state.refreshState === 'loading' && !refreshSkipped) {
+          settled.state.refreshState = 'ready'
+        }
         const retryNow = pendingInvalidation && !deferred && alive && visible()
         if (retryNow) {
           void poll('native')

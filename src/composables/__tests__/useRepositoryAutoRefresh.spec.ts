@@ -7,6 +7,7 @@ import { defineComponent, nextTick } from 'vue'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { control, internals } from '../../../qa/ipc-mock'
 
 const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
@@ -53,6 +54,25 @@ function watchFor(tabId: string): WatchInstance {
 }
 
 describe('automatic repository refresh', () => {
+  it('waits for the QA fixture change token before completing the open refresh', async () => {
+    control.reset()
+    let release = () => { throw new Error('Change-token check did not start') }
+    getToken.mockImplementation(() => new Promise<void>(resolve => { release = resolve }).then(async () => ({
+      status: 'ok', data: await internals.invoke('get_repository_change_token', { repoPath: '/repo' }),
+    })))
+    const { store, refresh } = setup()
+    expect(store.refreshState).toBe('loading')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+
+    release()
+    await flushPromises()
+    expect(control.log.filter(entry => entry.command === 'get_repository_change_token')).toHaveLength(1)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
   it('uses native invalidations without walking change tokens and retains periodic reconciliation', async () => {
     const { store, refresh, tabId } = setup()
     store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
@@ -225,6 +245,57 @@ describe('automatic repository refresh', () => {
     expect(refresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('keeps a refresh error when staging blocks a token-triggered retry', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    const failure = { code: 'ipc' as const, message: 'Refresh failed' }
+    store.refreshError = failure
+    store.refreshState = 'error'
+    store.stagingPending['file'] = true
+    refresh.mockImplementationOnce(async () => {
+      expect(store.stagingPending['file']).toBe(true)
+      return false
+    })
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError).toEqual(failure)
+
+    delete store.stagingPending['file']
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+  })
+  it('keeps a changed token pending while staging blocks refresh and retries on the next poll', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('ready')
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    store.stagingPending['file'] = true
+    refresh.mockImplementationOnce(async () => {
+      expect(store.stagingPending['file']).toBe(true)
+      return false
+    })
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
+    expect(store.refreshError).toBeNull()
+
+    delete store.stagingPending['file']
+    await nextTick()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
   })
   it('skips the duplicate open refresh when loadRepository seeded the same change token', async () => {
     const pinia = createPinia()

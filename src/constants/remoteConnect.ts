@@ -162,6 +162,7 @@ export const REMOTE_CONNECT_COPY = {
   user: 'User',
   userPlaceholder: 'optional',
   port: 'Port',
+  portPlaceholder: 'From SSH config (default 22)',
   path: 'Repository path',
   pathPlaceholder: '/home/user/project',
   label: 'Label',

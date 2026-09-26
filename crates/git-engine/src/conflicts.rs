@@ -5,15 +5,17 @@ pub(crate) use index_paths::{
 };
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
-use std::io::Read;
+use std::ffi::{OsStr, OsString};
+use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
+use git2::{ErrorCode, IndexConflict, IndexEntry, Repository};
 use rustix::fs::{
-    mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+    mkdirat, open, openat, renameat, statat, symlinkat, unlinkat, AtFlags, FileType, Mode, OFlags,
 };
+use rustix::io::dup;
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
@@ -31,6 +33,12 @@ const CONFLICT_END: &[u8] = b">>>>>>>";
 const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
 const CONFLICT_DIRECTORY_MODE: u32 = 0o777;
 const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
+const SYMLINK_MODE: u32 = 0o120000;
+const REGULAR_MODE: u32 = 0o100644;
+const EXECUTABLE_MODE: u32 = 0o100755;
+const REGULAR_PERMISSIONS: u32 = 0o644;
+const EXECUTABLE_PERMISSIONS: u32 = 0o755;
+const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -94,19 +102,23 @@ pub fn resolve_merge_conflicts(
             .prefix(CONFLICT_CHECKOUT_PREFIX)
             .tempdir_in(root)
             .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
-        let mut checkout = CheckoutBuilder::new();
-        checkout.force();
-        checkout.target_dir(checkout_directory.path());
+        let checkout_root = open(
+            checkout_directory.path(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
         for resolution in &prepared {
-            if resolution.content.is_some() {
-                checkout.path(literal_checkout_pathspec(&resolution.path));
+            if let Some((_, content)) = &resolution.content {
+                let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
+                    conflict_error(&resolution.path, "resolved index entry is missing")
+                })?;
+                stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
             }
         }
-        repo.checkout_index(Some(&mut index), Some(&mut checkout))
-            .map_err(|err| git_err("checkout_index", err))?;
         for resolution in &prepared {
             if resolution.content.is_some() {
-                publish_conflict_path(&repo, checkout_directory.path(), &resolution.path)?;
+                publish_conflict_path(&repo, &checkout_root, &resolution.path)?;
             }
         }
     }
@@ -298,6 +310,58 @@ fn conflict_workdir_file(repo: &Repository, path: &str) -> Result<Option<std::fs
     Ok(Some(file))
 }
 
+fn stage_conflict_path(
+    repo: &Repository,
+    checkout_root: &OwnedFd,
+    path: &str,
+    entry: &IndexEntry,
+    content: &[u8],
+) -> Result<(), Error> {
+    let relative = validated_path(path)?;
+    let (parent, name) = anchored_conflict_parent_fd(checkout_root, &relative, path, true)?
+        .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+    let (bytes, permissions) = match entry.mode {
+        SYMLINK_MODE if core_symlinks_enabled(repo)? => {
+            return symlinkat(OsStr::from_bytes(content), &parent, &name)
+                .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into()));
+        }
+        SYMLINK_MODE => (content.to_vec(), REGULAR_PERMISSIONS),
+        REGULAR_MODE | EXECUTABLE_MODE => {
+            let blob = repo
+                .find_blob(entry.id)
+                .map_err(|err| conflict_err(path, "find_resolved_blob", err.message()))?;
+            let filtered = repo
+                .filter_to_worktree(&relative, &blob)
+                .map_err(|err| conflict_err(path, "filter_conflict", err.message()))?;
+            let permissions = if entry.mode == EXECUTABLE_MODE {
+                EXECUTABLE_PERMISSIONS
+            } else {
+                REGULAR_PERMISSIONS
+            };
+            (filtered, permissions)
+        }
+        _ => return Err(conflict_error(path, "unsupported conflict file mode")),
+    };
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(permissions),
+    )
+    .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
+    let mut file = std::fs::File::from(descriptor);
+    file.write_all(&bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
+}
+
+fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|err| git_err("repo_config", err))?;
+    match config.get_bool(CORE_SYMLINKS_KEY) {
+        Ok(enabled) => Ok(enabled),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(true),
+        Err(err) => Err(git_err("core_symlinks", err)),
+    }
+}
+
 fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsString)>, Error> {
     validated_index_entry_path(repo, path)?;
     let relative = validated_path(path)?;
@@ -316,10 +380,22 @@ fn anchored_conflict_parent(
     path: &str,
     create: bool,
 ) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root = open(root, root_flags, Mode::empty())
+        .map_err(|err| conflict_io_err(path, "open_conflict_root", err.into()))?;
+    anchored_conflict_parent_fd(&root, relative, path, create)
+}
+
+fn anchored_conflict_parent_fd(
+    root: &OwnedFd,
+    relative: &Path,
+    path: &str,
+    create: bool,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
     let mut components = relative.components().peekable();
     let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut parent = open(root, root_flags, Mode::empty())
-        .map_err(|err| conflict_io_err(path, "open_conflict_root", err.into()))?;
+    let mut parent =
+        dup(root).map_err(|err| conflict_io_err(path, "duplicate_conflict_root", err.into()))?;
     while let Some(component) = components.next() {
         if components.peek().is_none() {
             return Ok(Some((parent, component.as_os_str().to_os_string())));
@@ -340,10 +416,14 @@ fn anchored_conflict_parent(
     Err(conflict_error(path, "conflict path has no file name"))
 }
 
-fn publish_conflict_path(repo: &Repository, checkout_root: &Path, path: &str) -> Result<(), Error> {
+fn publish_conflict_path(
+    repo: &Repository,
+    checkout_root: &OwnedFd,
+    path: &str,
+) -> Result<(), Error> {
     let relative = validated_path(path)?;
     let (source_parent, source_name) =
-        anchored_conflict_parent(checkout_root, &relative, path, false)?
+        anchored_conflict_parent_fd(checkout_root, &relative, path, false)?
             .ok_or_else(|| conflict_error(path, "checkout did not create a parent directory"))?;
     let destination_root = repo.workdir().ok_or_else(|| Error::Validation {
         reason: "repository has no working directory".to_string(),
@@ -479,19 +559,6 @@ fn validate_resolution_paths(
         }
     }
     Ok(())
-}
-
-fn literal_checkout_pathspec(path: &str) -> String {
-    let mut escaped = String::with_capacity(path.len());
-
-    for (offset, character) in path.char_indices() {
-        if matches!(character, '\\' | '*' | '?' | '[' | ']') || (offset == 0 && character == ':') {
-            escaped.push('\\');
-        }
-        escaped.push(character);
-    }
-
-    escaped
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

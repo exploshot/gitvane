@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -540,7 +541,7 @@ pub fn get_diff_path_with_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    crate::validation::validated_path(path)?;
+    validated_diff_path(path)?;
     get_diff_path_validated(repo_path, target, path, checkpoint)
 }
 
@@ -563,7 +564,9 @@ fn get_diff_path_validated(
         let mut paths = vec![path.to_owned()];
         for (old, new) in pairs {
             checkpoint()?;
-            if path_component_matches(&old, path)? || path_component_matches(&new, path)? {
+            if path_component_matches(&old, &requested, path.ends_with('/'))?
+                || path_component_matches(&new, &requested, path.ends_with('/'))?
+            {
                 paths.push(old);
                 paths.push(new);
             }
@@ -701,16 +704,15 @@ fn rename_pairs(
     Ok(pairs)
 }
 
-fn path_component_matches(candidate: &str, path: &str) -> Result<bool, Error> {
+fn path_component_matches(
+    candidate: &str,
+    requested: &std::path::Path,
+    directory: bool,
+) -> Result<bool, Error> {
     let candidate = crate::path_identity::decode(candidate)?;
-    let path = crate::path_identity::decode(path)?;
-    let mut requested = path.as_slice();
-    let directory = requested.ends_with(b"/");
-    while requested.ends_with(b"/") {
-        requested = &requested[..requested.len() - 1];
-    }
-    Ok(candidate.as_slice() == requested && !directory
-        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with(b"/")))
+    let requested = requested.as_os_str().as_bytes();
+    Ok((!directory && candidate == requested)
+        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.first() == Some(&b'/')))
 }
 
 fn pathspec_diff<'repo>(

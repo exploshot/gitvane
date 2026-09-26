@@ -204,7 +204,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
         GraphPageLimits { max_nodes: INCREMENTAL_GRAPH_POPULATION, ..GraphPageLimits::default() };
     let mut store = GraphPageStore::new(limits).unwrap();
     let mut checkpoints = 0;
-    let page = store
+    let mut page = store
         .desktop_graph_page(
             fixture.path(),
             &GraphPageRequest {
@@ -223,7 +223,96 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
     assert!(page.has_more);
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
-    assert_eq!(page.layout[0].lane, 1);
+    assert_eq!(page.layout[0].lane, 0);
+    while let Some(cursor) = page.next_cursor {
+        page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(commits[1].to_string()),
+                    cursor: Some(cursor),
+                    limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        if let Some(index) = page.nodes.iter().position(|node| node.sha == commits[1].to_string()) {
+            assert_eq!(page.layout[index].lane, 0);
+            return;
+        }
+    }
+    panic!("pinned commit was not found in the loaded window");
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_graph_deep_pin_counts_first_page_walk() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "desktop_graph_deep_pin_count_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_graph_deep_pin_count_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_GRAPH_COUNT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
+    assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("walked");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  log|rev-list)\n    output=$(mktemp \"${GV_GRAPH_COUNT_FILE}.XXXXXX\") || exit 1\n    \"$GV_GRAPH_REAL_GIT\" \"$@\" > \"$output\"\n    status=$?\n    wc -l < \"$output\" >> \"$GV_GRAPH_COUNT_FILE\"\n    cat \"$output\"\n    rm \"$output\"\n    exit $status\n    ;;\nesac\nexec \"$GV_GRAPH_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_GRAPH_REAL_GIT", git);
+    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(commits[1].to_string()),
+                cursor: None,
+                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    let reads = std::fs::read_to_string(&counts)
+        .unwrap()
+        .lines()
+        .map(|line| line.trim().parse::<usize>().unwrap())
+        .sum::<usize>();
+    assert!(reads >= page.nodes.len());
+    assert!(reads <= MAX_FIRST_GRAPH_CHECKPOINTS, "read {reads} commits");
 }
 
 #[test]

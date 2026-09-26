@@ -1867,35 +1867,9 @@ impl GraphPageStore {
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            let repo = open_repository(snapshot.repository_id())?;
-            let mut lanes = Vec::new();
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
-                let pinned = Oid::from_str(pinned_sha)
+                Oid::from_str(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
-                match repo.find_commit(pinned) {
-                    Ok(_) => {
-                        let starts = snapshot
-                            .tips()
-                            .iter()
-                            .map(|tip| tip.target_oid().to_owned())
-                            .collect::<Vec<_>>();
-                        if !starts.is_empty()
-                            && log_commit_order_window(
-                                &repo,
-                                &starts,
-                                &[],
-                                &LogFilter::default(),
-                                true,
-                                self.limits.max_nodes,
-                            )?
-                            .contains(&pinned)
-                        {
-                            lanes.push(Some(pinned.to_string()));
-                        }
-                    }
-                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                    Err(error) => return Err(git_err(PAGE_OPERATION, error)),
-                }
             }
             let session = DesktopGraphSession {
                 snapshot,
@@ -1908,7 +1882,14 @@ impl GraphPageStore {
                 position_bytes: 0,
                 reference_bytes,
             };
-            let position = StreamedLogPosition { index: 0, lanes, walk: None };
+            let position = StreamedLogPosition {
+                index: 0,
+                lanes: Vec::new(),
+                text_lanes: Vec::new(),
+                diagonal_lane: None,
+                next_graph_parents: None,
+                walk: None,
+            };
             if self.desktop_sessions.len() >= self.limits.max_sessions {
                 let oldest = self
                     .desktop_sessions
@@ -1953,8 +1934,14 @@ impl GraphPageStore {
         };
         let remaining = self.limits.max_nodes - position.index;
         let limit = request.limit.min(remaining as u32);
-        let body =
-            self.streamed_page_body(&walk, &session.snapshot, &position, limit, &mut checkpoint)?;
+        let body = self.streamed_page_body(
+            &walk,
+            &session.snapshot,
+            &position,
+            limit,
+            session.pinned_sha.as_deref(),
+            &mut checkpoint,
+        )?;
         let next_index = position
             .index
             .checked_add(body.nodes.len())
@@ -1962,7 +1949,14 @@ impl GraphPageStore {
         let node_budget_exhausted = next_index == self.limits.max_nodes && body.has_more;
         let has_more = body.has_more && !node_budget_exhausted;
         let next_position = if has_more {
-            Some(StreamedLogPosition { index: next_index, lanes: body.lanes, walk: body.walk })
+            Some(StreamedLogPosition {
+                index: next_index,
+                lanes: body.lanes,
+                text_lanes: body.text_lanes,
+                diagonal_lane: body.diagonal_lane,
+                next_graph_parents: body.next_graph_parents,
+                walk: body.walk,
+            })
         } else {
             None
         };
@@ -2074,7 +2068,14 @@ impl GraphPageStore {
             truncated,
             has_more,
             walk: resume,
-        } = self.streamed_page_body(&walk, &snapshot, &position, request.limit, &mut checkpoint)?;
+        } = self.streamed_page_body(
+            &walk,
+            &snapshot,
+            &position,
+            request.limit,
+            None,
+            &mut checkpoint,
+        )?;
         let next_cursor = if has_more {
             let next = position
                 .index
@@ -2119,6 +2120,7 @@ impl GraphPageStore {
         snapshot: &CommitGraphRefSnapshot,
         position: &StreamedLogPosition,
         limit: u32,
+        pinned_sha: Option<&str>,
         checkpoint: &mut F,
     ) -> Result<StreamedPageBody, Error>
     where
@@ -2190,6 +2192,13 @@ impl GraphPageStore {
         if position.index > 0 && oids.is_empty() {
             return Err(invalid("log cursor exceeds the revision walk"));
         }
+        let mut opening_lanes = position.lanes.clone();
+        if let Some(pinned_sha) = pinned_sha.filter(|sha| {
+            position.index == 0
+                && oids.iter().take(self.limits.max_nodes).any(|oid| oid.to_string() == *sha)
+        }) {
+            opening_lanes.push(Some(pinned_sha.to_owned()));
+        }
         checkpoint()?;
         let available = oids.len().min(limit as usize);
         let mut nodes = Vec::new();
@@ -2245,9 +2254,9 @@ impl GraphPageStore {
                 &nodes[..end],
                 next_sha.as_deref(),
                 position.index,
-                &position.lanes,
+                &opening_lanes,
             );
-            let rails = streamed_opening_rails(&position.lanes, &nodes[..end], position.index, end);
+            let rails = streamed_opening_rails(&opening_lanes, &nodes[..end], position.index, end);
             let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&rails)?;
             let mut fitting = 0;
             for (node, row) in nodes[..end].iter().zip(&candidate) {

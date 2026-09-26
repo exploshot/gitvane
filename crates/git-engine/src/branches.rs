@@ -187,24 +187,12 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         connections[upstream].push((pair_index, local, false));
     }
 
-    let boundary = match repo.merge_base_many(&tips) {
+    let boundary = match repo.merge_base_octopus(&tips) {
         Ok(oid) => Some(oid),
         Err(err) if err.code() == ErrorCode::NotFound => None,
         Err(err) => return Err(git_err("branches_merge_base", err)),
     };
-    let mut reachability = collect_reachability(repo, &tips, word_count, boundary)?;
-    if let Some(oid) = boundary {
-        let boundary_state = reachability.get(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing common ancestor candidate {oid}"),
-        })?;
-        let reached_by_all = (0..tips.len()).all(|index| {
-            boundary_state.mask[index / word_bits] & (1_u64 << (index % word_bits)) != 0
-        });
-        if !reached_by_all {
-            reachability = collect_reachability(repo, &tips, word_count, None)?;
-        }
-    }
+    let reachability = collect_reachability(repo, &tips, word_count, boundary)?;
     let mut signatures = HashMap::new();
     for state in reachability.into_values() {
         let entry = signatures.entry(state.mask).or_insert((0_usize, None));

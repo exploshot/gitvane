@@ -131,7 +131,6 @@ where
         ssh_binary: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
         intent: intent.clone(),
-        bootstrap_pipe_capacity_bytes: None,
     };
     let capabilities = discover_ssh_host(&staging, &consent_token).await?;
     cancelled(&stop)?;

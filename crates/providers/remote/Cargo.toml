@@ -18,7 +18,6 @@ subtle = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt", "process"] }
 tokio-tungstenite = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
-libc = { workspace = true }
 
 [dev-dependencies]
 syn = { workspace = true }

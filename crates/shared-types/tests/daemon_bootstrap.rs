@@ -9,6 +9,7 @@ use shared_types::daemon_bootstrap::{
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const VERSION: &str = "0.1.0";
+const EXPECTED_WATCH_CAPACITY: usize = 16;
 
 #[test]
 fn bootstrap_cleanup_failure_preserves_the_primary_and_cleanup_causes() {
@@ -224,9 +225,15 @@ fn bootstrap_socket_boundary_and_schema_are_explicit() {
     value["schemaVersion"] = json!(2);
     assert!(matches!(request(&value), Err(DaemonBootstrapError::UnsupportedSchema)));
     value = fixture();
-    value["repositories"] =
-        json!((0..64).map(|i| json!({"label":"x","path":format!("/repo{i}")})).collect::<Vec<_>>());
-    assert_eq!(request(&value).unwrap().repositories().len(), 64);
+    let capacity = EXPECTED_WATCH_CAPACITY;
+    value["repositories"] = json!((0..capacity)
+        .map(|i| json!({"label":"x","path":format!("/repo{i}")}))
+        .collect::<Vec<_>>());
+    assert_eq!(request(&value).unwrap().repositories().len(), capacity);
+    value["repositories"] = json!((0..=capacity)
+        .map(|i| json!({"label":"x","path":format!("/repo{i}")}))
+        .collect::<Vec<_>>());
+    assert!(matches!(request(&value), Err(DaemonBootstrapError::InvalidRepositories)));
 }
 
 #[test]

@@ -11,7 +11,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use specta::Type;
 
-pub const MAX_SUBSCRIPTIONS: usize = 16;
+pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const MAX_WATCH_PATHS: usize = 4096;
 const MAX_RECOVERY_PARENT_ENTRIES: usize = MAX_WATCH_PATHS;
 const MAX_ERROR_CHARACTERS: usize = 256;

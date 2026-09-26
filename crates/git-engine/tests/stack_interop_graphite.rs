@@ -84,6 +84,8 @@ const CAPTURED_THIRD_ROOT: &str = "ABC-101-nested-report-hierarchy";
 const CAPTURED_FOURTH_ROOT: &str = "fix-ci-with-package-feed";
 const CAPTURED_REF_COUNT: usize = 6;
 const CAPTURED_STACK_COUNT: usize = 4;
+const FAN_OUT_STACK: usize = 0;
+const SECOND_ROOT_STACK: usize = 1;
 const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
 const GRAPHITE_REF_LOG: &str = "Graphite test metadata";
 const OVERSIZED_BLOB_EXTRA_BYTES: usize = 1;
@@ -345,7 +347,7 @@ fn tree_with_two_roots_is_previewed_and_confirmed_without_writes_and_requires_re
     assert!(preview.binding_hints.is_empty());
     assert!(preview.frozen_branches.is_empty());
 
-    let fan_out = &preview.stacks[1];
+    let fan_out = &preview.stacks[FAN_OUT_STACK];
     assert_eq!(node_names(fan_out), [BRANCH_A, BRANCH_B]);
     assert!(!fan_out.nodes.iter().any(|node| node.branch_name == BRANCH_C));
     assert!(!fan_out.nodes.iter().any(|node| node.tip_oid == tree.c.to_string()));
@@ -356,7 +358,7 @@ fn tree_with_two_roots_is_previewed_and_confirmed_without_writes_and_requires_re
             (BRANCH_B.to_string(), BRANCH_A.to_string(), tree.a.to_string()),
         ]
     );
-    let second = &preview.stacks[0];
+    let second = &preview.stacks[SECOND_ROOT_STACK];
     assert_eq!(node_names(second), [BRANCH_D]);
     assert_eq!(second.nodes[0].tip_oid, tree.d.to_string());
     assert_ne!(fan_out.id, second.id);
@@ -491,7 +493,7 @@ fn frozen_state_submitted_version_and_pull_request_info_reach_the_preview() {
 
     let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
     assert_eq!(preview.frozen_branches, [BRANCH_B]);
-    assert_eq!(preview.stacks[1].frozen_branches, [BRANCH_B]);
+    assert_eq!(preview.stacks[FAN_OUT_STACK].frozen_branches, [BRANCH_B]);
     assert_eq!(
         preview.binding_hints,
         [StackImportBindingHint {
@@ -499,12 +501,12 @@ fn frozen_state_submitted_version_and_pull_request_info_reach_the_preview() {
             change_request_number: PULL_REQUEST_NUMBER,
         }]
     );
-    assert_eq!(node_names(&preview.stacks[1]), [BRANCH_A, BRANCH_B]);
+    assert_eq!(node_names(&preview.stacks[FAN_OUT_STACK]), [BRANCH_A, BRANCH_B]);
 
     let plan =
         confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
     assert_eq!(plan.imported_stacks.len(), 2);
-    assert_eq!(plan.imported_stacks[1].frozen_branches, [BRANCH_B]);
+    assert_eq!(plan.imported_stacks[FAN_OUT_STACK].frozen_branches, [BRANCH_B]);
 
     std::fs::remove_file(git_dir(&fixture).join(PULL_REQUEST_INFO_FILE)).unwrap();
     let rejection = stack_rejection(

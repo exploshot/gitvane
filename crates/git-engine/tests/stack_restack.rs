@@ -7780,7 +7780,7 @@ fn structural_source_corpus_verdict_and_linear_replay() {
         let mut cases: Vec<PathBuf> = fs::read_dir(&directory)
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .filter(|path| path.is_dir())
+            .filter(|path| path.join(SOURCE_CORPUS_METADATA).is_file())
             .collect();
         assert!(cases.len() >= MIN_SOURCE_CORPUS_POPULATION, "{split}");
         assert_eq!(cases.len(), expected_cases, "{split}");

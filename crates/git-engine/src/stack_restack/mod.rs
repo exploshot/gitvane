@@ -1260,7 +1260,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let fresh = self.materialize_pauses(&halts, stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
-            return self.fail(error);
+            return Err(error);
         }
         if let Some(branch_name) = skipped_branch {
             let mut discarded = BTreeSet::from([branch_name.to_string()]);

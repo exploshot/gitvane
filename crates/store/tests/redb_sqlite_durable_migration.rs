@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 const GUI_GRANTEE: &str = "gui";
 const CLI_GRANTEE: &str = "cli";
 const AUTHORIZED_IDENTITY: &str = "directory:1:2";
+const LEGACY_SCHEMA_VERSION: u32 = 11;
 const TABLES: [&str; store::LEGACY_DURABLE_TABLE_COUNT] = [
     "durable_app_settings",
     "durable_workspace_session",
@@ -227,7 +228,11 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
     };
     let consent = consent();
     let write = database.begin_write().unwrap();
-    write.open_table(store::META_TABLE).unwrap().insert(store::SCHEMA_VERSION_KEY, 11).unwrap();
+    write
+        .open_table(store::META_TABLE)
+        .unwrap()
+        .insert(store::SCHEMA_VERSION_KEY, LEGACY_SCHEMA_VERSION)
+        .unwrap();
     write_row(
         &write,
         store::APP_SETTINGS_TABLE,
@@ -430,6 +435,49 @@ fn populated_legacy_state_imports_once_and_never_replays_a_revoked_gui_grant() {
     ).unwrap();
     assert_eq!(revoked, 0);
     assert!(store::migrate_legacy_durable_state(&database, &sql, root.path()).is_err());
+}
+
+#[test]
+fn direct_open_preserves_schema_eleven_until_durable_import() {
+    let root = tempfile::tempdir().unwrap();
+    let (database, source) = legacy_database(root.path(), false);
+    let expected_rows: Vec<ImportedTableRows> = LEGACY_TABLES
+        .iter()
+        .map(|(legacy_table, sqlite_table, security)| {
+            (*sqlite_table, *security, legacy_rows(&database, *legacy_table))
+        })
+        .collect();
+    assert_eq!(expected_rows.len(), store::LEGACY_DURABLE_TABLE_COUNT);
+    assert!(expected_rows.iter().all(|(_, _, rows)| !rows.is_empty()));
+    drop(database);
+
+    assert!(matches!(
+        store::open_or_create(&source),
+        Err(shared_errors::Error::Store { operation: "legacy_durable_migration", .. })
+    ));
+    let legacy = store::open_for_durable_migration(&source).unwrap();
+    let read = legacy.begin_read().unwrap();
+    let meta = read.open_table(store::META_TABLE).unwrap();
+    assert_eq!(
+        meta.get(store::SCHEMA_VERSION_KEY).unwrap().unwrap().value(),
+        LEGACY_SCHEMA_VERSION
+    );
+    drop(meta);
+    drop(read);
+    drop(legacy);
+
+    let sql = store::open_app_sql_store(root.path()).unwrap();
+    let cache = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    let read = cache.begin_read().unwrap();
+    let meta = read.open_table(store::META_TABLE).unwrap();
+    assert_eq!(
+        meta.get(store::SCHEMA_VERSION_KEY).unwrap().unwrap().value(),
+        store::SCHEMA_VERSION
+    );
+    let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
+    for (table, security, rows) in expected_rows {
+        assert_eq!(sqlite_rows(&connection, table, security), rows);
+    }
 }
 
 #[test]

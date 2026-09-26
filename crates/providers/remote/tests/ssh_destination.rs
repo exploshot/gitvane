@@ -5,11 +5,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use providers_remote::resolve_ssh_deployment_target;
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
 const EXECUTABLE_MODE: u32 = 0o700;
 const CONFIG_TIMEOUT_TEST_LIMIT: Duration = Duration::from_secs(15);
+const OVERSIZED_OUTPUT_TEST_LIMIT: Duration = Duration::from_secs(5);
+const OVERSIZED_OUTPUT_BYTES: usize = 16 * 1024 + 1;
 
 #[test]
 fn changed_ssh_config_changes_the_approved_destination() {
@@ -117,4 +120,33 @@ fn hanging_ssh_configuration_is_stopped() {
     let start = Instant::now();
     assert!(resolve_ssh_deployment_target(&wrapper, &alias).is_err());
     assert!(start.elapsed() < CONFIG_TIMEOUT_TEST_LIMIT);
+}
+
+#[test]
+fn oversized_ssh_configuration_stops_the_child_immediately() {
+    let root = tempfile::tempdir().unwrap();
+    let wrapper = root.path().join("ssh-wrapper");
+    let pid_file = root.path().join("ssh.pid");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$$\" > '{}'\nprintf '%*s' {} ''\nexec sleep 30\n",
+            pid_file.display(),
+            OVERSIZED_OUTPUT_BYTES
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let alias = RemoteDeploymentTarget::new("box".to_owned(), None, SSH_CONFIG_PORT).unwrap();
+
+    let start = Instant::now();
+    let result = resolve_ssh_deployment_target(&wrapper, &alias);
+    assert!(matches!(
+        result,
+        Err(RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability })
+    ));
+    assert!(start.elapsed() < OVERSIZED_OUTPUT_TEST_LIMIT);
+    let pid = fs::read_to_string(&pid_file).unwrap();
+    let status = std::process::Command::new("kill").arg("-0").arg(pid).status().unwrap();
+    assert!(!status.success());
 }

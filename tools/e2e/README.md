@@ -43,19 +43,28 @@ On a Linux host with a local Incus socket, run `python3 tools/e2e/drivers.py inc
 
 NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecycle probes do not generate or mutate Git repositories. The NGG-280 suites can run the NGG-281 fixture tool after each driver starts its guest.
 
-## Guarded `gv` runs
+## Guarded forge runs
 
-Use `tools/e2e/run-gv` for every `gv` command in a forge E2E run. Pass the
+Use `tools/e2e/run-forge` for every `gv` command and origin URL change in a
+forge E2E run. Pass the
 temporary scratch root, the clone, the development checkout, and the built `gv`
 binary before the command:
 
 ```sh
-python3 tools/e2e/run-gv --scratch-root /tmp/gv-run --repo /tmp/gv-run/clone \
+bash tools/e2e/run-forge --scratch-root /tmp/gv-run --repo /tmp/gv-run/clone \
   --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json
+```
+
+Change the clone's origin through the same entry point:
+
+```sh
+bash tools/e2e/run-forge --scratch-root /tmp/gv-run --repo /tmp/gv-run/clone \
+  --development-checkout /path/to/next-git-gui \
+  --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git
 ```
 
 The guard requires the selected checkout to be a clone inside the temporary
 scratch root with a `gv-e2e-*` origin. It checks the development checkout's
-GitHub/GitLab remote URLs before running `gv`, including any push URL. The
-command receives an explicit `--repo` and runs with that clone as its working
-directory.
+GitHub/GitLab fetch and push destinations as resolved by Git, including URL
+rewrite rules, before either operation. The command receives an explicit
+`--repo` and runs with that clone as its working directory.

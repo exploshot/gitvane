@@ -7,6 +7,7 @@ use git2::Repository;
 
 const GITHUB_ORIGIN: &str = "https://github.com/exploshot/next-git-gui.git";
 const SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-critic.git";
+const CHANGED_SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-changed.git";
 const FOREIGN_ORIGIN: &str = "https://forge.example.invalid/root/unrelated.git";
 const REFUSAL_EXIT_CODE: i32 = 2;
 
@@ -34,18 +35,27 @@ impl Fixture {
         &self._source.path
     }
 
-    fn run(&self, target: &Path) -> Output {
-        Command::new("python3")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/e2e/run-gv"))
+    fn command(&self, target: &Path) -> Command {
+        let mut command = Command::new("bash");
+        command
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/e2e/run-forge"))
             .args(["--scratch-root", self.root.to_str().unwrap()])
             .args(["--repo", target.to_str().unwrap()])
             .args(["--development-checkout", self.source().to_str().unwrap()])
-            .args(["--gv", env!("CARGO_BIN_EXE_gv")])
-            .args(["--", "status", "--json"])
             .env("GIT_DIR", self.source().join(".git"))
-            .env("GIT_WORK_TREE", self.source())
+            .env("GIT_WORK_TREE", self.source());
+        command
+    }
+
+    fn run(&self, target: &Path) -> Output {
+        self.command(target)
+            .args(["--gv", env!("CARGO_BIN_EXE_gv"), "--", "status", "--json"])
             .output()
             .unwrap()
+    }
+
+    fn set_origin(&self, url: &str) -> Output {
+        self.command(&self.clone).args(["--git-remote-set-url", url]).output().unwrap()
     }
 }
 
@@ -62,6 +72,19 @@ fn guarded_e2e_runs_against_a_scratch_clone() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "status");
+}
+
+#[test]
+fn guarded_e2e_remote_change_preserves_development_config_bytes() {
+    let fixture = Fixture::new();
+    let config = fixture.source().join(".git/config");
+    let before = std::fs::read(&config).unwrap();
+    let output = fixture.set_origin(CHANGED_SCRATCH_ORIGIN);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    let clone = Repository::open(&fixture.clone).unwrap();
+    let origin = clone.find_remote("origin").unwrap();
+    assert_eq!(origin.url(), Some(CHANGED_SCRATCH_ORIGIN));
 }
 
 #[test]

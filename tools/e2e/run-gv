@@ -62,6 +62,21 @@ def local_urls(repository, name, kind):
     return result.stdout.splitlines()
 
 
+def resolved_urls(repository, name):
+    push = git(repository, 'remote', 'get-url', '--push', '--all', name).splitlines()
+    if not push:
+        raise Refusal(f'{repository}: {name} has no resolved push destination')
+    return [
+        git(repository, 'ls-remote', '--get-url', name),
+        *push,
+    ]
+
+
+def scratch_project(url):
+    name = url.rstrip('/').rsplit('/', 1)[-1].removesuffix('.git')
+    return name.startswith(SCRATCH_REMOTE_PREFIX) and len(name) > len(SCRATCH_REMOTE_PREFIX)
+
+
 def require_checkout(path):
     resolved = path.resolve(strict=True)
     toplevel = Path(git(resolved, 'rev-parse', '--show-toplevel')).resolve(strict=True)
@@ -83,7 +98,11 @@ def check_development_checkout(path):
             raise Refusal(f'{checkout}: origin must have exactly one fetch URL')
         if not fetch and push:
             raise Refusal(f'{checkout}: {name} has a push URL without a fetch URL')
-        for url in fetch + push:
+        if fetch and len(fetch) != SINGLE_URL_COUNT:
+            raise Refusal(f'{checkout}: {name} must have exactly one fetch URL')
+        if not fetch:
+            continue
+        for url in [*fetch, *push, *resolved_urls(checkout, name)]:
             checked += 1
             if url not in allowed:
                 raise Refusal(f'{checkout}: remote.{name} URL differs from GitHub/GitLab')
@@ -108,8 +127,7 @@ def check_scratch_clone(path, scratch_root, development_checkout):
     urls = local_urls(checkout, 'origin', 'url')
     if len(urls) != SINGLE_URL_COUNT:
         raise Refusal(f'{checkout}: scratch clone must have one origin fetch URL')
-    remote_name = urls[0].rstrip('/').rsplit('/', 1)[-1].removesuffix('.git')
-    if not remote_name.startswith(SCRATCH_REMOTE_PREFIX) or len(remote_name) == len(SCRATCH_REMOTE_PREFIX):
+    if not all(scratch_project(url) for url in [*urls, *resolved_urls(checkout, 'origin')]):
         raise Refusal(f'{checkout}: origin must be a gv-e2e-* project')
     remote_refs = git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin')
     if not remote_refs:
@@ -122,16 +140,34 @@ def main(arguments):
     parser.add_argument('--scratch-root', type=Path, required=True)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--development-checkout', type=Path, required=True)
-    parser.add_argument('--gv', type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--gv', type=Path)
+    action.add_argument('--git-remote-set-url', metavar='URL')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     options = parser.parse_args(arguments)
     command = options.command
     if command[:1] == ['--']:
         command = command[1:]
-    if not command or any(arg == '--repo' or arg.startswith('--repo=') for arg in command):
-        raise Refusal('provide a gv command without a repository override')
+    if options.gv is not None:
+        if not command or any(arg == '--repo' or arg.startswith('--repo=') for arg in command):
+            raise Refusal('provide a gv command without a repository override')
+    elif command:
+        raise Refusal('remote URL changes do not accept a gv command')
     development = check_development_checkout(options.development_checkout)
     checkout = check_scratch_clone(options.repo, options.scratch_root, development)
+    if options.git_remote_set_url is not None:
+        url = options.git_remote_set_url
+        resolved = git(checkout, 'ls-remote', '--get-url', url)
+        if not scratch_project(url) or not scratch_project(resolved):
+            raise Refusal(f'{checkout}: new origin must be a gv-e2e-* project')
+        result = subprocess.run(
+            ['git', '-C', str(checkout), 'remote', 'set-url', 'origin', url],
+            cwd=checkout, env=git_environment(), check=False,
+        )
+        if result.returncode:
+            return result.returncode
+        check_scratch_clone(checkout, options.scratch_root, development)
+        return result.returncode
     return subprocess.run(
         [str(options.gv), '--repo', str(checkout), *command],
         cwd=checkout, env=git_environment(), check=False,

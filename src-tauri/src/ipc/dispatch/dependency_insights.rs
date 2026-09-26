@@ -7,7 +7,6 @@ use crate::error::IpcError;
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_types::{DependencyAnalysisScope, DependencyInsight};
 
-const INVALID_REVISION: &str = "dependency analysis requires a full commit object ID";
 const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
 const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
@@ -24,7 +23,7 @@ pub(crate) fn read_at(
         if revision.len() != OID_HEX_LENGTH
             || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
-            return Err(revision::invalid(INVALID_REVISION));
+            return Err(shared_errors::Error::RevisionInvalid { revision: revision.to_owned() });
         }
         let reader = source.revision(revision)?;
         let names: BTreeSet<_> = revision::MANIFEST_NAMES

@@ -76,6 +76,7 @@ define_error_codes! {
     Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
+    Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,
     Error::RevisionAmbiguous { .. } => "revision_ambiguous", InvalidInput,
     Error::RevisionNotCommit { .. } => "revision_not_commit", InvalidInput,
     Error::HunkIdInvalid => "hunk_id_invalid", InvalidInput,

@@ -275,6 +275,11 @@ pub enum Error {
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
 
+    #[error(
+        "revision '{revision}' is invalid; dependency analysis requires a full commit object ID"
+    )]
+    RevisionInvalid { revision: String },
+
     #[error("revision '{revision}' is ambiguous")]
     RevisionAmbiguous { revision: String },
 

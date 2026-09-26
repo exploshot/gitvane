@@ -29,6 +29,8 @@ const SIGNING_KEY: &str = "commit.gpgsign";
 const REBASE_BACKEND_KEY: &str = "rebase.backend";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const FAILING_EDITOR: &str = "false";
+const NON_UTF8_SUBJECT: &[u8] = b"non-utf8-\xff-subject\n";
+const LOSSY_SUBJECT: &str = "non-utf8-\u{fffd}-subject";
 
 struct RebaseFixture {
     temp: tempfile::TempDir,
@@ -183,6 +185,36 @@ fn rebase_plan_lists_pending_pick_steps() {
     let output = String::from_utf8(plain.stdout).unwrap();
     assert!(output.contains(&format!("{}  {TOPIC1_MESSAGE}", fixture.topic1)));
     assert!(output.contains(&format!("{}  {TOPIC2_MESSAGE}", fixture.topic2)));
+}
+
+#[test]
+fn rebase_plan_displays_non_utf8_subject_lossily() {
+    let fixture = build(false);
+    let odb = fixture.repo.odb().unwrap();
+    let original = odb.read(fixture.topic2).unwrap();
+    let separator = b"\n\n";
+    let position = original
+        .data()
+        .windows(separator.len())
+        .position(|window| window == separator)
+        .expect("commit has a header and message separator");
+    let mut bytes = original.data()[..position + separator.len()].to_vec();
+    bytes.extend_from_slice(NON_UTF8_SUBJECT);
+    let oid = odb.write(git2::ObjectType::Commit, &bytes).unwrap();
+    fixture.repo.reference(TOPIC_REF, oid, true, "non-UTF-8 subject").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "rebase.plan", "buildRebase");
+    let steps = reply["result"]["data"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1]["commitOid"], oid.to_string());
+    assert_eq!(steps[1]["message"], LOSSY_SUBJECT);
+
+    let plain = gv_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert!(plain.status.success());
+    let output = String::from_utf8(plain.stdout).unwrap();
+    assert!(output.contains(&format!("{oid}  {LOSSY_SUBJECT}")));
 }
 
 #[test]

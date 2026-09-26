@@ -1593,7 +1593,7 @@ fn commit_range(
             return Err(rebase_error(operation, format!("{MERGE_ACTION_DETAIL}: {oid}")));
         }
         let subject =
-            commit.summary().map_err(|err| rebase_git_error(operation, err))?.map(str::to_owned);
+            commit.summary_bytes().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
         range.push(RangeCommit { oid, subject });
     }
     if range.is_empty() {

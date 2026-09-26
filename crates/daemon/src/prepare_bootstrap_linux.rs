@@ -31,6 +31,7 @@ const UNTRUSTED_WRITE: u32 = 0o022;
 const STICKY_BIT: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 const IO_DEADLINE: Duration = Duration::from_secs(5);
+const FRAME_TOTAL_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const IO_CHUNK: usize = 4096;
 const CANDIDATE_NONCE_BYTES: usize = 16;
@@ -534,20 +535,31 @@ fn nonblocking(fd: &impl AsFd) -> Result<()> {
 }
 fn read_frame(cancelled: &AtomicBool) -> Result<Vec<u8>> {
     let input = std::io::stdin();
-    nonblocking(&input)?;
-    let deadline = Instant::now() + IO_DEADLINE;
+    read_frame_from(&input, cancelled, IO_DEADLINE, FRAME_TOTAL_DEADLINE)
+}
+fn read_frame_from(
+    input: &impl AsFd,
+    cancelled: &AtomicBool,
+    idle_limit: Duration,
+    overall_limit: Duration,
+) -> Result<Vec<u8>> {
+    nonblocking(input)?;
+    let started = Instant::now();
+    let overall_deadline = started + overall_limit;
+    let mut idle_deadline = started + idle_limit;
     let mut bytes = Vec::new();
     let mut buffer = [0; IO_CHUNK];
     loop {
-        wait_ready(&input, PollFlags::IN, deadline, cancelled)?;
+        wait_ready(input, PollFlags::IN, idle_deadline.min(overall_deadline), cancelled)?;
         let remaining = (MAX_BOOTSTRAP_FRAME_BYTES + 1 - bytes.len()).min(buffer.len());
-        match rustix::io::read(&input, &mut buffer[..remaining]) {
+        match rustix::io::read(input, &mut buffer[..remaining]) {
             Ok(0) => return Ok(bytes),
             Ok(count) => {
                 bytes.extend_from_slice(&buffer[..count]);
                 if bytes.len() > MAX_BOOTSTRAP_FRAME_BYTES {
                     return Err(Error::InputTooLarge);
                 }
+                idle_deadline = Instant::now() + idle_limit;
             }
             Err(error) if error == rustix::io::Errno::AGAIN || error == rustix::io::Errno::INTR => {
             }

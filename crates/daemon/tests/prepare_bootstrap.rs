@@ -612,4 +612,28 @@ mod supported {
         assert_eq!(fs::read_dir(fixture.root.join("home")).unwrap().count(), 0);
         assert_eq!(fs::read_dir(fixture.root.join("runtime")).unwrap().count(), 0);
     }
+
+    #[test]
+    fn progressing_bootstrap_frame_completes_after_initial_deadline() {
+        const DELIVERY_INTERVAL: Duration = Duration::from_secs(3);
+        let fixture = Fixture::new();
+        let frame = fixture.frame();
+        let first = frame.len() / 3;
+        let second = first * 2;
+        let mut child = spawn(&fixture.executable, &["--prepare-bootstrap"]);
+        let mut input = child.0.stdin.take().unwrap();
+        let started = Instant::now();
+        input.write_all(&frame[..first]).unwrap();
+        std::thread::sleep(DELIVERY_INTERVAL);
+        input.write_all(&frame[first..second]).unwrap();
+        std::thread::sleep(DELIVERY_INTERVAL);
+        input.write_all(&frame[second..]).unwrap();
+        drop(input);
+        assert!(started.elapsed() > Duration::from_secs(5));
+        let output = finish(child);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(output.stderr.is_empty());
+        let receipt = decode_bootstrap_receipt(&output.stdout, &fixture.request()).unwrap();
+        assert_eq!(fs::read(receipt.executable_path()).unwrap(), fixture.image);
+    }
 }

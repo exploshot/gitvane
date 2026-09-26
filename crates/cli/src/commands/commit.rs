@@ -12,6 +12,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const COMMAND: &str = "commit";
 const MESSAGE_HELP: &str = "Commit message";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
+const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
+const AUTHOR_DATE_HELP: &str = "Override the author date";
+const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
 const OFFSET_MINUTES: i32 = 0;
 const TIMESTAMP_OPERATION: &str = "cli_commit_timestamp";
@@ -25,6 +28,12 @@ pub struct CommitArgs {
     pub message: String,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
+    #[arg(long, help = NO_VERIFY_HELP)]
+    pub no_verify: bool,
+    #[arg(long = "date", alias = "author-date", value_name = "DATE", help = AUTHOR_DATE_HELP, value_parser = parse_text)]
+    pub author_date: Option<String>,
+    #[arg(long, value_name = "DATE", help = COMMITTER_DATE_HELP, value_parser = parse_text)]
+    pub committer_date: Option<String>,
 }
 
 pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
@@ -46,8 +55,15 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     let request = CommitRequest {
         message: args.message,
         author,
-        author_date: date_override(AUTHOR_DATE_ENV)?,
-        committer_date: date_override(COMMITTER_DATE_ENV)?,
+        author_date: match args.author_date {
+            Some(value) => Some(value),
+            None => date_override(AUTHOR_DATE_ENV)?,
+        },
+        committer_date: match args.committer_date {
+            Some(value) => Some(value),
+            None => date_override(COMMITTER_DATE_ENV)?,
+        },
+        no_verify: args.no_verify,
     };
     let amend = args.amend;
     let operation = if amend {

@@ -652,6 +652,7 @@ pub struct CommitRequest {
     pub author: Signature,
     pub author_date: Option<String>,
     pub committer_date: Option<String>,
+    pub no_verify: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

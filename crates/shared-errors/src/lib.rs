@@ -321,6 +321,9 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("Remote request capacity is busy; request was not started")]
+    RemoteRequestCapacityBusy,
+
     #[error("view state for worktree {worktree_path:?} could not be recovered: {detail}")]
     ViewStateRecovery { worktree_path: PathBuf, detail: String },
 

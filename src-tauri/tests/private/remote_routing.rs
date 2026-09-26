@@ -1347,6 +1347,31 @@ fn typed_daemon_validation_keeps_its_desktop_error_class() {
 }
 
 #[test]
+fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
+    let message = "working file changed on disk";
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(message.to_owned()).unwrap(),
+            data: None,
+            typed: Some(
+                RpcTypedFailure::new("working_file_stale", shared_errors::ErrorClass::Refused)
+                    .unwrap(),
+            ),
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::WorkingFileStale);
+    assert_eq!(error.message, message);
+}
+
+#[test]
 fn lost_transport_replies_settle_as_unknown_outcomes() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);

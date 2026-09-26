@@ -148,6 +148,7 @@ define_error_codes! {
     Error::JobCancelled { .. } => "job_cancelled", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
+    Error::RemoteRequestCapacityBusy => "remote_request_capacity_busy", Busy,
     Error::ViewStateRecovery { .. } => "view_state_recovery", Refused,
     Error::WorkingFileStale { .. } => "working_file_stale", Refused,
     Error::WorkingFileUnsupported { .. } => "working_file_unsupported", Refused,

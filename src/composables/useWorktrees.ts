@@ -15,7 +15,7 @@ export const IPC_ERROR_CODES = [
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
   'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'lease_settlement',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
-  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
+  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'remote_request_capacity_busy', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
   'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',

@@ -327,9 +327,13 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     timeout(WAIT, task).await???;
     let (next, next_task) = connect(Arc::clone(&server)).await?;
     let refused = next.request(grant()?, Operation::Immediate { value: 3 }).await?;
-    assert!(
-        matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
-    );
+    let RpcResponse::Failure(refused) = refused else {
+        panic!("capacity refusal must be an RPC failure");
+    };
+    assert_eq!(refused.error.code, RpcFailureCode::ExecutionFailed);
+    let typed = refused.error.typed.expect("capacity refusal must be typed");
+    assert_eq!(typed.code()?, "remote_request_capacity_busy");
+    assert_eq!(typed.class()?, shared_errors::ErrorClass::Busy);
     assert!(!next_task.is_finished());
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     state.release.notify_waiters();

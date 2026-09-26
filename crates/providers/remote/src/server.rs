@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
-const REQUEST_CAPACITY_BUSY: &str = "Remote request capacity is busy; request was not started";
 const WORKTREE_OCCUPIED: &str = "Worktree is occupied by an agent lease";
 
 use crate::events::{
@@ -344,7 +343,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id: request.id, grant_id: request.grant_id.clone(),
-                                                    error: RpcFailure { data: None, typed: None, code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
+                                                    error: failure(request.method, Error::RemoteRequestCapacityBusy)?,
                                                 });
                                                 send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
                                                 continue;

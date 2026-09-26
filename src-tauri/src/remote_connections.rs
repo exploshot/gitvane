@@ -1180,16 +1180,22 @@ pub async fn remote_host_specs(
 
 pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
     if let Some(typed) = &failure.error.typed {
-        let code = match typed.class() {
-            Ok(ErrorClass::InvalidInput) => IpcErrorCode::Validation,
-            Ok(ErrorClass::NotFound) => IpcErrorCode::NotFound,
-            Ok(ErrorClass::Refused) => IpcErrorCode::Refused,
-            Ok(ErrorClass::Conflict) => IpcErrorCode::Conflict,
-            Ok(ErrorClass::Busy) => IpcErrorCode::Busy,
-            Ok(ErrorClass::Credential) => IpcErrorCode::Credential,
-            Ok(ErrorClass::Transport) => IpcErrorCode::Transport,
-            Ok(ErrorClass::Internal) => IpcErrorCode::Internal,
-            Err(_) => IpcErrorCode::RemoteProtocol,
+        let code = match (typed.code(), typed.class()) {
+            (Ok("working_file_stale"), Ok(ErrorClass::Refused)) => {
+                IpcError::from(Error::WorkingFileStale { path: String::new() }).code
+            }
+            (Ok("remote_request_capacity_busy"), Ok(ErrorClass::Busy)) => {
+                IpcError::from(Error::RemoteRequestCapacityBusy).code
+            }
+            (Ok(_), Ok(ErrorClass::InvalidInput)) => IpcErrorCode::Validation,
+            (Ok(_), Ok(ErrorClass::NotFound)) => IpcErrorCode::NotFound,
+            (Ok(_), Ok(ErrorClass::Refused)) => IpcErrorCode::Refused,
+            (Ok(_), Ok(ErrorClass::Conflict)) => IpcErrorCode::Conflict,
+            (Ok(_), Ok(ErrorClass::Busy)) => IpcErrorCode::Busy,
+            (Ok(_), Ok(ErrorClass::Credential)) => IpcErrorCode::Credential,
+            (Ok(_), Ok(ErrorClass::Transport)) => IpcErrorCode::Transport,
+            (Ok(_), Ok(ErrorClass::Internal)) => IpcErrorCode::Internal,
+            _ => IpcErrorCode::RemoteProtocol,
         };
         return IpcError {
             code,

@@ -144,6 +144,7 @@ import type {
 
 const QA_MODE = 'qa'
 const DEFAULT_PATH = '/qa/gitvane'
+const CANONICALIZE_PATH_REQUIRED = 'canonicalize_repository_path requires a string path'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
@@ -973,7 +974,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_repository: (): { kind: 'local'; path: string } | null => control.dialogPath === null
     ? null
     : { kind: 'local', path: control.dialogPath },
-  canonicalize_repository_path: (args): string => typeof args?.path === 'string' ? args.path : DEFAULT_PATH,
+  canonicalize_repository_path: (args): string => {
+    if (typeof args?.path !== 'string') throw { code: 'validation', message: CANONICALIZE_PATH_REQUIRED } satisfies IpcError
+    return args.path
+  },
   list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
   revoke_repository_grant: (): boolean => false,
   resolve_repository_provider_link: (): ForwardRepositoryLinkOutcome => ({

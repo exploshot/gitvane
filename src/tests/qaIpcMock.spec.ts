@@ -50,6 +50,7 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
   if (!Object.hasOwn(fixtures, name)) return false
   let args: Record<string, unknown> | undefined
   if (name === 'list_stashes') args = { repoPath: STASH_REPO, job: STASH_JOB }
+  if (name === 'canonicalize_repository_path') args = { path: STASH_REPO }
   if (name === 'save_stash') args = { repoPath: STASH_REPO, request: STASH_SAVE }
   if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {
     const entry = await saveStash()

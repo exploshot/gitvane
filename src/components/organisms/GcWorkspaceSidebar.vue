@@ -456,7 +456,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList v-if="branchLoadError === null" :remotes="remotes" :error="remoteEntriesError" @retry="store.loadRemoteEntries()" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <GcVirtualRemoteList v-if="branchLoadError === null || remoteEntriesError !== null" :remotes="remotes" :error="remoteEntriesError" @retry="store.loadRemoteEntries()" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
         <p v-if="branchLoadError === null && remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>

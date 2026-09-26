@@ -401,6 +401,18 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(retry).toHaveBeenCalledOnce()
   })
 
+  it('surfaces remote metadata errors and retries when branch loading also fails', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
+    store.branchLoadError = { code: 'git', message: 'branch listing failed' }
+    store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
+    await nextTick()
+    expect(wrapper.get(ui('explorer-branches-error')).text()).toContain('branch listing failed')
+    expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
+    await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('preserves the explicit management event and slotted manager', async () => {
     const { wrapper } = mountSidebar(true, { managingWorktrees: true, slot: '<div data-ui="test-manager">Manager</div>' })
     await flushPromises()

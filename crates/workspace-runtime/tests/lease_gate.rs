@@ -4,6 +4,7 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
+use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -66,6 +67,62 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
         Ok(_) => panic!("occupied repository lease was acquired"),
         Err(error) => error,
     };
+    assert!(matches!(
+        error,
+        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+            if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
+    ));
+}
+
+#[tokio::test]
+async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let backend = RepositoryLocalLeaseBackend::new(scope.clone(), admission.clone()).unwrap();
+    let incumbent = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(INCUMBENT_LEASE_ID).unwrap(),
+        INCUMBENT_OWNER.to_owned(),
+        INCUMBENT_TASK.to_owned(),
+    )
+    .unwrap();
+    let lease_request = RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        incumbent,
+    )
+    .unwrap();
+    let _permit = backend.try_acquire(lease_request).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
+    let scheduler = GitScheduler::default();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let error = execute_guarded_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::PurgeHistory { request },
+        None,
+        gate,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(
         error,
         Error::WorktreeOccupiedByAgent { owner, task_id, .. }

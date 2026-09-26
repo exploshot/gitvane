@@ -32,6 +32,8 @@ import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
@@ -71,6 +73,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
+const historyPurge = useHistoryPurgeStore()
 const refreshErrorId = useId()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
@@ -789,6 +792,7 @@ watch(tab, async value => {
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />

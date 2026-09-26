@@ -26,9 +26,9 @@ use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
@@ -56,6 +56,7 @@ use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadServices};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
+use workspace_runtime::repository_lease_admin::{hold_repository_lease, RepositoryLeaseHold};
 
 const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
 const MAX_GRANTS_PER_SESSION: usize = 64;
@@ -187,6 +188,8 @@ struct Forwarder {
     output: WorkerOutputReceiver,
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
+    repository_lease: Arc<RepositoryLeaseHold>,
+    repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
 }
 
 struct FrameStream {
@@ -273,6 +276,7 @@ pub struct DaemonReadBinding {
     scheduler: GitScheduler,
     services: ReadServices,
     leases: Arc<LeaseService>,
+    repository_worker_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
     sessions: Arc<Mutex<BTreeMap<RemoteSessionId, Arc<Session>>>>,
     lifecycle: Arc<Lifecycle>,
     watches: Option<DaemonWatchHub>,
@@ -387,6 +391,7 @@ impl DaemonReadBinding {
             scheduler,
             services,
             leases,
+            repository_worker_leases: Arc::new(Mutex::new(BTreeMap::new())),
             sessions: Arc::new(Mutex::new(BTreeMap::new())),
             lifecycle: Arc::new(Lifecycle::default()),
             watches: None,
@@ -812,6 +817,23 @@ impl DaemonReadBinding {
             return Err(refusal(DUPLICATE_JOB));
         }
         stop.checkpoint()?;
+        let common = bound.grant.admission.common().to_path_buf();
+        let repository_lease = {
+            let mut active = lock(&self.repository_worker_leases)?;
+            match active.get(&common).and_then(Weak::upgrade) {
+                Some(lease) => lease,
+                None => {
+                    let lease = Arc::new(hold_repository_lease(
+                        Arc::clone(&self.scope),
+                        bound.admission(),
+                        &owner,
+                        task_id.as_str(),
+                    )?);
+                    active.insert(common, Arc::downgrade(&lease));
+                    lease
+                }
+            }
+        };
         let (process, output) = start_owned_process(
             Arc::clone(&self.leases),
             worktree,
@@ -853,6 +875,8 @@ impl DaemonReadBinding {
             output,
             activation,
             _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
+            repository_lease,
+            repository_leases: Arc::clone(&self.repository_worker_leases),
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
@@ -861,8 +885,17 @@ impl DaemonReadBinding {
 }
 
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
-    let Forwarder { bound, key, mut stream, process, mut output, activation, _registration } =
-        forwarder;
+    let Forwarder {
+        bound,
+        key,
+        mut stream,
+        process,
+        mut output,
+        activation,
+        _registration,
+        repository_lease,
+        repository_leases,
+    } = forwarder;
     let sink = bound.session.worker_output.clone();
     if activation.await.is_err() {
         process.cancel();
@@ -886,7 +919,19 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
+    let released = match lock(&repository_leases) {
+        Ok(mut active) if Arc::strong_count(&repository_lease) == 1 => {
+            active.remove(bound.grant.admission.common());
+            match Arc::try_unwrap(repository_lease) {
+                Ok(hold) => hold.release(),
+                Err(_) => Err(refusal(WORKER_FAILED)),
+            }
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    };
     let failed = terminal.is_none()
+        || released.is_err()
         || matches!(
             waited,
             Err(WorkerError::StoppingFailed { .. }

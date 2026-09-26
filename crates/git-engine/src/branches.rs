@@ -291,6 +291,13 @@ fn collect_reachability(
         })?;
         let (active_mask, _) = reachability_masks(&state.mask, connections);
         if active_mask.iter().all(|word| *word == 0) {
+            if !state.loaded {
+                match repo.find_commit(oid) {
+                    Ok(commit) => state.parents = commit.parent_ids().collect(),
+                    Err(err) => state.missing = Some(err),
+                }
+                state.loaded = true;
+            }
             continue;
         }
         if !state.loaded {

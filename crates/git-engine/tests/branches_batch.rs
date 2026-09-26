@@ -439,6 +439,31 @@ fn listing_does_not_count_a_shared_ancestor_reached_by_another_merge_parent() {
 }
 
 #[test]
+fn shared_merge_parent_propagates_upstream_reachability_to_direct_parent() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let direct = fixture.commit("direct", &[&root]);
+    let shared = fixture.commit("shared", &[&direct]);
+    let upstream = fixture.commit("upstream", &[&shared]);
+    let local = fixture.commit("local", &[&direct, &shared]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (1, 1));
+}
+
+#[test]
 fn batch_counts_distinct_tips_across_mask_words() {
     let fixture = Fixture::new();
     let base = fixture.commit("base", &[]);

@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::repository_lease_admin::hold_repository_lease;
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
@@ -487,6 +488,32 @@ async fn occupied_worktree_removal_stays_typed_until_the_broken_worker_drains() 
         })
     ));
     assert!(!daemon.repository.agents[0].exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_worker_holds_repository_lease_until_it_drains() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "lease-holder", "lease-holder").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let occupied = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+        "local",
+        "mutation",
+    );
+    assert!(matches!(occupied, Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent)?);
+    daemon.until_terminal(&lease).await?;
+    let hold = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        admission,
+        "local",
+        "mutation",
+    )?;
+    hold.release()?;
     daemon.disconnect_and_drain().await
 }
 

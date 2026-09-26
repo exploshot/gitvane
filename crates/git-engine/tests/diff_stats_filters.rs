@@ -85,3 +85,66 @@ fn attributes_eol_clean_filter_matches_libgit2_patch() {
     std::fs::write(directory.path().join(FILE_PATH), WORKDIR_TEXT).expect("CRLF workdir file");
     assert_workdir_matches_libgit2(&repo, (1, 1));
 }
+
+fn assert_attribute_patch_matches_libgit2(
+    attributes: Option<&[u8]>,
+    binary_setting: Option<bool>,
+    expected_binary: bool,
+) {
+    let (directory, repo) = tracked_repo(ORIGINAL_TEXT, attributes);
+    if let Some(binary) = binary_setting {
+        repo.config()
+            .expect("config")
+            .set_bool("diff.custom.binary", binary)
+            .expect("driver binary setting");
+    }
+    std::fs::write(directory.path().join(FILE_PATH), b"same\nafter\n").expect("changed text");
+    let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
+    assert!(diff.deltas().len() >= 1);
+    assert_eq!(diff.deltas().len(), 1);
+    let patch = Patch::from_diff(&diff, 0).expect("libgit2 patch").expect("patch");
+    let (_, additions, deletions) = patch.line_stats().expect("libgit2 line counts");
+    let delta = patch.delta();
+    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+    assert_eq!(binary, expected_binary);
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    for paths in [Vec::new(), vec![FILE_PATH.to_string()]] {
+        let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &paths)
+            .expect("file stats");
+        assert!(stats.len() >= 1);
+        assert_eq!(stats.len(), 1);
+        assert!(matches!(
+            stats.as_slice(),
+            [DiffFileStats::Ready { path, additions: actual_additions, deletions: actual_deletions, binary: actual_binary, .. }]
+                if path == FILE_PATH
+                    && *actual_additions as usize == additions
+                    && *actual_deletions as usize == deletions
+                    && *actual_binary == binary
+        ));
+    }
+}
+
+#[test]
+fn unset_diff_attribute_matches_libgit2_patch() {
+    assert_attribute_patch_matches_libgit2(Some(b"tracked.txt -diff\n"), None, true);
+}
+
+#[test]
+fn binary_macro_matches_libgit2_patch() {
+    assert_attribute_patch_matches_libgit2(Some(b"tracked.txt binary\n"), None, true);
+}
+
+#[test]
+fn binary_diff_driver_matches_libgit2_patch() {
+    assert_attribute_patch_matches_libgit2(Some(b"tracked.txt diff=custom\n"), Some(true), true);
+}
+
+#[test]
+fn text_diff_driver_matches_libgit2_patch() {
+    assert_attribute_patch_matches_libgit2(Some(b"tracked.txt diff=custom\n"), Some(false), false);
+}
+
+#[test]
+fn text_without_diff_attribute_matches_libgit2_patch() {
+    assert_attribute_patch_matches_libgit2(None, None, false);
+}

@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path};
 
-use git2::{Delta, Diff, DiffFile, ErrorCode, FileMode, Odb, Patch, Repository};
+use git2::{
+    AttrCheckFlags, AttrValue, Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Odb, Patch,
+    Repository,
+};
 use rustix::fs::{
     fstat, open, openat, readlinkat_raw, statat, AtFlags, FileType, Mode, OFlags, Stat,
 };
@@ -30,6 +33,43 @@ const INVALID_STATS_ANCESTOR: &str =
 const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
 const OP_DIFF_CONFIG: &str = "diff_count_config";
 const CORE_SYMLINKS_KEY: &str = "core.symlinks";
+const DIFF_ATTRIBUTE: &str = "diff";
+
+fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Error> {
+    let attribute = repo
+        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::INDEX_THEN_FILE)
+        .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
+    let mut options = DiffOptions::new();
+    match AttrValue::from_string(attribute) {
+        AttrValue::False => {
+            options.force_binary(true);
+        }
+        AttrValue::True => {
+            options.force_text(true);
+        }
+        AttrValue::String(driver) => {
+            let config = repo.config().map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
+            let key = format!("diff.{driver}.binary");
+            let entry = match config.get_entry(&key) {
+                Ok(entry) => Some(entry),
+                Err(error) if error.code() == ErrorCode::NotFound => None,
+                Err(error) => return Err(git_err(OP_DIFF_CONFIG, error)),
+            };
+            let configured = entry.as_ref().and_then(|entry| entry.value());
+            match configured.and_then(|value| git2::Config::parse_bool(value).ok()) {
+                Some(true) => {
+                    options.force_binary(true);
+                }
+                Some(false) => {
+                    options.force_text(true);
+                }
+                None => {}
+            }
+        }
+        AttrValue::Unspecified | AttrValue::Bytes(_) => {}
+    }
+    Ok(options)
+}
 
 fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
     let config = repo.config().map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
@@ -396,12 +436,13 @@ fn stat_for_delta(
                 .data()
                 .to_vec()
         };
+        let mut diff_options = buffer_diff_options(repo, relative)?;
         let patch = Patch::from_buffers(
             &old_content,
             delta.old_file().path(),
             &new_content,
             delta.new_file().path(),
-            None,
+            Some(&mut diff_options),
         )
         .map_err(|error| git_err("diff_count_patch", error))?;
         let (_, additions, deletions) =

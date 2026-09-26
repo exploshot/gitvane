@@ -3,7 +3,7 @@ use ngg::desktop_workers::{self, DesktopWorkers};
 use ngg::error::IpcError;
 use ngg::ipc::break_local_agent_worktree_lease as break_agent_worktree_lease;
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, run_repository_operation,
+    grant_repository_to_scope, repository_identity_from_directory, run_repository_operation,
     GitOperationKind, GrantSource,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
@@ -83,7 +83,7 @@ fn enrolled_repository() -> (tempfile::TempDir, String, PathBuf, PathBuf) {
         Ok(identity) => identity,
         Err(error) => panic!("failed to derive repository identity: {error}"),
     };
-    if let Err(error) = grant_repository_identity(identity, &path, GrantSource::UserDialog) {
+    if let Err(error) = grant_repository_to_scope(identity, &path, GrantSource::UserDialog) {
         panic!("failed to grant repository identity: {error}");
     }
     let repo_path = match path.to_str() {

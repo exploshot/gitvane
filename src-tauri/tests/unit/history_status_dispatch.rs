@@ -16,7 +16,7 @@ fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let identity = repository_identity_from_directory(&path).unwrap();
     let identity_text = identity.as_str().to_owned();
-    grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, &path, GrantSource::UserDialog).unwrap();
     let db = Arc::new(store::open_in_memory().unwrap());
     store::begin_commit_index(&db, REPO_KEY, SNAPSHOT).unwrap();
     let author = shared_types::Signature {
@@ -97,7 +97,7 @@ async fn history_status_refuses_replaced_grant_before_running_operation() {
     assert!(remove_repository_grant(&identity).unwrap());
     let directory = Path::new(&path);
     let replacement = repository_identity_from_directory(directory).unwrap();
-    grant_repository_identity(replacement, directory, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(replacement, directory, GrantSource::UserDialog).unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&called);
     let result = admitted_history_status_on(&scheduler, admitted, move |_| {

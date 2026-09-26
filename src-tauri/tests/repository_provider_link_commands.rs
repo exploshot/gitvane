@@ -9,7 +9,7 @@ use gitvane_core::repository_provider_links::{
 };
 use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, GrantSource,
+    grant_repository_to_scope, repository_identity_from_directory, GrantSource,
 };
 use ngg::repository_provider_link_commands::resolve_local_repository_id_impl;
 use ngg::review_draft_commands::compute_anchor_context_hash;
@@ -855,7 +855,7 @@ async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
 
     let admitted_worktree = clone.worktree.canonicalize().expect("worktree root");
     let identity = repository_identity_from_directory(&admitted_worktree).expect("identity");
-    grant_repository_identity(identity, &admitted_worktree, GrantSource::UserDialog)
+    grant_repository_to_scope(identity, &admitted_worktree, GrantSource::UserDialog)
         .expect("worktree grant");
     let resolved =
         resolve_local_repository_id_impl(&store, local_repository_id).await.expect("admitted root");
@@ -1258,7 +1258,7 @@ async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktre
     let admitted_worktree = clone.worktree.canonicalize().expect("canonical worktree");
     let identity =
         repository_identity_from_directory(&admitted_worktree).expect("worktree identity");
-    grant_repository_identity(identity, &admitted_worktree, GrantSource::UserDialog)
+    grant_repository_to_scope(identity, &admitted_worktree, GrantSource::UserDialog)
         .expect("worktree admitted");
 
     let local = RepositoryRecord {
@@ -1343,7 +1343,7 @@ async fn linked_review_repository_without_a_live_grant_is_refused() {
     let other_worktree = other.worktree.canonicalize().expect("canonical worktree");
     let other_identity =
         repository_identity_from_directory(&other_worktree).expect("worktree identity");
-    grant_repository_identity(other_identity, &other_worktree, GrantSource::UserDialog)
+    grant_repository_to_scope(other_identity, &other_worktree, GrantSource::UserDialog)
         .expect("other worktree admitted");
 
     let clone = local_clone("unadmitted");

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::error::IpcErrorCode;
 use crate::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, GrantSource,
+    grant_repository_to_scope, repository_identity_from_directory, GrantSource,
 };
 
 const UNIT_SEPARATOR_SYMBOL: char = '\u{241F}';
@@ -66,7 +66,7 @@ fn admitted_repository(directory: &tempfile::TempDir) -> PathBuf {
     let canonical = directory.path().canonicalize().unwrap();
     init_repo(&canonical);
     let identity = repository_identity_from_directory(&canonical).unwrap();
-    grant_repository_identity(identity, &canonical, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog).unwrap();
     canonical
 }
 

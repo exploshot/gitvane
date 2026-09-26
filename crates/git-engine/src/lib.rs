@@ -103,6 +103,7 @@ pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, M
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
+    LogPageSelection, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;

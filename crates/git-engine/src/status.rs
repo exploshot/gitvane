@@ -13,6 +13,7 @@ const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
+const INDEX_LOCK_FILE: &str = "index.lock";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusSnapshot {
@@ -87,7 +88,10 @@ pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
         options.include_untracked(true).recurse_untracked_dirs(false);
         let statuses = match repo.statuses(Some(&mut options)) {
             Ok(statuses) => statuses,
-            Err(error) if error.code() == git2::ErrorCode::Locked => {
+            Err(error)
+                if error.code() == git2::ErrorCode::Locked
+                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
+            {
                 return Ok(IndexAttempt::Locked)
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
@@ -113,7 +117,10 @@ pub fn get_repository_status_with_retry(
 
         let statuses = match repo.statuses(Some(&mut options)) {
             Ok(statuses) => statuses,
-            Err(error) if error.code() == git2::ErrorCode::Locked => {
+            Err(error)
+                if error.code() == git2::ErrorCode::Locked
+                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
+            {
                 return Ok(IndexAttempt::Locked)
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),

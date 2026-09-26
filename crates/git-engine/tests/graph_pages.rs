@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
-use git_engine::{render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter};
+use git_engine::{
+    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
+    LogPageSelection, StockLogOptions,
+};
 use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
@@ -100,10 +103,7 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
     fixture.tip("refs/heads/main", tip);
     let result = render_stock_log(
         fixture.path(),
-        true,
-        false,
-        OVERSIZED_LOG_COMMITS,
-        0,
+        StockLogOptions { graph: true, oneline: false, limit: OVERSIZED_LOG_COMMITS, skip: 0 },
         &[tip.to_string()],
         &[],
         &LogFilter::default(),
@@ -141,9 +141,11 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
         limits.clone(),
         1,
         Some(&filter),
-        &positive_refs,
-        &LogFilter::default(),
-        false,
+        LogPageSelection {
+            positive_refs: &positive_refs,
+            filter: &LogFilter::default(),
+            graph: false,
+        },
         || Ok(()),
     )
     .unwrap();
@@ -189,9 +191,7 @@ fn log_with_only_hidden_refs_does_not_walk_excluded_ancestry() {
         GraphPageLimits::default(),
         1,
         Some(&filter),
-        &[],
-        &LogFilter::default(),
-        false,
+        LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
         || {
             checkpoints += 1;
             Ok(())
@@ -240,9 +240,7 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         GraphPageLimits::default(),
         1,
         Some(&filter),
-        &[],
-        &LogFilter::default(),
-        false,
+        LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
         || Ok(()),
     )
     .unwrap();
@@ -273,9 +271,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         limits.clone(),
         1,
         Some(&filter),
-        &positive,
-        &LogFilter::default(),
-        false,
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
         || Ok(()),
     )
     .unwrap();

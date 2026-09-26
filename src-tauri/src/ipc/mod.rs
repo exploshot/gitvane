@@ -2011,7 +2011,7 @@ pub async fn open_repository(
         )
     })
     .await?;
-    dispatch::grant_repository_identity(identity, &canonical, GrantSource::UserDialog)?;
+    dispatch::grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog)?;
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
 }
 

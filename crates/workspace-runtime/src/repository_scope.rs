@@ -400,11 +400,7 @@ impl RepositoryScope {
     }
 
     fn grant_registered_worktree(&self, path: &Path) -> shared_errors::Result<()> {
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: REPOSITORY_IDENTITY_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })?;
+        let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
         let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;

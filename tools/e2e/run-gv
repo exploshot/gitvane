@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 
@@ -24,7 +24,7 @@ REPOSITORY_ENVIRONMENT = (
     'GIT_PREFIX',
 )
 SCRATCH_REMOTE_PREFIX = 'gv-e2e-'
-PREFLIGHT_REMOTE_PREFIX = 'gv-e2e-preflight-'
+PREFLIGHT_PROBE = 'preflight'
 SINGLE_URL_COUNT = 1
 MISSING_CONFIG_EXIT = 1
 REFUSAL_EXIT = 2
@@ -137,6 +137,15 @@ def check_scratch_clone(path, scratch_root, development_checkout):
     return checkout
 
 
+def push_destinations_after_set_url(checkout, url):
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory) / PREFLIGHT_PROBE
+        git(directory, 'init', '--quiet', str(probe))
+        shutil.copyfile(checkout / '.git' / 'config', probe / '.git' / 'config')
+        git(probe, 'remote', 'set-url', 'origin', url)
+        return git(probe, 'remote', 'get-url', '--push', '--all', 'origin').splitlines()
+
+
 def main(arguments):
     parser = argparse.ArgumentParser()
     parser.add_argument('--scratch-root', type=Path, required=True)
@@ -160,10 +169,7 @@ def main(arguments):
     if options.git_remote_set_url is not None:
         url = options.git_remote_set_url
         resolved = git(checkout, 'ls-remote', '--get-url', url)
-        preflight = f'{PREFLIGHT_REMOTE_PREFIX}{uuid.uuid4().hex}'
-        push = git(checkout, '-c', f'remote.{preflight}.url={url}',
-                   '-c', f'remote.{preflight}.fetch=+refs/heads/*:refs/remotes/{preflight}/*',
-                   'remote', 'get-url', '--push', '--all', preflight).splitlines()
+        push = push_destinations_after_set_url(checkout, url)
         if (not scratch_project(url) or not scratch_project(resolved)
                 or not push or not all(scratch_project(destination) for destination in push)):
             raise Refusal(f'{checkout}: new origin must be a gv-e2e-* project')

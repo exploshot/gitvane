@@ -672,8 +672,10 @@ pub struct CommitRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CommitOutcome {
     pub commit_oid: String,
-    pub stdout: String,
-    pub stderr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -563,6 +563,39 @@ fn rust_macro_invocation_does_not_declare_external_module() {
 }
 
 #[test]
+fn rust_macro_definition_does_not_declare_external_module() {
+    let files = [
+        ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "macro_rules! define { () => { mod nested; } }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(import_sources(&analysis, "src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_same_line_nested_inline_module_import_uses_full_scope() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/outer/engine.rs", "pub fn old_outer() {}\n", "pub fn new_outer() {}\n"),
+        ("src/outer/inner/engine.rs", "pub fn old_inner() {}\n", "pub fn new_inner() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod outer { mod inner { use self::engine::new_inner; } }\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/outer/inner/engine.rs".to_string()])
+    );
+}
+
+#[test]
 fn rust_external_modules_on_one_line_are_all_recorded() {
     let files = [
         ("src/a.rs", "pub fn old_a() {}\n", "pub fn new_a() {}\n"),

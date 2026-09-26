@@ -9,7 +9,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use git2::{Oid, Repository};
+use git2::{Oid, Repository, Sort};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -140,6 +140,38 @@ struct LogWalk<'a> {
     hidden: &'a [String],
     filter: &'a LogFilter,
     graph: bool,
+}
+
+pub fn pin_requires_reserved_lane<F>(
+    repo: &Repository,
+    tips: &[Oid],
+    first: Oid,
+    pin: Oid,
+    max_nodes: usize,
+    mut visit: F,
+) -> Result<bool, Error>
+where
+    F: FnMut(usize) -> Result<(), Error>,
+{
+    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for tip in tips {
+        walk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    let mut first_parent = Some(first);
+    for (index, oid) in walk.take(max_nodes).enumerate() {
+        visit(index)?;
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if oid == pin {
+            return Ok(first_parent != Some(pin));
+        }
+        if first_parent == Some(oid) {
+            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            first_parent = commit.parent_ids().next();
+        }
+    }
+    Ok(false)
 }
 
 struct StreamedPageBody {
@@ -2198,35 +2230,29 @@ impl GraphPageStore {
                 .map_err(|_| invalid("pinned commit is not an object id"))?;
             let odb = walk.repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
             if odb.exists(pinned_oid) {
-                let first_follows_pin = match oids.first() {
-                    Some(first) if *first == pinned_oid => true,
-                    Some(first) => walk
-                        .repo
-                        .graph_descendant_of(*first, pinned_oid)
-                        .map_err(|error| git_err(PAGE_OPERATION, error))?,
-                    None => false,
-                };
-                if !first_follows_pin {
-                    let mut reachable = false;
-                    let mut preceding_bound = 0_usize;
-                    for tip in snapshot.tips() {
-                        let tip_oid = Oid::from_str(tip.target_oid())
-                            .map_err(|_| invalid("graph reference is not an object id"))?;
-                        if tip_oid == pinned_oid
-                            || walk
-                                .repo
-                                .graph_descendant_of(tip_oid, pinned_oid)
-                                .map_err(|error| git_err(PAGE_OPERATION, error))?
-                        {
-                            reachable = true;
-                        }
-                        let (ahead, _) = walk
-                            .repo
-                            .graph_ahead_behind(tip_oid, pinned_oid)
-                            .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                        preceding_bound = preceding_bound.saturating_add(ahead);
-                    }
-                    if reachable && preceding_bound < self.limits.max_nodes {
+                let first = oids.first().copied();
+                let tips = snapshot
+                    .tips()
+                    .iter()
+                    .map(|tip| {
+                        Oid::from_str(tip.target_oid())
+                            .map_err(|_| invalid("graph reference is not an object id"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if let Some(first) = first.filter(|first| *first != pinned_oid) {
+                    if pin_requires_reserved_lane(
+                        walk.repo,
+                        &tips,
+                        first,
+                        pinned_oid,
+                        self.limits.max_nodes,
+                        |index| {
+                            if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+                                checkpoint()?;
+                            }
+                            Ok(())
+                        },
+                    )? {
                         opening_lanes.push(Some(pinned_oid.to_string()));
                     }
                 }

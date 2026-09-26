@@ -85,7 +85,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   }
 
   async function createWorktreeAt(name: string, path: string, commitOid: string): Promise<boolean> {
-    return run(repo => commands.addDetachedWorktree(repo, name, path, commitOid), () => COMMIT_ACTION_COPY.outcomes.worktreeCreated(name))
+    return run(repo => commands.addDetachedWorktree(repo, name, path, commitOid), () => COMMIT_ACTION_COPY.outcomes.worktreeCreated(name), true)
   }
 
   async function applyPatch(patchText: string): Promise<boolean> {

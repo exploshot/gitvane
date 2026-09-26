@@ -7,6 +7,7 @@ import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
 import type { RebaseExecution } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
+  addDetachedWorktree: vi.fn(),
   applyHistoryEdit: vi.fn(),
   checkoutCommit: vi.fn(),
 } }))
@@ -57,6 +58,21 @@ describe('useCommitActions checkoutCommit', () => {
     const actions = useCommitActions(ref(path), refresh)
 
     expect(await actions.checkoutCommit('checked-out-sha')).toBe(false)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(actions.error.value).toBe(hookError.message)
+    expect(actions.notice.value).toBeNull()
+  })
+})
+
+describe('useCommitActions createWorktreeAt', () => {
+  it('refreshes after a post-checkout hook failure and reports the hook error', async () => {
+    const hookError = { code: 'worktree', message: 'post-checkout hook failed' }
+    commands.addDetachedWorktree.mockResolvedValue({ status: 'error', error: hookError })
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const actions = useCommitActions(ref(path), refresh)
+
+    expect(await actions.createWorktreeAt('detached', '/detached', 'checked-out-sha')).toBe(false)
+    expect(commands.addDetachedWorktree).toHaveBeenCalledWith(path, 'detached', '/detached', 'checked-out-sha')
     expect(refresh).toHaveBeenCalledOnce()
     expect(actions.error.value).toBe(hookError.message)
     expect(actions.notice.value).toBeNull()

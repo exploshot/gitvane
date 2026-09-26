@@ -31,6 +31,7 @@ const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
 const JOB_CAPACITY: usize = 128;
+const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
@@ -64,11 +65,18 @@ enum ReadClass {
 struct State {
     closed: bool,
     anonymous_sequence: u32,
-    latest_sequences: HashMap<String, u32>,
+    latest_sequences: HashMap<String, SequenceMark>,
+    single_sequence_order: VecDeque<String>,
+    replay_sequence_order: VecDeque<String>,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
+}
+
+struct SequenceMark {
+    sequence: u32,
+    replay_sensitive: bool,
 }
 
 struct Inner {
@@ -235,6 +243,8 @@ impl GitScheduler {
                     closed: false,
                     anonymous_sequence: 0,
                     latest_sequences: HashMap::new(),
+                    single_sequence_order: VecDeque::new(),
+                    replay_sequence_order: VecDeque::new(),
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
@@ -249,6 +259,10 @@ impl GitScheduler {
         let record = self.record(job)?;
         let progress = lock(&record.state)?.progress.clone();
         Ok(progress)
+    }
+
+    pub fn retained_sequence_count(&self) -> Result<usize, Error> {
+        Ok(lock(&self.inner.state)?.latest_sequences.len())
     }
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
@@ -463,7 +477,7 @@ impl GitScheduler {
             if state
                 .latest_sequences
                 .get(&job.query_key)
-                .is_some_and(|sequence| *sequence >= job.sequence)
+                .is_some_and(|mark| mark.sequence >= job.sequence)
             {
                 return Err(invalid("job sequence must increase"));
             }
@@ -497,6 +511,12 @@ impl GitScheduler {
                 .ok_or_else(|| invalid("job registry order is inconsistent"))?;
             state.records.remove(&id);
         }
+        if explicit
+            && !state.latest_sequences.contains_key(&job.query_key)
+            && state.latest_sequences.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
+        {
+            evict_sequence_mark(&mut state)?;
+        }
         let record = Arc::new(Record {
             kind,
             interruption,
@@ -513,7 +533,34 @@ impl GitScheduler {
         });
         state.order.push_back(job.clone());
         if explicit {
-            state.latest_sequences.insert(job.query_key.clone(), job.sequence);
+            let replay_sensitive = job.sequence > 1
+                || matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation);
+            match state.latest_sequences.get_mut(&job.query_key) {
+                Some(mark) => {
+                    mark.sequence = job.sequence;
+                    if replay_sensitive && !mark.replay_sensitive {
+                        mark.replay_sensitive = true;
+                        let index = state
+                            .single_sequence_order
+                            .iter()
+                            .position(|key| key == &job.query_key)
+                            .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
+                        state.single_sequence_order.remove(index);
+                        state.replay_sequence_order.push_back(job.query_key.clone());
+                    }
+                }
+                None => {
+                    state.latest_sequences.insert(
+                        job.query_key.clone(),
+                        SequenceMark { sequence: job.sequence, replay_sensitive },
+                    );
+                    if replay_sensitive {
+                        state.replay_sequence_order.push_back(job.query_key.clone());
+                    } else {
+                        state.single_sequence_order.push_back(job.query_key.clone());
+                    }
+                }
+            }
         }
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
@@ -565,6 +612,43 @@ impl GitScheduler {
         };
         Ok(RegisteredJob { record, repository_slot, read_slot })
     }
+}
+
+fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
+    if evict_from_order(state, false)? || evict_from_order(state, true)? {
+        return Ok(());
+    }
+    Err(invalid("job sequence registry has no evictable mark"))
+}
+
+fn evict_from_order(state: &mut State, replay_sensitive: bool) -> Result<bool, Error> {
+    let candidates = if replay_sensitive {
+        state.replay_sequence_order.len()
+    } else {
+        state.single_sequence_order.len()
+    };
+    for _ in 0..candidates {
+        let key = if replay_sensitive {
+            state.replay_sequence_order.pop_front()
+        } else {
+            state.single_sequence_order.pop_front()
+        }
+        .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
+        if state.records.keys().any(|id| id.query_key == key) {
+            if replay_sensitive {
+                state.replay_sequence_order.push_back(key);
+            } else {
+                state.single_sequence_order.push_back(key);
+            }
+            continue;
+        }
+        state
+            .latest_sequences
+            .remove(&key)
+            .ok_or_else(|| invalid("job sequence mark is missing"))?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 struct MutationCompletion {

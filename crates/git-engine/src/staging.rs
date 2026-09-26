@@ -42,8 +42,11 @@ const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
 const PATHSPEC_COMMENT_MARKER: char = '#';
+const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
 const PATHSPEC_TRAILING_SPACE: char = ' ';
+const PATHSPEC_GLOB_CHARS: [char; 4] = ['*', '?', '[', '\\'];
+const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -150,6 +153,7 @@ pub fn unstage_file_with_retry(
 pub fn stage_pathspec_with_retry(
     repo_path: &str,
     pathspecs: &[String],
+    force: bool,
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
@@ -157,11 +161,23 @@ pub fn stage_pathspec_with_retry(
     let specs =
         pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
     let compiled: Vec<String> = specs.iter().map(|spec| escaped_libgit2_pathspec(spec)).collect();
+    let add_option = if force { IndexAddOption::FORCE } else { IndexAddOption::DEFAULT };
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         let mut original_index = repo.index().map_err(|err| git_err("repo_index", err))?;
         original_index.read(true).map_err(|err| staging_err("index_read", err))?;
+        if !force {
+            let mut ignored_paths: Vec<String> = Vec::new();
+            for (raw, spec) in pathspecs.iter().zip(specs.iter()) {
+                if ignored_literal_path(&repo, &original_index, spec)? {
+                    ignored_paths.push(raw.clone());
+                }
+            }
+            if !ignored_paths.is_empty() {
+                return Err(Error::StagePathIgnored { paths: ignored_paths });
+            }
+        }
         let mut touched: Vec<String> = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
@@ -173,11 +189,7 @@ pub fn stage_pathspec_with_retry(
                     0
                 };
                 index
-                    .add_all(
-                        [compiled.as_str()],
-                        IndexAddOption::DEFAULT,
-                        Some(&mut record_touched),
-                    )
+                    .add_all([compiled.as_str()], add_option, Some(&mut record_touched))
                     .map_err(|err| staging_err("index_add_all", err))?;
             }
             if spec_touched.is_empty()
@@ -201,8 +213,43 @@ pub fn stage_pathspec_with_retry(
     })
 }
 
+fn is_literal_pathspec(spec: &str) -> bool {
+    !spec.chars().any(|character| PATHSPEC_GLOB_CHARS.contains(&character))
+}
+
+fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<bool, Error> {
+    if spec.is_empty() || !is_literal_pathspec(spec) {
+        return Ok(false);
+    }
+    let trimmed = spec.trim_end_matches(PATHSPEC_DIRECTORY_MARKER);
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let relative = Path::new(trimmed);
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let metadata = match std::fs::symlink_metadata(workdir.join(relative)) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(staging_io_err("stage_ignore_metadata", err)),
+    };
+    let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
+        || (metadata.is_dir() && {
+            let directory_prefix =
+                format!("{}{PATHSPEC_DIRECTORY_MARKER}", relative.to_string_lossy());
+            index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()))
+        });
+    if tracked {
+        return Ok(false);
+    }
+    repo.status_should_ignore(relative).map_err(|err| staging_err("stage_ignore_check", err))
+}
+
 fn escaped_libgit2_pathspec(spec: &str) -> String {
-    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER) {
+    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER)
+        || spec.starts_with(PATHSPEC_NEGATION_MARKER)
+    {
         format!("{PATHSPEC_ESCAPE}{spec}")
     } else {
         spec.to_owned()
@@ -944,6 +991,10 @@ fn snapshot_io(err: std::io::Error) -> Error {
 
 fn staging_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Staging { operation, detail: err.message().to_string() }
+}
+
+fn staging_io_err(operation: &'static str, err: std::io::Error) -> Error {
+    Error::Staging { operation, detail: err.to_string() }
 }
 
 fn validate_partial_path(repo: &Repository, path: &str) -> Result<(), Error> {

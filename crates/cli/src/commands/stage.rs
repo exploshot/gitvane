@@ -12,6 +12,7 @@ const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const PATH_HELP: &str = "File path relative to the current directory";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
+pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct PathsArgs {
@@ -26,20 +27,25 @@ struct StageOutcome {
     paths: Vec<String>,
 }
 
-pub async fn stage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {
+pub async fn stage(args: PathsArgs, force: bool, target: &Target) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
     }
     let pathspecs =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
-    let paths = stage_pathspecs(pathspecs, target).await?;
+    let paths = stage_pathspecs(pathspecs, force, target).await?;
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
 }
 
-async fn stage_pathspecs(pathspecs: Vec<String>, target: &Target) -> Result<Vec<String>, Failure> {
-    let result = target.mutate(MutationOperation::StagePathspec { paths: pathspecs }).await?;
+async fn stage_pathspecs(
+    pathspecs: Vec<String>,
+    force: bool,
+    target: &Target,
+) -> Result<Vec<String>, Failure> {
+    let result =
+        target.mutate(MutationOperation::StagePathspec { paths: pathspecs, force }).await?;
     let MutationResult::StagePathspec(touched) = result else {
         return Err(crate::reply::result_mismatch(STAGE_COMMAND));
     };

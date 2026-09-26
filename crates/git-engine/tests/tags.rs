@@ -23,6 +23,70 @@ const OVER_LONG_MESSAGE_BYTES: usize = 16 * 1024 + 1;
 const SINGLE_TAG_POPULATION: usize = 1;
 const NO_TAG_POPULATION: usize = 0;
 const MISSING_IDENTITY_CASE: &str = "GITVANE_MISSING_TAG_IDENTITY";
+#[cfg(unix)]
+const SIGNED_ENV_CHILD: &str = "GITVANE_SIGNED_TAG_ENV_CHILD";
+#[cfg(unix)]
+const SIGNED_ENV_MARKER: &str = "GITVANE_SIGNED_TAG_ENV_MARKER";
+#[cfg(unix)]
+const REAL_GIT: &str = "GITVANE_SIGNED_TAG_REAL_GIT";
+#[cfg(unix)]
+const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
+
+#[cfg(unix)]
+#[test]
+fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
+    if let Some(marker) = std::env::var_os(SIGNED_ENV_CHILD) {
+        let fixture = Fixture::new("tag-signed-environment");
+        let mut request = annotated_request(&fixture, ANNOTATED_TAG);
+        request.sign = true;
+        let _ = create_tag(fixture.path(), &request);
+        let captured = std::fs::read_to_string(marker).expect("signed tag subprocess capture");
+        assert_eq!(captured, "|||||");
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("shim directory");
+    let real_git = std::process::Command::new("which").arg("git").output().expect("locate git");
+    assert!(real_git.status.success());
+    let real_git = String::from_utf8(real_git.stdout).expect("git path");
+    let shim = directory.path().join("git");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
+    )
+    .expect("git shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+        .expect("executable shim");
+    let original_path = std::env::var_os("PATH").expect("PATH");
+    let mut paths = vec![directory.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&original_path));
+    let path = std::env::join_paths(paths).expect("shim PATH");
+    let marker = directory.path().join("tag-env");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "tags::signed_tag_subprocess_ignores_daemon_identity_and_dates",
+            "--nocapture",
+        ])
+        .env(SIGNED_ENV_CHILD, &marker)
+        .env(SIGNED_ENV_MARKER, &marker)
+        .env(REAL_GIT, real_git.trim())
+        .env("PATH", path)
+        .env("GIT_AUTHOR_NAME", "Daemon User")
+        .env("GIT_AUTHOR_EMAIL", "daemon@example.test")
+        .env("GIT_AUTHOR_DATE", POISON_DATE)
+        .env("GIT_COMMITTER_NAME", "Daemon User")
+        .env("GIT_COMMITTER_EMAIL", "daemon@example.test")
+        .env("GIT_COMMITTER_DATE", POISON_DATE)
+        .output()
+        .expect("signed tag child");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 struct Fixture {
     directory: std::path::PathBuf,

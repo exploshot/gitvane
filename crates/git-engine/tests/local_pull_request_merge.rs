@@ -50,6 +50,8 @@ const OVERRIDE_AUTHOR_NAME: &str = "Environment Author";
 const OVERRIDE_AUTHOR_EMAIL: &str = "author@example.test";
 const OVERRIDE_COMMITTER_NAME: &str = "Environment Committer";
 const OVERRIDE_COMMITTER_EMAIL: &str = "committer@example.test";
+const OVERRIDE_DATE: &str = "2009-02-13T23:31:30 +0000";
+const OVERRIDE_TIMESTAMP: i64 = 1_234_567_890;
 const WORKTREE_USER_NAME: &str = "Target Worktree User";
 const WORKTREE_USER_EMAIL: &str = "target-worktree@example.test";
 const WORKTREE_HOOK_SCRIPT: &str = "#!/bin/sh\nprintf 'ran\\n' >> \"$GITVANE_HOOK_MARKER\"\n";
@@ -304,32 +306,39 @@ fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
 }
 
 #[test]
-fn structurally_resolved_desktop_merge_honors_environment_identity() {
+fn desktop_merges_ignore_daemon_identity_and_dates() {
     if std::env::var_os(IDENTITY_OVERRIDE_CHILD).is_some() {
-        let fixture = Fixture::structural(true);
-        let oid = merged_oid(
-            merge_local_pull_request(
-                fixture.path(),
-                &fixture.request(LocalMergeStrategy::Merge),
-                &green_gate(),
-            )
-            .expect("structural desktop merge"),
-        );
-        let commit = fixture.repository.find_commit(oid).expect("merge commit");
-        assert_eq!(commit.author().name().expect("author name"), OVERRIDE_AUTHOR_NAME);
-        assert_eq!(commit.author().email().expect("author email"), OVERRIDE_AUTHOR_EMAIL);
-        assert_eq!(commit.committer().name().expect("committer name"), OVERRIDE_COMMITTER_NAME);
-        assert_eq!(commit.committer().email().expect("committer email"), OVERRIDE_COMMITTER_EMAIL);
+        for (fixture, strategy) in [
+            (Fixture::structural(true), LocalMergeStrategy::Merge),
+            (Fixture::linear(), LocalMergeStrategy::Squash),
+        ] {
+            let oid = merged_oid(
+                merge_local_pull_request(fixture.path(), &fixture.request(strategy), &green_gate())
+                    .expect("desktop merge"),
+            );
+            let commit = fixture.repository.find_commit(oid).expect("merge commit");
+            assert_eq!(commit.author().name().expect("author name"), USER_NAME);
+            assert_eq!(commit.author().email().expect("author email"), USER_EMAIL);
+            assert_eq!(commit.committer().name().expect("committer name"), USER_NAME);
+            assert_eq!(commit.committer().email().expect("committer email"), USER_EMAIL);
+            assert_ne!(commit.author().when().seconds(), OVERRIDE_TIMESTAMP);
+            assert_ne!(commit.committer().when().seconds(), OVERRIDE_TIMESTAMP);
+        }
         return;
     }
 
     let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "local_pull_request_merge::structurally_resolved_desktop_merge_honors_environment_identity"])
+        .args([
+            "--exact",
+            "local_pull_request_merge::desktop_merges_ignore_daemon_identity_and_dates",
+        ])
         .env(IDENTITY_OVERRIDE_CHILD, "1")
         .env("GIT_AUTHOR_NAME", OVERRIDE_AUTHOR_NAME)
         .env("GIT_AUTHOR_EMAIL", OVERRIDE_AUTHOR_EMAIL)
         .env("GIT_COMMITTER_NAME", OVERRIDE_COMMITTER_NAME)
         .env("GIT_COMMITTER_EMAIL", OVERRIDE_COMMITTER_EMAIL)
+        .env("GIT_AUTHOR_DATE", OVERRIDE_DATE)
+        .env("GIT_COMMITTER_DATE", OVERRIDE_DATE)
         .output()
         .expect("merge test child");
     assert!(

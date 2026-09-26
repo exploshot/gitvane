@@ -17,12 +17,21 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 ];
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const COMMIT_IDENTITY_VARIABLES: [&str; 6] = [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+];
 
 pub(crate) fn scrub_repository_location(
     command: &mut Command,
     repository: &Repository,
 ) -> Result<(), Error> {
     scrub_repository_location_without_selection(command);
+    scrub_commit_identity(command);
     let workdir = repository.workdir().ok_or_else(|| Error::Validation {
         reason: "Git subprocess requires a repository worktree".to_owned(),
     })?;
@@ -37,6 +46,7 @@ pub(crate) fn scrub_repository_location_with_optional_worktree(
     repository: &Repository,
 ) -> Result<(), Error> {
     scrub_repository_location_without_selection(command);
+    scrub_commit_identity(command);
     let git_dir = crate::repository::subprocess_git_directory(repository)?;
     command.env(GIT_DIR_ENV, git_dir);
     if let Some(workdir) = repository.workdir() {
@@ -48,6 +58,12 @@ pub(crate) fn scrub_repository_location_with_optional_worktree(
 
 pub(crate) fn scrub_repository_location_without_selection(command: &mut Command) {
     for name in REPOSITORY_LOCATION_VARIABLES {
+        command.env_remove(name);
+    }
+}
+
+fn scrub_commit_identity(command: &mut Command) {
+    for name in COMMIT_IDENTITY_VARIABLES {
         command.env_remove(name);
     }
 }

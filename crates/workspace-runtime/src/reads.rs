@@ -718,13 +718,15 @@ fn dispatch_read(
                     } else {
                         positive_refs.as_slice()
                     };
+                    let commits =
+                        page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
                     Some(git_engine::render_stock_log(
                         path,
                         git_engine::StockLogOptions {
                             graph,
                             oneline,
-                            limit: page.nodes.len(),
                             skip: if anchored { 0 } else { row },
+                            commits: &commits,
                         },
                         render_refs,
                         hidden,

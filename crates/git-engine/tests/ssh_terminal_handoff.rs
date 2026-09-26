@@ -55,23 +55,52 @@ fn wait_for_file(path: &Path) {
 
 fn ssh_grandchild(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
     let mut terminal = File::open("/dev/tty").unwrap();
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
+    assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);
     std::fs::write(root.join("completed"), "ready").unwrap();
 }
 
 fn terminal_access_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
     unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    let mut grandchild = child_command("stopped-member", root).spawn().unwrap();
+    wait_for_file(&root.join("member-ready"));
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let mut status = 0;
+        let result = unsafe {
+            libc::waitpid(grandchild.id() as i32, &mut status, libc::WUNTRACED | libc::WNOHANG)
+        };
+        assert!(result >= 0);
+        if result == grandchild.id() as i32 {
+            assert!(libc::WIFSTOPPED(status));
+            assert_eq!(libc::WSTOPSIG(status), libc::SIGSTOP);
+            break;
+        }
+        assert!(Instant::now() < deadline, "group member did not stop");
+        std::thread::sleep(POLL_INTERVAL);
+    }
     std::fs::write(root.join("terminal-ready"), "ready").unwrap();
     let mut terminal = File::open("/dev/tty").unwrap();
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
+    assert!(grandchild.wait().unwrap().success());
     std::fs::write(root.join("continue-count"), CONTINUE_COUNT.load(Ordering::SeqCst).to_string())
         .unwrap();
+}
+
+fn stopped_member(root: &Path) {
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
+    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    std::fs::write(root.join("member-ready"), "ready").unwrap();
+    assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) }, 0);
+    assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);
+    std::fs::write(root.join("member-resumed"), "ready").unwrap();
 }
 
 fn terminal_access_session(root: &Path) {
@@ -113,6 +142,7 @@ fn terminal_access_session(root: &Path) {
     }
     assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
     assert_eq!(std::fs::read_to_string(root.join("continue-count")).unwrap(), "1");
+    assert!(root.join("member-resumed").exists());
 }
 
 fn git_child(root: &Path) {
@@ -324,6 +354,10 @@ fn ssh_grandchild_terminal_access_handoff() {
             terminal_access_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
+        Ok("stopped-member") => {
+            stopped_member(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
         Ok("idle") => {
             unsafe { libc::signal(libc::SIGTSTP, libc::SIG_DFL) };
             let root = PathBuf::from(std::env::var(ROOT_ENV).unwrap());
@@ -359,7 +393,7 @@ fn ctrl_z_after_stop_snapshot_stays_stopped() {
 }
 
 #[test]
-fn terminal_access_stop_before_handoff_resumes_once() {
+fn terminal_access_stop_before_handoff_resumes_entire_group_once() {
     let temp = tempfile::tempdir().unwrap();
     run_pty_session(temp.path(), "terminal-access-session", "terminal-ready", Some(INPUT));
 }

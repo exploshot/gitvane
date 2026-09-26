@@ -1,5 +1,5 @@
 use rustix::io::Errno;
-use rustix::process::kill_process;
+use rustix::process::{kill_process, kill_process_group};
 #[cfg(not(target_os = "macos"))]
 use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
@@ -35,6 +35,13 @@ pub(super) fn resume_process_group(pid: Pid, resume: ChildResume) -> Result<(), 
 
 fn continue_process(pid: Pid) -> Result<(), Error> {
     match kill_process(pid, Signal::CONT) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(_) => Err(transport_failed()),
+    }
+}
+
+fn continue_group(pid: Pid) -> Result<(), Error> {
+    match kill_process_group(pid, Signal::CONT) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(_) => Err(transport_failed()),
     }
@@ -123,7 +130,7 @@ fn stopped_group_member(group: Pid) -> Result<bool, Error> {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn resume_terminal_stops(pid: Pid, stopped: TerminalStops) -> Result<(), Error> {
     if stopped {
-        continue_process(pid)?;
+        continue_group(pid)?;
     }
     Ok(())
 }
@@ -188,9 +195,9 @@ pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn resume_terminal_stops(_group: Pid, stopped: TerminalStops) -> Result<(), Error> {
-    for member in stopped {
-        continue_process(member)?;
+pub(super) fn resume_terminal_stops(group: Pid, stopped: TerminalStops) -> Result<(), Error> {
+    if !stopped.is_empty() {
+        continue_group(group)?;
     }
     Ok(())
 }

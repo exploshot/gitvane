@@ -1,6 +1,67 @@
+use dependency_insights::cargo::{
+    CargoDocumentParser, CargoLockfile, ParsedCargoLockfile, ParsedCargoManifest,
+    StandardCargoDocumentParser,
+};
 use dependency_insights::revision;
 use shared_types::{DependencyInsightStatus, Ecosystem, PackageSource, ResolutionState};
 use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct CountingCargoParser {
+    manifests: usize,
+    lockfiles: usize,
+}
+
+impl CargoDocumentParser for CountingCargoParser {
+    fn parse_manifest(
+        &mut self,
+        text: &str,
+        path: &str,
+    ) -> shared_errors::Result<ParsedCargoManifest> {
+        self.manifests += 1;
+        StandardCargoDocumentParser.parse_manifest(text, path)
+    }
+
+    fn parse_lockfile(
+        &mut self,
+        input: CargoLockfile<'_>,
+    ) -> shared_errors::Result<ParsedCargoLockfile> {
+        self.lockfiles += 1;
+        StandardCargoDocumentParser.parse_lockfile(input)
+    }
+}
+
+#[test]
+fn cargo_revision_parses_each_workspace_document_once() {
+    const MEMBERS: [&str; 3] = ["alpha", "beta", "gamma"];
+    const LOCKFILE_COUNT: usize = 1;
+    let mut documents = BTreeMap::from([
+        (
+            "Cargo.toml".to_owned(),
+            b"[workspace]\nmembers=['alpha','beta','gamma']\n[workspace.dependencies]\nserde='1'\n"
+                .to_vec(),
+        ),
+        (
+            "Cargo.lock".to_owned(),
+            b"version = 3\n[[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
+                .to_vec(),
+        ),
+    ]);
+    for member in MEMBERS {
+        documents.insert(
+            format!("{member}/Cargo.toml"),
+            format!("[package]\nname='{member}'\nversion='1.0.0'\n[dependencies]\nserde.workspace=true\n")
+                .into_bytes(),
+        );
+    }
+    let manifest_count = MEMBERS.len() + 1;
+    assert_eq!(documents.len(), manifest_count + LOCKFILE_COUNT);
+    let mut parser = CountingCargoParser::default();
+    let rows = revision::analyze_with_cargo_parser(&documents, &[Ecosystem::CratesIo], &mut parser)
+        .expect("workspace revision should analyze");
+    assert_eq!(rows.len(), manifest_count);
+    assert_eq!((parser.manifests, parser.lockfiles), (manifest_count, LOCKFILE_COUNT));
+}
 
 #[test]
 fn revision_resolves_nested_cargo_workspace_and_missing_lock_explicitly() {

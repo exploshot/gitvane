@@ -9,6 +9,26 @@ const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds
 type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
 type DependencyRows<'a> = BTreeMap<IdentityKey, Vec<&'a DependencyInsight>>;
 
+pub struct OrderedFindingKeys<T: Ord> {
+    keys: BTreeSet<T>,
+}
+
+impl<T: Ord> Default for OrderedFindingKeys<T> {
+    fn default() -> Self {
+        Self { keys: BTreeSet::new() }
+    }
+}
+
+impl<T: Ord> OrderedFindingKeys<T> {
+    pub fn contains(&self, value: &T) -> bool {
+        self.keys.contains(value)
+    }
+
+    pub fn insert(&mut self, value: T) {
+        self.keys.insert(value);
+    }
+}
+
 pub fn compare_dependencies(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
@@ -30,8 +50,8 @@ pub fn compare_dependencies(
     let keys: BTreeSet<_> = base_groups.keys().chain(head_groups.keys()).collect();
     let mut before = Vec::new();
     let mut after = Vec::new();
-    let mut before_keys = BTreeSet::new();
-    let mut after_keys = BTreeSet::new();
+    let mut before_keys = OrderedFindingKeys::default();
+    let mut after_keys = OrderedFindingKeys::default();
     let mut revisions = BTreeMap::new();
     let mut mismatched = BTreeSet::new();
     for row in base.iter().chain(head) {
@@ -92,7 +112,7 @@ pub fn compare_dependencies(
 
 fn extend_findings(
     target: &mut Vec<AdvisoryFinding>,
-    keys: &mut BTreeSet<AdvisoryFinding>,
+    keys: &mut OrderedFindingKeys<AdvisoryFinding>,
     findings: &[AdvisoryFinding],
 ) -> Result<()> {
     if findings.len() > MAX_ADVISORY_FINDINGS {
@@ -152,7 +172,3 @@ fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
     }
     groups
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/compare.rs"]
-mod tests;

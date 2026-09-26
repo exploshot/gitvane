@@ -5,8 +5,22 @@ use dependency_insights::cargo::{
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     ConstraintKind, DependencyInsight, DependencyInsightStatus, PackageSource, ResolutionState,
-    TransmittablePackageName,
+    TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES,
 };
+
+#[test]
+fn dependency_name_length_has_one_typed_boundary() {
+    let accepted = format!("[dependencies]\n{} = '1'\n", "a".repeat(MAX_DEPENDENCY_NAME_BYTES));
+    assert!(analyze(&accepted, None).is_ok());
+    let name = "a".repeat(MAX_DEPENDENCY_NAME_BYTES + 1);
+    let rejected = format!("[dependencies]\n{name} = '1'\n");
+    assert!(matches!(
+        analyze(&rejected, None),
+        Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::DependencyNameTooLong { length, limit }
+        }) if length == name.len() && limit == MAX_DEPENDENCY_NAME_BYTES
+    ));
+}
 
 const MANIFEST: &str = include_str!("fixtures/cargo/direct.toml");
 const LOCK: &str = include_str!("fixtures/cargo/direct.lock");

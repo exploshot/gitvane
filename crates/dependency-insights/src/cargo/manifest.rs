@@ -8,7 +8,7 @@ use shared_types::dependency_insights::{
 };
 use toml::{Spanned, Value};
 
-use super::{input, CargoAnalysisInput};
+use super::{input, CargoAnalysisInput, CargoDocumentParser, ParsedCargoManifest};
 
 const DEPENDENCY_TABLE_COUNT: usize = 3;
 
@@ -93,10 +93,11 @@ pub(super) struct Declaration {
 
 pub(super) fn parse(
     input: &CargoAnalysisInput<'_>,
-    documents: &mut BTreeMap<String, Manifest>,
+    documents: &mut BTreeMap<String, ParsedCargoManifest>,
+    parser: &mut impl CargoDocumentParser,
 ) -> Result<Vec<Declaration>> {
     if !documents.contains_key(input.manifest_path) {
-        let manifest = document(input.manifest_text, input.manifest_path)?;
+        let manifest = parser.parse_manifest(input.manifest_text, input.manifest_path)?;
         documents.insert(input.manifest_path.to_owned(), manifest);
     }
     let root_path = root_manifest_path(input.workspace_root);
@@ -105,13 +106,15 @@ pub(super) fn parse(
         .workspace_manifest
         .filter(|_| !is_root_manifest && !documents.contains_key(&root_path))
     {
-        let root = document(text, input.manifest_path)?;
+        let root = parser.parse_manifest(text, &root_path)?;
         documents.insert(root_path.clone(), root);
     }
-    let manifest = documents
+    let manifest = &documents
         .get(input.manifest_path)
-        .ok_or_else(|| input::manifest_error(input.manifest_path, INVALID_DEPENDENCY))?;
-    let root = if is_root_manifest { None } else { documents.get(&root_path) };
+        .ok_or_else(|| input::manifest_error(input.manifest_path, INVALID_DEPENDENCY))?
+        .0;
+    let root =
+        if is_root_manifest { None } else { documents.get(&root_path).map(|value| &value.0) };
     let workspace = match root {
         Some(root) => root.workspace.as_ref(),
         None if is_root_manifest => manifest.workspace.as_ref(),
@@ -163,8 +166,6 @@ fn root_manifest_path(root: &str) -> String {
 }
 
 pub(super) fn document(text: &str, path: &str) -> Result<Manifest> {
-    #[cfg(test)]
-    super::test_counts::increment_manifest();
     input::validate_document(text).map_err(|detail| input::manifest_error(path, detail))?;
     let mut manifest: Manifest =
         toml::from_str(text).map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
@@ -441,12 +442,13 @@ fn validate_options(table: &toml::Table, path: &str) -> Result<()> {
 pub(super) fn cached_has_workspace(
     text: &str,
     path: &str,
-    documents: &mut BTreeMap<String, Manifest>,
+    documents: &mut BTreeMap<String, ParsedCargoManifest>,
+    parser: &mut impl CargoDocumentParser,
 ) -> Result<bool> {
     if !documents.contains_key(path) {
-        documents.insert(path.to_owned(), document(text, path)?);
+        documents.insert(path.to_owned(), parser.parse_manifest(text, path)?);
     }
     let manifest =
         documents.get(path).ok_or_else(|| input::manifest_error(path, INVALID_DEPENDENCY))?;
-    Ok(manifest.workspace.is_some())
+    Ok(manifest.0.workspace.is_some())
 }

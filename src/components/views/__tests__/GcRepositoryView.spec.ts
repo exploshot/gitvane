@@ -28,6 +28,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -74,6 +75,16 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('opens history purge with the selected file', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })
+    await nextTick()
+    await wrapper.get('[data-ui="repo.history.purge"]').trigger('click')
+    const purge = useHistoryPurgeStore()
+    expect(purge.repoPath).toBe('/repo')
+    expect(purge.pathsText).toBe('.env')
+  })
+
   it('offers a session grant without showing conflict recovery for an ungranted repository', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })

@@ -7,6 +7,8 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalReviewState } from '@/stores/localPullRequests'
@@ -94,6 +96,16 @@ beforeEach(() => {
 })
 
 describe('GcLocalReview', () => {
+  it('opens history purge for the selected file in the local review repository', async () => {
+    const activeReview = review()
+    const wrapper = mountReview(activeReview)
+    const path = diffFile.newPath
+    if (path === null) throw new Error('Diff fixture requires a new path')
+    wrapper.getComponent(GcContextMenu).vm.$emit('select', 'purge-history')
+    expect(useHistoryPurgeStore().repoPath).toBe(activeReview.identity.repoPath)
+    expect(useHistoryPurgeStore().pathsText).toBe(path)
+  })
+
   it('renders the IPC diff through the shared virtual diff component', () => {
     const activeReview = review()
     const wrapper = mountReview(activeReview)

@@ -104,6 +104,7 @@ impl Default for GitScheduler {
 struct RecordState {
     progress: JobProgress,
     cancellation: Option<JobCancellationReason>,
+    publication_started: bool,
 }
 struct Record {
     state: Mutex<RecordState>,
@@ -188,6 +189,40 @@ impl JobContext {
             .ok_or_else(|| invalid("safe-point cancellation was not requested"))?;
         state.progress.phase =
             JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+        Ok(())
+    }
+
+    pub fn checkpoint_mutation_safe_point(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only safe-point mutations have a cancellation checkpoint"));
+        }
+        let mut state = lock(&self.record.state)?;
+        if let Some(reason) = state.cancellation {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        Ok(())
+    }
+
+    pub fn begin_mutation_publication(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only safe-point mutations have a publication barrier"));
+        }
+        let mut state = lock(&self.record.state)?;
+        if let Some(reason) = state.cancellation {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        if state.publication_started {
+            return Err(invalid("mutation publication has already begun"));
+        }
+        state.publication_started = true;
         Ok(())
     }
 
@@ -538,6 +573,7 @@ impl GitScheduler {
                     total_units: None,
                 },
                 cancellation: None,
+                publication_started: false,
             }),
         });
         state.order.push_back(job.clone());
@@ -703,7 +739,11 @@ fn request_cancellation(
             (RunningMutationPolicy::Interrupt, MutationInterruption::Unsupported) => {
                 return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE))
             }
-            (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {}
+            (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {
+                if state.publication_started {
+                    return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                }
+            }
         }
     }
     if state.cancellation.is_none() {

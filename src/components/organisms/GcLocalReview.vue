@@ -5,6 +5,10 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import { menuItem } from '@/constants/contextMenu'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_COPY } from '@/constants/diff'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
@@ -19,6 +23,7 @@ import type { LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
+const historyPurge = useHistoryPurgeStore()
 const replies = reactive<Record<string, string>>({})
 const targetBranch = ref('')
 const mergeConfirmation = ref<LocalMergeConfirmationOperation | null>(null)
@@ -89,7 +94,9 @@ watch(() => props.review.section, (section) => {
           </select>
         </label>
         <article v-if="selectedFile" class="local-review-diff">
-          <GcDiffFileHeader :file="selectedFile" />
+          <GcContextMenu :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
+            <GcDiffFileHeader :file="selectedFile" />
+          </GcContextMenu>
           <p v-if="selectedFile.binary" class="local-review-empty">{{ DIFF_COPY.binary }}</p>
           <p v-else-if="selectedFile.hunks.length === 0" class="local-review-empty">{{ DIFF_COPY.noHunks }}</p>
           <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded />

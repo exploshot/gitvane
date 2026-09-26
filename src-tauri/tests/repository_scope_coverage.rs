@@ -104,8 +104,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 39;
-const TYPED_READ_COMMANDS: usize = 25;
+const READ_REGISTRY_COMMANDS: usize = 40;
+const TYPED_READ_COMMANDS: usize = 26;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -119,6 +119,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "DiffFiles",
     "DiffStats",
     "GraphPage",
+    "HistoryPurges",
     "MergeConflicts",
     "ParseRebase",
     "RebaseRecoveries",
@@ -167,8 +168,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "list",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 38;
-const MUTATION_REGISTRY_VARIANTS: usize = 57;
+const MUTATION_REGISTRY_COMMANDS: usize = 41;
+const MUTATION_REGISTRY_VARIANTS: usize = 61;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -201,8 +202,12 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "ContinueRevert",
     "AbortRevert",
     "HistoryEdit",
+    "PurgeHistory",
+    "UndoHistoryPurge",
+    "FinalizeHistoryPurge",
     "StageFile",
     "UnstageFile",
+    "UnstagePaths",
     "StagePathspec",
     "StageHunk",
     "UnstageHunk",
@@ -228,7 +233,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DropStash",
     "MergeLocalPullRequest",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -243,15 +248,16 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
     "ContinueRevert",
     "AbortRevert",
     "StagePathspec",
+    "UnstagePaths",
     "DeleteTag",
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",
 ];
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 1] = ["MergeLocalPullRequest"];
-const IPC_TRANSPORT_VARIANTS: [&str; 4] =
-    ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];
-const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "PushRefspec"];
+const IPC_TRANSPORT_VARIANTS: [&str; 5] =
+    ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";

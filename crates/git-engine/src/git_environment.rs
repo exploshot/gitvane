@@ -25,6 +25,7 @@ const COMMIT_IDENTITY_VARIABLES: [&str; 6] = [
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
 ];
+const COMMAND_CONFIG_VARIABLES: [&str; 2] = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"];
 
 pub(crate) fn scrub_repository_location(
     command: &mut Command,
@@ -58,6 +59,9 @@ pub(crate) fn scrub_repository_location_with_optional_worktree(
 
 pub(crate) fn scrub_repository_location_without_selection(command: &mut Command) {
     for name in REPOSITORY_LOCATION_VARIABLES {
+        command.env_remove(name);
+    }
+    for name in COMMAND_CONFIG_VARIABLES {
         command.env_remove(name);
     }
 }

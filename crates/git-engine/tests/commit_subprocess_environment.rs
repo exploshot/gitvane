@@ -14,9 +14,18 @@ const POISON_TIMESTAMP: i64 = 1_234_567_890;
 const FIXTURE_TIMESTAMP: i64 = 1_000_000_000;
 const CURRENT_TIMESTAMP_FLOOR: i64 = 1_700_000_000;
 const PATH: &str = "fixture.txt";
+const CONFIG_COUNT_CASE: &str = "config-count";
+const CONFIG_PARAMETERS_CASE: &str = "config-parameters";
+#[cfg(unix)]
+const HOOK_MARKER: &str = "hook-ran";
+const CONFIG_OVERRIDE_COUNT: &str = "3";
+const DISABLED_HOOKS_PATH: &str = "/dev/null";
+#[cfg(unix)]
+const HOOK_EXECUTABLE_MODE: u32 = 0o755;
 
 fn poisoned_child(test: &str, case: &str) {
-    let output = Command::new(std::env::current_exe().expect("test executable"))
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command
         .args(["--exact", test, "--nocapture"])
         .env(CHILD_CASE, case)
         .env("GIT_AUTHOR_NAME", POISON_NAME)
@@ -24,15 +33,98 @@ fn poisoned_child(test: &str, case: &str) {
         .env("GIT_AUTHOR_DATE", POISON_DATE)
         .env("GIT_COMMITTER_NAME", POISON_NAME)
         .env("GIT_COMMITTER_EMAIL", POISON_EMAIL)
-        .env("GIT_COMMITTER_DATE", POISON_DATE)
-        .output()
-        .expect("child execution");
+        .env("GIT_COMMITTER_DATE", POISON_DATE);
+    if case == CONFIG_COUNT_CASE {
+        command
+            .env("GIT_CONFIG_COUNT", CONFIG_OVERRIDE_COUNT)
+            .env("GIT_CONFIG_KEY_0", "user.name")
+            .env("GIT_CONFIG_VALUE_0", POISON_NAME)
+            .env("GIT_CONFIG_KEY_1", "user.email")
+            .env("GIT_CONFIG_VALUE_1", POISON_EMAIL)
+            .env("GIT_CONFIG_KEY_2", "core.hooksPath")
+            .env("GIT_CONFIG_VALUE_2", DISABLED_HOOKS_PATH);
+    }
+    if case == CONFIG_PARAMETERS_CASE {
+        command.env(
+            "GIT_CONFIG_PARAMETERS",
+            "'user.name=Daemon User' 'user.email=daemon@example.test' 'core.hooksPath=/dev/null'",
+        );
+    }
+    let output = command.output().expect("child execution");
     assert!(
         output.status.success(),
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(unix)]
+fn assert_config_environment_is_scrubbed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (directory, repository) = fixture();
+    commit(&repository, "base");
+    let hooks = directory.path().join("custom-hooks");
+    std::fs::create_dir_all(&hooks).expect("custom hooks directory");
+    repository
+        .config()
+        .expect("repository config")
+        .set_str("core.hooksPath", hooks.to_str().expect("hooks path"))
+        .expect("configured hooks path");
+    let hook = hooks.join("pre-commit");
+    let marker = directory.path().join(HOOK_MARKER);
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
+        .expect("write repository hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
+        .expect("executable repository hook");
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    let outcome = create_commit(directory.path().to_str().expect("path"), &request)
+        .expect("request commit with repository hook");
+    let oid = Oid::from_str(&outcome.commit_oid).expect("commit oid");
+    assert_configured_commit(&repository, oid, false);
+    assert_eq!(std::fs::read_to_string(marker).expect("repository hook ran"), "ran");
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_ignores_daemon_config_count_and_runs_repository_hook() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        poisoned_child(
+            "commit_subprocess_environment::commit_ignores_daemon_config_count_and_runs_repository_hook",
+            CONFIG_COUNT_CASE,
+        );
+        return;
+    }
+    assert_config_environment_is_scrubbed();
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_ignores_daemon_config_parameters_and_runs_repository_hook() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        poisoned_child(
+            "commit_subprocess_environment::commit_ignores_daemon_config_parameters_and_runs_repository_hook",
+            CONFIG_PARAMETERS_CASE,
+        );
+        return;
+    }
+    assert_config_environment_is_scrubbed();
 }
 
 fn fixture() -> (tempfile::TempDir, Repository) {

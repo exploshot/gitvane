@@ -583,7 +583,9 @@ mod ssh_host_specs;
 pub use ssh_host_specs::SshHostSpecsError;
 
 mod worker;
-pub use worker::{WorkerError, WorkerResult};
+pub use worker::{
+    WorkerError, WorkerProcessWaitError, WorkerResult, AGENT_LEASE_ADVISORY_OPERATION,
+};
 
 mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;

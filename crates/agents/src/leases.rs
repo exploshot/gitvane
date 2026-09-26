@@ -36,6 +36,9 @@ pub trait WorktreeAuthority: Send + Sync {
     fn canonical_path(&self) -> &Path;
     fn common_repository_path(&self) -> &Path;
     fn validate(&self) -> LeaseResult<()>;
+    fn advisory_directory(&self) -> Option<&Path> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -107,6 +110,9 @@ pub struct WorktreeHandle {
 impl WorktreeHandle {
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+    pub(crate) fn advisory_directory(&self) -> Option<&Path> {
+        self.authority.advisory_directory()
     }
 }
 

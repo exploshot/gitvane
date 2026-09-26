@@ -33,6 +33,8 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
         let stopped = Arc::clone(&cancel);
         let result = supervise(
             lease,
+            &service,
+            None,
             cancel,
             WorkerTiming {
                 ttl: Duration::from_secs(20),
@@ -88,6 +90,8 @@ fn startup_cancellation_and_actual_factory_failure_release_without_starting_effe
         let invoked = AtomicUsize::new(0);
         let result = supervise(
             lease,
+            &service,
+            None,
             Arc::new(AtomicBool::new(cancelled)),
             WorkerTiming {
                 ttl: Duration::from_secs(20),
@@ -164,6 +168,8 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
     let supervisor = thread::spawn(move || {
         let result = supervise(
             lease,
+            &service,
+            None,
             worker_cancel,
             WorkerTiming {
                 ttl: Duration::from_secs(20),

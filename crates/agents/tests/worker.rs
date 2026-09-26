@@ -1,6 +1,6 @@
 use agents::{
-    start_owned_worker, LeaseClock, LeaseError, LeaseService, LeaseStatus, OwnedWorker,
-    WorkerContext, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    cancellation_refusal, start_owned_worker, LeaseClock, LeaseError, LeaseService, LeaseStatus,
+    OwnedWorker, WorkerContext, WorkerTiming, WorktreeAuthority, WorktreeHandle,
 };
 use shared_errors::{Error, WorkerError, WorkerResult};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,14 @@ const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_millis(5);
 const OPERATION: &str = "finite_worker_fixture";
 const DETAIL: &str = "retained job error";
+
+#[test]
+fn cancellation_refusal_is_shared_with_worker_consumers() {
+    assert!(cancellation_refusal(&WorkerError::Cancelled));
+    assert!(cancellation_refusal(&WorkerError::Lease(LeaseError::Fenced)));
+    assert!(cancellation_refusal(&WorkerError::Lease(LeaseError::AuthorityRefused)));
+    assert!(!cancellation_refusal(&WorkerError::JoinFailed));
+}
 
 #[derive(Default)]
 struct Clock(AtomicU64);

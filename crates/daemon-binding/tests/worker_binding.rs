@@ -2,11 +2,13 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use agents::{
-    LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
+    LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
+    WorkerProcessProfile,
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
@@ -22,6 +24,8 @@ use tempfile::TempDir;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
@@ -44,10 +48,33 @@ const AGENT_WORKTREES: usize = MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION + 1;
 const FAST: &str = "fast-echo";
 const SLEEPER: &str = "sleeper";
 const MISSING: &str = "missing";
+const RELEASE: &str = "release";
+const RELEASE_MARKER: &str = "release-now";
+const ADVISORY_FILE: &str = "gitvane-lease.json";
+const RELEASE_EXIT_CODE: u8 = 0;
 const FAST_TEXT: &str = "fast\n";
 const READY: &str = "ready\n";
 const UNKNOWN_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
+const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
+
+#[derive(Default)]
+struct ExpireBeforeAdmissionClock {
+    expired: AtomicBool,
+}
+
+impl LeaseClock for ExpireBeforeAdmissionClock {
+    fn now(&self) -> Duration {
+        if std::thread::current().name() == Some(SUPERVISOR_NAME) {
+            self.expired.store(true, Ordering::Release);
+        }
+        if self.expired.load(Ordering::Acquire) {
+            TTL
+        } else {
+            Duration::ZERO
+        }
+    }
+}
 
 struct Repository {
     _root: TempDir,
@@ -119,6 +146,10 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         "name=$(cat); : > '{}'/\"$name\"; echo ready; exec sleep 30",
         markers.display()
     ))?;
+    let release = shell(&format!(
+        "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
+        markers.display(), RELEASE_MARKER
+    ))?;
     let limits = WorkerProcessLimits {
         max_runtime: Duration::from_secs(60),
         termination_grace: Duration::from_millis(400),
@@ -126,7 +157,7 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         output_updates: 64,
     };
     Ok(WorkerHost::new(
-        vec![(profile(FAST)?, fast), (profile(SLEEPER)?, sleeper)],
+        vec![(profile(FAST)?, fast), (profile(SLEEPER)?, sleeper), (profile(RELEASE)?, release)],
         limits,
         TTL,
         HEARTBEAT,
@@ -137,7 +168,14 @@ fn binding(
     repository: &Repository,
     markers: &Path,
 ) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
-    let clock = Arc::new(SystemLeaseClock::default());
+    binding_with_clock(repository, markers, Arc::new(SystemLeaseClock::default()))
+}
+
+fn binding_with_clock(
+    repository: &Repository,
+    markers: &Path,
+    clock: Arc<dyn LeaseClock>,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
     let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, clock)?);
     let mut repositories = vec![(text(MAIN)?, Arc::new(repository.scope.admit(&repository.main)?))];
     for (index, path) in repository.agents.iter().enumerate() {
@@ -362,6 +400,51 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     assert_eq!(listed[0].lease_id, sleeper.as_str());
     assert_ne!(listed[0].lease_id, fast.as_str());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, RELEASE, "task-shared", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let desktop_leases =
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let refused = gate.acquire(Arc::clone(&admission));
+    assert!(matches!(
+        refused,
+        Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+            if owner.contains("worker") && task_id == "task-shared"
+    ));
+    std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
+    let guard = gate.acquire(admission)?;
+    guard.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn advisory_release_failure_preserves_remote_exit_and_output() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, RELEASE, "task-release", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let advisory = git_engine::worktree_metadata_directory(
+        daemon.repository.agents[0].to_str().ok_or("agent path")?,
+    )?
+    .join(ADVISORY_FILE);
+    assert!(advisory.is_file());
+    std::fs::write(&advisory, b"{malformed")?;
+    std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert!(frames.len() >= 2, "remote process output population");
+    assert_eq!(stdout(&frames), FAST_TEXT);
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
+    assert!(!advisory.exists());
     daemon.disconnect_and_drain().await
 }
 
@@ -728,6 +811,38 @@ async fn undelivered_acknowledgement_cancels_and_drains_without_output() -> Test
         timeout(WAIT, frames.next()).await?,
         Err(Error::RemoteTransport { reason }) if reason == WORKER_OUTPUT_STREAM_CLOSED
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn lease_fenced_before_admission_sends_launch_failed_and_drains_cleanly() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, _) = binding_with_clock(
+        &repository,
+        marker_dir.path(),
+        Arc::new(ExpireBeforeAdmissionClock::default()),
+    )?;
+    let welcome = welcome("session-fenced-before-admission")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let mut frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let launching = request(&welcome, grant, 1, launch(FAST, "task-fenced", "input")?)?;
+    let launched = binding.execute(launching, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
+    binding.response_delivered(&welcome.session_id, RequestId::new(1)?, true)?;
+    let frame = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        frame.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
+    ));
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 0);
+    binding.session_closed(&welcome.session_id);
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
     Ok(())
 }
 

@@ -6,8 +6,8 @@ use shared_errors::{Error, Result};
 use specta::Type;
 
 use crate::review_order::{
-    ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewRelation,
-    ReviewRelationEvidence, ReviewRole, ReviewSignalValue, ReviewStackCohesion,
+    ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
+    ReviewSignalValue, ReviewStackCohesion,
     MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS, MAX_REVIEW_RELATION_WEIGHT,
     MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT,
     UNRELATED_STACK_ID,
@@ -920,18 +920,6 @@ impl ReviewAnalysis {
             }
         }
         Ok(())
-    }
-
-    pub fn validated_against_rules(
-        &self,
-        inventory: &ReviewAnalysisInventory,
-        table: &ReviewOrderRuleTable,
-    ) -> Result<&Self> {
-        self.validated_against(inventory)?;
-        if self.order_rule_digest != table.digest() {
-            return Err(invalid("review analysis order rule digest does not match its rule table"));
-        }
-        Ok(self)
     }
 
     pub fn to_validated_json(&self, inventory: &ReviewAnalysisInventory) -> Result<String> {

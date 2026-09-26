@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::TransportOperation;
 
@@ -48,6 +48,32 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const REPOSITORY_GRANT_LOCK_POISONED: &str = "repository grant lock is poisoned";
+
+fn repository_grant_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+pub fn record_repository_scope(
+    store: &store::SqlStore,
+    identity: shared_types::RepositoryIdentity,
+    canonical: &std::path::Path,
+) -> shared_errors::Result<()> {
+    let _guard = repository_grant_lock().lock().map_err(|_| shared_errors::Error::Ipc {
+        detail: REPOSITORY_GRANT_LOCK_POISONED.to_owned(),
+    })?;
+    let canonical_text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+    })?;
+    store::record_authorized_repository(
+        store,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        canonical_text,
+    )?;
+    dispatch::grant_repository_to_scope(identity, canonical, GrantSource::UserDialog)
+}
 
 pub(crate) async fn blocking_store<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -1996,23 +2022,13 @@ pub async fn open_repository(
         path: Some(path),
         detail: error.to_string(),
     })?;
-    let canonical_text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-        reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
-    })?;
     let identity = dispatch::repository_identity_from_directory(&canonical)?;
     let sql_store = Arc::clone(sql_store.inner());
-    let identity_text = identity.as_str().to_owned();
-    let canonical_text = canonical_text.to_owned();
-    blocking_store(move || {
-        store::record_authorized_repository(
-            sql_store.as_ref(),
-            store::DurableGrantee::Gui,
-            &identity_text,
-            &canonical_text,
-        )
+    let canonical = blocking_store(move || {
+        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
+        Ok(canonical)
     })
     .await?;
-    dispatch::grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog)?;
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
 }
 
@@ -2075,6 +2091,9 @@ pub fn revoke_repository_scope(
     store: &store::SqlStore,
     identity: &str,
 ) -> shared_errors::Result<bool> {
+    let _guard = repository_grant_lock().lock().map_err(|_| shared_errors::Error::Ipc {
+        detail: REPOSITORY_GRANT_LOCK_POISONED.to_owned(),
+    })?;
     let recorded =
         store::remove_authorized_repository(store, store::DurableGrantee::Gui, identity)?;
     let scoped = dispatch::remove_repository_grant(identity)?;

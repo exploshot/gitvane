@@ -57,6 +57,13 @@ fn commit_readme_change(fixture: &Fixture, message: &str) {
     commit(&fixture.repository, message);
 }
 
+fn stage_readme_change(fixture: &Fixture, body: &str) {
+    fixture.overwrite_readme(body);
+    let mut index = fixture.repository.index().unwrap();
+    index.add_path(Path::new(README_FILE)).unwrap();
+    index.write().unwrap();
+}
+
 fn write_file(root: &Path, relative: &str, body: &str) {
     let target = root.join(relative);
     if let Some(parent) = target.parent() {
@@ -426,6 +433,95 @@ fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
         worktree.contains(CONFLICT_MARKER),
         "worktree must carry conflict markers, got {worktree:?}"
     );
+}
+
+#[test]
+fn apply_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(MERGE_BASE_BODY);
+    commit_readme_change(&fixture, "multi-line base");
+
+    stage_readme_change(&fixture, STASH_LINE_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(HEAD_LINE_BODY);
+    commit_readme_change(&fixture, "advance head");
+    let head_before = fixture.head_oid();
+
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: true };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(
+                paths,
+                vec![README_FILE.to_string()],
+                "expected exactly the reinstate-index conflict path"
+            );
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(
+        fixture.read_readme(),
+        HEAD_LINE_BODY,
+        "worktree must be untouched: libgit2 fails before checkout runs"
+    );
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    assert!(!index.has_conflicts(), "index must be untouched: the merge never reached checkout");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+}
+
+#[test]
+fn pop_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(MERGE_BASE_BODY);
+    commit_readme_change(&fixture, "multi-line base");
+
+    stage_readme_change(&fixture, STASH_LINE_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(HEAD_LINE_BODY);
+    commit_readme_change(&fixture, "advance head");
+    let head_before = fixture.head_oid();
+
+    let request = StashPopRequest { index: 0, oid: entry.oid.clone(), reinstate_index: true };
+    let error = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(
+                paths,
+                vec![README_FILE.to_string()],
+                "expected exactly the reinstate-index conflict path"
+            );
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(
+        fixture.read_readme(),
+        HEAD_LINE_BODY,
+        "worktree must be untouched: libgit2 fails before checkout runs"
+    );
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    assert!(!index.has_conflicts(), "index must be untouched: the merge never reached checkout");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted pop must retain the stash entry");
+    assert_eq!(listing.entries[0].oid, entry.oid, "pop must not drop the stash on conflict");
 }
 
 #[cfg(unix)]

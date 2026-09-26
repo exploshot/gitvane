@@ -32,6 +32,8 @@ pub struct SshTunnelConfig {
     pub user: Option<String>,
     pub port: u16,
     pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
     pub remote_socket: PathBuf,
     pub startup_timeout: Duration,
 }
@@ -144,7 +146,12 @@ impl SshTunnel {
         ]);
         add_port(&mut command, config.port);
         if let Some(host) = &config.pinned_host {
-            add_pinned_host(&mut command, host);
+            add_pinned_host(
+                &mut command,
+                host,
+                config.pinned_proxy_command.as_deref(),
+                config.pinned_proxy_jump.as_deref(),
+            );
         }
         command.arg("-L").arg(format!("{local}:{remote}"));
         if let Some(user) = &config.user {

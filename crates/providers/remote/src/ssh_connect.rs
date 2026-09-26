@@ -148,6 +148,8 @@ where
         known_hosts: config.known_hosts.clone(),
         intent: deployment_intent.clone(),
         pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
     };
     let capabilities = discover_ssh_host(&staging, &consent_token).await?;
     cancelled(&stop)?;
@@ -175,6 +177,8 @@ where
         user: deployment_intent.user().map(str::to_owned),
         port: deployment_intent.port(),
         pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
         remote_socket: PathBuf::from(daemon.socket_path()),
         startup_timeout: TUNNEL_START,
     };

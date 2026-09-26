@@ -63,6 +63,8 @@ pub fn resolve_ssh_deployment_target(
     let mut host = None;
     let mut user = None;
     let mut port = None;
+    let mut proxy_command = None;
+    let mut proxy_jump = None;
     for line in output.lines() {
         let Some((key, value)) = line.split_once(' ') else {
             continue;
@@ -71,6 +73,8 @@ pub fn resolve_ssh_deployment_target(
             "hostname" => host = Some(value.to_owned()),
             "user" => user = Some(value.to_owned()),
             "port" => port = value.parse::<u16>().ok(),
+            "proxycommand" if value != "none" => proxy_command = Some(value.to_owned()),
+            "proxyjump" if value != "none" => proxy_jump = Some(value.to_owned()),
             _ => {}
         }
     }
@@ -79,6 +83,8 @@ pub fn resolve_ssh_deployment_target(
         Some(user.ok_or(Error::ConsentUnreadable)?),
         port.filter(|port| *port != SSH_CONFIG_PORT).ok_or(Error::ConsentUnreadable)?,
     )
+    .and_then(|target| target.with_proxy_command(proxy_command))
+    .and_then(|target| target.with_proxy_jump(proxy_jump))
     .map_err(|_| Error::ConsentUnreadable)
 }
 

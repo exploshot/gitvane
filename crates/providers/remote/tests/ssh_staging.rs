@@ -106,6 +106,8 @@ impl Fixture {
                 known_hosts: hosts,
                 intent,
                 pinned_host: None,
+                pinned_proxy_command: None,
+                pinned_proxy_jump: None,
             },
             artifact,
         }

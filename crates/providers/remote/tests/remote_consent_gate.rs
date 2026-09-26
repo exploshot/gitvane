@@ -297,7 +297,7 @@ async fn approved_alias_pins_the_destination_during_deployment() {
     fs::write(
         &fixture.ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\nexit 99\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\nproxycommand ssh -W %%h:%%p gateway.example.test\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\nexit 99\n",
             ssh_config.display(),
             marker.display()
         ),
@@ -319,9 +319,10 @@ async fn approved_alias_pins_the_destination_during_deployment() {
     assert_eq!(requests[0].host(), "server-a.example.test");
     assert_eq!(requests[0].user(), Some("alice"));
     assert_eq!(requests[0].port(), 2222);
+    assert_eq!(requests[0].proxy_command(), Some("ssh -W %h:%p gateway.example.test"));
     let effective = fs::read_to_string(marker).unwrap();
     assert!(effective.lines().any(|line| line == "hostname server-a.example.test"));
-    assert!(effective.lines().any(|line| line == "hostkeyalias server-a.example.test"));
+    assert!(effective.lines().any(|line| line == "hostkeyalias server-b.example.test"));
     assert!(effective.lines().any(|line| line == "user alice"));
     assert!(effective.lines().any(|line| line == "port 2222"));
     assert!(effective.lines().any(|line| line.starts_with("proxycommand ssh -W ")));
@@ -361,6 +362,35 @@ async fn changed_alias_requires_new_consent_before_deployment() {
     )
     .await;
     assert!(matches!(result, Err(RemoteConnectError::ConsentMissing)));
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn changed_proxy_route_requires_new_consent_before_deployment() {
+    let fixture = Fixture::new();
+    let marker = fixture.ssh_marker();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\nproxycommand ssh -W %%h:%%p gateway-b\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let approved_target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT)
+        .unwrap()
+        .with_proxy_command(Some("ssh -W %h:%p gateway-a".to_owned()))
+        .unwrap();
+    let approved_request = providers_remote::daemon_deployment_consent_request(
+        approved_target,
+        std::slice::from_ref(&artifact),
+    )
+    .unwrap();
+    let grant = RemoteDeploymentConsentGrant::approve(&approved_request, GRANTED_AT).unwrap();
+    let error = attempt(&fixture, vec![artifact], Arc::new(Recorded(grant))).await;
+    assert!(matches!(error, RemoteConnectError::ConsentMissing));
     assert!(!marker.exists());
 }
 
@@ -427,6 +457,8 @@ async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts(
         known_hosts: fixture.known_hosts.clone(),
         intent: fixture.intent(),
         pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
     };
     let outcome = discover_ssh_host(&staging, &token).await;
     match &outcome {

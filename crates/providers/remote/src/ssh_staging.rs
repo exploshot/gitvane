@@ -43,6 +43,8 @@ pub struct SshStagingConfig {
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
     pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -52,6 +54,8 @@ struct Trust {
     user: Option<String>,
     port: u16,
     pinned_host: Option<String>,
+    pinned_proxy_command: Option<String>,
+    pinned_proxy_jump: Option<String>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -488,6 +492,8 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
         pinned_host: config.pinned_host.clone(),
+        pinned_proxy_command: config.pinned_proxy_command.clone(),
+        pinned_proxy_jump: config.pinned_proxy_jump.clone(),
     })
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
@@ -500,7 +506,12 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
     if let Some(host) = &trust.pinned_host {
-        add_pinned_host(&mut command, host);
+        add_pinned_host(
+            &mut command,
+            host,
+            trust.pinned_proxy_command.as_deref(),
+            trust.pinned_proxy_jump.as_deref(),
+        );
     }
     add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {
@@ -604,6 +615,8 @@ impl StagedDaemon {
             user: trust.user.clone(),
             port: trust.port,
             pinned_host: trust.pinned_host.clone(),
+            pinned_proxy_command: trust.pinned_proxy_command.clone(),
+            pinned_proxy_jump: trust.pinned_proxy_jump.clone(),
             graceful_timeout: OWNER_GRACE,
         })
     }

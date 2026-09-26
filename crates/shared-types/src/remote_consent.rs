@@ -3,6 +3,7 @@ use crate::daemon_artifact::{
 };
 use crate::remote_connect::{ssh_label, valid_ssh_host, USER_BYTES};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError as Error;
 use specta::Type;
 
@@ -14,6 +15,7 @@ pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
 pub const REMOTE_CONSENT_RUNTIME_PATH: &str = "/tmp/gv-<remote account uid>";
 const CONSENT_KEY_SCHEME: &str = "ssh";
 const CONSENT_KEY_SEPARATOR: char = '|';
+const PROXY_COMMAND_BYTES: usize = 2048;
 const RUNS_AS_INVOKING_SSH_USER: bool = true;
 const STAGING_REMOVED_AFTER_LAUNCH: bool = true;
 const STAGING_MAY_REMAIN_AFTER_INTERRUPTED_UPLOAD: bool = true;
@@ -24,25 +26,62 @@ fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }
 }
 
-fn consent_key(host: &str, user: Option<&str>, port: u16) -> String {
+fn consent_key(
+    host: &str,
+    user: Option<&str>,
+    port: u16,
+    proxy_command: Option<&str>,
+    proxy_jump: Option<&str>,
+) -> String {
     let scheme = CONSENT_KEY_SCHEME;
     let separator = CONSENT_KEY_SEPARATOR;
-    match user {
-        Some(user) => {
-            format!("{scheme}{separator}{host}{separator}{user}{separator}{port}")
+    let user = match user {
+        Some(user) => user,
+        None => "",
+    };
+    let base = format!("{scheme}{separator}{host}{separator}{user}{separator}{port}");
+    match (proxy_command, proxy_jump) {
+        (None, None) => base,
+        (command, jump) => {
+            let mut hash = Sha256::new();
+            if let Some(command) = command {
+                hash.update(command.as_bytes());
+            }
+            hash.update([0]);
+            if let Some(jump) = jump {
+                hash.update(jump.as_bytes());
+            }
+            let digest = hash.finalize();
+            format!("{base}{separator}{digest:x}")
         }
-        None => format!("{scheme}{separator}{host}{separator}{separator}{port}"),
     }
 }
 
-fn valid_destination(host: &str, user: Option<&str>, port: u16) -> Result<()> {
+fn valid_destination(
+    host: &str,
+    user: Option<&str>,
+    port: u16,
+    proxy_command: Option<&str>,
+    proxy_jump: Option<&str>,
+) -> Result<()> {
     if !valid_ssh_host(host) {
         return Err(invalid("host"));
     }
     if user.is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
-    if consent_key(host, user, port).len() > MAX_REMOTE_CONSENT_KEY_BYTES {
+    if proxy_command.is_some_and(|command| {
+        command.len() > PROXY_COMMAND_BYTES || command.chars().any(char::is_control)
+    }) {
+        return Err(invalid("proxyCommand"));
+    }
+    if proxy_jump
+        .is_some_and(|jump| jump.len() > PROXY_COMMAND_BYTES || jump.chars().any(char::is_control))
+    {
+        return Err(invalid("proxyJump"));
+    }
+    if consent_key(host, user, port, proxy_command, proxy_jump).len() > MAX_REMOTE_CONSENT_KEY_BYTES
+    {
         return Err(invalid("host"));
     }
     Ok(())
@@ -55,6 +94,10 @@ pub struct RemoteDeploymentTarget {
     host: String,
     user: Option<String>,
     port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proxy_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proxy_jump: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -63,6 +106,10 @@ struct WireDeploymentTarget {
     host: String,
     user: Option<String>,
     port: u16,
+    #[serde(default)]
+    proxy_command: Option<String>,
+    #[serde(default)]
+    proxy_jump: Option<String>,
 }
 impl TryFrom<WireDeploymentTarget> for RemoteDeploymentTarget {
     type Error = Error;
@@ -70,12 +117,20 @@ impl TryFrom<WireDeploymentTarget> for RemoteDeploymentTarget {
         if wire.schema_version != REMOTE_CONSENT_SCHEMA_VERSION {
             return Err(invalid("schemaVersion"));
         }
-        valid_destination(&wire.host, wire.user.as_deref(), wire.port)?;
+        valid_destination(
+            &wire.host,
+            wire.user.as_deref(),
+            wire.port,
+            wire.proxy_command.as_deref(),
+            wire.proxy_jump.as_deref(),
+        )?;
         Ok(Self {
             schema_version: wire.schema_version,
             host: wire.host,
             user: wire.user,
             port: wire.port,
+            proxy_command: wire.proxy_command,
+            proxy_jump: wire.proxy_jump,
         })
     }
 }
@@ -86,7 +141,37 @@ impl RemoteDeploymentTarget {
             host,
             user,
             port,
+            proxy_command: None,
+            proxy_jump: None,
         })
+    }
+    pub fn with_proxy_command(mut self, command: Option<String>) -> Result<Self> {
+        valid_destination(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            command.as_deref(),
+            self.proxy_jump.as_deref(),
+        )?;
+        self.proxy_command = command;
+        Ok(self)
+    }
+    pub fn proxy_command(&self) -> Option<&str> {
+        self.proxy_command.as_deref()
+    }
+    pub fn with_proxy_jump(mut self, jump: Option<String>) -> Result<Self> {
+        valid_destination(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            self.proxy_command.as_deref(),
+            jump.as_deref(),
+        )?;
+        self.proxy_jump = jump;
+        Ok(self)
+    }
+    pub fn proxy_jump(&self) -> Option<&str> {
+        self.proxy_jump.as_deref()
     }
     pub fn host(&self) -> &str {
         &self.host
@@ -98,7 +183,13 @@ impl RemoteDeploymentTarget {
         self.port
     }
     pub fn consent_key(&self) -> String {
-        consent_key(&self.host, self.user.as_deref(), self.port)
+        consent_key(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            self.proxy_command.as_deref(),
+            self.proxy_jump.as_deref(),
+        )
     }
 }
 
@@ -158,6 +249,10 @@ pub struct RemoteDeploymentConsentRequest {
     host: String,
     user: Option<String>,
     port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy_jump: Option<String>,
     remote_staging_path: String,
     remote_executable_name: String,
     remote_runtime_path: String,
@@ -177,6 +272,8 @@ impl RemoteDeploymentConsentRequest {
             host: target.host,
             user: target.user,
             port: target.port,
+            proxy_command: target.proxy_command,
+            proxy_jump: target.proxy_jump,
             remote_staging_path: REMOTE_CONSENT_STAGING_PATH.to_owned(),
             remote_executable_name: REMOTE_CONSENT_EXECUTABLE_NAME.to_owned(),
             remote_runtime_path: REMOTE_CONSENT_RUNTIME_PATH.to_owned(),
@@ -196,6 +293,12 @@ impl RemoteDeploymentConsentRequest {
     pub fn port(&self) -> u16 {
         self.port
     }
+    pub fn proxy_command(&self) -> Option<&str> {
+        self.proxy_command.as_deref()
+    }
+    pub fn proxy_jump(&self) -> Option<&str> {
+        self.proxy_jump.as_deref()
+    }
     pub fn artifacts(&self) -> &[RemoteConsentArtifact] {
         &self.artifacts
     }
@@ -203,7 +306,13 @@ impl RemoteDeploymentConsentRequest {
         &self.remote_staging_path
     }
     pub fn consent_key(&self) -> String {
-        consent_key(&self.host, self.user.as_deref(), self.port)
+        consent_key(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            self.proxy_command.as_deref(),
+            self.proxy_jump.as_deref(),
+        )
     }
 }
 
@@ -214,6 +323,10 @@ pub struct RemoteDeploymentConsentGrant {
     pub host: String,
     pub user: Option<String>,
     pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_jump: Option<String>,
     pub artifacts: Vec<RemoteConsentArtifact>,
     pub granted_at_unix_seconds: i64,
 }
@@ -227,6 +340,8 @@ impl RemoteDeploymentConsentGrant {
             host: request.host.clone(),
             user: request.user.clone(),
             port: request.port,
+            proxy_command: request.proxy_command.clone(),
+            proxy_jump: request.proxy_jump.clone(),
             artifacts: request.artifacts.clone(),
             granted_at_unix_seconds,
         };
@@ -237,7 +352,13 @@ impl RemoteDeploymentConsentGrant {
         if self.schema_version != REMOTE_CONSENT_SCHEMA_VERSION {
             return Err(invalid("schemaVersion"));
         }
-        valid_destination(&self.host, self.user.as_deref(), self.port)?;
+        valid_destination(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            self.proxy_command.as_deref(),
+            self.proxy_jump.as_deref(),
+        )?;
         validate_artifacts(&self.artifacts)?;
         if self.granted_at_unix_seconds <= 0 {
             return Err(invalid("grantedAtUnixSeconds"));
@@ -245,13 +366,24 @@ impl RemoteDeploymentConsentGrant {
         Ok(())
     }
     pub fn consent_key(&self) -> String {
-        consent_key(&self.host, self.user.as_deref(), self.port)
+        consent_key(
+            &self.host,
+            self.user.as_deref(),
+            self.port,
+            self.proxy_command.as_deref(),
+            self.proxy_jump.as_deref(),
+        )
     }
     pub fn authorizes(&self, request: &RemoteDeploymentConsentRequest) -> bool {
         if self.validate().is_err() || validate_artifacts(&request.artifacts).is_err() {
             return false;
         }
-        if self.host != request.host || self.user != request.user || self.port != request.port {
+        if self.host != request.host
+            || self.user != request.user
+            || self.port != request.port
+            || self.proxy_command != request.proxy_command
+            || self.proxy_jump != request.proxy_jump
+        {
             return false;
         }
         request

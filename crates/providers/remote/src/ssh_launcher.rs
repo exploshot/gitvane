@@ -27,6 +27,8 @@ pub struct SshLauncherConfig {
     pub user: Option<String>,
     pub port: u16,
     pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
     pub graceful_timeout: Duration,
 }
 pub struct SshLauncherOutput {
@@ -262,7 +264,12 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
     if let Some(host) = &config.pinned_host {
-        add_pinned_host(&mut command, host);
+        add_pinned_host(
+            &mut command,
+            host,
+            config.pinned_proxy_command.as_deref(),
+            config.pinned_proxy_jump.as_deref(),
+        );
     }
     add_port(&mut command, config.port);
     if let Some(user) = &config.user {

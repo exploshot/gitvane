@@ -23,6 +23,12 @@ const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
 const MAX_STORE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_SESSIONS: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const REMOTE_RESPONSE_ENVELOPE_BYTES: usize = 1024 * 1024;
+const MAX_JSON_BYTES_PER_TEXT_BYTE: usize = 6;
+const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPONSE_BYTES
+    - MAX_RESPONSE_BYTES
+    - REMOTE_RESPONSE_ENVELOPE_BYTES)
+    / MAX_JSON_BYTES_PER_TEXT_BYTE;
 const MAX_PAGE_NODES: u32 = 5_000;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
@@ -468,6 +474,9 @@ pub fn render_stock_log(
         return Err(Error::Validation {
             reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });
+    }
+    if output.stdout.len() > MAX_RENDERED_LOG_BYTES {
+        return Err(invalid("rendered log exceeds the remote response budget"));
     }
     String::from_utf8(output.stdout)
         .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })

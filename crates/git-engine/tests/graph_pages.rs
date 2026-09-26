@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
-use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter};
+use git_engine::{render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter};
 use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
@@ -13,6 +13,8 @@ const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
+const OVERSIZED_LOG_COMMITS: usize = 8;
+const OVERSIZED_LOG_MESSAGE_BYTES: usize = 900 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -79,6 +81,32 @@ fn collect_pages(
             .unwrap();
     }
     nodes
+}
+
+#[test]
+fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
+    let fixture = Fixture::new();
+    let message = "x".repeat(OVERSIZED_LOG_MESSAGE_BYTES);
+    let mut parent = None;
+    for index in 0..OVERSIZED_LOG_COMMITS {
+        let parents: Vec<Oid> = parent.into_iter().collect();
+        parent = Some(fixture.commit(index as i64, &parents, &message));
+    }
+    let tip = parent.unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let result = render_stock_log(
+        fixture.path(),
+        true,
+        false,
+        OVERSIZED_LOG_COMMITS,
+        0,
+        &[tip.to_string()],
+        &[],
+        &LogFilter::default(),
+    );
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason.contains("response budget"))
+    );
 }
 
 #[test]

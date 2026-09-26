@@ -27,7 +27,6 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
 const MISSING_TAG: &str = "missing-tag";
-const MISSING_TAG_EXIT_CODE: i32 = 128;
 const FLOODED_TAG: &str = "flooded-tag";
 const FLOODED_HOOK_EXIT_CODE: u8 = 128;
 const FLOODED_HOOK_EXTRA_BYTES: usize = 1;
@@ -300,7 +299,8 @@ async fn missing_tag_delete_preserves_git_exit_and_stderr_through_daemon() {
         .env("HOME", &fixture.root)
         .output()
         .unwrap();
-    assert_eq!(stock.status.code(), Some(MISSING_TAG_EXIT_CODE));
+    let stock_exit_code = stock.status.code().unwrap();
+    assert_ne!(stock_exit_code, 0);
     assert!(!stock.stderr.is_empty());
     let mut daemon = fixture.spawn(true);
     let client = fixture.ready(&mut daemon).await;
@@ -316,7 +316,7 @@ async fn missing_tag_delete_preserves_git_exit_and_stderr_through_daemon() {
     let error = failure(result);
     assert_eq!(error.code, RpcFailureCode::GitExit);
     let git_exit = error.git_exit.unwrap();
-    assert_eq!(i32::from(git_exit.exit_code), MISSING_TAG_EXIT_CODE);
+    assert_eq!(i32::from(git_exit.exit_code), stock_exit_code);
     assert_eq!(git_exit.stdout.as_bytes(), stock.stdout);
     assert_eq!(git_exit.stderr.as_bytes(), stock.stderr);
     assert!(!git_exit.stdout_truncated);

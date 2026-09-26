@@ -244,9 +244,8 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
 
     const RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
     const HOOK_OUTPUT_BYTES: usize = RETAINED_OUTPUT_BYTES + 1;
+    const HOOK_STREAMS: usize = 2;
     const TAG: &str = "flooded-tag";
-    const GIT_EXIT_CODE: u8 = 128;
-    const STDOUT_TRUNCATION_MARKER: &str = "[git stdout truncated: bytes omitted]";
     const STDERR_TRUNCATION_MARKER: &str = "[git stderr truncated: bytes omitted]";
 
     let fixture = common::repository();
@@ -263,14 +262,12 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     let stock =
         Command::new("git").args(["tag", "-d", TAG]).current_dir(&fixture.path).output().unwrap();
-    assert_eq!(stock.status.code(), Some(i32::from(GIT_EXIT_CODE)));
-    assert!(stock.stdout.len() > RETAINED_OUTPUT_BYTES);
-    assert!(stock.stderr.len() > RETAINED_OUTPUT_BYTES);
-    let retained_stdout =
-        String::from_utf8(stock.stdout[..RETAINED_OUTPUT_BYTES].to_vec()).unwrap();
+    let git_exit_code = u8::try_from(stock.status.code().unwrap()).unwrap();
+    assert_ne!(git_exit_code, 0);
+    assert!(stock.stdout.is_empty());
+    assert!(stock.stderr.len() > HOOK_STREAMS * HOOK_OUTPUT_BYTES);
     let retained_stderr =
         String::from_utf8(stock.stderr[..RETAINED_OUTPUT_BYTES].to_vec()).unwrap();
-    assert!(retained_stdout.bytes().all(|byte| byte == b'x'));
     assert!(retained_stderr.bytes().all(|byte| byte == b'x'));
     let response = RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,
@@ -284,17 +281,79 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
             message: ProtocolText::try_from("Git command failed".to_owned()).unwrap(),
             data: None,
             git_exit: Some(RemoteGitExit {
-                exit_code: GIT_EXIT_CODE,
-                stdout: retained_stdout.clone(),
+                exit_code: git_exit_code,
+                stdout: String::new(),
                 stderr: retained_stderr.clone(),
-                stdout_truncated: true,
+                stdout_truncated: false,
                 stderr_truncated: true,
             }),
         },
     };
     let failure = Failure::from_rpc(response);
-    assert_eq!(failure.exit_code(), GIT_EXIT_CODE);
+    assert_eq!(failure.exit_code(), git_exit_code);
+    let (stdout, stderr) = failure.git_output().unwrap();
+    assert_eq!(stdout, "");
+    assert_eq!(stderr, format!("{retained_stderr}\n{STDERR_TRUNCATION_MARKER}\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_git_exit_marks_stdout_omitted_after_prefix() {
+    use gitvane_cli::reply::Failure;
+    use shared_types::remote_protocol::{
+        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
+        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
+        REMOTE_PROTOCOL_VERSION,
+    };
+    use std::process::Command;
+
+    const RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
+    const RESOLVED_REVISION: &str = "HEAD";
+    const MISSING_REVISION: &str = "missing-revision";
+    const STDOUT_TRUNCATION_MARKER: &str = "[git stdout truncated: bytes omitted]";
+
+    let fixture = common::repository();
+    let resolved_line = format!("{}\n", fixture.head);
+    let revisions = RETAINED_OUTPUT_BYTES / resolved_line.len() + 1;
+    let stock = Command::new("git")
+        .arg("rev-parse")
+        .args(std::iter::repeat_n(RESOLVED_REVISION, revisions))
+        .arg(MISSING_REVISION)
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    let git_exit_code = u8::try_from(stock.status.code().unwrap()).unwrap();
+    assert_ne!(git_exit_code, 0);
+    assert!(stock.stdout.len() > RETAINED_OUTPUT_BYTES);
+    assert!(!stock.stderr.is_empty());
+    assert!(stock.stderr.len() <= RETAINED_OUTPUT_BYTES);
+    let retained_stdout =
+        String::from_utf8(stock.stdout[..RETAINED_OUTPUT_BYTES].to_vec()).unwrap();
+    assert!(resolved_line.repeat(revisions).starts_with(&retained_stdout));
+    let stock_stderr = String::from_utf8(stock.stderr).unwrap();
+    let response = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::GitExit,
+            message: ProtocolText::try_from("Git command failed".to_owned()).unwrap(),
+            data: None,
+            git_exit: Some(RemoteGitExit {
+                exit_code: git_exit_code,
+                stdout: retained_stdout.clone(),
+                stderr: stock_stderr.clone(),
+                stdout_truncated: true,
+                stderr_truncated: false,
+            }),
+        },
+    };
+    let failure = Failure::from_rpc(response);
+    assert_eq!(failure.exit_code(), git_exit_code);
     let (stdout, stderr) = failure.git_output().unwrap();
     assert_eq!(stdout, format!("{retained_stdout}\n{STDOUT_TRUNCATION_MARKER}\n"));
-    assert_eq!(stderr, format!("{retained_stderr}\n{STDERR_TRUNCATION_MARKER}\n"));
+    assert_eq!(stderr, stock_stderr);
 }

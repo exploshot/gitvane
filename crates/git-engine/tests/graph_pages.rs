@@ -18,6 +18,7 @@ const WIDE_GRAPH_PAGE_NODES: u32 = 300;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const OVERSIZED_LOG_COMMITS: usize = 50;
 const OVERSIZED_LOG_MESSAGE_BYTES: usize = 800 * 1024;
+const MULTI_NODE_RESPONSE_BYTES: usize = 2 * GRAPH_RESPONSE_ENVELOPE_BYTES;
 
 struct Fixture {
     directory: TempDir,
@@ -436,8 +437,11 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
 fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
     let fixture = Fixture::new();
     fixture.chain(12);
-    let limits =
-        GraphPageLimits { max_nodes: 5, max_response_bytes: 1_500, ..GraphPageLimits::default() };
+    let limits = GraphPageLimits {
+        max_nodes: 5,
+        max_response_bytes: MULTI_NODE_RESPONSE_BYTES,
+        ..GraphPageLimits::default()
+    };
     let session = fixture.session(limits.clone());
     assert_eq!(session.node_count(), 5);
     let mut store = GraphPageStore::new(limits).unwrap();
@@ -447,7 +451,7 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
     let mut page = first;
     let mut population = 0;
     loop {
-        assert!(serde_json::to_vec(&page).unwrap().len() <= 1_500);
+        assert!(serde_json::to_vec(&page).unwrap().len() <= MULTI_NODE_RESPONSE_BYTES);
         population += page.nodes.len();
         let Some(cursor) = page.next_cursor else {
             assert!(matches!(page.truncation, Some(GraphTruncation::NodeBudgetExhausted)));

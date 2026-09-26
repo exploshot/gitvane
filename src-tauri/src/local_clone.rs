@@ -218,10 +218,12 @@ pub async fn start_local_clone(
         .await
         .map_err(IpcError::from)?;
     let publish = window_publisher(window);
-    registry
-        .inner()
-        .start_with_store(request, publish, consent, Arc::clone(sql_store.inner()))
-        .map_err(IpcError::from)
+    let registry = Arc::clone(registry.inner());
+    let sql_store = Arc::clone(sql_store.inner());
+    crate::ipc::blocking_ipc(move || {
+        registry.start_with_store(request, publish, consent, sql_store)
+    })
+    .await
 }
 
 #[tauri::command]

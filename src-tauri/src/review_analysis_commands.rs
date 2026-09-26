@@ -30,7 +30,7 @@ use shared_types::{
 use tauri::{ipc::Channel, State};
 
 use crate::error::IpcError;
-use crate::ipc::blocking_store;
+use crate::ipc::blocking_ipc;
 use crate::ipc::dispatch::managed_review::{
     checked_review_file_diff, fetch_missing_review_commits, list_remotes, managed_request,
     missing_review_commits, RemoteEntry, ReviewCommitFetch,
@@ -118,7 +118,7 @@ async fn stored_review_order_rules(
     store: &Arc<store::SqlStore>,
 ) -> Result<ReviewOrderRules, IpcError> {
     let store = Arc::clone(store);
-    match blocking_store(move || store::get_app_settings(store.as_ref())).await? {
+    match blocking_ipc(move || store::get_app_settings(store.as_ref())).await? {
         Some(settings) => Ok(settings.review_order),
         None => Ok(ReviewOrderRules::default()),
     }

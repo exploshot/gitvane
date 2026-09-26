@@ -75,12 +75,14 @@ pub fn record_repository_scope(
     dispatch::grant_repository_to_scope(identity, canonical, GrantSource::UserDialog)
 }
 
-pub(crate) async fn blocking_store<T: Send + 'static>(
+const BLOCKING_IPC_TASK_FAILED: &str = "blocking IPC task failed";
+
+pub async fn blocking_ipc<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
 ) -> Result<T, IpcError> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| shared_errors::Error::Ipc { detail: "durable store task failed".to_owned() })?
+        .map_err(|_| shared_errors::Error::Ipc { detail: BLOCKING_IPC_TASK_FAILED.to_owned() })?
         .map_err(IpcError::from)
 }
 const OPEN_WORKDIR_FILE_FAILED: &str =
@@ -1370,7 +1372,7 @@ pub async fn get_account_registry(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AccountRegistry, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    match blocking_store(move || store::get_account_registry(sql_store.as_ref())).await? {
+    match blocking_ipc(move || store::get_account_registry(sql_store.as_ref())).await? {
         Some(registry) => Ok(registry),
         None => Ok(AccountRegistry::empty()),
     }
@@ -1383,7 +1385,7 @@ pub async fn put_account_registry(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || store::put_account_registry(sql_store.as_ref(), &registry)).await
+    blocking_ipc(move || store::put_account_registry(sql_store.as_ref(), &registry)).await
 }
 
 #[tauri::command]
@@ -1392,7 +1394,7 @@ pub async fn get_app_settings(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AppSettings, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    match blocking_store(move || store::get_app_settings(sql_store.as_ref())).await? {
+    match blocking_ipc(move || store::get_app_settings(sql_store.as_ref())).await? {
         Some(settings) => Ok(settings),
         None => Ok(AppSettings::default()),
     }
@@ -1406,7 +1408,7 @@ pub async fn save_app_settings(
 ) -> Result<(), IpcError> {
     settings.review_order.validated()?;
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || store::put_app_settings(sql_store.as_ref(), &settings)).await
+    blocking_ipc(move || store::put_app_settings(sql_store.as_ref(), &settings)).await
 }
 
 #[tauri::command]
@@ -1415,7 +1417,7 @@ pub async fn get_workspace_session(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<WorkspaceSession>, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || store::get_workspace_session(sql_store.as_ref())).await
+    blocking_ipc(move || store::get_workspace_session(sql_store.as_ref())).await
 }
 
 #[tauri::command]
@@ -1425,7 +1427,7 @@ pub async fn save_workspace_session(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || store::put_workspace_session(sql_store.as_ref(), &session)).await
+    blocking_ipc(move || store::put_workspace_session(sql_store.as_ref(), &session)).await
 }
 
 #[tauri::command]
@@ -2038,14 +2040,14 @@ pub async fn open_repository(
     let path = selected.into_path().map_err(|_| shared_errors::Error::Validation {
         reason: REPOSITORY_SELECTION_NOT_A_PATH.to_string(),
     })?;
-    let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-        operation: OPEN_REPOSITORY_OPERATION,
-        path: Some(path),
-        detail: error.to_string(),
-    })?;
-    let identity = dispatch::repository_identity_from_directory(&canonical)?;
     let sql_store = Arc::clone(sql_store.inner());
-    let canonical = blocking_store(move || {
+    let canonical = blocking_ipc(move || {
+        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+            operation: OPEN_REPOSITORY_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+        let identity = dispatch::repository_identity_from_directory(&canonical)?;
         record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
         Ok(canonical)
     })
@@ -2056,19 +2058,19 @@ pub async fn open_repository(
 #[tauri::command]
 #[specta::specta]
 pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcError> {
-    let canonical =
-        std::path::Path::new(&path).canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
-            path: Some(path.into()),
-            detail: error.to_string(),
+    blocking_ipc(move || {
+        let canonical = std::path::Path::new(&path).canonicalize().map_err(|error| {
+            shared_errors::Error::Repo {
+                operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
+                path: Some(path.into()),
+                detail: error.to_string(),
+            }
         })?;
-    canonical
-        .into_os_string()
-        .into_string()
-        .map_err(|_| shared_errors::Error::Validation {
+        canonical.into_os_string().into_string().map_err(|_| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })
-        .map_err(IpcError::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2077,7 +2079,7 @@ pub async fn list_repository_grants(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<RepositoryGrantList, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || repository_grant_list(sql_store.as_ref())).await
+    blocking_ipc(move || repository_grant_list(sql_store.as_ref())).await
 }
 
 pub fn repository_grant_list(
@@ -2105,7 +2107,7 @@ pub async fn revoke_repository_grant(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<bool, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_store(move || revoke_repository_scope(sql_store.as_ref(), &identity)).await
+    blocking_ipc(move || revoke_repository_scope(sql_store.as_ref(), &identity)).await
 }
 
 pub fn revoke_repository_scope(

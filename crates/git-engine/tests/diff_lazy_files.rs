@@ -74,6 +74,83 @@ fn summary_identity_tracks_effective_diff_attribute_and_driver_binary_setting() 
 }
 
 #[test]
+fn summary_identity_tracks_content_attributes_and_core_settings() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "tracked.txt", "before\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("tracked.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "tracked.txt", "after\n");
+    repo.config().expect("config").set_str("core.autocrlf", "false").expect("baseline autocrlf");
+    repo.config().expect("config").set_str("core.eol", "lf").expect("baseline eol");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let identity = || {
+        let files = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+            .expect("list changed file");
+        assert!(!files.is_empty());
+        files
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some("tracked.txt"))
+            .expect("tracked file")
+            .identity
+            .clone()
+            .expect("file identity")
+    };
+    let plain = identity();
+    for attributes in [
+        "tracked.txt text\n",
+        "tracked.txt eol=lf\n",
+        "tracked.txt crlf\n",
+        "tracked.txt -diff\n",
+        "tracked.txt binary\n",
+        "tracked.txt filter=custom\n",
+    ] {
+        write_file(directory.path(), ".gitattributes", attributes);
+        assert_ne!(identity(), plain, "{attributes}");
+    }
+    write_file(directory.path(), ".gitattributes", "tracked.txt filter=custom\n");
+    let unconfigured_filter = identity();
+    repo.config().expect("config").set_str("filter.custom.clean", "cat").expect("clean filter");
+    assert_ne!(identity(), unconfigured_filter);
+    let configured_filter = identity();
+    repo.config()
+        .expect("config")
+        .set_bool("filter.custom.required", true)
+        .expect("required filter");
+    assert_ne!(identity(), configured_filter);
+    write_file(directory.path(), ".gitattributes", "");
+    assert_eq!(identity(), plain);
+    repo.config().expect("config").set_str("core.autocrlf", "true").expect("autocrlf");
+    assert_ne!(identity(), plain);
+    repo.config().expect("config").set_str("core.autocrlf", "false").expect("reset autocrlf");
+    repo.config().expect("config").set_str("core.eol", "crlf").expect("core eol");
+    assert_ne!(identity(), plain);
+}
+
+#[test]
+fn non_utf8_workdir_path_keeps_lossy_display_and_raw_identity() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let raw_path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"non-utf8-\xff.txt"));
+    std::fs::write(directory.path().join(raw_path), b"before\n").expect("original file");
+    let mut index = repo.index().expect("index");
+    index.add_path(raw_path).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    std::fs::write(directory.path().join(raw_path), b"after\n").expect("changed file");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let files = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+        .expect("list non-UTF-8 path");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].new_path.as_deref(), Some("non-utf8-�.txt"));
+    assert!(files[0].identity.is_some());
+}
+
+#[test]
 fn summary_identity_changes_when_workdir_content_changes_at_the_same_path() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");

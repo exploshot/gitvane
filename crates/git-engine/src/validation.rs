@@ -1,3 +1,4 @@
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Branch, Oid, Repository, RepositoryState};
@@ -106,6 +107,38 @@ pub(crate) fn canonical_existing_repo_path(
     reject_git_directory_path(repo, path, &canonical_target)?;
     reject_non_regular_file(path, &canonical_target)?;
     Ok(canonical_target)
+}
+
+pub(crate) fn canonical_existing_repo_path_raw(
+    repo: &Repository,
+    path_bytes: &[u8],
+) -> Result<PathBuf, Error> {
+    if path_bytes.is_empty() || path_bytes.iter().any(u8::is_ascii_control) {
+        return Err(Error::Validation {
+            reason: "diff path must not be empty or contain control characters".to_string(),
+        });
+    }
+    let path = Path::new(std::ffi::OsStr::from_bytes(path_bytes));
+    if path.is_absolute()
+        || path.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(Error::Validation {
+            reason: "diff path must be relative to the repository root".to_string(),
+        });
+    }
+    let root = canonical_repository_workdir(repo)?;
+    let display = path.to_string_lossy();
+    let target = root.join(path).canonicalize().map_err(|err| Error::Validation {
+        reason: format!("path '{display}' cannot be canonicalized: {err}"),
+    })?;
+    if !target.starts_with(&root) {
+        return Err(Error::Validation {
+            reason: format!("path '{display}' resolves outside the repository root"),
+        });
+    }
+    reject_git_directory_path(repo, &display, &target)?;
+    reject_non_regular_file(&display, &target)?;
+    Ok(target)
 }
 
 fn reject_git_directory_path(

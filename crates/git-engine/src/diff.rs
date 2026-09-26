@@ -14,12 +14,13 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{canonical_existing_repo_path, validated_oid, validated_path},
+    validation::{canonical_existing_repo_path_raw, validated_oid, validated_path},
 };
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
-const DIFF_ATTRIBUTE: &str = "diff";
+const CONTENT_ATTRIBUTES: [&str; 6] = ["text", "eol", "crlf", "diff", "binary", "filter"];
+const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 
 fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
@@ -400,10 +401,10 @@ fn summary_identity(
             FileMode::Blob | FileMode::BlobExecutable | FileMode::BlobGroupWritable
         )
     {
-        let path = new.path().and_then(|path| path.to_str()).ok_or_else(|| Error::Diff {
-            detail: "Diff path cannot be used for content identity".to_string(),
+        let path_bytes = new.path_bytes().ok_or_else(|| Error::Diff {
+            detail: "Diff entry has no path for content identity".to_string(),
         })?;
-        let file = canonical_existing_repo_path(repo, path)?;
+        let file = canonical_existing_repo_path_raw(repo, path_bytes)?;
         let metadata = std::fs::metadata(file).map_err(|error| Error::Diff {
             detail: format!("Diff content identity metadata failed: {error}"),
         })?;
@@ -443,24 +444,52 @@ fn summary_identity(
 }
 
 fn diff_attribute_identity(repo: &Repository, path: &std::path::Path) -> Result<String, Error> {
-    let raw = repo
-        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
-        .map_err(|error| git_err("diff_summary_attribute", error))?;
-    let attribute = AttrValue::from_string(raw);
-    let configured = if let AttrValue::String(driver) = attribute {
-        let config = repo.config().map_err(|error| git_err("diff_summary_config", error))?;
-        let key = format!("diff.{driver}.binary");
-        match config.get_entry(&key) {
-            Ok(entry) => Some(
-                entry.value().map_err(|error| git_err("diff_summary_config", error))?.to_string(),
-            ),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err("diff_summary_config", error)),
+    let mut attributes = Vec::with_capacity(CONTENT_ATTRIBUTES.len());
+    let mut driver = None;
+    let mut filter = None;
+    for name in CONTENT_ATTRIBUTES {
+        let raw = repo
+            .get_attr_bytes(path, name, AttrCheckFlags::FILE_THEN_INDEX)
+            .map_err(|error| git_err("diff_summary_attribute", error))?;
+        let value = AttrValue::from_bytes(raw);
+        if name == "diff" {
+            if let AttrValue::String(value) = value {
+                driver = Some(value.to_string());
+            }
         }
-    } else {
-        None
-    };
-    Ok(format!("{attribute:?}:{configured:?}"))
+        if name == "filter" {
+            if let AttrValue::String(value) = value {
+                filter = Some(value.to_string());
+            }
+        }
+        attributes.push(format!("{name}:{value:?}"));
+    }
+    let config = repo.config().map_err(|error| git_err("diff_summary_config", error))?;
+    let mut settings = Vec::new();
+    for key in CONTENT_CONFIG {
+        settings.push(format!("{key}:{:?}", config_identity_value(&config, key)?));
+    }
+    if let Some(driver) = driver {
+        let key = format!("diff.{driver}.binary");
+        settings.push(format!("{key}:{:?}", config_identity_value(&config, &key)?));
+    }
+    if let Some(filter) = filter {
+        for setting in ["clean", "process", "required"] {
+            let key = format!("filter.{filter}.{setting}");
+            settings.push(format!("{key}:{:?}", config_identity_value(&config, &key)?));
+        }
+    }
+    Ok(format!("{attributes:?}:{settings:?}"))
+}
+
+fn config_identity_value(config: &git2::Config, key: &str) -> Result<Option<String>, Error> {
+    match config.get_entry(key) {
+        Ok(entry) => Ok(Some(
+            entry.value().map_err(|error| git_err("diff_summary_config", error))?.to_string(),
+        )),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err("diff_summary_config", error)),
+    }
 }
 
 pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {

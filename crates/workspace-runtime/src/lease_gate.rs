@@ -260,18 +260,25 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }
-        error @ (LeaseError::StateUnavailable
-        | LeaseError::ForeignOwner
-        | LeaseError::Fenced
-        | LeaseError::RepositoryLeaseClosed { .. }
-        | LeaseError::RepositoryLeasePending { .. }
-        | LeaseError::RepositoryLeaseFenced { .. }
-        | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
+        LeaseError::StateUnavailable => Error::RepositoryLeaseStateUnavailable,
+        LeaseError::RepositoryLeaseClosed { lease_id, fence } => {
+            Error::RepositoryLeaseClosed { lease_id, fence }
+        }
+        LeaseError::RepositoryLeasePending { lease_id, fence } => {
+            Error::RepositoryLeasePending { lease_id, fence }
+        }
+        error @ (LeaseError::Fenced | LeaseError::RepositoryLeaseFenced { .. }) => {
+            Error::RepositoryLeaseFenced { reason: error }
+        }
+        LeaseError::RepositoryLeaseMalformedControlRecord { reason } => {
+            Error::RepositoryLeaseMalformedControlRecord { reason }
+        }
+        LeaseError::NotFound => Error::RepositoryLeaseNotFound,
+        error @ (LeaseError::ForeignOwner
         | LeaseError::Capacity
         | LeaseError::InvalidInput
         | LeaseError::InvalidClock
         | LeaseError::GenerationExhausted
-        | LeaseError::RandomUnavailable
-        | LeaseError::NotFound) => Error::Validation { reason: error.to_string() },
+        | LeaseError::RandomUnavailable) => Error::Validation { reason: error.to_string() },
     }
 }

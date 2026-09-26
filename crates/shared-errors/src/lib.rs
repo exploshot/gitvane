@@ -121,6 +121,18 @@ pub enum Error {
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
+    #[error("repository lease state is unavailable")]
+    RepositoryLeaseStateUnavailable,
+    #[error("repository lease {lease_id} at fence {fence} is closed")]
+    RepositoryLeaseClosed { lease_id: String, fence: u64 },
+    #[error("repository lease {lease_id} at fence {fence} is pending")]
+    RepositoryLeasePending { lease_id: String, fence: u64 },
+    #[error("{reason}")]
+    RepositoryLeaseFenced { reason: LeaseError },
+    #[error("repository lease control record is malformed: {reason}")]
+    RepositoryLeaseMalformedControlRecord { reason: &'static str },
+    #[error("repository lease was not found")]
+    RepositoryLeaseNotFound,
     #[error("agent lease '{lease_id}' was not found in this repository session")]
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]

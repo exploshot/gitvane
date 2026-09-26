@@ -204,6 +204,43 @@ fn linked_worktree_head_moves_do_not_change_a_captured_walk() {
     assert_graph(&get_commit_graph_from_snapshot(&linked_snapshot).unwrap(), &[base, detached]);
 }
 
+#[cfg(unix)]
+#[test]
+fn non_utf8_linked_worktree_gitdir_keeps_its_detached_head_seed() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    fixture.branch("refs/heads/main", base);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    let admin_path = fixture.repo.path().join("worktrees").join("linked");
+    let admin_alias = linked_directory.path().join(std::ffi::OsStr::from_bytes(b"admin-\xff"));
+    std::os::unix::fs::symlink(&admin_path, &admin_alias).unwrap();
+    let mut gitlink = b"gitdir: ".to_vec();
+    gitlink.extend_from_slice(admin_alias.as_os_str().as_bytes());
+    gitlink.push(b'\n');
+    std::fs::write(linked_path.join(".git"), &gitlink).unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+    assert!(!gitlink.is_ascii());
+    assert_eq!(std::fs::read(linked_path.join(".git")).unwrap(), gitlink);
+    assert_eq!(admin_alias.canonicalize().unwrap(), admin_path.canonicalize().unwrap());
+
+    let snapshot = fixture.snapshot();
+    let worktree_tips: Vec<_> =
+        snapshot.tips().iter().filter(|tip| tip.name().starts_with("worktree:")).collect();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert_eq!(worktree_tips.len(), 1);
+    assert_eq!(worktree_tips[0].name(), "worktree:linked:HEAD");
+    assert_eq!(worktree_tips[0].target_oid(), detached.to_string());
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, detached]);
+}
+
 #[test]
 fn prunable_linked_worktree_does_not_block_main_history() {
     let fixture = Fixture::new();

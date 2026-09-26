@@ -90,8 +90,24 @@ fn write_commit(
         .env(COMMITTER_NAME_ENV, &request.author.name)
         .env(COMMITTER_EMAIL_ENV, &request.author.email)
         .stdin(Stdio::null());
-    if std::env::var_os(COMMITTER_DATE_ENV).is_none() {
-        command.env(COMMITTER_DATE_ENV, &date);
+    match request.committer_date.as_deref() {
+        Some(committer_date) => {
+            command.env(COMMITTER_DATE_ENV, committer_date);
+        }
+        None => {
+            command.env(COMMITTER_DATE_ENV, &date);
+        }
+    }
+    match request.author_date.as_deref() {
+        Some(author_date) => {
+            command.env(AUTHOR_DATE_ENV, author_date);
+        }
+        None if amend => {
+            command.env_remove(AUTHOR_DATE_ENV);
+        }
+        None => {
+            command.env(AUTHOR_DATE_ENV, &date);
+        }
     }
     if amend {
         command.arg(AMEND);
@@ -99,9 +115,6 @@ fn write_commit(
         command
             .env(AUTHOR_NAME_ENV, &request.author.name)
             .env(AUTHOR_EMAIL_ENV, &request.author.email);
-        if std::env::var_os(AUTHOR_DATE_ENV).is_none() {
-            command.env(AUTHOR_DATE_ENV, &date);
-        }
     }
     let output = command
         .arg(MESSAGE_FLAG)

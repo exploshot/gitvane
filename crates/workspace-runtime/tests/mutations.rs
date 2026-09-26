@@ -47,6 +47,8 @@ fn commit(message: &str) -> CommitRequest {
             timestamp: 100,
             offset_minutes: 0,
         },
+        author_date: None,
+        committer_date: None,
     }
 }
 

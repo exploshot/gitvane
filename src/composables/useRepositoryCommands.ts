@@ -112,7 +112,7 @@ export function useRepositoryCommands() {
   function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
     if (!message.trim() || !name.trim() || !email.trim() || stagedCount.value === 0 || amend && !repository.status?.headSha) return invalid()
     const date = new Date()
-    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() } }
+    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null }
     return execute(async path => {
       const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
       if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)

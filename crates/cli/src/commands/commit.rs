@@ -15,6 +15,9 @@ const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
 const OFFSET_MINUTES: i32 = 0;
 const TIMESTAMP_OPERATION: &str = "cli_commit_timestamp";
+const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
+const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
+const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
@@ -40,7 +43,12 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         timestamp,
         offset_minutes: OFFSET_MINUTES,
     };
-    let request = CommitRequest { message: args.message, author };
+    let request = CommitRequest {
+        message: args.message,
+        author,
+        author_date: date_override(AUTHOR_DATE_ENV)?,
+        committer_date: date_override(COMMITTER_DATE_ENV)?,
+    };
     let amend = args.amend;
     let operation = if amend {
         MutationOperation::AmendCommit { request }
@@ -68,4 +76,14 @@ fn current_timestamp() -> Result<i64, Failure> {
         detail: error.to_string(),
     })?;
     Ok(seconds)
+}
+
+fn date_override(name: &str) -> Result<Option<String>, Failure> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(Error::Validation { reason: format!("{name}: {INVALID_DATE_ENV}") }.into())
+        }
+    }
 }

@@ -36,7 +36,7 @@ describe('repository commands', () => {
     expect(mocks.createBranch).not.toHaveBeenCalled()
     expect(mocks.createCommit).toHaveBeenCalledWith('/repo', { message: 'message', author: {
       name: 'Reviewer', email: 'reviewer@example.test', timestamp: expect.any(Number), offsetMinutes: expect.any(Number),
-    } })
+    }, authorDate: null, committerDate: null })
     resolve({ status: 'ok', data: { commitOid: sha } })
     expect(await pending).toBe(true)
     expect(refresh).toHaveBeenCalledWith(null)

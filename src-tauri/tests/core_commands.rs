@@ -87,6 +87,8 @@ async fn desktop_commands_stage_commit_amend_and_manage_a_branch() {
             timestamp: 1_700_000_000,
             offset_minutes: 0,
         },
+        author_date: None,
+        committer_date: None,
     };
     let committed = create_commit(repo_path.clone(), request.clone()).await.unwrap();
     assert_eq!(git(path, &["rev-parse", "HEAD"]), committed.commit_oid);

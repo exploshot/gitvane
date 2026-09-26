@@ -118,7 +118,7 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
 fn successful_commit_forwards_hook_output() {
     let output = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg("hook_output_child")
+        .arg("commit::hook_output_child")
         .arg("--nocapture")
         .env(HOOK_OUTPUT_CHILD_ENV, "1")
         .output()

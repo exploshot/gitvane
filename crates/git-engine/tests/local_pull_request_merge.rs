@@ -324,7 +324,7 @@ fn structurally_resolved_desktop_merge_honors_environment_identity() {
     }
 
     let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "structurally_resolved_desktop_merge_honors_environment_identity"])
+        .args(["--exact", "local_pull_request_merge::structurally_resolved_desktop_merge_honors_environment_identity"])
         .env(IDENTITY_OVERRIDE_CHILD, "1")
         .env("GIT_AUTHOR_NAME", OVERRIDE_AUTHOR_NAME)
         .env("GIT_AUTHOR_EMAIL", OVERRIDE_AUTHOR_EMAIL)
@@ -370,7 +370,10 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
 fn desktop_merge_uses_target_worktree_identity_and_hooks() {
     if std::env::var_os(WORKTREE_HOOK_CHILD).is_none() {
         let output = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "desktop_merge_uses_target_worktree_identity_and_hooks"])
+            .args([
+                "--exact",
+                "local_pull_request_merge::desktop_merge_uses_target_worktree_identity_and_hooks",
+            ])
             .env(WORKTREE_HOOK_CHILD, "1")
             .env_remove(HOOK_MARKER_ENV)
             .env_remove("GIT_AUTHOR_NAME")

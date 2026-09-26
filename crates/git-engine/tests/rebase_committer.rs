@@ -184,7 +184,7 @@ fn replay_committer_honors_environment_overrides() {
     let gitvane = Fixture::new();
     let git = Fixture::new();
     let child = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "replay_committer_honors_environment_overrides"])
+        .args(["--exact", "rebase_committer::replay_committer_honors_environment_overrides"])
         .env(ENV_CHILD_PATH, gitvane.path())
         .env("GIT_COMMITTER_NAME", OVERRIDE_NAME)
         .env("GIT_COMMITTER_EMAIL", OVERRIDE_EMAIL)

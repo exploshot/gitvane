@@ -69,6 +69,26 @@ const ENV_KEYS: [&str; 31] = [
     "GIT_SHALLOW_FILE",
 ];
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+const ISOLATED_SSH_TEST: &str = "GITVANE_SSH_TRANSPORT_ISOLATED";
+
+fn isolated_ssh_test(name: &str) -> bool {
+    if std::env::var_os(ISOLATED_SSH_TEST).is_some() {
+        return false;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(ISOLATED_SSH_TEST, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+    true
+}
 
 struct Environment {
     _lock: MutexGuard<'static, ()>,
@@ -257,6 +277,11 @@ fn advance_local(fixture: &BareRemoteFixture) -> git2::Oid {
 
 #[test]
 fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_fetch_downloads_then_checks_publication_and_reports_update",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-fetch-success");
@@ -303,6 +328,10 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
 
 #[test]
 fn ssh_child_does_not_inherit_repository_config_environment() {
+    if isolated_ssh_test("ssh_transport::ssh_child_does_not_inherit_repository_config_environment")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-config-env-scrub");
@@ -339,6 +368,9 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
 
 #[test]
 fn ssh_child_does_not_inherit_repository_namespace() {
+    if isolated_ssh_test("ssh_transport::ssh_child_does_not_inherit_repository_namespace") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-namespace-env-scrub");
@@ -361,6 +393,11 @@ fn ssh_child_does_not_inherit_repository_namespace() {
 
 #[test]
 fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_and_delete_succeed_with_repository_environment_removed",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-push-delete-success");
@@ -451,6 +488,9 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
 
 #[test]
 fn ssh_delete_refuses_stale_expected_remote_oid() {
+    if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
@@ -476,6 +516,10 @@ fn ssh_delete_refuses_stale_expected_remote_oid() {
 
 #[test]
 fn ssh_delete_without_lease_refuses_move_after_pre_push_hook() {
+    if isolated_ssh_test("ssh_transport::ssh_delete_without_lease_refuses_move_after_pre_push_hook")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-delete-unleased-hook-race");
@@ -515,6 +559,11 @@ fn ssh_delete_without_lease_refuses_move_after_pre_push_hook() {
 
 #[test]
 fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-refspec-push");
@@ -545,6 +594,9 @@ fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
 
 #[test]
 fn expected_oid_lease_refuses_a_remote_move_before_upload() {
+    if isolated_ssh_test("ssh_transport::expected_oid_lease_refuses_a_remote_move_before_upload") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-lease-race");
@@ -579,6 +631,9 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
 
 #[test]
 fn ssh_push_and_delete_report_ignored_hook_warnings() {
+    if isolated_ssh_test("ssh_transport::ssh_push_and_delete_report_ignored_hook_warnings") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-ignored-hook-warning");
@@ -618,6 +673,9 @@ fn ssh_push_and_delete_report_ignored_hook_warnings() {
 
 #[test]
 fn ssh_push_reports_remote_hook_rejection() {
+    if isolated_ssh_test("ssh_transport::ssh_push_reports_remote_hook_rejection") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-push-rejected");
@@ -641,6 +699,9 @@ fn ssh_push_reports_remote_hook_rejection() {
 
 #[test]
 fn ssh_push_checkpoint_runs_before_the_user_pre_push_hook() {
+    if isolated_ssh_test("ssh_transport::ssh_push_checkpoint_runs_before_the_user_pre_push_hook") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-user-hook");
@@ -680,6 +741,10 @@ fn ssh_push_checkpoint_runs_before_the_user_pre_push_hook() {
 
 #[test]
 fn user_hook_stderr_cannot_report_an_authentication_failure() {
+    if isolated_ssh_test("ssh_transport::user_hook_stderr_cannot_report_an_authentication_failure")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-hook-stderr");
@@ -706,6 +771,10 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
 
 #[test]
 fn user_hook_stdout_cannot_report_an_authentication_failure() {
+    if isolated_ssh_test("ssh_transport::user_hook_stdout_cannot_report_an_authentication_failure")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-hook-stdout");
@@ -749,6 +818,9 @@ fn user_hook_stdout_cannot_report_an_authentication_failure() {
 
 #[test]
 fn inaccessible_stale_hook_gate_is_a_typed_refusal() {
+    if isolated_ssh_test("ssh_transport::inaccessible_stale_hook_gate_is_a_typed_refusal") {
+        return;
+    }
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
@@ -785,6 +857,10 @@ fn inaccessible_stale_hook_gate_is_a_typed_refusal() {
 
 #[test]
 fn linked_worktree_uses_common_pre_push_hook_and_remote_name() {
+    if isolated_ssh_test("ssh_transport::linked_worktree_uses_common_pre_push_hook_and_remote_name")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-linked-hook");
@@ -839,6 +915,9 @@ fn linked_worktree_uses_common_pre_push_hook_and_remote_name() {
 
 #[test]
 fn disabled_hooks_path_allows_ssh_push() {
+    if isolated_ssh_test("ssh_transport::disabled_hooks_path_allows_ssh_push") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-hooks-disabled");
@@ -861,6 +940,9 @@ fn disabled_hooks_path_allows_ssh_push() {
 
 #[test]
 fn ssh_push_uses_remote_receivepack_configuration() {
+    if isolated_ssh_test("ssh_transport::ssh_push_uses_remote_receivepack_configuration") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-receivepack");
@@ -910,6 +992,9 @@ fn ssh_push_uses_remote_receivepack_configuration() {
 
 #[test]
 fn ssh_fetch_uses_remote_uploadpack_configuration() {
+    if isolated_ssh_test("ssh_transport::ssh_fetch_uses_remote_uploadpack_configuration") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-uploadpack");
@@ -940,6 +1025,11 @@ fn ssh_fetch_uses_remote_uploadpack_configuration() {
 
 #[test]
 fn silent_user_pre_push_hook_can_exceed_the_network_idle_timeout() {
+    if isolated_ssh_test(
+        "ssh_transport::silent_user_pre_push_hook_can_exceed_the_network_idle_timeout",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-slow-user-hook");
@@ -968,6 +1058,11 @@ fn silent_user_pre_push_hook_can_exceed_the_network_idle_timeout() {
 
 #[test]
 fn ssh_push_reports_non_fast_forward_after_advertisement_race() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_reports_non_fast_forward_after_advertisement_race",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-push-race");
@@ -1006,6 +1101,11 @@ fn ssh_push_reports_non_fast_forward_after_advertisement_race() {
 
 #[test]
 fn match_user_port_and_identity_tokens_are_checked_before_transfer() {
+    if isolated_ssh_test(
+        "ssh_transport::match_user_port_and_identity_tokens_are_checked_before_transfer",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1033,6 +1133,9 @@ fn match_user_port_and_identity_tokens_are_checked_before_transfer() {
 
 #[test]
 fn explicit_identity_equal_to_one_default_is_still_checked() {
+    if isolated_ssh_test("ssh_transport::explicit_identity_equal_to_one_default_is_still_checked") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1053,6 +1156,9 @@ fn explicit_identity_equal_to_one_default_is_still_checked() {
 
 #[test]
 fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
+    if isolated_ssh_test("ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1078,6 +1184,9 @@ fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
 
 #[test]
 fn ssh_pull_cancellation_stops_an_active_transfer() {
+    if isolated_ssh_test("ssh_transport::ssh_pull_cancellation_stops_an_active_transfer") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-pull-cancel");
@@ -1115,6 +1224,9 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
 
 #[test]
 fn configured_identity_is_checked_before_the_ssh_transfer() {
+    if isolated_ssh_test("ssh_transport::configured_identity_is_checked_before_the_ssh_transfer") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1135,6 +1247,9 @@ fn configured_identity_is_checked_before_the_ssh_transfer() {
 
 #[test]
 fn missing_configured_identity_does_not_block_ssh_fallback() {
+    if isolated_ssh_test("ssh_transport::missing_configured_identity_does_not_block_ssh_fallback") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1155,6 +1270,10 @@ fn missing_configured_identity_does_not_block_ssh_fallback() {
 
 #[test]
 fn unusable_configured_identity_is_skipped_for_the_next_key() {
+    if isolated_ssh_test("ssh_transport::unusable_configured_identity_is_skipped_for_the_next_key")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1197,6 +1316,9 @@ fn unusable_configured_identity_is_skipped_for_the_next_key() {
 
 #[test]
 fn git_ssh_command_precedes_core_ssh_command() {
+    if isolated_ssh_test("ssh_transport::git_ssh_command_precedes_core_ssh_command") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1230,6 +1352,11 @@ fn git_ssh_command_precedes_core_ssh_command() {
 
 #[test]
 fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
+    if isolated_ssh_test(
+        "ssh_transport::encrypted_key_uses_ssh_askpass_without_copying_git_askpass",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1269,6 +1396,9 @@ fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
 
 #[test]
 fn credential_source_can_veto_ssh_before_the_cli_runs() {
+    if isolated_ssh_test("ssh_transport::credential_source_can_veto_ssh_before_the_cli_runs") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1294,6 +1424,10 @@ fn credential_source_can_veto_ssh_before_the_cli_runs() {
 
 #[test]
 fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
+    if isolated_ssh_test("ssh_transport::agent_policy_pins_the_socket_and_ignores_user_ssh_command")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-agent-policy");
@@ -1320,6 +1454,9 @@ fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
 
 #[test]
 fn agent_policy_preserves_required_host_configuration() {
+    if isolated_ssh_test("ssh_transport::agent_policy_preserves_required_host_configuration") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-agent-host-config");
@@ -1345,6 +1482,9 @@ fn agent_policy_preserves_required_host_configuration() {
 
 #[test]
 fn stale_staging_refs_are_removed_on_the_next_transport() {
+    if isolated_ssh_test("ssh_transport::stale_staging_refs_are_removed_on_the_next_transport") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-stale-staging");
@@ -1358,6 +1498,9 @@ fn stale_staging_refs_are_removed_on_the_next_transport() {
 
 #[test]
 fn ssh_push_proceeds_while_fetch_staging_lock_is_held() {
+    if isolated_ssh_test("ssh_transport::ssh_push_proceeds_while_fetch_staging_lock_is_held") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-staging-busy-push");
@@ -1392,6 +1535,9 @@ fn ssh_push_proceeds_while_fetch_staging_lock_is_held() {
 
 #[test]
 fn stopped_ssh_group_returns_without_hanging() {
+    if isolated_ssh_test("ssh_transport::stopped_ssh_group_returns_without_hanging") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1408,6 +1554,9 @@ fn stopped_ssh_group_returns_without_hanging() {
 
 #[test]
 fn identity_expansions_are_left_for_ssh_to_resolve() {
+    if isolated_ssh_test("ssh_transport::identity_expansions_are_left_for_ssh_to_resolve") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1433,6 +1582,11 @@ fn identity_expansions_are_left_for_ssh_to_resolve() {
 
 #[test]
 fn identity_home_token_uses_account_home_instead_of_environment_home() {
+    if isolated_ssh_test(
+        "ssh_transport::identity_home_token_uses_account_home_instead_of_environment_home",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1450,6 +1604,11 @@ fn identity_home_token_uses_account_home_instead_of_environment_home() {
 
 #[test]
 fn identity_tilde_uses_account_home_instead_of_environment_home() {
+    if isolated_ssh_test(
+        "ssh_transport::identity_tilde_uses_account_home_instead_of_environment_home",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1466,6 +1625,9 @@ fn identity_tilde_uses_account_home_instead_of_environment_home() {
 
 #[test]
 fn multiple_push_urls_are_refused_before_any_upload() {
+    if isolated_ssh_test("ssh_transport::multiple_push_urls_are_refused_before_any_upload") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-multiple-pushurls");
@@ -1509,6 +1671,9 @@ fn multiple_push_urls_are_refused_before_any_upload() {
 
 #[test]
 fn https_remote_with_multiple_push_urls_never_spawns_git() {
+    if isolated_ssh_test("ssh_transport::https_remote_with_multiple_push_urls_never_spawns_git") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("https-multiple-pushurls");
@@ -1546,6 +1711,9 @@ fn https_remote_with_multiple_push_urls_never_spawns_git() {
 
 #[test]
 fn multiple_remote_urls_are_refused_before_any_upload() {
+    if isolated_ssh_test("ssh_transport::multiple_remote_urls_are_refused_before_any_upload") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-multiple-urls");
@@ -1580,6 +1748,9 @@ fn multiple_remote_urls_are_refused_before_any_upload() {
 
 #[test]
 fn empty_push_url_falls_back_to_both_remote_urls() {
+    if isolated_ssh_test("ssh_transport::empty_push_url_falls_back_to_both_remote_urls") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-empty-pushurl");
@@ -1607,6 +1778,9 @@ fn empty_push_url_falls_back_to_both_remote_urls() {
 
 #[test]
 fn fetch_authorizes_the_first_rewritten_remote_url() {
+    if isolated_ssh_test("ssh_transport::fetch_authorizes_the_first_rewritten_remote_url") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-first-fetch-url");
@@ -1634,6 +1808,9 @@ fn fetch_authorizes_the_first_rewritten_remote_url() {
 
 #[test]
 fn push_authorizes_the_push_instead_of_url() {
+    if isolated_ssh_test("ssh_transport::push_authorizes_the_push_instead_of_url") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-rewritten-push-url");
@@ -1665,6 +1842,9 @@ fn push_authorizes_the_push_instead_of_url() {
 
 #[test]
 fn single_push_url_overrides_multiple_fetch_urls() {
+    if isolated_ssh_test("ssh_transport::single_push_url_overrides_multiple_fetch_urls") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-one-push-url");
@@ -1689,6 +1869,9 @@ fn single_push_url_overrides_multiple_fetch_urls() {
 
 #[test]
 fn ssh_fetch_waits_for_a_bounded_staging_lock() {
+    if isolated_ssh_test("ssh_transport::ssh_fetch_waits_for_a_bounded_staging_lock") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-staging-wait");
@@ -1721,6 +1904,9 @@ fn ssh_fetch_waits_for_a_bounded_staging_lock() {
 
 #[test]
 fn stale_hook_gates_are_swept_before_the_next_push() {
+    if isolated_ssh_test("ssh_transport::stale_hook_gates_are_swept_before_the_next_push") {
+        return;
+    }
     assert_eq!(unsafe { libc::geteuid() }, 0, "requires a root test runner");
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
@@ -1769,6 +1955,9 @@ const SSH_TAG_ALREADY_EXISTS: &str = "already exists";
 
 #[test]
 fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
+    if isolated_ssh_test("ssh_transport::ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-tag-refspec");
@@ -1797,6 +1986,11 @@ fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
 
 #[test]
 fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-tag-refused");
@@ -1831,6 +2025,9 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
 
 #[test]
 fn ssh_progress_resets_the_idle_timeout() {
+    if isolated_ssh_test("ssh_transport::ssh_progress_resets_the_idle_timeout") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1849,6 +2046,10 @@ fn ssh_progress_resets_the_idle_timeout() {
 
 #[test]
 fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
+    if isolated_ssh_test("ssh_transport::interactive_ssh_prompt_is_not_killed_by_the_idle_timeout")
+    {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1878,6 +2079,9 @@ fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
 
 #[test]
 fn remote_stderr_cannot_choose_the_local_error_type() {
+    if isolated_ssh_test("ssh_transport::remote_stderr_cannot_choose_the_local_error_type") {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
@@ -1904,6 +2108,9 @@ fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
 
 #[test]
 fn ssh_failures_keep_distinct_causes() {
+    if isolated_ssh_test("ssh_transport::ssh_failures_keep_distinct_causes") {
+        return;
+    }
     assert_ssh_transport_cause(
         "#!/bin/sh\nprintf 'ssh: Could not resolve hostname example.test\\n' >&2\nexit 1\n",
         "transport_dns",
@@ -1928,6 +2135,10 @@ fn ssh_failures_keep_distinct_causes() {
 
 #[test]
 fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
+    if isolated_ssh_test("ssh_transport::interactive_ssh_reads_a_passphrase_from_a_controlling_tty")
+    {
+        return;
+    }
     if let Some(root) = std::env::var_os("GITVANE_TEST_TTY_CHILD") {
         let root = PathBuf::from(root);
         let _environment = Environment::new(&root);
@@ -1980,7 +2191,7 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
     let mut child_command = Command::new(std::env::current_exe().unwrap());
     child_command
         .arg("--exact")
-        .arg("interactive_ssh_reads_a_passphrase_from_a_controlling_tty")
+        .arg("ssh_transport::interactive_ssh_reads_a_passphrase_from_a_controlling_tty")
         .arg("--nocapture")
         .env("GITVANE_TEST_TTY_CHILD", &child_root)
         .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
@@ -2020,6 +2231,11 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
 #[cfg(target_os = "macos")]
 #[test]
 fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
+    if isolated_ssh_test(
+        "ssh_transport::interactive_ssh_grandchild_stopped_before_handoff_completes",
+    ) {
+        return;
+    }
     const STAGE: &str = "GITVANE_TEST_GRANDCHILD_HANDOFF_ROOT";
     const SSH_STAGE: &str = "GITVANE_TEST_GRANDCHILD_HANDOFF_SSH";
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -2046,7 +2262,7 @@ fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
         let ssh = script(
             &root.join("grandchild-ssh"),
             &format!(
-                "#!/bin/sh\n{SSH_STAGE}=1 exec '{}' --exact interactive_ssh_grandchild_stopped_before_handoff_completes --nocapture\n",
+                "#!/bin/sh\n{SSH_STAGE}=1 exec '{}' --exact ssh_transport::interactive_ssh_grandchild_stopped_before_handoff_completes --nocapture\n",
                 executable.display()
             ),
         );
@@ -2126,7 +2342,7 @@ fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .arg("--exact")
-        .arg("interactive_ssh_grandchild_stopped_before_handoff_completes")
+        .arg("ssh_transport::interactive_ssh_grandchild_stopped_before_handoff_completes")
         .arg("--nocapture")
         .env(STAGE, &root)
         .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
@@ -2161,6 +2377,9 @@ fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
 
 #[test]
 fn background_tty_group_does_not_claim_the_foreground() {
+    if isolated_ssh_test("ssh_transport::background_tty_group_does_not_claim_the_foreground") {
+        return;
+    }
     if let Some(root) = std::env::var_os("GITVANE_TEST_BACKGROUND_TTY_CHILD") {
         let root = PathBuf::from(root);
         let _environment = Environment::new(&root);
@@ -2231,7 +2450,7 @@ fn background_tty_group_does_not_claim_the_foreground() {
     let mut child_command = Command::new(std::env::current_exe().unwrap());
     child_command
         .arg("--exact")
-        .arg("background_tty_group_does_not_claim_the_foreground")
+        .arg("ssh_transport::background_tty_group_does_not_claim_the_foreground")
         .arg("--nocapture")
         .env("GITVANE_TEST_BACKGROUND_TTY_CHILD", &child_root)
         .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
@@ -2496,10 +2715,21 @@ fn job_control_case(name: &str, background_prompt: bool) {
 
 #[test]
 fn suspended_ssh_resumed_in_background_keeps_the_shell_foreground() {
-    job_control_case("suspended_ssh_resumed_in_background_keeps_the_shell_foreground", false);
+    if isolated_ssh_test(
+        "ssh_transport::suspended_ssh_resumed_in_background_keeps_the_shell_foreground",
+    ) {
+        return;
+    }
+    job_control_case(
+        "ssh_transport::suspended_ssh_resumed_in_background_keeps_the_shell_foreground",
+        false,
+    );
 }
 
 #[test]
 fn background_passphrase_prompt_stops_until_foregrounded() {
-    job_control_case("background_passphrase_prompt_stops_until_foregrounded", true);
+    if isolated_ssh_test("ssh_transport::background_passphrase_prompt_stops_until_foregrounded") {
+        return;
+    }
+    job_control_case("ssh_transport::background_passphrase_prompt_stops_until_foregrounded", true);
 }

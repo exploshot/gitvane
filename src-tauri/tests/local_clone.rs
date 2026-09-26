@@ -19,7 +19,7 @@ const CLONE_SHIM: &str =
 const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const REPOSITORY_HELPER: &str = "local_clone_repository_helper";
+const REPOSITORY_HELPER: &str = "local_clone::local_clone_repository_helper";
 
 static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 

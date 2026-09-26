@@ -572,6 +572,7 @@ export class Ci {
     return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
+      .withExec([...LANE_POPULATION, 'consolidated'])
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       .stdout()
   }
@@ -847,6 +848,7 @@ export class Ci {
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
+        .withExec([...LANE_POPULATION, 'consolidated'])
         .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])

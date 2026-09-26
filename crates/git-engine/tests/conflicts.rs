@@ -518,7 +518,7 @@ fn resolve_merge_conflicts_preserves_restrictive_umask() {
     if std::env::var_os(UMASK_TEST_CHILD).is_none() {
         let status = Command::new(std::env::current_exe().expect("test executable must be found"))
             .arg("--exact")
-            .arg("resolve_merge_conflicts_preserves_restrictive_umask")
+            .arg("conflicts::resolve_merge_conflicts_preserves_restrictive_umask")
             .arg("--nocapture")
             .env(UMASK_TEST_CHILD, "1")
             .status()

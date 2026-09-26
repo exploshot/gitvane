@@ -17,7 +17,7 @@ use terminal_resume::{handoff_process_group, resume_terminal_stops, terminal_sto
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
-const TEST_NAME: &str = "ssh_grandchild_terminal_access_handoff";
+const TEST_NAME: &str = "ssh_terminal_handoff::ssh_grandchild_terminal_access_handoff";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(3);

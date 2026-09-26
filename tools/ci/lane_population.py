@@ -15,6 +15,22 @@ HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 COMPILER_ARTIFACT = 'compiler-artifact'
+DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
+DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
+CONSOLIDATED_TESTS = {
+    'git-engine': ('git_engine_integration', 1708),
+    'store': ('store_integration', 516),
+    'ngg': ('ngg_integration', 387),
+    'providers': ('providers_integration', 573),
+    'shared-types': ('shared_types_integration', 277),
+    'workspace-runtime': ('workspace_runtime_integration', 231),
+    'gitvane-cli': ('gitvane_cli_integration', 513),
+}
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 243)
+FILTERED_TESTS = {
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1707),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 515),
+}
 
 
 def selected_unit_names(arguments):
@@ -117,6 +133,36 @@ def gated(source, arguments, launcher=None):
     print(f'lane population: {declared} declared tests compiled from {source} ({compiled[0]})')
 
 
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
+    arguments = ['--locked', '-p', package]
+    if features is not None:
+        arguments.extend(['--features', features])
+    arguments.extend(['--test', target, '--', '--list'])
+    if skip is not None:
+        arguments.extend(['--skip', skip])
+    output = cargo(arguments, launcher)
+    names = DISCOVERED_TEST.findall(output)
+    summaries = DISCOVERED_SUMMARY.findall(output)
+    if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
+        raise ValueError(
+            f'{package}: expected {expected} discovered tests, '
+            f'found {len(names)} names and {summaries} summaries'
+        )
+    if len(set(names)) != expected:
+        raise ValueError(f'{package}: discovered test names are not unique')
+    print(f'lane population: {package} discovered {expected} tests')
+
+
+def consolidated(launcher=None):
+    for package, (target, expected) in CONSOLIDATED_TESTS.items():
+        assert_discovered(package, target, expected, launcher=launcher)
+        if package in FILTERED_TESTS:
+            skip, filtered_expected = FILTERED_TESTS[package]
+            assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
+    package, target, features, expected = FEATURE_TESTS
+    assert_discovered(package, target, expected, features=features, launcher=launcher)
+
+
 def main(argv, launcher=None):
     if not argv:
         raise ValueError('lane population requires a mode')
@@ -127,6 +173,10 @@ def main(argv, launcher=None):
         if not rest:
             raise ValueError('gated mode requires the cfg-gated source path')
         gated(rest[0], rest[1:], launcher)
+    elif mode == 'consolidated':
+        if rest:
+            raise ValueError('consolidated mode takes no arguments')
+        consolidated(launcher)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

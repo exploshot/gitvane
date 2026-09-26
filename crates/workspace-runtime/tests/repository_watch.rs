@@ -101,7 +101,7 @@ fn failed_delivery_reports_the_worker_error() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "failed_delivery_retires_subscription_and_owner_can_subscribe_again",
+            "repository_watch::failed_delivery_retires_subscription_and_owner_can_subscribe_again",
             "--nocapture",
         ])
         .output()

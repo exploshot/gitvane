@@ -202,7 +202,7 @@ fn conflict_resumes_in_another_process_and_completes_remaining_steps() {
     let output_directory = tempfile::tempdir().unwrap();
     let output = output_directory.path().join("continued.json");
     let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "restart_continuation_worker", "--nocapture"])
+        .args(["--exact", "rebase_application::restart_continuation_worker", "--nocapture"])
         .env("NGG_REBASE_TEST_SOURCE", fixture.path())
         .env("NGG_REBASE_TEST_PAUSE", serde_json::to_string(&pause).unwrap())
         .env("NGG_REBASE_TEST_OUTPUT", &output)

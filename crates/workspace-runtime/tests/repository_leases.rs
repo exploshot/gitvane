@@ -360,8 +360,10 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let mut child =
-        child("two_process_linked_worktrees_have_one_permit_and_one_typed_refusal", &linked);
+    let mut child = child(
+        "repository_leases::two_process_linked_worktrees_have_one_permit_and_one_typed_refusal",
+        &linked,
+    );
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
     let outcomes = [
@@ -389,7 +391,7 @@ fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
     }
     let (_root, scope, path) = setup();
     let mut child =
-        child("sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds", &path);
+        child("repository_leases::sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds", &path);
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
     assert!(matches!(
@@ -732,7 +734,7 @@ fn first_acquisition_contention_without_established_control_has_no_holder() {
 
     let (_root, scope, path) = setup();
     let mut incumbent = crash_child_at(
-        "first_acquisition_contention_without_established_control_has_no_holder",
+        "repository_leases::first_acquisition_contention_without_established_control_has_no_holder",
         &path,
         ControlBoundWritten,
         CHILD_ACQUIRE,
@@ -767,7 +769,7 @@ fn successor_contention_during_establishment_does_not_name_released_predecessor(
     let predecessor = lease_backend(scope.clone(), &path);
     predecessor.try_acquire(request(&path)).unwrap().release().unwrap();
     let mut successor = crash_child_at(
-        "successor_contention_during_establishment_does_not_name_released_predecessor",
+        "repository_leases::successor_contention_during_establishment_does_not_name_released_predecessor",
         &path,
         RepositoryLockAcquired,
         CHILD_ACQUIRE,
@@ -820,7 +822,7 @@ fn self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset() {
     for phase in required_recovery {
         let (_root, scope, path) = setup();
         kill_at_phase(
-            "self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
+            "repository_leases::self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
             &path,
             phase,
             CHILD_ACQUIRE,
@@ -833,7 +835,7 @@ fn self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset() {
     for phase in may_refuse {
         let (_root, scope, path) = setup();
         kill_at_phase(
-            "self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
+            "repository_leases::self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
             &path,
             phase,
             CHILD_ACQUIRE,
@@ -872,7 +874,7 @@ fn self_exec_transition_crash_matrix_advances_without_foreign_reset() {
         let (_root, scope, path) = setup();
         lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap().release().unwrap();
         kill_at_phase(
-            "self_exec_transition_crash_matrix_advances_without_foreign_reset",
+            "repository_leases::self_exec_transition_crash_matrix_advances_without_foreign_reset",
             &path,
             phase,
             CHILD_ACQUIRE,
@@ -884,7 +886,7 @@ fn self_exec_transition_crash_matrix_advances_without_foreign_reset() {
     {
         let (_root, scope, path) = setup();
         kill_at_phase(
-            "self_exec_transition_crash_matrix_advances_without_foreign_reset",
+            "repository_leases::self_exec_transition_crash_matrix_advances_without_foreign_reset",
             &path,
             phase,
             action,
@@ -918,7 +920,7 @@ fn self_exec_crash_barriers_refuse_regular_file_and_directory_swaps() {
     let moved_lock = root.path().join("moved-lock");
     let foreign = b"foreign lock bytes";
     let mut child = crash_child_at(
-        "self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
+        "repository_leases::self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
         &path,
         LockCreated,
         CHILD_ACQUIRE,
@@ -934,7 +936,7 @@ fn self_exec_crash_barriers_refuse_regular_file_and_directory_swaps() {
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     let control = common.join("gitvane-lease-control");
     let mut child = crash_child_at(
-        "self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
+        "repository_leases::self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
         &path,
         ControlCreated,
         CHILD_ACQUIRE,

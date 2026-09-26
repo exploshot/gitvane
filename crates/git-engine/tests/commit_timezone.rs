@@ -17,7 +17,7 @@ const MESSAGE: &str = "record local author time";
 
 fn isolated_case(case: &str) {
     let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", "author_time_child", "--nocapture"])
+        .args(["--ignored", "--exact", "commit_timezone::author_time_child", "--nocapture"])
         .env(CHILD_CASE, case)
         .env("TZ", TIMEZONE)
         .output()

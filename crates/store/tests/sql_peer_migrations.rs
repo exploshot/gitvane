@@ -97,7 +97,7 @@ fn a_peer_waits_for_the_other_process_migration_lock() {
     flock(&lock, FlockOperation::LockExclusive).expect("parent holds migration lock");
 
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
-        .arg("a_peer_waits_for_the_other_process_migration_lock")
+        .arg("sql_peer_migrations::a_peer_waits_for_the_other_process_migration_lock")
         .arg("--exact")
         .env(CHILD_ROOT, directory.path())
         .spawn()

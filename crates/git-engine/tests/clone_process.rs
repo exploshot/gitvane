@@ -15,7 +15,7 @@ use shared_types::remote_clone::{
 };
 
 const CLONE_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clone-shim.sh");
-const HELPER: &str = "clone_process_repository_helper";
+const HELPER: &str = "clone_process::clone_process_repository_helper";
 const DESTINATION_ENV: &str = "GITVANE_CLONE_DESTINATION";
 const MANIFEST_ENV: &str = "CARGO_MANIFEST_DIR";
 const DESTINATION_NAME: &str = "dest";

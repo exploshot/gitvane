@@ -1,4 +1,6 @@
 from pathlib import Path
+from unittest.mock import patch
+import importlib.util
 import re
 import unittest
 
@@ -14,6 +16,10 @@ EXPECTED_MODULES = {
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
+POPULATION_SPEC = importlib.util.spec_from_file_location(
+    'lane_population', ROOT / 'tools/ci/lane_population.py')
+population = importlib.util.module_from_spec(POPULATION_SPEC)
+POPULATION_SPEC.loader.exec_module(population)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
@@ -32,3 +38,45 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 modules = set(MODULE.findall(main))
                 self.assertEqual(len(modules), expected)
                 self.assertEqual(modules, sources)
+
+    def test_self_spawning_workers_use_their_discovered_names(self):
+        cases = {
+            'crates/git-engine/tests/rebase_application.rs': 'restart_continuation_worker',
+            'crates/git-engine/tests/commit.rs': 'hook_output_child',
+            'crates/git-engine/tests/clone_process.rs': 'clone_process_repository_helper',
+            'crates/store/tests/cache_roles.rs':
+                'cache_roles_are_process_scoped_and_cleanup_retains_live_owner',
+            'crates/workspace-runtime/tests/repository_watch.rs':
+                'failed_delivery_retires_subscription_and_owner_can_subscribe_again',
+            'src-tauri/tests/local_clone.rs': 'local_clone_repository_helper',
+        }
+        self.assertEqual(len(cases), 6)
+        for source, worker in cases.items():
+            with self.subTest(source=source):
+                text = (ROOT / source).read_text()
+                module = Path(source).stem
+                self.assertIn(f'"{module}::{worker}"', text)
+                self.assertNotIn(f'"{worker}"', text)
+
+    def test_ssh_environment_tests_reexec_in_isolated_processes(self):
+        text = (ROOT / 'crates/git-engine/tests/ssh_transport.rs').read_text()
+        tests = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(\) \{', text)
+        wrapped = re.findall(
+            r'(?m)^#\[test\]\nfn (\w+)\(\) \{\n'
+            r'    if isolated_ssh_test\(\s*"ssh_transport::\1"\s*,?\s*\)\s*\{', text)
+        self.assertGreaterEqual(len(tests), 50)
+        self.assertEqual(tests, wrapped)
+        self.assertIn('.env(ISOLATED_SSH_TEST, "1")', text)
+
+    def test_runtime_population_rejects_a_discovered_test_lost_to_filtering(self):
+        output = 'suite::one: test\n1 test, 0 benchmarks\n'
+        with patch.object(population, 'cargo', return_value=output) as cargo:
+            with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
+                population.assert_discovered('sample', 'sample_integration', 2, skip='hidden')
+        cargo.assert_called_once_with(
+            ['--locked', '-p', 'sample', '--test', 'sample_integration',
+             '--', '--list', '--skip', 'hidden'], None)
+
+    def test_runtime_population_is_wired_into_workspace_gate(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)

@@ -33,6 +33,9 @@ const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
     "nonempty store has no schema version; recovery requires review";
+const LEGACY_DURABLE_MIGRATION_OPERATION: &str = "legacy_durable_migration";
+const LEGACY_DURABLE_MIGRATION_DETAIL: &str =
+    "legacy durable state must be imported into SQLite before cache schema upgrade";
 
 pub fn open_in_memory() -> Result<StoreHandle, Error> {
     let database = Database::builder()
@@ -106,6 +109,13 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
             });
         }
         Some(found) if found == SCHEMA_VERSION => {}
+        Some(found) if found <= SCHEMA_VERSION_ISSUE_TRACKERS => {
+            return Err(Error::Store {
+                operation: LEGACY_DURABLE_MIGRATION_OPERATION,
+                table: META_TABLE.name().to_string(),
+                detail: LEGACY_DURABLE_MIGRATION_DETAIL.to_string(),
+            });
+        }
         Some(found) => migrate(&write_txn, found, SCHEMA_VERSION)?,
     }
 

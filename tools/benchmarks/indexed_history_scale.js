@@ -79,7 +79,7 @@
       while (performance.now() - started < seekBudgetMs) {
         await frame()
         if (!document.hasFocus() || document.visibilityState !== 'visible') throw Error('History viewport lost focus or visibility during the seek')
-        const rendered = [...container.querySelectorAll('[data-index-row][data-commit-sha]')]
+        const rendered = [...container.querySelectorAll('[data-index-row][data-index-commit-sha]')]
         const reached = rendered.some(row => Math.abs(Number(row.getAttribute('data-index-row')) - target) <= seekToleranceRows)
         if (!reached) continue
         const milliseconds = performance.now() - started

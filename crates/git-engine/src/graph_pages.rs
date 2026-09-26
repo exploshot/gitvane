@@ -1263,7 +1263,6 @@ fn first_matching_merged_parents(
         WALK_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
         TOPO_ORDER_OPTION.to_owned(),
-        format!("--max-count={}", MAX_GRAPH_PARENT_RECORDS + 1),
     ];
     let matching_command = git_rev_list_command(repo, &options, parents, hidden_refs, filter)?;
     let ancestry_command =
@@ -1356,6 +1355,7 @@ fn read_matching_graph_parents(
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let mut records = HashMap::new();
+    let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
     let mut next_match = if matching.read_line_before(&mut matching_line, deadline)? {
@@ -1372,9 +1372,6 @@ fn read_matching_graph_parents(
                 continue;
             }
             while !records.contains_key(&oid) && !ancestry_done && next_match.is_some() {
-                if records.len() >= MAX_GRAPH_PARENT_RECORDS {
-                    return Err(invalid("filtered graph parent exceeds the page work budget"));
-                }
                 if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
                     ancestry_done = true;
                     break;
@@ -1383,15 +1380,13 @@ fn read_matching_graph_parents(
                 let matched = next_match == Some(record_oid);
                 records.insert(record_oid, (parents, matched));
                 if matched {
+                    matching_order.insert(record_oid, matching_count);
                     next_match = if matching.read_line_before(&mut matching_line, deadline)? {
                         Some(parse_walk_record(&matching_line)?.0)
                     } else {
                         None
                     };
                     matching_count += usize::from(next_match.is_some());
-                    if matching_count > MAX_GRAPH_PARENT_RECORDS {
-                        return Err(invalid("filtered graph parent exceeds the page work budget"));
-                    }
                 }
             }
             let Some((parents, matched)) = records.get(&oid) else {
@@ -1441,7 +1436,15 @@ fn read_matching_graph_parents(
                                 false
                             } else {
                                 uncertain.insert(oid);
-                                false
+                                let candidate_order =
+                                    matching_order.get(match_oid).ok_or_else(|| {
+                                        invalid("filtered graph candidate has no order")
+                                    })?;
+                                let current_order =
+                                    matching_order.get(&current).ok_or_else(|| {
+                                        invalid("filtered graph candidate has no order")
+                                    })?;
+                                candidate_order < current_order
                             }
                         }
                         None => true,
@@ -1463,7 +1466,45 @@ fn read_matching_graph_parents(
     if ancestry_done && next_match.is_some() {
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
-    let uncertain_roots = roots.iter().filter(|root| uncertain.contains(root)).copied().collect();
+    let mut match_owners = HashMap::<Oid, HashSet<Oid>>::new();
+    let mut incomplete_roots = HashSet::new();
+    let mut owner_visits = 0usize;
+    for root in roots {
+        let mut pending = vec![*root];
+        let mut visited = HashSet::new();
+        while let Some(oid) = pending.pop() {
+            if !visited.insert(oid) {
+                continue;
+            }
+            owner_visits += 1;
+            if owner_visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline
+            {
+                return Err(invalid("filtered graph parent exceeds the page time budget"));
+            }
+            match records.get(&oid) {
+                Some((_, true)) => {
+                    match_owners.entry(oid).or_default().insert(*root);
+                }
+                Some((parents, false)) => pending.extend(parents.iter().copied()),
+                None => {
+                    incomplete_roots.insert(*root);
+                }
+            }
+        }
+    }
+    let overlapping_roots = match_owners
+        .values()
+        .filter(|owners| owners.len() > 1)
+        .flat_map(|owners| owners.iter().copied())
+        .collect::<HashSet<_>>();
+    let uncertain_roots = roots
+        .iter()
+        .filter(|root| {
+            uncertain.contains(root)
+                && (overlapping_roots.contains(root) || incomplete_roots.contains(root))
+        })
+        .copied()
+        .collect();
     Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))
 }
 

@@ -131,6 +131,25 @@ enum ReplayResult {
     Paused,
 }
 
+enum SessionFailure {
+    SafeRefusal(Error),
+    Retained(Error),
+}
+
+impl From<Error> for SessionFailure {
+    fn from(error: Error) -> Self {
+        Self::Retained(error)
+    }
+}
+
+impl SessionFailure {
+    fn into_error(self) -> Error {
+        match self {
+            Self::SafeRefusal(error) | Self::Retained(error) => error,
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RebaseSession {
     version: u32,
@@ -295,8 +314,15 @@ fn execute_plan_registered(
     let repository = open_repository(path_to_str(&path)?)?;
     let operation_lock = lock_session(&repository)?;
     let result = run_session(source, &repository, &path, &mut session);
-    let result = release_session(result, operation_lock);
+    let safe_refusal = matches!(result, Err(SessionFailure::SafeRefusal(_)));
+    let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
+    if safe_refusal {
+        let error = result
+            .err()
+            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+        return Err(discard_retained_sequencer(source, &path, error));
+    }
     finish_session(result, &path, source)
 }
 
@@ -390,7 +416,7 @@ fn continue_registered(source: &Repository, pause: RebasePause) -> Result<Rebase
         SessionPhase::Replay | SessionPhase::Complete { .. } => {}
     }
     let result = run_session(source, &repository, &path, &mut session);
-    let result = release_session(result, operation_lock);
+    let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
     finish_session(result, &path, source)
 }
@@ -400,7 +426,7 @@ fn run_session(
     repository: &Repository,
     path: &Path,
     session: &mut RebaseSession,
-) -> Result<RebaseExecution, Error> {
+) -> Result<RebaseExecution, SessionFailure> {
     let result = match &session.phase {
         SessionPhase::Complete { head_oid } => ReplayResult::Completed(RebaseExecution {
             sequencer_head_oid: head_oid.clone(),
@@ -410,17 +436,27 @@ fn run_session(
         _ => match replay_plan(source, repository, session) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
-                return Err(Error::RebaseConflict {
+                return Err(SessionFailure::Retained(Error::RebaseConflict {
                     commit_oid,
                     paths,
                     sequencer_path: path.to_path_buf(),
-                });
+                }));
             }
-            Err(ReplayFailure::Error(error)) => return Err(error),
+            Err(ReplayFailure::Error(error)) => return Err(SessionFailure::Retained(error)),
         },
     };
     match result {
         ReplayResult::Completed(execution) => {
+            if let Err(error) = preflight_rebase_checkout(
+                source,
+                repository,
+                session,
+                parse_oid(&execution.sequencer_head_oid)?,
+            ) {
+                session.phase = SessionPhase::Replay;
+                write_rebase_session(repository, session)?;
+                return Err(SessionFailure::SafeRefusal(error));
+            }
             session.phase =
                 SessionPhase::Complete { head_oid: execution.sequencer_head_oid.clone() };
             write_rebase_session(repository, session)?;
@@ -432,7 +468,7 @@ fn run_session(
             )?;
             Ok(execution)
         }
-        ReplayResult::Paused => paused_execution(repository, path, session),
+        ReplayResult::Paused => paused_execution(repository, path, session).map_err(Into::into),
     }
 }
 
@@ -904,6 +940,20 @@ fn finish_completed_session(source: &Repository, path: &Path) -> Result<(), Erro
     remove_journal_entry(&directory, &directory.join(completed_registration_name(path)?))
 }
 
+fn discard_retained_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
+    let discarded = remove_sequencer_directory(path).and_then(|()| {
+        let journal = recovery_directory(source)?;
+        remove_journal_entry(&journal, &journal.join(registration_name(path)?))
+    });
+    match discarded {
+        Ok(()) => error,
+        Err(discard_error) => rebase_error(
+            REBASE_EXECUTE_STEP,
+            format!("{error}; {discard_error}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
+        ),
+    }
+}
+
 fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -928,7 +978,7 @@ fn remove_journal_entry(directory: &Path, entry: &Path) -> Result<(), Error> {
     sync_recovery_directory(directory)
 }
 
-// NGG-194: non-UTF-8 identities are display-only, lossless hex bytes.
+// NGG-194
 fn registration_display_path(path: &Path) -> String {
     match path.to_str() {
         Some(path) => path.to_string(),
@@ -1043,7 +1093,7 @@ fn recovery_directory(source: &Repository) -> Result<PathBuf, Error> {
     Ok(canonical_repository_path(source)?.join(RECOVERY_DIRECTORY))
 }
 
-// NGG-302: exact recovery/sequencer roots for the watcher's content_roots.
+// NGG-302
 pub(crate) fn rebase_recovery_metadata_roots(
     source: &Repository,
 ) -> Result<(PathBuf, PathBuf), Error> {
@@ -2004,30 +2054,7 @@ fn persist_rebase_result(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
         }
-        let mut conflicting_paths = Vec::new();
-        let mut checkout = git2::build::CheckoutBuilder::new();
-        checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
-        if session.publication_only {
-            checkout.overwrite_ignored(false);
-        }
-        checkout.notify(|_, path, _, _, _| {
-            if let Some(path) = path {
-                conflicting_paths.push(path.to_path_buf());
-            }
-            true
-        });
-        let result = source_repository.checkout_tree(result_tree.as_object(), Some(&mut checkout));
-        drop(checkout);
-        result.map_err(|err| {
-            if conflicting_paths.is_empty() {
-                rebase_git_error(REBASE_CHECKOUT_STEP, err)
-            } else {
-                rebase_error(
-                    REBASE_CHECKOUT_STEP,
-                    format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"),
-                )
-            }
-        })?;
+        checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)?;
     }
     if !checkout_matches(source_repository, &result_tree)? {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
@@ -2035,6 +2062,64 @@ fn persist_rebase_result(
     transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
     require_clean_source(source_repository)
+}
+
+fn preflight_rebase_checkout(
+    source: &Repository,
+    sequencer: &Repository,
+    session: &RebaseSession,
+    head: Oid,
+) -> Result<(), Error> {
+    for suffix in [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX] {
+        let reference = recovery_ref(sequencer, suffix)?;
+        match source.find_reference(&reference) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(error) => return Err(rebase_git_error(REBASE_CHECKOUT_STEP, error)),
+        }
+    }
+    let source_objects =
+        source.odb().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let sequencer_objects =
+        sequencer.odb().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    persist_commit(&source_objects, &sequencer_objects, sequencer, head)?;
+    let tree = source
+        .find_commit(head)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
+    checkout_rebase_tree(source, &tree, session.publication_only, true)
+}
+
+fn checkout_rebase_tree(
+    source: &Repository,
+    tree: &git2::Tree<'_>,
+    publication_only: bool,
+    dry_run: bool,
+) -> Result<(), Error> {
+    let mut conflicting_paths = Vec::new();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
+    if publication_only {
+        checkout.overwrite_ignored(false);
+    }
+    if dry_run {
+        checkout.dry_run();
+    }
+    checkout.notify(|_, path, _, _, _| {
+        if let Some(path) = path {
+            conflicting_paths.push(path.to_path_buf());
+        }
+        true
+    });
+    let result = source.checkout_tree(tree.as_object(), Some(&mut checkout));
+    drop(checkout);
+    result.map_err(|error| {
+        if conflicting_paths.is_empty() {
+            rebase_git_error(REBASE_CHECKOUT_STEP, error)
+        } else {
+            rebase_error(REBASE_CHECKOUT_STEP, format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"))
+        }
+    })
 }
 
 fn persist_commit(

@@ -2,7 +2,10 @@ use std::{fs, path::Path, process::Command};
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
-use shared_types::{RebaseAction, RebaseExecution, RebasePause, RebasePlan};
+use shared_types::{
+    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecoveryEntry,
+    RebaseRecoveryPhase,
+};
 use tempfile::TempDir;
 
 const USER_NAME_KEY: &str = "user.name";
@@ -290,6 +293,37 @@ fn checkout_failure_retains_completed_session_and_retries_without_replay() {
     let completed = git_engine::continue_rebase_plan(fixture.path(), retry).unwrap();
     assert_eq!(completed.sequencer_head_oid, result);
     assert_complete(&fixture, &completed, "four\n");
+}
+
+#[test]
+fn paused_rebase_checkout_collision_remains_abortable() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let sequencer = Repository::open(&pause.sequencer_path).unwrap();
+    stage(&sequencer, "edited.txt", "replayed\n");
+    drop(sequencer);
+    let collider = fixture.directory.path().join("edited.txt");
+    fs::write(&collider, "untracked\n").unwrap();
+    let snapshot = fixture.snapshot();
+
+    let error = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap_err();
+
+    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("edited.txt")));
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(fs::read_to_string(&collider).unwrap(), "untracked\n");
+    let listing = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let RebaseRecoveryEntry::Available(recovery) = &listing.entries[0] else {
+        panic!("expected available recovery");
+    };
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Replay);
+    assert!(recovery.can_abort);
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), recovery.execution.pause.clone().unwrap())
+            .unwrap()
+            .phase,
+        RebaseRecoveryPhase::Aborted
+    );
 }
 
 #[test]

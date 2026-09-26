@@ -356,13 +356,14 @@ fn unique_tracking_branch<'repo>(
         if branch.get().symbolic_target().map_err(|err| git_err(ADD_OPERATION, err))?.is_some() {
             continue;
         }
-        let reference_name = branch.get().name().map_err(|err| git_err(ADD_OPERATION, err))?;
+        let reference_name =
+            branch.get().name().map(str::to_owned).map_err(|err| git_err(ADD_OPERATION, err))?;
         let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
             continue;
         };
         // NGG-590: NotFound/Ambiguous are legitimate skips; anything else
         // (e.g. a config read failure) must propagate, not vanish silently.
-        let remote_buf = match repo.branch_remote_name(reference_name) {
+        let remote_buf = match repo.branch_remote_name(&reference_name) {
             Ok(remote_buf) => remote_buf,
             Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::Ambiguous => {
                 continue;

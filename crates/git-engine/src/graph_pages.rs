@@ -28,6 +28,10 @@ use crate::commit_graph::{
 use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
+type MatchingParents = HashMap<Oid, Option<Oid>>;
+type LinearParentScan = (MatchingParents, Vec<Oid>);
+type MatchingParentRead = (MatchingParents, Vec<Oid>, bool, bool);
+
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
 const MAX_STORE_BYTES: usize = 256 * 1024 * 1024;
@@ -1051,7 +1055,7 @@ fn first_matching_graph_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-) -> Result<HashMap<Oid, Option<Oid>>, Error> {
+) -> Result<MatchingParents, Error> {
     let mut seen = HashSet::new();
     let roots = roots.iter().copied().filter(|root| seen.insert(*root)).collect::<Vec<_>>();
     if roots.len() > MAX_GRAPH_PARENT_RECORDS {
@@ -1078,7 +1082,7 @@ fn first_matching_linear_parents(
     repo: &Repository,
     roots: &[Oid],
     filter: &LogFilter,
-) -> Result<(HashMap<Oid, Option<Oid>>, Vec<Oid>), Error> {
+) -> Result<LinearParentScan, Error> {
     let mut active = roots.iter().map(|root| (*root, *root)).collect::<HashMap<_, _>>();
     let mut selected = HashMap::new();
     let mut merged = Vec::new();
@@ -1227,7 +1231,7 @@ fn first_matching_merged_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-) -> Result<HashMap<Oid, Option<Oid>>, Error> {
+) -> Result<MatchingParents, Error> {
     let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
     let options = [
         WALK_RECORD_FORMAT.to_owned(),
@@ -1317,7 +1321,7 @@ fn read_matching_graph_parents(
     ancestry: &mut GitLogStream,
     roots: &[Oid],
     deadline: Instant,
-) -> Result<(HashMap<Oid, Option<Oid>>, Vec<Oid>, bool, bool), Error> {
+) -> Result<MatchingParentRead, Error> {
     let mut selected = HashMap::new();
     let mut resolved = HashMap::new();
     let mut candidates = HashMap::<Oid, Oid>::new();

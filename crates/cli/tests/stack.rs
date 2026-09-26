@@ -260,6 +260,52 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     assert_eq!(stacked.fixture.repo.refname_to_id(&node_ref).unwrap(), original_node_tip);
 }
 
+#[test]
+fn preview_flags_show_clean_restack_verdict_and_existing_topology() {
+    let stacked = stacked_fixture();
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    let default_text = human_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "preview", stacked.stack_id.as_str()],
+    );
+    assert!(default_text.starts_with("Restack preview\n"), "{default_text}");
+    assert!(!default_text.contains("Current topology\n"), "{default_text}");
+    assert!(!default_text.contains("Node verdicts\n"), "{default_text}");
+
+    let text = human_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "preview", stacked.stack_id.as_str(), "--show-before", "--show-verdicts"],
+    );
+    assert!(text.contains("Current topology\n"), "{text}");
+    assert!(text.contains("CURRENT TIP"), "{text}");
+    assert!(text.contains(&original_tip.to_string()), "{text}");
+    assert!(text.contains("Restack preview\n"), "{text}");
+    assert!(text.contains("Node verdicts\n"), "{text}");
+    assert!(text.contains(&stacked.node_branch), "{text}");
+    assert!(text.contains("clean"), "{text}");
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
+}
+
+#[test]
+fn preview_verdicts_expose_an_isolated_conflict_without_restacking() {
+    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+
+    let text = human_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "preview", stacked.stack_id.as_str(), "--show-verdicts"],
+    );
+    assert!(text.contains("Node verdicts\n"), "{text}");
+    assert!(text.contains("needs resolution"), "{text}");
+    assert!(text.contains(&stacked.node_branch), "{text}");
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
+}
+
 #[tokio::test]
 async fn restack_conflict_returns_typed_failure_and_preserves_paused_operation() {
     let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
@@ -528,7 +574,33 @@ fn clap_parses_every_stack_subcommand_shape() {
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "preview", "s1"]).unwrap();
     assert_eq!(
         cli.command,
-        Command::Stack { command: StackCommand::Preview { stack_id: "s1".to_owned() } }
+        Command::Stack {
+            command: StackCommand::Preview {
+                stack_id: "s1".to_owned(),
+                show_before: false,
+                show_verdicts: false,
+            }
+        }
+    );
+
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "preview",
+        "s1",
+        "--show-before",
+        "--show-verdicts",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::Preview {
+                stack_id: "s1".to_owned(),
+                show_before: true,
+                show_verdicts: true,
+            }
+        }
     );
 
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "restack", "s1"]).unwrap();

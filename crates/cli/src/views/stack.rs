@@ -1,7 +1,7 @@
 use crate::views::{render_table, sanitize};
 use shared_types::{
-    Stack, StackBackupRestore, StackOperation, StackOperationState, StackPreview,
-    StackRestorePoint, StackRestorePointStatus,
+    Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
+    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus,
 };
 
 const LIST_TITLE: &str = "Stacks";
@@ -47,17 +47,67 @@ pub fn delete(stack_id: &str) -> String {
 }
 
 const PREVIEW_TITLE: &str = "Restack preview";
+const BEFORE_TITLE: &str = "Current topology";
+const VERDICTS_TITLE: &str = "Node verdicts";
 const PREVIEW_HEADERS: [&str; 3] = ["CHILD", "PARENT", "PRIMARY"];
+const BEFORE_HEADERS: [&str; 4] = ["CHILD", "PARENT", "PRIMARY", "CURRENT TIP"];
+const VERDICT_HEADERS: [&str; 2] = ["BRANCH", "VERDICT"];
 
-pub fn preview(preview: &StackPreview) -> String {
-    let rows = preview
-        .after_edges
+fn topology(title: &str, edges: &[StackPreviewEdge]) -> String {
+    let rows = edges
         .iter()
         .map(|edge| {
             [sanitize(&edge.child_branch), sanitize(&edge.parent_branch), edge.primary.to_string()]
         })
         .collect();
-    render_table(PREVIEW_TITLE, PREVIEW_HEADERS, rows)
+    render_table(title, PREVIEW_HEADERS, rows)
+}
+
+fn current_topology(edges: &[StackPreviewEdge]) -> String {
+    let rows = edges
+        .iter()
+        .map(|edge| {
+            let tip = match &edge.child_oid {
+                Some(oid) => sanitize(oid),
+                None => "unavailable".to_owned(),
+            };
+            [
+                sanitize(&edge.child_branch),
+                sanitize(&edge.parent_branch),
+                edge.primary.to_string(),
+                tip,
+            ]
+        })
+        .collect();
+    render_table(BEFORE_TITLE, BEFORE_HEADERS, rows)
+}
+
+fn verdict_label(verdict: StackNodePreviewVerdict) -> &'static str {
+    match verdict {
+        StackNodePreviewVerdict::Unchanged => "unchanged",
+        StackNodePreviewVerdict::Clean => "clean",
+        StackNodePreviewVerdict::AutoResolved => "auto resolved",
+        StackNodePreviewVerdict::NeedsResolution => "needs resolution",
+        StackNodePreviewVerdict::JoinTreeDiverged => "join tree diverged",
+        StackNodePreviewVerdict::BlockedByUpstreamConflict => "blocked by upstream conflict",
+    }
+}
+
+pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -> String {
+    let mut text = String::new();
+    if show_before {
+        text.push_str(&current_topology(&preview.before_edges));
+    }
+    text.push_str(&topology(PREVIEW_TITLE, &preview.after_edges));
+    if show_verdicts {
+        let rows = preview
+            .nodes
+            .iter()
+            .map(|node| [sanitize(&node.branch_name), verdict_label(node.verdict).to_owned()])
+            .collect();
+        text.push_str(&render_table(VERDICTS_TITLE, VERDICT_HEADERS, rows));
+    }
+    text
 }
 
 fn state_label(state: &StackOperationState) -> String {

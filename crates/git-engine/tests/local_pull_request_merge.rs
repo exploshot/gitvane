@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use git_engine::{
@@ -40,6 +41,11 @@ const USER_NAME: &str = "Desktop User";
 const USER_EMAIL: &str = "desktop@example.test";
 const HOOK_FILE: &str = "prepare-commit-msg";
 const HOOK_SCRIPT: &str = "#!/bin/sh\nexit 1\n";
+const IDENTITY_OVERRIDE_CHILD: &str = "GITVANE_LOCAL_MERGE_IDENTITY_OVERRIDE_CHILD";
+const OVERRIDE_AUTHOR_NAME: &str = "Environment Author";
+const OVERRIDE_AUTHOR_EMAIL: &str = "author@example.test";
+const OVERRIDE_COMMITTER_NAME: &str = "Environment Committer";
+const OVERRIDE_COMMITTER_EMAIL: &str = "committer@example.test";
 
 struct Fixture {
     _directory: TempDir,
@@ -284,6 +290,43 @@ fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
     assert_eq!(commit.author().email().expect("author email"), USER_EMAIL);
     assert_eq!(commit.committer().name().expect("committer name"), USER_NAME);
     assert_eq!(commit.committer().email().expect("committer email"), USER_EMAIL);
+}
+
+#[test]
+fn structurally_resolved_desktop_merge_honors_environment_identity() {
+    if std::env::var_os(IDENTITY_OVERRIDE_CHILD).is_some() {
+        let fixture = Fixture::structural(true);
+        let oid = merged_oid(
+            merge_local_pull_request(
+                fixture.path(),
+                &fixture.request(LocalMergeStrategy::Merge),
+                &green_gate(),
+            )
+            .expect("structural desktop merge"),
+        );
+        let commit = fixture.repository.find_commit(oid).expect("merge commit");
+        assert_eq!(commit.author().name().expect("author name"), OVERRIDE_AUTHOR_NAME);
+        assert_eq!(commit.author().email().expect("author email"), OVERRIDE_AUTHOR_EMAIL);
+        assert_eq!(commit.committer().name().expect("committer name"), OVERRIDE_COMMITTER_NAME);
+        assert_eq!(commit.committer().email().expect("committer email"), OVERRIDE_COMMITTER_EMAIL);
+        return;
+    }
+
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "structurally_resolved_desktop_merge_honors_environment_identity"])
+        .env(IDENTITY_OVERRIDE_CHILD, "1")
+        .env("GIT_AUTHOR_NAME", OVERRIDE_AUTHOR_NAME)
+        .env("GIT_AUTHOR_EMAIL", OVERRIDE_AUTHOR_EMAIL)
+        .env("GIT_COMMITTER_NAME", OVERRIDE_COMMITTER_NAME)
+        .env("GIT_COMMITTER_EMAIL", OVERRIDE_COMMITTER_EMAIL)
+        .output()
+        .expect("merge test child");
+    assert!(
+        output.status.success(),
+        "merge test child failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[cfg(unix)]

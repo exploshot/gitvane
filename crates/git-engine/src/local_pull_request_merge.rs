@@ -32,10 +32,6 @@ const GIT: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = ":";
-const GIT_AUTHOR_NAME: &str = "GIT_AUTHOR_NAME";
-const GIT_AUTHOR_EMAIL: &str = "GIT_AUTHOR_EMAIL";
-const GIT_COMMITTER_NAME: &str = "GIT_COMMITTER_NAME";
-const GIT_COMMITTER_EMAIL: &str = "GIT_COMMITTER_EMAIL";
 const MAX_GIT_ERROR_CHARS: usize = 4096;
 const TEMPORARY_WORKTREE: &str = "checkout";
 
@@ -320,12 +316,7 @@ fn git_output(repository: &git2::Repository, args: &[&str]) -> Result<Output, Er
     let mut command = Command::new(GIT);
     command.arg(GIT_DIRECTORY_FLAG).arg(workdir).args(args).stdin(Stdio::null());
     scrub_repository_location(&mut command, repository)?;
-    command
-        .env(GIT_EDITOR, NONINTERACTIVE_EDITOR)
-        .env_remove(GIT_AUTHOR_NAME)
-        .env_remove(GIT_AUTHOR_EMAIL)
-        .env_remove(GIT_COMMITTER_NAME)
-        .env_remove(GIT_COMMITTER_EMAIL);
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.output().map_err(|error| git_process_error(error.to_string()))
 }
 

@@ -356,6 +356,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     const panel = wrapper.getComponent(GcRepositoryDiffPanel)
     expect(panel.props('comparison')).toBe(DIFF_COPY.emptyTreeToTree)
+    expect(panel.props('target')).toEqual({ kind: 'emptyTreeToTree', newSha: rootCommit.sha })
     expect(panel.props('editable')).toBe(false)
     expect(panel.props('selectable')).toBe(false)
     expect(panel.find('[data-ui="repo.diff.edit"]').exists()).toBe(false)

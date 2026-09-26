@@ -9,7 +9,15 @@ use shared_types::{
 use crate::tokens::{path_directory, path_stem, HunkTokens};
 
 const RUST_MODULE_SEPARATOR: &str = "::";
-const RUST_MODULE_ROOTS: [&str; 3] = ["crate", "self", "super"];
+const RUST_CRATE_ROOT: &str = "crate";
+const RUST_SELF_ROOT: &str = "self";
+const RUST_SUPER_ROOT: &str = "super";
+const RUST_SOURCE_DIRECTORY: &str = "src";
+const RUST_SOURCE_PREFIX: &str = "src/";
+const RUST_SOURCE_SEPARATOR: &str = "/src/";
+const RUST_LIBRARY_ROOT: &str = "lib.rs";
+const RUST_BINARY_ROOT: &str = "main.rs";
+const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
@@ -205,29 +213,64 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
 }
 
 fn rust_import_candidates(importer: &str, specifier: &str) -> Vec<String> {
-    let mut segments = specifier
+    if !importer.ends_with(RUST_MODULE_FILE_SUFFIX) {
+        return Vec::new();
+    }
+    let crate_root = if importer.starts_with(RUST_SOURCE_PREFIX) {
+        RUST_SOURCE_DIRECTORY.to_string()
+    } else {
+        let Some((prefix, _)) = importer.split_once(RUST_SOURCE_SEPARATOR) else {
+            return Vec::new();
+        };
+        format!("{prefix}/{RUST_SOURCE_DIRECTORY}")
+    };
+    let filename = importer.rsplit('/').next();
+    let module_directory = match filename {
+        Some(RUST_LIBRARY_ROOT | RUST_BINARY_ROOT | RUST_DIRECTORY_MODULE) => {
+            path_directory(importer).to_string()
+        }
+        Some(_) => importer.trim_end_matches(RUST_MODULE_FILE_SUFFIX).to_string(),
+        None => return Vec::new(),
+    };
+    let segments = specifier
         .split(RUST_MODULE_SEPARATOR)
         .filter(|segment| !segment.is_empty())
         .take(MAX_IMPORT_SEGMENTS)
         .collect::<Vec<_>>();
-    let rooted = segments.first().is_some_and(|first| RUST_MODULE_ROOTS.contains(first));
-    if rooted {
-        segments.remove(0);
+    let mut first = 0;
+    let mut base = match segments.first().copied() {
+        Some(RUST_CRATE_ROOT) => {
+            first = 1;
+            crate_root.clone()
+        }
+        Some(RUST_SELF_ROOT) => {
+            first = 1;
+            module_directory.clone()
+        }
+        Some(RUST_SUPER_ROOT) => module_directory.clone(),
+        _ => module_directory.clone(),
+    };
+    while segments.get(first).copied() == Some(RUST_SUPER_ROOT) {
+        if base == crate_root {
+            return Vec::new();
+        }
+        let Some((parent, _)) = base.rsplit_once('/') else {
+            return Vec::new();
+        };
+        base = parent.to_string();
+        first += 1;
     }
     let mut candidates = Vec::new();
-    for length in (1..=segments.len()).rev() {
-        let joined = segments[..length].join("/");
-        candidates.push(format!("{joined}{RUST_MODULE_FILE_SUFFIX}"));
-        candidates.push(format!("{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
+    for length in (first + 1..=segments.len()).rev() {
+        let joined = segments[first..length].join("/");
+        candidates.push(format!("{base}/{joined}{RUST_MODULE_FILE_SUFFIX}"));
+        candidates.push(format!("{base}/{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
     }
-    if !rooted {
-        let directory = path_directory(importer);
-        if !directory.is_empty() {
-            let local = candidates
-                .iter()
-                .map(|candidate| format!("{directory}/{candidate}"))
-                .collect::<Vec<_>>();
-            candidates.extend(local);
+    if first == 0 && base != crate_root {
+        for length in (1..=segments.len()).rev() {
+            let joined = segments[..length].join("/");
+            candidates.push(format!("{crate_root}/{joined}{RUST_MODULE_FILE_SUFFIX}"));
+            candidates.push(format!("{crate_root}/{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
         }
     }
     candidates
@@ -394,23 +437,11 @@ fn symbol_relations(
     Ok(())
 }
 
-fn path_suffixes(path: &str) -> Vec<&str> {
-    let mut suffixes = vec![path];
-    let mut remainder = path;
-    while let Some((_, tail)) = remainder.split_once('/') {
-        suffixes.push(tail);
-        remainder = tail;
-    }
-    suffixes
-}
-
 fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
-    let mut by_suffix: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
     let mut by_script_key: BTreeMap<String, usize> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
-        for suffix in path_suffixes(file.path.as_str()) {
-            by_suffix.entry(suffix).or_insert(index);
-        }
+        by_path.insert(file.path.as_str(), index);
         by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
     }
     for (importer_index, file) in files.iter().enumerate() {
@@ -418,7 +449,7 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
             for specifier in &section.tokens.import_specifiers {
                 let mut target = None;
                 for candidate in rust_import_candidates(&file.path, specifier) {
-                    let matched = by_suffix.get(candidate.as_str()).copied();
+                    let matched = by_path.get(candidate.as_str()).copied();
                     if matched.is_some() {
                         target = matched;
                         break;

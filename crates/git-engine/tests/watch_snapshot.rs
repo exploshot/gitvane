@@ -38,15 +38,15 @@ fn targeted_snapshot_tracks_changed_ref_and_preserves_other_refs() -> TestResult
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     let oid = repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])?;
     let head = repo.head()?.name()?.to_owned();
-    let changed = reader.snapshot_after_changes(&initial, Some(&[head.clone()]))?;
+    let changed = reader.snapshot_after_changes(&initial, Some(std::slice::from_ref(&head)))?;
     assert_eq!(changed.head_oid, Some(oid.to_string()));
     assert_eq!(changed.refs.get(&head), Some(&oid.to_string()));
     repo.reference("refs/heads/extra", oid, false, "fixture")?;
     let extra = "refs/heads/extra".to_owned();
-    let added = reader.snapshot_after_changes(&changed, Some(&[extra.clone()]))?;
+    let added = reader.snapshot_after_changes(&changed, Some(std::slice::from_ref(&extra)))?;
     assert_eq!(added.refs.len(), 2);
     repo.find_reference(&extra)?.delete()?;
-    let removed = reader.snapshot_after_changes(&added, Some(&[extra.clone()]))?;
+    let removed = reader.snapshot_after_changes(&added, Some(std::slice::from_ref(&extra)))?;
     assert_eq!(removed.refs.get(&extra), None);
     let full = reader.snapshot()?;
     assert_eq!(removed.refs, full.refs);

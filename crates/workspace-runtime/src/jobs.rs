@@ -545,10 +545,8 @@ impl GitScheduler {
             }),
         });
         state.order.push_back(job.clone());
-        if explicit {
-            if state.latest_sequences.insert(job.query_key.clone()) {
-                state.sequence_order.push_back(job.query_key.clone());
-            }
+        if explicit && state.latest_sequences.insert(job.query_key.clone()) {
+            state.sequence_order.push_back(job.query_key.clone());
         }
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);

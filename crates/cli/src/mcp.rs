@@ -264,23 +264,21 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
 }
 
 fn max_array_items(command: &clap::Command, arg: &Arg) -> usize {
-    let required_words: usize = command
+    let other_words: usize = command
         .get_arguments()
-        .filter(|other| other.get_id() != arg.get_id() && other.is_required_set())
-        .map(|other| match other.get_num_args() {
-            Some(range) => range.min_values().max(MIN_EMITTED_VALUES),
-            None => MIN_EMITTED_VALUES,
+        .filter(|other| other.get_id() != arg.get_id())
+        .map(|other| match (other.is_required_set(), other.get_num_args()) {
+            (true, Some(range)) => range.min_values().max(MIN_EMITTED_VALUES),
+            _ => MIN_EMITTED_VALUES,
         })
         .sum();
     let positional_separator = usize::from(
         arg.get_index().is_some()
-            || command.get_arguments().any(|other| {
-                other.get_id() != arg.get_id()
-                    && other.is_required_set()
-                    && other.get_index().is_some()
-            }),
+            || command
+                .get_arguments()
+                .any(|other| other.get_id() != arg.get_id() && other.get_index().is_some()),
     );
-    MAX_ARGUMENTS.saturating_sub(required_words + positional_separator)
+    MAX_ARGUMENTS.saturating_sub(other_words + positional_separator)
 }
 
 fn add_conflict<'a>(

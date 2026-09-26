@@ -361,13 +361,23 @@ fn empty_path_arrays_are_rejected_like_clap() {
 }
 
 #[test]
-fn positional_array_limits_include_separator_and_required_options() {
+fn positional_array_limits_include_separator_and_other_options() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    for (name, field, fixed_words) in [("log", "refs", 1), ("lease.take", "command", 3)] {
+    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline"];
+    let log = Cli::command().find_subcommand("log").unwrap().clone();
+    let actual_options: BTreeSet<_> = log
+        .get_arguments()
+        .filter(|arg| arg.get_id().as_str() != "refs")
+        .map(|arg| arg.get_id().as_str())
+        .collect();
+    assert_eq!(actual_options, log_options.into_iter().collect());
+    for (name, field, fixed_words) in
+        [("log", "refs", log_options.len() + 1), ("lease.take", "command", 3)]
+    {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let limit = MAX_ARGUMENTS - fixed_words;
         assert_eq!(tool["inputSchema"]["properties"][field]["maxItems"], limit);
@@ -381,9 +391,25 @@ fn positional_array_limits_include_separator_and_required_options() {
         arguments[field] = json!(vec!["HEAD"; limit + 1]);
         assert!(!schema_accepts(&tool["inputSchema"], &arguments), "{name} accepts limit + 1");
     }
+    let log_limit = MAX_ARGUMENTS - log_options.len() - 1;
+    let all_options = json!({
+        "limit": 1,
+        "cursor": "snapshot:position",
+        "graph": true,
+        "author": "author",
+        "since": "yesterday",
+        "until": "today",
+        "oneline": true,
+        "refs": vec!["HEAD"; log_limit]
+    });
+    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    assert!(schema_accepts(&log_tool["inputSchema"], &all_options));
+    let mut too_many_options = all_options.clone();
+    too_many_options["refs"] = json!(vec!["HEAD"; log_limit + 1]);
+    assert!(!schema_accepts(&log_tool["inputSchema"], &too_many_options));
     let at_limit = server.send(&json!({
         "jsonrpc": "2.0", "id": 98, "method": "tools/call",
-        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS - 1]}}
+        "params": {"name": "log", "arguments": all_options}
     }));
     assert!(at_limit["error"].is_null(), "{at_limit}");
     let over_limit = server.send(&json!({

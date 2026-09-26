@@ -2075,9 +2075,9 @@ pub fn revoke_repository_scope(
     store: &store::SqlStore,
     identity: &str,
 ) -> shared_errors::Result<bool> {
-    let scoped = dispatch::remove_repository_grant(identity)?;
     let recorded =
         store::remove_authorized_repository(store, store::DurableGrantee::Gui, identity)?;
+    let scoped = dispatch::remove_repository_grant(identity)?;
     Ok(scoped || recorded)
 }
 

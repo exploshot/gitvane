@@ -224,6 +224,50 @@ async fn revoking_a_grant_refuses_the_next_call() {
 }
 
 #[tokio::test]
+async fn failed_durable_revocation_keeps_the_active_grant_until_retry() {
+    const EXPECTED_GRANTS: usize = 1;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let repo = repository(root.path(), "failed-revocation");
+    let sql_store = store::open_app_sql_store(&data).unwrap();
+    let identity = enroll(&repo);
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        &identity,
+        &text(&repo),
+    )
+    .unwrap();
+    let connection = rusqlite::Connection::open(store::sql_database_path(&data)).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_grant_delete BEFORE DELETE ON durable_authorized_repositories \
+             BEGIN SELECT RAISE(ABORT, 'induced grant deletion failure'); END;",
+        )
+        .unwrap();
+
+    assert!(revoke_repository_scope(&sql_store, &identity).is_err());
+    assert!(
+        ngg::ipc::dispatch::granted_repository_identities().unwrap().contains(&identity),
+        "a failed durable deletion must leave the active grant in place"
+    );
+    let recorded =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(recorded.grants.len(), EXPECTED_GRANTS);
+    assert_eq!(recorded.grants[0].identity, identity);
+    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+
+    connection.execute_batch("DROP TRIGGER fail_grant_delete;").unwrap();
+    drop(sql_store);
+    let reopened = store::open_app_sql_store(&data).unwrap();
+    assert_eq!(seed_repository_scope(&reopened).unwrap().restored, EXPECTED_GRANTS);
+    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+    assert!(revoke_repository_scope(&reopened, &identity).unwrap());
+    assert_eq!(list_branches(text(&repo)).await.unwrap_err(), opaque_refusal());
+}
+
+#[tokio::test]
 async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");

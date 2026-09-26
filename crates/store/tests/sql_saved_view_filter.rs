@@ -2,6 +2,7 @@
 mod sql_support;
 
 use diesel::prelude::*;
+use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::{PrQuery, PrQueryState};
 use store::{
     parse_persisted_filter, preset_id, ProviderRepositoryRecord, PullRequestRecord,
@@ -1472,6 +1473,86 @@ fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) ->
         .get_result(connection)
         .expect("owned view count");
     usize::try_from(count).expect("owned view count as usize")
+}
+
+#[test]
+fn account_scoped_upsert_rejects_a_record_that_transfers_an_existing_view() {
+    const OTHER_ACCOUNT_SEED: &str = "e2";
+    const OTHER_REMOTE_ACCOUNT_ID: &str = "other-account";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    let mut other_account = provider_account();
+    other_account.id = seeded_id(OTHER_ACCOUNT_SEED);
+    other_account.remote_account_id = OTHER_REMOTE_ACCOUNT_ID.to_string();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+    store::upsert_provider_account(&mut connection, &other_account).expect("other account");
+
+    let original = saved_pr_view(Some(&account.id));
+    store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &original)
+        .expect("original view saved");
+
+    let mut transferred = original.clone();
+    transferred.provider_account_id = Some(other_account.id.clone());
+    let result =
+        store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &transferred);
+    assert!(matches!(
+        result,
+        Err(Error::SavedPrView {
+            reason: SavedPrViewRejection::NotOwnedByAccount { view_id }
+        }) if view_id == original.id.as_str()
+    ));
+
+    let stored = store::find_saved_pr_view(&mut connection, &original.id)
+        .expect("view lookup")
+        .expect("original view retained");
+    assert_eq!(stored, original);
+    assert_eq!(owned_view_count(&mut connection, &account.id), ONE_ROW);
+    assert_eq!(owned_view_count(&mut connection, &other_account.id), 0);
+}
+
+#[test]
+fn account_scoped_upsert_rejects_a_new_view_for_another_account() {
+    const OTHER_ACCOUNT_SEED: &str = "e2";
+    const OTHER_REMOTE_ACCOUNT_ID: &str = "other-account";
+    const UNSCOPED_VIEW_SEED: &str = "e3";
+    const UNSCOPED_VIEW_NAME: &str = "unscoped view";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    let mut other_account = provider_account();
+    other_account.id = seeded_id(OTHER_ACCOUNT_SEED);
+    other_account.remote_account_id = OTHER_REMOTE_ACCOUNT_ID.to_string();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+    store::upsert_provider_account(&mut connection, &other_account).expect("other account");
+
+    let foreign = saved_pr_view(Some(&other_account.id));
+    let result = store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &foreign);
+    assert!(matches!(
+        result,
+        Err(Error::SavedPrView {
+            reason: SavedPrViewRejection::NotOwnedByAccount { view_id }
+        }) if view_id == foreign.id.as_str()
+    ));
+    assert!(store::find_saved_pr_view(&mut connection, &foreign.id)
+        .expect("view lookup")
+        .is_none());
+
+    let mut unscoped = saved_pr_view(None);
+    unscoped.id = seeded_id(UNSCOPED_VIEW_SEED);
+    unscoped.name = UNSCOPED_VIEW_NAME.to_string();
+    let result = store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &unscoped);
+    assert!(matches!(
+        result,
+        Err(Error::SavedPrView {
+            reason: SavedPrViewRejection::NotOwnedByAccount { view_id }
+        }) if view_id == unscoped.id.as_str()
+    ));
+    assert!(store::find_saved_pr_view(&mut connection, &unscoped.id)
+        .expect("view lookup")
+        .is_none());
 }
 
 #[test]

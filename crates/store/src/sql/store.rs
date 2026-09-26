@@ -879,7 +879,9 @@ pub fn upsert_saved_pr_view_for_account(
         UPSERT_SAVED_PR_VIEW_OPERATION,
         SAVED_PR_VIEW_TABLE,
         connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            if SavedPrViewRepository::owned_elsewhere(connection, account_id, &record.id)? {
+            if record.provider_account_id.as_ref() != Some(account_id)
+                || SavedPrViewRepository::owned_elsewhere(connection, account_id, &record.id)?
+            {
                 return Err(SqlTransactionError::Domain(Error::SavedPrView {
                     reason: SavedPrViewRejection::NotOwnedByAccount {
                         view_id: record.id.as_str().to_string(),

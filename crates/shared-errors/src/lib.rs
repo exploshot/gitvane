@@ -393,10 +393,7 @@ pub enum Error {
     #[error("revert of {commit_oid} conflicted in {paths:?}")]
     RevertConflict { commit_oid: String, paths: Vec<String> },
 
-    #[error(
-        "mainline parent {mainline_parent_index} names no parent of {commit_oid} \
-         (it has {parent_count})"
-    )]
+    #[error("commit {commit_oid} does not have parent {mainline_parent_index}")]
     RevertMainlineInvalid { commit_oid: String, mainline_parent_index: u32, parent_count: u32 },
 
     #[error("history edit of {commit_oid} refused: {detail}")]

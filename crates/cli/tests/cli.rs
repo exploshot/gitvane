@@ -166,3 +166,30 @@ fn binary_help_version_and_human_errors_follow_clap_conventions() {
     assert!(invalid.stdout.is_empty());
     assert!(String::from_utf8(invalid.stderr).unwrap().contains("unrecognized subcommand"));
 }
+
+#[test]
+fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
+    use gitvane_cli::reply::{Failure, EXIT_GIT_MAINLINE_REQUIRED};
+    use shared_types::remote_protocol::{
+        JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+        RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, REMOTE_PROTOCOL_VERSION,
+    };
+    let oid = "a".repeat(40);
+    let diagnostic = format!("commit {oid} is a merge but no -m option was given");
+    let response = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::RevertMainlineRequired,
+            message: ProtocolText::try_from(diagnostic.clone()).unwrap(),
+            data: None,
+        },
+    };
+    let failure = Failure::from_rpc(response);
+    assert_eq!(failure.exit_code(), EXIT_GIT_MAINLINE_REQUIRED);
+    assert_eq!(failure.message(), diagnostic);
+}

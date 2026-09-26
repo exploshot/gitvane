@@ -204,6 +204,43 @@ fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
 }
 
 #[test]
+fn revert_explicit_max_mainline_reports_invalid_parent() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    let main = commit_second(&fixture);
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tree = fixture.repo.find_commit(main).unwrap().tree().unwrap();
+    let merge = fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            MERGE_MESSAGE,
+            &tree,
+            &[&fixture.repo.find_commit(main).unwrap(), &base],
+        )
+        .unwrap();
+    drop(tree);
+    drop(base);
+
+    let git = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["revert", "--no-edit", "--mainline", &u32::MAX.to_string(), &merge.to_string()])
+        .output()
+        .unwrap();
+    let gv =
+        gv_in(&fixture.path, ["revert", &merge.to_string(), "--mainline", &u32::MAX.to_string()]);
+
+    assert_eq!(gv.status.code(), git.status.code());
+    assert!(String::from_utf8_lossy(&git.stderr).contains("does not have parent"));
+    assert!(String::from_utf8_lossy(&gv.stderr).contains("does not have parent"));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(merge));
+}
+
+#[test]
 fn revert_ignores_inherited_repository_location() {
     let fixture = repository();
     let other = repository();

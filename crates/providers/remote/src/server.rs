@@ -431,6 +431,20 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
             data: None,
         });
     }
+    if method == RpcMethod::RepositoryMutation {
+        let code = match &error {
+            Error::RevertMainlineRequired { .. } => Some(RpcFailureCode::RevertMainlineRequired),
+            Error::RevertMainlineInvalid { .. } => Some(RpcFailureCode::RevertMainlineInvalid),
+            _ => None,
+        };
+        if let Some(code) = code {
+            return Ok(RpcFailure {
+                code,
+                message: ProtocolText::try_from(error.to_string())?,
+                data: None,
+            });
+        }
+    }
     // An unencodable refusal degrades to the generic code instead of ending the
     // session at encode time; see NGG-243.
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = error {

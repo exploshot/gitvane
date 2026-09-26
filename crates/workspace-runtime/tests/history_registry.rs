@@ -65,7 +65,10 @@ async fn gui_revert_conflict_restores_clean_checkout() {
         &scheduler,
         path.clone(),
         MutationOperation::RevertCommit {
-            request: RevertRequest { commit_oid: reverted.to_string(), mainline_parent_index: 1 },
+            request: RevertRequest {
+                commit_oid: reverted.to_string(),
+                mainline_parent_index: Some(1),
+            },
         },
         None,
     )
@@ -176,7 +179,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
         MutationOperation::RevertCommit {
             request: RevertRequest {
                 commit_oid: rewritten.id().to_string(),
-                mainline_parent_index: 0,
+                mainline_parent_index: Some(0),
             },
         },
         None,
@@ -195,7 +198,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
         MutationOperation::RevertCommit {
             request: RevertRequest {
                 commit_oid: rewritten.id().to_string(),
-                mainline_parent_index: 1,
+                mainline_parent_index: Some(1),
             },
         },
         None,

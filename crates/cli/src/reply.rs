@@ -106,7 +106,12 @@ impl Failure {
 
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(Error::RevertMainlineRequired { .. }) => EXIT_GIT_MAINLINE_REQUIRED,
+            Self::Local(
+                Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
+            )
+            | Self::Remote {
+                code: "revert_mainline_required" | "revert_mainline_invalid", ..
+            } => EXIT_GIT_MAINLINE_REQUIRED,
             _ => exit_code(self.class()),
         }
     }
@@ -146,6 +151,10 @@ fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
         RpcFailureCode::WorktreeOccupiedByAgent => {
             ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
         }
+        RpcFailureCode::RevertMainlineInvalid => {
+            ("revert_mainline_invalid", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
         RpcFailureCode::HostCredentialUnavailable => {
             ("remote_host_credential_unavailable", ErrorClass::Credential)
         }

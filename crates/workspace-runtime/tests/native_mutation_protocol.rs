@@ -18,7 +18,7 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
     let commit = CommitOutcome { commit_oid: oid.clone() };
     let execution =
         RebaseExecution { sequencer_head_oid: oid.clone(), applied_step_count: 1, pause: None };
-    let request = RevertRequest { commit_oid: oid.clone(), mainline_parent_index: 1 };
+    let request = RevertRequest { commit_oid: oid.clone(), mainline_parent_index: Some(1) };
 
     assert_remote_pair(
         MutationOperation::RunNativeRebase { upstream_oid: oid.clone(), expected_head_oid: oid },

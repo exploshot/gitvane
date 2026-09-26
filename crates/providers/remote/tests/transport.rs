@@ -41,13 +41,16 @@ enum Operation {
     Held { value: u32 },
     Mutation { value: u32 },
     HeldMutation { value: u32 },
+    RefusedMutation { value: u32 },
     Padded { value: u32, padding: String },
 }
 
 impl RpcOperation for Operation {
     fn method(&self) -> RpcMethod {
         match self {
-            Self::Mutation { .. } | Self::HeldMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::Mutation { .. } | Self::HeldMutation { .. } | Self::RefusedMutation { .. } => {
+                RpcMethod::RepositoryMutation
+            }
             Self::Immediate { .. } | Self::Held { .. } | Self::Padded { .. } => {
                 RpcMethod::RepositoryRead
             }
@@ -88,6 +91,7 @@ impl ReadHandler for Handler {
             | Operation::Held { value }
             | Operation::Mutation { value }
             | Operation::HeldMutation { value }
+            | Operation::RefusedMutation { value }
             | Operation::Padded { value, .. } => value == result,
         }
     }
@@ -98,6 +102,9 @@ impl ReadHandler for Handler {
     ) -> Result<u32> {
         self.0.started.fetch_add(1, Ordering::SeqCst);
         let value = match request.params {
+            Operation::RefusedMutation { value } => {
+                return Err(Error::RevertMainlineRequired { commit_oid: format!("{value:040x}") });
+            }
             Operation::Immediate { value }
             | Operation::Mutation { value }
             | Operation::Padded { value, .. } => value,
@@ -1206,5 +1213,23 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
     let result = timeout(WAIT, client.shutdown()).await?;
     timeout(WAIT, server_task).await??;
     assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_preserves_missing_mainline_refusal() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    let response = client.request(grant()?, Operation::RefusedMutation { value: 7 }).await?;
+    let RpcResponse::Failure(failure) = response else {
+        panic!("missing mainline must fail");
+    };
+    assert_eq!(failure.error.code, RpcFailureCode::RevertMainlineRequired);
+    assert_eq!(
+        failure.error.message.as_str(),
+        format!("commit {:040x} is a merge but no -m option was given", 7)
+    );
+    client.close().await?;
+    timeout(WAIT, task).await???;
     Ok(())
 }

@@ -30,7 +30,7 @@ use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 type MatchingParents = HashMap<Oid, Option<Oid>>;
 type LinearParentScan = (MatchingParents, Vec<Oid>);
-type MatchingParentRead = (MatchingParents, Vec<(Oid, Vec<Oid>)>, bool, bool);
+type MatchingParentRead = (MatchingParents, Vec<(Oid, Option<Oid>)>, bool, bool);
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -1268,12 +1268,7 @@ fn first_matching_merged_parents(
             let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
             matching_result?;
             ancestry_result?;
-            for (root, cutoffs) in uncertain {
-                selected.insert(
-                    root,
-                    exact_graph_parent(repo, root, hidden_refs, &cutoffs, filter, deadline)?,
-                );
-            }
+            selected.extend(uncertain);
             Ok(selected)
         }
         Err(error) => {
@@ -1574,8 +1569,49 @@ fn read_matching_graph_parents(
                 }
             }
         }
-        uncertain_roots.push((*root, cutoffs));
+        uncertain_roots.push(cutoffs.into_iter().collect::<HashSet<_>>());
     }
+    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
+    let mut exact = HashMap::new();
+    for (index, root) in uncertain_ids.iter().enumerate() {
+        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
+        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+    }
+    for (index, oid) in record_order.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(mask) = root_masks.remove(oid) else {
+            continue;
+        };
+        let (parents, matched) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        for (word_index, word) in mask.iter().enumerate() {
+            let mut bits = *word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let root_index = word_index * usize::BITS as usize + bit;
+                let root = uncertain_ids[root_index];
+                if !exact.contains_key(&root) {
+                    if *matched {
+                        exact.insert(root, *oid);
+                    } else {
+                        for parent in parents {
+                            if !uncertain_roots[root_index].contains(parent) {
+                                let parent_mask = root_masks
+                                    .entry(*parent)
+                                    .or_insert_with(|| vec![0; mask_words]);
+                                parent_mask[word_index] |= 1 << bit;
+                            }
+                        }
+                    }
+                }
+                bits &= bits - 1;
+            }
+        }
+    }
+    let uncertain_roots =
+        uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
     Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))
 }
 

@@ -73,6 +73,7 @@ const MAX_DELAYED_GRAPH_PARENT_RECORDS: usize = 64;
 const EQUAL_DATE_MERGES: usize = 9;
 const OVER_BUDGET_EQUAL_DATE_MERGES: usize = 65;
 const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
+const DISTANT_MERGE_INTERVAL: usize = 1_024;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
 const SLOW_GRAPH_PARENT_SECONDS: u64 = 10;
@@ -4013,10 +4014,12 @@ fn ambiguous_merge_page_worker() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "base", BOB);
     let mut tips = Vec::new();
+    let mut merges = Vec::new();
     for index in 0..OVER_BUDGET_EQUAL_DATE_MERGES {
         let first = fixture.commit_as(1, &[base], &format!("first {index}"), ALICE);
         let second = fixture.commit_as(1, &[base], &format!("second {index}"), ALICE);
         let merge = fixture.commit_as(2, &[first, second], &format!("merge {index}"), BOB);
+        merges.push(merge);
         tips.push(fixture.commit_as(3, &[merge], &format!("tip {index}"), ALICE));
     }
     assert_eq!(tips.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
@@ -4033,6 +4036,35 @@ fn ambiguous_merge_page_worker() {
         OVER_BUDGET_EQUAL_DATE_MERGES as u32,
     );
     assert_eq!(page.nodes.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    assert_eq!(merges.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        let parent = node.parents.first().unwrap();
+        assert!(merges.iter().any(|merge| parent == &merge.to_string()));
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                parent,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("queries");
@@ -4055,7 +4087,7 @@ fn ambiguous_merge_page_worker() {
     std::env::set_var("PATH", search_path);
     let text =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
-    assert!(!text.is_empty());
+    assert_eq!(text, expected);
     let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
     assert!(queries > 0);
     assert!(queries <= MAX_BATCHED_GRAPH_ANCESTRY_QUERIES, "started {queries} ancestry queries");
@@ -4066,9 +4098,18 @@ fn distant_merge_parent_matches_stock_git_beyond_the_first_batch() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "matching base", ALICE);
     let mut previous = base;
+    let mut merged_ancestors = 0;
     for index in 0..DISTANT_MERGE_CHAIN_LENGTH {
-        previous = fixture.commit_as(index as i64 + 1, &[previous], "distant", BOB);
+        let parents = if index.is_multiple_of(DISTANT_MERGE_INTERVAL) {
+            let side = fixture.commit_as(index as i64 + 1, &[base], "side ancestry", BOB);
+            merged_ancestors += 1;
+            vec![previous, side]
+        } else {
+            vec![previous]
+        };
+        previous = fixture.commit_as(index as i64 + 1, &parents, "distant", BOB);
     }
+    assert!(merged_ancestors > 1);
     let mut tips = Vec::new();
     let mut merges = Vec::new();
     for index in 0..DISTANT_FILTERED_BRANCHES {
@@ -4903,9 +4944,7 @@ fn ambiguous_shared_chain_worker(worker: &str, base_author: &str, nested_root: b
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("exact-queries");
-    let script = format!(
-        "#!/bin/sh\ninput=$(cat)\ncase \" $* \" in\n  *\" --max-count=1 \"*)\n    case \"$input\" in\n      *\"^{chain_tip}\"*) printf '1\\n' >> \"$GV_COUNT_FILE\" ;;\n      *) exit 86 ;;\n    esac ;;\nesac\nprintf '%s\\n' \"$input\" | \"$GV_REAL_GIT\" \"$@\"\n"
-    );
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" rev-list \"*) printf '1\\n' >> \"$GV_COUNT_FILE\" ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
     std::fs::write(&wrapper, script).unwrap();
     let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
     permissions.set_mode(0o700);
@@ -4926,7 +4965,8 @@ fn ambiguous_shared_chain_worker(worker: &str, base_author: &str, nested_root: b
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
     assert_eq!(rendered, expected);
     let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
-    assert_eq!(queries, UNMATCHED_SHARED_ROOTS);
+    assert!(queries > 0);
+    assert!(queries <= MAX_BATCHED_GRAPH_ANCESTRY_QUERIES);
 }
 
 #[test]

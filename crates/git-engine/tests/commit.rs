@@ -280,7 +280,7 @@ fn deleting_last_index_entry_is_a_valid_commit() {
 fn empty_unborn_index_and_unborn_amend_are_typed_refusals() {
     let fixture = BareRemoteFixture::new("commit-empty-unborn");
     let repo = Repository::init(fixture.root().join("unborn")).unwrap();
-    assert!(matches!(create_commit(repo_path(&repo), &request()), Err(Error::Commit { .. })));
+    assert!(matches!(create_commit(repo_path(&repo), &request()), Err(Error::Validation { .. })));
     stage(&repo, LOCAL_CONTENT);
     assert!(matches!(amend_commit(repo_path(&repo), &request()), Err(Error::Commit { .. })));
     assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);

@@ -22,6 +22,7 @@ const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete br
 const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
+const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in required";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
@@ -116,7 +117,16 @@ pub(crate) fn create_branch_at_revision(
     let start_oid = crate::revision::resolve_revision(repo_path, start_point)?;
     let oid = validated_oid(&start_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?;
-    repo.branch(branch_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
+    repo.branch(branch_name, &commit, false).map_err(|err| {
+        if err.code() == ErrorCode::Exists {
+            Error::BranchMutationRefused {
+                branch_name: branch_name.to_owned(),
+                detail: BRANCH_EXISTS.to_owned(),
+            }
+        } else {
+            git_err(CREATE, err)
+        }
+    })?;
     Ok(())
 }
 
@@ -124,16 +134,32 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    let mut branch = repo
-        .find_branch(&request.branch_name, BranchType::Local)
-        .map_err(|err| git_err(DELETE, err))?;
+    let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::GitRefNotFound {
+                operation: DELETE,
+                git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name),
+            }
+        } else {
+            git_err(DELETE, err)
+        }
+    })?;
     if branch.is_head() {
-        return Err(Error::Git { operation: DELETE, detail: CURRENT_BRANCH.into() });
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: CURRENT_BRANCH.into(),
+        });
     }
     if !request.force && !branch_is_merged(&repo, &branch, DELETE)? {
-        return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: UNMERGED_BRANCH.into(),
+        });
     }
-    branch.delete().map_err(|err| git_err(DELETE, err))
+    branch.delete().map_err(|err| Error::BranchMutationRefused {
+        branch_name: request.branch_name.clone(),
+        detail: err.message().to_owned(),
+    })
 }
 
 pub(crate) fn branch_is_merged(
@@ -178,8 +204,13 @@ fn resolve_branch<'repo>(
 ) -> Result<Option<ResolvedBranch<'repo>>, Error> {
     if let Some(name) = target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         validate_branch_name(name)?;
-        let branch =
-            repo.find_branch(name, BranchType::Local).map_err(|err| git_err(CHECKOUT, err))?;
+        let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
+            if err.code() == ErrorCode::NotFound {
+                Error::GitRefNotFound { operation: CHECKOUT, git_ref: target.to_owned() }
+            } else {
+                git_err(CHECKOUT, err)
+            }
+        })?;
         return Ok(Some((branch, None)));
     }
     let remote_name = if let Some(name) = target.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {

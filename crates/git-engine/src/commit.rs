@@ -80,7 +80,7 @@ fn write_commit(
         None => repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))?.is_empty(),
     };
     if unchanged && !amend {
-        return Err(commit_error(EMPTY_INDEX));
+        return Err(Error::Validation { reason: EMPTY_INDEX.to_owned() });
     }
     let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
     let date = git_date(&request.author);

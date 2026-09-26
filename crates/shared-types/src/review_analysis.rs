@@ -17,7 +17,7 @@ use crate::{
     PR_INBOX_LIST_LIMIT,
 };
 
-pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v2";
+pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v3";
 pub const INBOX_RANKING_POLICY_VERSION: u32 = 1;
 pub const MAX_REVIEW_ANALYSIS_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REVIEW_ANALYSIS_FILES: usize = 2_000;
@@ -164,6 +164,7 @@ pub struct ReviewAnalysis {
     pub order_rule_version: u32,
     pub order_rule_digest: String,
     pub relations: Vec<ReviewRelation>,
+    pub relations_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -884,6 +885,9 @@ impl ReviewAnalysis {
     fn validate_relations(&self, nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>) -> Result<()> {
         if self.relations.len() > MAX_REVIEW_RELATIONS {
             return Err(invalid("review analysis relation count exceeds its limit"));
+        }
+        if self.relations_truncated && self.relations.len() != MAX_REVIEW_RELATIONS {
+            return Err(invalid("truncated review relations do not reach their limit"));
         }
         let mut incident = BTreeSet::new();
         let mut previous = None;

@@ -131,6 +131,7 @@ fn analysis() -> ReviewAnalysis {
         summary: "The complete inventory retains unavailable line evidence.".to_string(),
         confidence: Some(0.5),
         relations: Vec::new(),
+        relations_truncated: false,
         stacks: vec![ReviewStack {
             id: "unavailable-stack".to_string(),
             title: "Unavailable".to_string(),
@@ -181,6 +182,7 @@ fn section_analysis() -> ReviewAnalysis {
         summary: "The section has a complete anchor.".to_string(),
         confidence: None,
         relations: Vec::new(),
+        relations_truncated: false,
         stacks: vec![ReviewStack {
             id: "section-stack".to_string(),
             title: "Section".to_string(),

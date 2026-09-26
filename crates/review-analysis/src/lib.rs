@@ -894,6 +894,11 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
     let file_count = files.len();
     let stack_count = stacks.len();
     let relation_count = graph.relations.len();
+    let truncation_notice = if graph.relations_truncated {
+        " Relation limit reached; additional relations were omitted."
+    } else {
+        ""
+    };
     let analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),
@@ -901,7 +906,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
             .to_string(),
         summary: format!(
             "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations."
+             {relation_count} relations.{truncation_notice}"
         ),
         confidence: None,
         stacks,
@@ -910,6 +915,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         order_rule_digest: rule_table.digest(),
         relations: graph.relations.clone(),
+        relations_truncated: graph.relations_truncated,
     };
     let validation_phase = PhaseTimer::start();
     validate_analysis_against_diff(

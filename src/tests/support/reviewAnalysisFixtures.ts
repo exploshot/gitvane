@@ -20,7 +20,7 @@ const FIXTURE_DIGEST_CHARACTER = 'd'
 const FIXTURE_SHARED_PREFIX = 'src/'
 const FIXTURE_SCORE = 0
 
-export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v2'
+export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v3'
 export const REVIEW_ORDER_RULE_DIGEST = FIXTURE_DIGEST_CHARACTER.repeat(DIGEST_HEX_LENGTH)
 
 type WithOptional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>
@@ -31,7 +31,7 @@ export type ReviewFileDraft = WithOptional<Omit<ReviewFile, 'sectionTree'>, 'ran
 export type ReviewStackDraft = WithOptional<ReviewStack, 'cohesion'>
 export type ReviewAnalysisDraft = WithOptional<
   Omit<ReviewAnalysis, 'files' | 'stacks'>,
-  'schemaVersion' | 'orderRuleVersion' | 'orderRuleDigest' | 'relations'
+  'schemaVersion' | 'orderRuleVersion' | 'orderRuleDigest' | 'relations' | 'relationsTruncated'
 > & { files: readonly ReviewFileDraft[]; stacks: readonly ReviewStackDraft[] }
 
 export function reviewNodeRanking(overrides: Partial<ReviewNodeRanking> = {}): ReviewNodeRanking {
@@ -71,6 +71,7 @@ export function reviewAnalysis(draft: ReviewAnalysisDraft): ReviewAnalysis {
     orderRuleVersion: REVIEW_ORDER_RULE_TABLE_VERSION,
     orderRuleDigest: REVIEW_ORDER_RULE_DIGEST,
     relations: [],
+    relationsTruncated: false,
     ...draft,
     stacks: draft.stacks.map(reviewStack),
     files: draft.files.map((file, index) => reviewFile(file, index)),

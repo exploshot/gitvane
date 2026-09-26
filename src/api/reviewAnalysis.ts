@@ -43,6 +43,7 @@ function analysis(value: unknown): value is ReviewAnalysis {
   return fields(value) && scope(value.scope) && typeof value.intent === 'string'
     && typeof value.summary === 'string' && Array.isArray(value.stacks)
     && Array.isArray(value.files) && Array.isArray(value.fileTree)
+    && typeof value.relationsTruncated === 'boolean'
 }
 
 function inboxRow(value: unknown): boolean {

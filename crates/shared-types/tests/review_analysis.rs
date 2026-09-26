@@ -77,6 +77,7 @@ fn analysis() -> ReviewAnalysis {
         summary: "The runtime change is reviewed before the binary asset.".to_owned(),
         confidence: None,
         relations: Vec::new(),
+        relations_truncated: false,
         stacks: vec![ReviewStack {
             id: "runtime-stack".to_owned(),
             title: "Runtime".to_owned(),

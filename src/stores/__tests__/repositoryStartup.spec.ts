@@ -229,7 +229,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   expect(store.error).toBeNull()
 })
 
-it('waits for startup branches before fetching the pinned graph and retains branch failure', async () => {
+it('keeps a pinned branch-list failure out of history when no graph was requested', async () => {
   commands.getCommitGraph.mockClear()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -252,12 +252,13 @@ it('waits for startup branches before fetching the pinned graph and retains bran
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
   expect(store.error).toBeNull()
   expect(store.branchLoadError).toEqual(error)
-  expect(store.graphLoadError).toEqual(error)
+  expect(store.graphLoadError).toBeNull()
   expect(store.loadState).toBe('ready')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   wrapper.unmount()
 })
 
-it('reports a rejected startup branch read in both dependent sections', async () => {
+it('reports a rejected startup branch read only as a branch failure', async () => {
   commands.getCommitGraph.mockClear()
   setActivePinia(createPinia())
   seedGraphPin('/pinned-rejected-branches', makeBranch('main', childCommit.sha).fullName)
@@ -269,7 +270,22 @@ it('reports a rejected startup branch read in both dependent sections', async ()
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
   expect(store.loadState).toBe('ready')
   expect(store.branchLoadError).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
-  expect(store.graphLoadError).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
+  expect(store.graphLoadError).toBeNull()
+})
+
+it('does not report a graph failure for an invalid pinned branch list', async () => {
+  commands.getCommitGraph.mockClear()
+  setActivePinia(createPinia())
+  seedGraphPin('/pinned-invalid-branches', makeBranch('main', childCommit.sha).fullName)
+  commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [{ name: 'main' }] })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  await store.loadRepository('/pinned-invalid-branches')
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.loadState).toBe('ready')
+  expect(store.branchLoadError?.code).toBe('validation')
+  expect(store.graphLoadError).toBeNull()
 })
 
 it('shares one startup branch read between branch state and the pinned graph request', async () => {

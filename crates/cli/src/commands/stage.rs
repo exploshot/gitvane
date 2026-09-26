@@ -60,7 +60,10 @@ pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure
     }
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
-    let paths = apply(paths, target, |path| MutationOperation::UnstageFile { path }).await?;
+    let result = target.mutate(MutationOperation::UnstagePaths { paths }).await?;
+    let MutationResult::UnstagePaths(paths) = result else {
+        return Err(crate::reply::result_mismatch(UNSTAGE_COMMAND));
+    };
     let text = views::unstaged(&paths);
     Output::new(UNSTAGE_COMMAND, &StageOutcome { paths }, text)
 }
@@ -85,17 +88,4 @@ async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output,
     let paths = vec![path];
     let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
     Output::new(command, &StageOutcome { paths }, text)
-}
-
-async fn apply(
-    paths: Vec<String>,
-    target: &Target,
-    operation: impl Fn(String) -> MutationOperation,
-) -> Result<Vec<String>, Failure> {
-    let mut applied = Vec::with_capacity(paths.len());
-    for path in paths {
-        target.mutate(operation(path.clone())).await?;
-        applied.push(path);
-    }
-    Ok(applied)
 }

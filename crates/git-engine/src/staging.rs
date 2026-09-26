@@ -125,9 +125,17 @@ pub fn unstage_file_with_retry(
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    unstage_paths_with_retry(repo_path, &[path.to_owned()], policy, checkpoint).map(|_| ())
+}
+
+pub fn unstage_paths_with_retry(
+    repo_path: &str,
+    paths: &[String],
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
-        validated_index_entry_path(&repo, path)?;
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         let commit = head_commit(&repo)?;
@@ -136,15 +144,28 @@ pub fn unstage_file_with_retry(
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
-        match original.get_path(Path::new(path), 0) {
-            Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
-            None => {
-                index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?
+        for path in paths {
+            validated_index_entry_path(&repo, path)?;
+            if original.get_path(Path::new(path), 0).is_none()
+                && !INDEX_STAGES
+                    .iter()
+                    .any(|stage| index.get_path(Path::new(path), *stage).is_some())
+            {
+                return Err(Error::StagePathspecUnmatched { path: path.clone() });
+            }
+        }
+        for path in paths {
+            let original_entry = original.get_path(Path::new(path), 0);
+            match original_entry {
+                Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
+                None => index
+                    .remove_path(Path::new(path))
+                    .map_err(|err| staging_err("remove_path", err))?,
             }
         }
         checkpoint()?;
         match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Ok(()) => Ok(IndexAttempt::Complete(paths.to_vec())),
             Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
             Err(error) => Err(staging_err("index_write", error)),
         }

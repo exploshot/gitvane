@@ -123,6 +123,10 @@ async fn add(
         Some(branch) => branch,
         None => name.clone(),
     };
+    let path = match placement {
+        git_engine::WorktreePlacement::UserChosenPath => target.worktree_path_argument(&path)?,
+        git_engine::WorktreePlacement::ContainedInRepository => path,
+    };
     let result = match target {
         Target::Local(local) => {
             local

@@ -150,6 +150,7 @@ pub fn pin_requires_reserved_lane<F>(
     pin: Oid,
     page_limit: usize,
     node_limit: usize,
+    page_oids: &[Oid],
     mut visit: F,
 ) -> Result<bool, Error>
 where
@@ -159,23 +160,34 @@ where
         .checked_add(PAGE_LOOKAHEAD_NODES)
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
+    let page_oids = &page_oids[..page_oids.len().min(node_limit)];
     let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.set_sorting(Sort::TIME).map_err(|error| git_err(PAGE_OPERATION, error))?;
     for tip in tips {
         walk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
     }
+    let boundary = page_oids.get(page_limit).copied();
+    if let Some(boundary_oid) = boundary {
+        walk.hide(boundary_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
     let mut first_parent = Some(first);
-    for (index, oid) in walk.take(walk_limit).enumerate() {
-        visit(index)?;
+    let steps = std::cell::Cell::new(0);
+    let counted = walk.inspect(|_| {
+        steps.set(steps.get() + 1);
+    });
+    for oid in counted.take(walk_limit) {
+        visit(steps.get() - 1)?;
         let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
-        if oid == pin {
+        if oid == pin && page_oids.contains(&pin) {
             return Ok(first_parent != Some(pin));
         }
         if first_parent == Some(oid) {
             let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             first_parent = commit.parent_ids().next();
         }
+    }
+    if boundary == Some(pin) {
+        return Ok(first_parent != Some(pin));
     }
     Ok(false)
 }
@@ -2253,6 +2265,7 @@ impl GraphPageStore {
                         pinned_oid,
                         limit as usize,
                         self.limits.max_nodes,
+                        &oids,
                         |index| {
                             if index.is_multiple_of(CHECKPOINT_INTERVAL) {
                                 checkpoint()?;

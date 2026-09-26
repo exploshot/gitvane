@@ -318,6 +318,17 @@ fn desktop_graph_deep_pin_count_worker() {
 
 #[test]
 fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
+    let source = include_str!("../src/graph_pages.rs");
+    let lookup = source
+        .split("pub fn pin_requires_reserved_lane<F>(")
+        .nth(1)
+        .unwrap()
+        .split("struct StreamedPageBody")
+        .next()
+        .unwrap();
+    assert!(lookup.contains("walk.set_sorting(Sort::TIME)"));
+    assert!(lookup.contains("walk.hide(boundary_oid)"));
+    assert!(lookup.contains("walk.inspect("));
     let fixture = Fixture::new();
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
@@ -339,6 +350,12 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
     assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
     assert_eq!(page.layout[0].lane, 0);
     let mut visited = 0;
+    let page_oids = commits
+        .iter()
+        .rev()
+        .take(INCREMENTAL_GRAPH_PAGE_LIMIT as usize + 1)
+        .copied()
+        .collect::<Vec<_>>();
     let reserve = pin_requires_reserved_lane(
         &fixture.repo,
         &[*commits.last().unwrap()],
@@ -346,6 +363,7 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
         commits[1],
         INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
         PIN_WALK_WINDOW,
+        &page_oids,
         |_| {
             visited += 1;
             Ok(())
@@ -353,7 +371,7 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
     )
     .unwrap();
     assert!(!reserve);
-    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize + 1);
+    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
 }
 
 #[test]
@@ -362,11 +380,15 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
     let root = fixture.commit(1, &[], "root");
     let pinned = fixture.commit(2, &[root], "pinned");
     let mut tip = root;
+    let mut main = Vec::new();
     for index in 0..PIN_WALK_WINDOW {
         tip = fixture.commit(index as i64 + 3, &[tip], "main");
+        main.push(tip);
     }
     fixture.tip("refs/heads/main", tip);
     fixture.tip("refs/heads/pinned", pinned);
+    let mut page_oids = main.into_iter().rev().collect::<Vec<_>>();
+    page_oids.push(pinned);
     let mut visited = 0;
     let reserve = pin_requires_reserved_lane(
         &fixture.repo,
@@ -375,6 +397,7 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
         pinned,
         PIN_WALK_WINDOW,
         GraphPageLimits::default().max_nodes,
+        &page_oids,
         |_| {
             visited += 1;
             Ok(())
@@ -382,7 +405,7 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
     )
     .unwrap();
     assert!(reserve);
-    assert_eq!(visited, PIN_WALK_WINDOW + 1);
+    assert_eq!(visited, PIN_WALK_WINDOW);
     let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
     let page = store
         .desktop_graph_page(
@@ -411,12 +434,20 @@ fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
     fixture.tip("refs/heads/main", third);
     fixture.tip("refs/heads/pinned", pinned);
     let mut visited = 0;
-    let reserve =
-        pin_requires_reserved_lane(&fixture.repo, &[third, pinned], third, pinned, 1, 5, |_| {
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[third, pinned],
+        third,
+        pinned,
+        1,
+        5,
+        &[third, second],
+        |_| {
             visited += 1;
             Ok(())
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert!(!reserve);
     assert_eq!(visited, 2);
     let outside = pin_requires_reserved_lane(
@@ -426,6 +457,7 @@ fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
         pinned,
         1,
         3,
+        &[third, second],
         |_| Ok(()),
     )
     .unwrap();
@@ -458,6 +490,7 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
         pinned,
         PAGE_WINDOW,
         NODE_WINDOW,
+        &[first],
         |_| {
             visited += 1;
             Ok(())

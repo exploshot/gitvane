@@ -248,9 +248,24 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         stack_number: u64,
     ) -> Result<Vec<String>> {
-        let mut path = self.repository_path_once(repository).await?;
+        let mut path = self.stack_repository_path_once(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
         Ok(path)
+    }
+
+    async fn stack_repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
+    }
+
+    async fn stack_repository_path_once(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<Vec<String>> {
+        self.repository_path_once(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
     }
 
     async fn get_stack_once(&self, path: &[String]) -> Result<StackReadback> {
@@ -468,11 +483,17 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PageCursor,
     ) -> Result<CapabilityOutcome<Page<ProviderStack>>> {
-        let mut path = self.repository_path(repository).await?;
+        let mut path = self.stack_repository_path(repository).await?;
         path.push("stacks".into());
         let outcome = self
             .client
-            .stacks_page(&borrow_path(&path), &page_query(), cursor, Capability::NativeStacks)
+            .stacks_page(
+                &borrow_path(&path),
+                &page_query(),
+                cursor,
+                Capability::NativeStacks,
+                repository.remote_id(),
+            )
             .await?;
         match outcome {
             CapabilityOutcome::Unavailable { capability, detail } => {
@@ -516,7 +537,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         stack_number: u64,
     ) -> Result<CapabilityOutcome<ProviderStack>> {
-        let mut path = self.repository_path(repository).await?;
+        let mut path = self.stack_repository_path(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
         let outcome =
             self.client.get_stack_capability(&borrow_path(&path), Capability::NativeStacks).await?;
@@ -544,7 +565,7 @@ impl GithubAdapter {
         for &number in pull_requests_bottom_to_top {
             pre_send(self.reject_cross_fork(repository, number).await)?;
         }
-        let mut path = pre_send(self.repository_path(repository).await)?;
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
         path.push("stacks".into());
         let outcome = self
             .client
@@ -582,7 +603,7 @@ impl GithubAdapter {
     ) -> Result<WriteOutcome<ProviderStack>> {
         pre_send(positive(pull_request_number, "pull request number"))?;
         pre_send(self.reject_cross_fork(repository, pull_request_number).await)?;
-        let mut path = pre_send(self.repository_path(repository).await)?;
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
         path.extend([
             "stacks".into(),
             pre_send(positive_stack_number(stack_number))?,
@@ -623,7 +644,7 @@ impl GithubAdapter {
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
         pre_send(positive(pull_request_number, "pull request number"))?;
-        let mut path = pre_send(self.repository_path(repository).await)?;
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
         path.extend([
             "stacks".into(),
             pre_send(positive_stack_number(stack_number))?,
@@ -947,6 +968,38 @@ pub fn parse_change_request(
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
+        native_stack: wire::optional_object(value, "stack")?
+            .map(parse_native_stack_membership)
+            .transpose()?,
+    })
+}
+
+fn parse_native_stack_membership(value: &Value) -> Result<NativeStackMembership> {
+    let base = wire::optional_object(value, "base")?;
+    let id = wire::count(value, "id")?;
+    let number = wire::count(value, "number")?;
+    let size = wire::optional_count(value, "size")?;
+    let position = wire::optional_count(value, "position")?;
+    if id == 0
+        || number == 0
+        || size == Some(0)
+        || position == Some(0)
+        || matches!((size, position), (Some(size), Some(position)) if position > size)
+    {
+        return Err(wire::rejected("stack"));
+    }
+    Ok(NativeStackMembership {
+        id,
+        number,
+        base_ref: base
+            .map(|base| wire::optional_text(base, "ref"))
+            .transpose()?
+            .flatten()
+            .map(|name| wire::ref_name(&name, "ref"))
+            .transpose()?,
+        base_oid: base.map(|base| wire::optional_commit_oid(base, "sha")).transpose()?.flatten(),
+        size,
+        position,
     })
 }
 

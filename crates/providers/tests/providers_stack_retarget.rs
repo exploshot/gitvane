@@ -28,6 +28,9 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MOVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
+const LIVE_REPOSITORY_ID: u64 = 1_356_496_887;
+const LIVE_STACK_ORDER: [u64; 3] = [15, 12, 5];
+const LIVE_STACK_MEMBERS: [&[u64]; 3] = [&[13, 14], &[6, 7, 8, 9, 10, 11], &[2, 3, 4]];
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -113,6 +116,23 @@ fn github_repository(instance: &ProviderInstance) -> Value {
     json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
         "permissions":{"pull":true,"push":false,"admin":false},
         "html_url":format!("{}/group/project",instance.web_origin().canonical())})
+}
+
+#[tokio::test]
+async fn github_repository_locator_segments_are_encoded() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut repository = github_repository(scope.instance());
+    repository["full_name"] = json!("gr?oup/proj#ect");
+    let transport = ScriptedTransport::new(vec![response(repository)]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+    let locator = RepositoryLocator::parse("gr?oup/proj#ect").unwrap();
+    let resolved = adapter.repository(&locator).await.unwrap();
+    assert_eq!(resolved.full_path, "gr?oup/proj#ect");
+    transport.assert_exhausted(1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[0].url().path(), "/repos/gr%3Foup/proj%23ect");
+    assert_eq!(requests[0].url().query(), None);
+    assert_eq!(requests[0].url().fragment(), None);
 }
 fn github_pull(instance: &ProviderInstance, base_ref: &str, same_repo_head: bool) -> Value {
     let head_repo = if same_repo_head {
@@ -352,6 +372,8 @@ async fn github_get_stack_reports_capability_absent_on_422() {
         CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
     ));
     transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/repos/group/project/stacks/3");
 }
 
 #[tokio::test]
@@ -398,7 +420,8 @@ async fn github_create_stack_succeeds_for_same_repository_pull_requests() {
     let requests = transport.requests.lock().unwrap();
     let post = &requests[3];
     assert_eq!(post.method(), Method::POST);
-    assert!(post.url().path().ends_with("/repositories/42/stacks"));
+    assert!(post.url().path().ends_with("/repos/group/project/stacks"));
+    assert_eq!(requests[5].url().path(), "/repos/group/project/stacks/1");
     let payload: Value = serde_json::from_slice(post.body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["pull_requests"], json!([7]));
 }
@@ -503,6 +526,9 @@ async fn github_add_to_stack_confirms_after_matching_readback() {
     let outcome = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(6);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[3].url().path(), "/repos/group/project/stacks/1/add");
+    assert_eq!(requests[5].url().path(), "/repos/group/project/stacks/1");
 }
 
 #[tokio::test]
@@ -555,6 +581,9 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
     let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/repos/group/project/stacks/1/unstack");
+    assert_eq!(requests[3].url().path(), "/repos/group/project/stacks/1");
 }
 
 async fn github_unstack_after_missing_stack_readback(body: &[u8]) -> WriteOutcome<ProviderStack> {
@@ -660,7 +689,11 @@ async fn github_list_all_stacks_stops_at_the_page_cap_with_a_typed_error() {
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.list_all_stacks(&identity(&scope)).await.unwrap_err();
-    assert!(matches!(error, Error::Provider { .. }));
+    assert!(matches!(
+        error,
+        Error::Provider { detail, .. }
+            if detail == "the provider native stack list exceeded the observation page limit"
+    ));
     transport.assert_exhausted(providers::github::MAX_OBSERVED_NATIVE_STACK_PAGES * 2);
 }
 
@@ -688,7 +721,7 @@ async fn github_list_stacks_paginates_across_pages() {
     first_page.headers.insert(
         "link",
         HeaderValue::from_str(&format!(
-            "<{}/repositories/42/stacks?per_page=100&page=2>; rel=\"next\"",
+            "<{}/repos/group/project/stacks?per_page=100&page=2>; rel=\"next\"",
             scope.instance().origin().canonical(),
         ))
         .unwrap(),
@@ -719,6 +752,11 @@ async fn github_list_stacks_paginates_across_pages() {
         first.items.iter().chain(&second.items).map(|stack| stack.number).collect();
     assert_eq!(numbers, [1, 2]);
     transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/repos/group/project/stacks");
+    assert_eq!(requests[1].url().query(), Some("per_page=100"));
+    assert_eq!(requests[3].url().path(), "/repos/group/project/stacks");
+    assert_eq!(requests[3].url().query(), Some("per_page=100&page=2"));
 }
 
 #[test]
@@ -726,11 +764,19 @@ fn github_live_stack_list_and_details_match_the_decoder() {
     let list: Value =
         serde_json::from_str(include_str!("fixtures/github/stacks/list.json")).unwrap();
     let listed = list.as_array().unwrap();
-    assert_eq!(listed.len(), 3);
+    assert_eq!(listed.len(), LIVE_STACK_ORDER.len());
     let parsed = listed.iter().map(parse_provider_stack).collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(parsed.len(), listed.len());
-    assert_eq!(parsed.iter().map(|stack| stack.number).collect::<Vec<_>>(), [15, 12, 5]);
-    assert_eq!(parsed.iter().map(|stack| stack.pull_requests.len()).sum::<usize>(), 11);
+    assert_eq!(parsed.iter().map(|stack| stack.number).collect::<Vec<_>>(), LIVE_STACK_ORDER);
+    for (stack, members) in parsed.iter().zip(LIVE_STACK_MEMBERS) {
+        assert_eq!(stack.base_ref, "main");
+        assert_eq!(stack.pull_requests.len(), members.len());
+        assert_eq!(
+            stack.pull_requests.iter().map(|request| request.number).collect::<Vec<_>>(),
+            members.to_vec()
+        );
+    }
+    assert_eq!(parsed.iter().map(|stack| stack.open).collect::<Vec<_>>(), [true, false, false]);
 
     let details = [
         (include_str!("fixtures/github/stacks/stack-15.json"), 15, 2),
@@ -738,7 +784,8 @@ fn github_live_stack_list_and_details_match_the_decoder() {
         (include_str!("fixtures/github/stacks/stack-5.json"), 5, 3),
     ];
     assert_eq!(details.len(), listed.len());
-    for (body, number, pull_request_count) in details {
+    for ((body, number, pull_request_count), members) in details.into_iter().zip(LIVE_STACK_MEMBERS)
+    {
         let value: Value = serde_json::from_str(body).unwrap();
         let embedded = value["pull_requests"].as_array().unwrap();
         assert_eq!(embedded.len(), pull_request_count);
@@ -746,10 +793,110 @@ fn github_live_stack_list_and_details_match_the_decoder() {
         assert_eq!(stack.number, number);
         assert_eq!(stack.pull_requests.len(), embedded.len());
         assert_eq!(stack.base_ref, "main");
+        assert_eq!(
+            stack.pull_requests.iter().map(|request| request.number).collect::<Vec<_>>(),
+            members.to_vec()
+        );
     }
     assert_eq!(parsed[0].pull_requests[0].state, StackPullRequestState::Open);
     assert_eq!(parsed[1].pull_requests[0].state, StackPullRequestState::Merged);
     assert_eq!(parsed[1].pull_requests[1].state, StackPullRequestState::Closed);
+}
+
+#[test]
+fn github_live_pull_requests_include_stack_size_base_and_position() {
+    let captures = [
+        (
+            include_str!("fixtures/github/stacks/pull-9.json"),
+            9,
+            877_049,
+            12,
+            6,
+            4,
+            "ab32b74b5cc858e4ed6d7a2d2e2cb567b9f305d4",
+        ),
+        (
+            include_str!("fixtures/github/stacks/pull-10.json"),
+            10,
+            877_049,
+            12,
+            6,
+            5,
+            "ab32b74b5cc858e4ed6d7a2d2e2cb567b9f305d4",
+        ),
+        (
+            include_str!("fixtures/github/stacks/pull-11.json"),
+            11,
+            877_049,
+            12,
+            6,
+            6,
+            "ab32b74b5cc858e4ed6d7a2d2e2cb567b9f305d4",
+        ),
+        (
+            include_str!("fixtures/github/stacks/pull-13.json"),
+            13,
+            1_090_386,
+            15,
+            2,
+            1,
+            "eb8ca29aaefdbd0c574d3273182be85af205ca37",
+        ),
+        (
+            include_str!("fixtures/github/stacks/pull-14.json"),
+            14,
+            1_090_386,
+            15,
+            2,
+            2,
+            "eb8ca29aaefdbd0c574d3273182be85af205ca37",
+        ),
+    ];
+    let provider = instance(ProviderKind::GitHub);
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    for (body, number, id, stack_number, size, position, base_oid) in captures {
+        let value: Value = serde_json::from_str(body).unwrap();
+        let request =
+            providers::github::parse_change_request(&value, &provider, &repository_id).unwrap();
+        assert_eq!(request.number, number);
+        let stack = request.native_stack.unwrap();
+        assert_eq!(stack.id, id);
+        assert_eq!(stack.number, stack_number);
+        assert_eq!(stack.base_ref.as_deref(), Some("main"));
+        assert_eq!(stack.base_oid.as_deref(), Some(base_oid));
+        assert_eq!(stack.size, Some(size));
+        assert_eq!(stack.position, Some(position));
+    }
+}
+
+#[test]
+fn github_rejects_out_of_range_native_stack_position() {
+    let provider = instance(ProviderKind::GitHub);
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    let mut value: Value =
+        serde_json::from_str(include_str!("fixtures/github/stacks/pull-13.json")).unwrap();
+    value["stack"]["position"] = json!(3);
+    let error =
+        providers::github::parse_change_request(&value, &provider, &repository_id).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[test]
+fn github_accepts_partial_native_stack_membership() {
+    let provider = instance(ProviderKind::GitHub);
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    let mut value: Value =
+        serde_json::from_str(include_str!("fixtures/github/stacks/pull-13.json")).unwrap();
+    value["stack"] = json!({"id":1090386,"number":15});
+    let request =
+        providers::github::parse_change_request(&value, &provider, &repository_id).unwrap();
+    let stack = request.native_stack.unwrap();
+    assert_eq!(stack.id, 1_090_386);
+    assert_eq!(stack.number, 15);
+    assert_eq!(stack.base_ref, None);
+    assert_eq!(stack.base_oid, None);
+    assert_eq!(stack.size, None);
+    assert_eq!(stack.position, None);
 }
 
 #[tokio::test]
@@ -810,41 +957,114 @@ async fn github_get_stack_retains_capability_absence_for_a_non_json_404() {
 }
 
 #[tokio::test]
-async fn github_stack_pagination_accepts_observed_numeric_repository_link() {
+async fn github_stack_pagination_follows_live_numeric_repository_links() {
     let scope = account_scope(ProviderKind::GitHub);
     let list: Value =
         serde_json::from_str(include_str!("fixtures/github/stacks/list.json")).unwrap();
     let listed = list.as_array().unwrap();
-    assert_eq!(listed.len(), 3);
-    let mut first_page = response(json!([listed[0]])).unwrap();
+    assert_eq!(listed.len(), LIVE_STACK_ORDER.len());
+    let captures = [
+        (
+            include_str!("fixtures/github/stacks/page-1.json"),
+            include_str!("fixtures/github/stacks/page-1.link"),
+        ),
+        (
+            include_str!("fixtures/github/stacks/page-2.json"),
+            include_str!("fixtures/github/stacks/page-2.link"),
+        ),
+    ];
+    let mut replies = Vec::new();
+    for (body, link) in captures {
+        let parsed: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        let mut page = response(parsed).unwrap();
+        page.headers.insert("link", HeaderValue::from_str(link.trim_end()).unwrap());
+        replies.push(Ok(page));
+    }
+    replies.push(response(json!([listed[2]])));
+    let transport = ScriptedTransport::new(replies);
+    let client = client(scope, transport.clone());
+    let segments = ["repos", "exploshot", "next-git-gui", "stacks"];
+    let query = [("per_page", "1".to_string())];
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    let mut cursor = PageCursor::First;
+    let mut numbers = Vec::new();
+    loop {
+        let page = client
+            .stacks_page(&segments, &query, cursor, Capability::NativeStacks, &repository_id)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        numbers.push(page.items[0]["number"].as_u64().unwrap());
+        match page.cursor() {
+            Some(next) => cursor = next,
+            None => break,
+        }
+    }
+    assert_eq!(numbers, LIVE_STACK_ORDER);
+    transport.assert_exhausted(LIVE_STACK_ORDER.len());
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[0].url().path(), "/repos/exploshot/next-git-gui/stacks");
+    for (request, page) in requests.iter().skip(1).zip([2, 3]) {
+        assert_eq!(request.url().path(), format!("/repositories/{LIVE_REPOSITORY_ID}/stacks"));
+        assert_eq!(request.url().query(), Some(format!("per_page=1&page={page}").as_str()));
+    }
+}
+
+#[tokio::test]
+async fn github_stack_pagination_refuses_foreign_host() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut first_page = response(json!([github_stack(1, "main", vec![])])).unwrap();
     first_page.headers.insert(
         "link",
         HeaderValue::from_static(
-            "<https://api.github.com/repositories/1356496887/stacks?per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/1356496887/stacks?per_page=1&page=3>; rel=\"last\"",
+            "<https://attacker.example/repositories/42/stacks?per_page=1&page=2>; rel=\"next\"",
         ),
     );
-    let transport = ScriptedTransport::new(vec![Ok(first_page), response(json!([listed[1]]))]);
+    let transport = ScriptedTransport::new(vec![Ok(first_page)]);
     let client = client(scope, transport.clone());
-    let segments = ["repositories", "1356496887", "stacks"];
-    let query = [("per_page", "1".to_string())];
-    let first = client
-        .stacks_page(&segments, &query, PageCursor::First, Capability::NativeStacks)
+    let error = client
+        .stacks_page(
+            &["repos", "group", "project", "stacks"],
+            &[("per_page", "1".to_string())],
+            PageCursor::First,
+            Capability::NativeStacks,
+            &RemoteRepositoryId::from_number(42),
+        )
         .await
-        .unwrap()
-        .into_available()
-        .unwrap();
-    assert_eq!(first.items.len(), 1);
-    assert_eq!(first.items[0]["number"], 15);
-    let second = client
-        .stacks_page(&segments, &query, first.cursor().unwrap(), Capability::NativeStacks)
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "next page link left the configured provider origin")
+    );
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn github_stack_pagination_refuses_a_different_repository_id() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut first_page = response(json!([github_stack(1, "main", vec![])])).unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://api.github.com/repositories/43/stacks?per_page=1&page=2>; rel=\"next\"",
+        ),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first_page)]);
+    let client = client(scope, transport.clone());
+    let error = client
+        .stacks_page(
+            &["repos", "group", "project", "stacks"],
+            &[("per_page", "1".to_string())],
+            PageCursor::First,
+            Capability::NativeStacks,
+            &RemoteRepositoryId::from_number(42),
+        )
         .await
-        .unwrap()
-        .into_available()
-        .unwrap();
-    assert_eq!(second.items.len(), 1);
-    assert_eq!(second.items[0]["number"], 12);
-    transport.assert_exhausted(2);
-    let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests[1].url().path(), "/repositories/1356496887/stacks");
-    assert_eq!(requests[1].url().query(), Some("per_page=1&page=2"));
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor changed the provider endpoint")
+    );
+    transport.assert_exhausted(1);
 }

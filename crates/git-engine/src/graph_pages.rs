@@ -1917,7 +1917,7 @@ fn commit_roots<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    let mut pending = vec![(tip, None)];
+    let mut pending: Vec<(Oid, Option<Vec<Oid>>)> = vec![(tip, None)];
     while let Some((oid, parents)) = pending.pop() {
         if cache.contains_key(&oid) {
             continue;

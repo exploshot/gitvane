@@ -50,10 +50,8 @@ pub fn author_signature_at(
     email: String,
     timestamp: i64,
 ) -> Result<Signature, Error> {
-    let epoch = libc::time_t::try_from(timestamp)
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
-    let result = unsafe { libc::localtime_r(&epoch, local.as_mut_ptr()) };
+    let result = unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) };
     if result.is_null() {
         return Err(Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() });
     }

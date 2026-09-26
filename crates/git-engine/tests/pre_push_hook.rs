@@ -2,6 +2,8 @@ pub mod common;
 
 use std::{fs, path::Path};
 
+#[cfg(unix)]
+use common::script_fixture::body_path;
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_REF, ORIGIN},
     commit_all, install_pre_push_hook, write_file,
@@ -118,6 +120,7 @@ fn default_repository_hook_receives_ref_update() {
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
+#[cfg(unix)]
 #[test]
 fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     let fixture = fixture_with_topic(true, CODE_FILE);
@@ -125,7 +128,11 @@ fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     let hooks = root.join(".local-hooks");
     fs::create_dir_all(&hooks).unwrap();
     let installed = install_pre_push_hook(&fixture.local, REFUSING_HOOK);
-    fs::rename(installed, hooks.join("pre-push")).unwrap();
+    let relocated = hooks.join("pre-push");
+    fs::rename(&installed, &relocated).unwrap();
+    fs::rename(body_path(&installed), body_path(&relocated)).unwrap();
+    assert!(body_path(&relocated).is_file());
+    assert!(!body_path(&installed).exists());
     fixture.local.config().unwrap().set_str("core.hooksPath", ".local-hooks").unwrap();
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     refused(&fixture, TOPIC, false);

@@ -36,6 +36,18 @@ pub(super) fn resume_process_group(pid: Pid, resume: ChildResume) -> Result<(), 
     }
 }
 
+pub(super) fn handoff_process_group(
+    pid: Pid,
+    resume: ChildResume,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if matches!(resume, ChildResume::Always) {
+        resume_process_group(pid, ChildResume::Always)?;
+    }
+    set_foreground()?;
+    resume_process_group(pid, ChildResume::AfterTerminalAccessStop)
+}
+
 #[cfg(target_os = "macos")]
 fn resume_terminal_stops(group: Pid) -> Result<(), Error> {
     let group_id = group.as_raw_nonzero().get();

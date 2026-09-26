@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
-use terminal_resume::{resume_process_group, ChildResume};
+use terminal_resume::{handoff_process_group, resume_process_group, ChildResume};
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
@@ -107,6 +107,91 @@ fn session_child(root: &Path) {
     assert!(root.join("completed").exists());
 }
 
+fn handoff_window_session(root: &Path) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let original_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut command = child_command("idle", root);
+    command.process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for_file(&root.join("idle"));
+    let pid = Pid::from_raw(child.id() as i32).unwrap();
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    handoff_process_group(pid, ChildResume::Always, || {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), child.id() as i32) }, 0);
+        assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGTSTP) }, 0);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let status = waitid(WaitId::Pid(pid), options).unwrap();
+            if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTSTP) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "child did not stop during handoff");
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let stopped =
+        waitid(WaitId::Pid(pid), options).unwrap().and_then(|status| status.stopping_signal());
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
+    assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
+    child.wait().unwrap();
+    assert_eq!(stopped, Some(libc::SIGTSTP));
+}
+
+fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) {
+    let mut master = -1;
+    let mut slave = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let output = unsafe { libc::dup(slave) };
+    let error = unsafe { libc::dup(slave) };
+    assert!(output >= 0 && error >= 0);
+    let mut command = child_command(stage, root);
+    command
+        .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
+        .stdout(unsafe { Stdio::from(File::from_raw_fd(output)) })
+        .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut session = command.spawn().unwrap();
+    let mut terminal = unsafe { File::from_raw_fd(master) };
+    wait_for_file(&root.join(ready));
+    if let Some(input) = input {
+        terminal.write_all(input).unwrap();
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(status) = session.try_wait().unwrap() {
+            assert!(status.success(), "session child failed: {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            unsafe { libc::kill(-(session.id() as i32), libc::SIGKILL) };
+            session.wait().unwrap();
+            panic!("session child did not finish");
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
 #[test]
 fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
     match std::env::var(STAGE_ENV).as_deref() {
@@ -120,6 +205,10 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
         }
         Ok("session") => {
             session_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
+        Ok("handoff-window") => {
+            handoff_window_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
         Ok("idle") => {
@@ -141,53 +230,13 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
     }
 
     let temp = tempfile::tempdir().unwrap();
-    let mut master = -1;
-    let mut slave = -1;
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        },
-        0
-    );
-    let output = unsafe { libc::dup(slave) };
-    let error = unsafe { libc::dup(slave) };
-    assert!(output >= 0 && error >= 0);
-    let mut command = child_command("session", temp.path());
-    command
-        .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
-        .stdout(unsafe { Stdio::from(File::from_raw_fd(output)) })
-        .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut session = command.spawn().unwrap();
-    let mut terminal = unsafe { File::from_raw_fd(master) };
-    wait_for_file(&temp.path().join("stopped"));
-    terminal.write_all(INPUT).unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(status) = session.try_wait().unwrap() {
-            assert!(status.success(), "session child failed: {status}");
-            break;
-        }
-        if Instant::now() >= deadline {
-            unsafe { libc::kill(-(session.id() as i32), libc::SIGKILL) };
-            session.wait().unwrap();
-            panic!("session child did not finish");
-        }
-        std::thread::sleep(POLL_INTERVAL);
-    }
+    run_pty_session(temp.path(), "session", "stopped", Some(INPUT));
+}
+
+#[test]
+fn ctrl_z_during_foreground_handoff_stays_stopped() {
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "handoff-window", "idle", None);
 }
 
 #[cfg(target_os = "macos")]

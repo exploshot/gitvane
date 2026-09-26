@@ -33,7 +33,7 @@ use shared_types::{
 #[path = "ssh_transport/terminal_resume.rs"]
 mod terminal_resume;
 
-use terminal_resume::{resume_process_group, ChildResume, SSH_TRANSPORT_FAILED};
+use terminal_resume::{handoff_process_group, ChildResume, SSH_TRANSPORT_FAILED};
 
 const GIT: &str = "git";
 const SSH: &str = "ssh";
@@ -1167,19 +1167,25 @@ impl TerminalForeground {
             checkpoint()?;
         }
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
-        if set_terminal_group(&terminal, group).is_err() {
+        let mut changed = false;
+        let handed_off = child_pid(child).and_then(|pid| {
+            handoff_process_group(pid, resume, || {
+                set_terminal_group(&terminal, group)?;
+                changed = true;
+                Ok(())
+            })
+        });
+        if let Err(error) = handed_off {
+            if changed {
+                set_terminal_group(&terminal, original_group)?;
+                return Err(error);
+            }
             if child.try_wait().map_err(|_| transport_failed())?.is_some() {
                 return Ok(None);
             }
-            return Err(transport_failed());
-        }
-        let foreground = Self { terminal, original_group };
-        let resumed = child_pid(child).and_then(|pid| resume_process_group(pid, resume));
-        if let Err(error) = resumed {
-            foreground.restore()?;
             return Err(error);
         }
-        Ok(Some(foreground))
+        Ok(Some(Self { terminal, original_group }))
     }
 
     fn restore(&self) -> Result<(), Error> {
@@ -1189,11 +1195,9 @@ impl TerminalForeground {
     fn suspend_child(&self, child: &Child) -> Result<(), Error> {
         suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
-        set_terminal_group(&self.terminal, group)?;
-        match kill_process_group(child_pid(child)?, Signal::CONT) {
-            Ok(()) | Err(Errno::SRCH) => Ok(()),
-            Err(_) => Err(transport_failed()),
-        }
+        handoff_process_group(child_pid(child)?, ChildResume::Always, || {
+            set_terminal_group(&self.terminal, group)
+        })
     }
 }
 

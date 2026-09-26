@@ -654,7 +654,7 @@ fn copy_log_slice(
 ) -> Result<LogSlice, Error> {
     let mut buffer = Vec::new();
     let mut text = String::new();
-    let mut matched = 0;
+    let mut matched: usize = 0;
     let mut copying = start == 0;
     while stream.read_line(&mut buffer)? {
         let line = std::str::from_utf8(&buffer).map_err(git_log_failure)?;
@@ -766,8 +766,7 @@ impl GitLogStream {
         }
         self.stderr.rewind().map_err(git_log_failure)?;
         let mut detail = Vec::new();
-        self.stderr
-            .by_ref()
+        Read::by_ref(&mut self.stderr)
             .take(MAX_GIT_LOG_ERROR_BYTES)
             .read_to_end(&mut detail)
             .map_err(git_log_failure)?;

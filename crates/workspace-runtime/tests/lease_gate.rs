@@ -279,7 +279,10 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
     }
     assert_eq!(refused.len(), 2);
     assert!(refused.into_iter().all(|error| matches!(error, Error::RepositoryNotInSession { .. })));
-    drop(guard);
+    assert!(matches!(
+        guard.execute_with_publication(&mut |checkpoint| checkpoint()),
+        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
+    ));
     let worktree = gate.register(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();

@@ -39,7 +39,7 @@ fn assert_workdir_matches_libgit2(repo: &Repository, expected: (usize, usize)) {
     for paths in [Vec::new(), vec![FILE_PATH.to_string()]] {
         let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &paths)
             .expect("file stats");
-        assert!(stats.len() >= 1);
+        assert!(!stats.is_empty());
         assert_eq!(stats.len(), 1);
         assert!(matches!(
             stats.as_slice(),
@@ -62,7 +62,7 @@ fn changed_binary_workdir_file_is_binary() {
     for paths in [Vec::new(), vec![FILE_PATH.to_string()]] {
         let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &paths)
             .expect("binary stats");
-        assert!(stats.len() >= 1);
+        assert!(!stats.is_empty());
         assert!(matches!(
             stats.as_slice(),
             [DiffFileStats::Ready { path, additions: 0, deletions: 0, binary: true, .. }]
@@ -111,7 +111,7 @@ fn assert_attribute_patch_matches_libgit2(
     for paths in [Vec::new(), vec![FILE_PATH.to_string()]] {
         let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &paths)
             .expect("file stats");
-        assert!(stats.len() >= 1);
+        assert!(!stats.is_empty());
         assert_eq!(stats.len(), 1);
         assert!(matches!(
             stats.as_slice(),
@@ -183,7 +183,7 @@ fn assert_conflicting_attributes_match_libgit2(
         assert_eq!(binary, expected_binary);
         let stats = git_engine::get_diff_file_stats(repo_path, &target, &[FILE_PATH.to_string()])
             .expect("file stats");
-        assert!(stats.len() >= 1);
+        assert!(!stats.is_empty());
         assert_eq!(stats.len(), 1);
         assert!(matches!(
             stats.as_slice(),

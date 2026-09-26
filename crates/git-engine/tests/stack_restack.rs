@@ -7994,8 +7994,8 @@ fn a_failed_ref_move_does_not_persist_dropped_entities() {
 fn seeded_drop(branch_name: &str) -> git_engine::RestackDroppedEntity {
     git_engine::RestackDroppedEntity {
         branch_name: branch_name.to_string(),
-        trunk_commit_oid: Oid::zero().to_string(),
-        resolved_commit_oid: Oid::zero().to_string(),
+        trunk_commit_oid: Oid::ZERO_SHA1.to_string(),
+        resolved_commit_oid: Oid::ZERO_SHA1.to_string(),
         entity: git_engine::structural_replay::DroppedEntity {
             entity_kind: "function_item".to_string(),
             qualified_name: "value".to_string(),

@@ -41,7 +41,7 @@ fn nested_workdir_stats_report_file_size() {
     let expected_bytes = u64::try_from(UPDATED_BODY.len()).expect("body length");
     let whole_range = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
         .expect("whole range stats");
-    assert!(whole_range.len() >= 1);
+    assert!(!whole_range.is_empty());
     assert_eq!(whole_range.len(), 1);
     assert!(matches!(
         whole_range.as_slice(),
@@ -54,7 +54,7 @@ fn nested_workdir_stats_report_file_size() {
         &[FILE_PATH.to_string()],
     )
     .expect("selected file stats");
-    assert!(selected.len() >= 1);
+    assert!(!selected.is_empty());
     assert_eq!(selected.len(), 1);
     assert!(matches!(
         selected.as_slice(),
@@ -141,7 +141,7 @@ fn whole_range_stats_honour_core_symlinks_true_for_modified_tracked_symlink() {
         &[],
     )
     .expect("modified symlink stats");
-    assert!(stats.len() >= 1);
+    assert!(!stats.is_empty());
     assert!(matches!(
         stats.as_slice(),
         [DiffFileStats::Ready { path, additions: 1, deletions: 1, binary: false, new_bytes, .. }]
@@ -203,7 +203,7 @@ fn whole_range_stats_honour_core_symlinks_false_for_modified_tracked_symlink() {
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
         .expect("core.symlinks=false must not misreport a modified tracked symlink as replaced");
-    assert!(stats.len() >= 1);
+    assert!(!stats.is_empty());
     assert_eq!(stats.len(), 1);
     match stats.as_slice() {
         [DiffFileStats::Ready { path, additions, deletions, binary, .. }] => {

@@ -1,6 +1,8 @@
 pub mod common;
 pub mod stack_interop_support;
 
+use std::path::PathBuf;
+
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH};
 use git2::Oid;
 use git_engine::FOREIGN_STACK_JSON_MAX_BYTES;
@@ -641,7 +643,7 @@ fn assert_metadata_ref_count(fixture: &BareRemoteFixture, expected: usize) {
         .unwrap()
         .map(|reference| reference.unwrap())
         .filter(|reference| {
-            reference.name().is_some_and(|name| name.starts_with(GRAPHITE_REF_PREFIX))
+            reference.name().is_ok_and(|name| name.starts_with(GRAPHITE_REF_PREFIX))
         })
         .count();
     assert_eq!(actual, expected);

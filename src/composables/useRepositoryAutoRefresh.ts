@@ -54,6 +54,7 @@ function createTabController(
   let generation = 0
   let running: number | null = null
   let pendingInvalidation = false
+  let unblockedWhileRunning = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let accepted: RepositoryChangeToken | null = null
   let remoteOrder: { endpoint: string; epoch: bigint; sequence: bigint } | null = null
@@ -89,6 +90,7 @@ function createTabController(
     const generationAtStart = loadGeneration.value
     const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
     running = current
+    unblockedWhileRunning = false
     const nativeInvalidation = pendingInvalidation && (remote || watchKind.value === 'active')
     pendingInvalidation = false
     clearTimer()
@@ -100,9 +102,9 @@ function createTabController(
           accepted = null
           if (!remote) void nativeWatch.rebuild()
         }
-        if (remote && !refreshed && alive && current === generation && path === repoPath.value) {
+        if (!refreshed && alive && current === generation && path === repoPath.value) {
           pendingInvalidation = true
-          deferred = true
+          deferred = !unblockedWhileRunning
         }
         return
       }
@@ -128,6 +130,9 @@ function createTabController(
           }
           accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
+        } else if (!refreshed && alive && current === generation && path === repoPath.value) {
+          pendingInvalidation = true
+          deferred = !unblockedWhileRunning
         }
       }
     } catch (reason: unknown) {
@@ -222,7 +227,11 @@ function createTabController(
       const tab = store.resolveTab(tabId)
       return tab === null || tab.state.branchCheckoutPending || tab.state.worktreeMutationPending
         || Object.values(tab.state.stagingPending).some(Boolean)
-    }, blocked => { if (!blocked && pendingInvalidation) void poll('native') }),
+    }, blocked => {
+      if (blocked) return
+      if (running === generation) unblockedWhileRunning = true
+      if (pendingInvalidation) void poll('native')
+    }),
   ]
 
   restart()

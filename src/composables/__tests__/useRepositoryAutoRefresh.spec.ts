@@ -273,7 +273,7 @@ describe('automatic repository refresh', () => {
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })
-  it('keeps a changed token pending while staging blocks refresh and retries on the next poll', async () => {
+  it('retries a changed-token refresh as soon as staging clears', async () => {
     const { store, refresh } = setup()
     await flushPromises()
     expect(store.refreshState).toBe('ready')
@@ -290,10 +290,51 @@ describe('automatic repository refresh', () => {
     expect(store.refreshError).toBeNull()
 
     delete store.stagingPending['file']
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(getToken).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+  })
+  it('retries a blocked local native invalidation as soon as staging clears', async () => {
+    const { store, refresh, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
+    await flushPromises()
+    const initialChecks = getToken.mock.calls.length
+    const initialRefreshes = refresh.mock.calls.length
+    store.stagingPending['file'] = true
+    refresh.mockResolvedValueOnce(false)
+
+    watchFor(tabId).invalidate()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 1)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+
+    delete store.stagingPending['file']
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 2)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+  })
+  it('retries when staging clears before an in-flight refresh reports it was blocked', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    store.stagingPending['file'] = true
+    let resolveBlocked!: (refreshed: boolean) => void
+    refresh.mockImplementationOnce(() => new Promise(resolve => { resolveBlocked = resolve }))
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
+
+    delete store.stagingPending['file']
     await nextTick()
     expect(refresh).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    resolveBlocked(false)
+    await flushPromises()
+
     expect(refresh).toHaveBeenCalledTimes(3)
+    expect(getToken).toHaveBeenCalledTimes(3)
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })

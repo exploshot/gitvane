@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "1b9fecb26e08b8d5cd35e10fae4c959ea0d91375",
-  "commandCount": 244,
+  "baselineCommit": "7ce6dbf6ffe164f73735c70b09d9c5da9c02644e",
+  "commandCount": 250,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -104,6 +104,7 @@
     "list_remotes",
     "fetch_remote",
     "push_branch",
+    "push_refspec",
     "delete_remote_branch",
     "open_change_request_in_browser",
     "check_start_pull_request",
@@ -163,6 +164,7 @@
     "list_remote_worker_profiles",
     "launch_remote_worker",
     "get_worktree_state",
+    "get_worktree_states",
     "get_worktree_view_state",
     "save_worktree_view_state",
     "get_repository_configuration",
@@ -230,6 +232,10 @@
     "classify_branch_hygiene",
     "remove_branch_and_worktree",
     "undo_branch_removal",
+    "purge_history",
+    "undo_history_purge",
+    "finalize_history_purge",
+    "list_history_purges",
     "preview_branch_integration",
     "list_branch_integration_sessions",
     "list_branch_integration_moved_commits",
@@ -248,6 +254,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 174330,
-  "sha256": "ed9734287b3750164cf03b6be74e133d4b9a35808241513bf0ff071e5f96a44d"
+  "byteLength": 178298,
+  "sha256": "be66305a3c875200860b704c99496e77bb04b881ffe5ed1b5dc207a2ef6ebb90"
 }

@@ -54,6 +54,7 @@ fn ssh_grandchild(root: &Path) {
 }
 
 fn git_child(root: &Path) {
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
     let mut grandchild = child_command("ssh", root).spawn().unwrap();
     let deadline = Instant::now() + TIMEOUT;
     loop {

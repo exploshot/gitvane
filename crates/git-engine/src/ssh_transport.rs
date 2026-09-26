@@ -1187,7 +1187,6 @@ impl TerminalForeground {
     }
 
     fn suspend_child(&self, child: &Child) -> Result<(), Error> {
-        self.restore()?;
         suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
         set_terminal_group(&self.terminal, group)?;

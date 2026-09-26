@@ -17,6 +17,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   const notice = ref<string | null>(null)
   const revision = ref(0)
   let request = 0
+  let mutation = 0
+  let bindingMutation = false
   const message = (failure: IpcError) => `${failure.code}: ${failure.message}`
   function invalidate(): void { revision.value += 1; bindings.value = [] }
   async function load(): Promise<void> {
@@ -40,39 +42,50 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     finally { if (token === request) loading.value = false }
   }
   function setRepository(path: string | null): void {
-    repoPath.value = path; notice.value = null; invalidate(); void load()
+    const changed = repoPath.value !== path
+    repoPath.value = path
+    if (changed && bindingMutation) { mutation += 1; pending.value = false; bindingMutation = false }
+    notice.value = null; invalidate(); void load()
   }
-  async function mutate(action: () => Promise<void>): Promise<void> {
+  async function mutate(action: (isCurrent: () => boolean) => Promise<void>, binding: boolean): Promise<void> {
     if (pending.value) return
     const owner = repoPath.value
+    const token = ++mutation
+    const isCurrent = () => token === mutation && (!binding || owner === repoPath.value)
+    bindingMutation = binding
     pending.value = true; error.value = null; notice.value = null; invalidate(); request += 1
-    try { await action() }
-    catch { error.value = copy.failed }
+    try { await action(isCurrent) }
+    catch { if (isCurrent()) error.value = copy.failed }
     finally {
-      const actionError = owner === repoPath.value ? error.value : null
-      if (owner !== repoPath.value) notice.value = null
-      await load()
-      if (actionError !== null && owner === repoPath.value) error.value = actionError
-      revision.value += 1; pending.value = false
+      if (isCurrent()) {
+        const actionError = error.value
+        await load()
+        if (isCurrent()) {
+          if (actionError !== null) error.value = actionError
+          revision.value += 1; pending.value = false; bindingMutation = false
+        }
+      }
     }
   }
   async function connect(connection: TrackerConnection, token: string): Promise<void> {
     if (recovery.value !== null && (recovery.value.connection.connectionId !== connection.connectionId || recovery.value.connection.baseUrl !== connection.baseUrl)) { error.value = copy.partial; return }
-    await mutate(async () => {
+    await mutate(async isCurrent => {
       const result = await commands.connectIssueTracker(connection, token)
+      if (!isCurrent()) return
       if (result.status === 'error') { error.value = message(result.error); return }
       if (result.data.kind === 'partial') { recovery.value = result.data; return }
       if (recovery.value?.connection.connectionId === connection.connectionId) recovery.value = null
       notice.value = copy.connected
-    })
+    }, false)
   }
   async function disconnect(connection: TrackerConnection): Promise<void> {
-    await mutate(async () => {
+    await mutate(async isCurrent => {
       const result = await commands.disconnectIssueTracker(connection)
+      if (!isCurrent()) return
       if (result.status === 'error') { error.value = message(result.error); return }
       if (recovery.value?.connection.connectionId === connection.connectionId) recovery.value = null
       notice.value = copy.disconnected
-    })
+    }, false)
   }
   async function savePrefixes(connectionId: string, prefixes: string[]): Promise<void> {
     const path = repoPath.value
@@ -83,20 +96,22 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       issueReferences('', [...bindings.value.filter(item => item.connectionId !== connectionId), binding])
     }
     catch { error.value = copy.invalidPrefixes; return }
-    await mutate(async () => {
+    await mutate(async isCurrent => {
       const result = await commands.putIssueTrackerBinding(binding)
+      if (!isCurrent()) return
       if (result.status === 'error') error.value = message(result.error)
-      else if (repoPath.value === path) notice.value = copy.bound
-    })
+      else notice.value = copy.bound
+    }, true)
   }
   async function removePrefixes(connectionId: string): Promise<void> {
     const path = repoPath.value
     if (path === null) return
-    await mutate(async () => {
+    await mutate(async isCurrent => {
       const result = await commands.removeIssueTrackerBinding(path, connectionId)
+      if (!isCurrent()) return
       if (result.status === 'error') error.value = message(result.error)
-      else if (repoPath.value === path) notice.value = copy.unbound
-    })
+      else notice.value = copy.unbound
+    }, true)
   }
   return { repoPath, connections, bindings, recovery, loading, pending, error, notice, revision,
     setRepository, load, connect, disconnect, savePrefixes, removePrefixes }

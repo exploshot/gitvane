@@ -61,8 +61,8 @@ fn assert_message_only_amend_matches_git(root: bool) {
     assert_eq!(gv_after.message().unwrap().trim_end(), stock_after.message().unwrap().trim_end());
     assert_eq!(stock_after.tree_id(), stock_before.tree_id());
     assert_eq!(gv_after.tree_id(), stock_after.tree_id());
-    assert_eq!(stock_after.parent_ids().collect::<Vec<_>>(), stock_before.parent_ids().collect());
-    assert_eq!(gv_after.parent_ids().collect::<Vec<_>>(), gv_before.parent_ids().collect());
+    assert_eq!(parents(&stock_after), parents(&stock_before));
+    assert_eq!(parents(&gv_after), parents(&gv_before));
     assert_eq!(stock_after.parent_count(), gv_after.parent_count());
     assert_eq!(identity(&stock_after.author()), identity(&stock_before.author()));
     assert_eq!(identity(&gv_after.author()), identity(&gv_before.author()));
@@ -155,4 +155,8 @@ fn identity(signature: &git2::Signature<'_>) -> (Vec<u8>, Vec<u8>, i64, i32) {
         when.seconds(),
         when.offset_minutes(),
     )
+}
+
+fn parents(commit: &git2::Commit<'_>) -> Vec<git2::Oid> {
+    commit.parent_ids().collect()
 }

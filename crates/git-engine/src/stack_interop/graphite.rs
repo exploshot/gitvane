@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use git2::{ObjectType, Repository};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
-use shared_errors::Error;
+use shared_errors::{Error, StackRejection};
 use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
 
-use crate::validation::is_canonical_oid_hex;
+use crate::repository::git_err;
+use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid};
 
 use super::source::{
     bounded_row_count, bounded_text, database_sidecar_busy, entry_present, open_database_copy,
@@ -27,6 +29,14 @@ const METADATA_FILE: &str = ".graphite_metadata.db";
 const REPO_CONFIG_FILE: &str = ".graphite_repo_config";
 const PULL_REQUEST_INFO_FILE: &str = ".graphite_pr_info";
 const FORMAT: &str = "graphite-sqlite";
+const REF_FORMAT: &str = "graphite-branch-metadata-json";
+const REF_PREFIX: &str = "refs/branch-metadata/";
+const REF_VERSION: &str = "unversioned";
+const OPERATION: &str = "stack_interop";
+const INVALID_REF_REASON: &str = "Graphite branch metadata reference is invalid";
+const MALFORMED_REF_REASON: &str = "Graphite branch metadata blob is malformed";
+const OVERSIZED_REF_REASON: &str = "Graphite branch metadata blob exceeds its size bound";
+const DUPLICATE_REF_REASON: &str = "Graphite branch metadata lists the same branch twice";
 const MIGRATION_TABLE: &str = "kysely_migration";
 const MIGRATION_LOCK_TABLE: &str = "kysely_migration_lock";
 const BRANCH_METADATA_TABLE: &str = "branch_metadata";
@@ -47,6 +57,7 @@ const BRANCH_METADATA_COLUMNS: [&str; 9] = [
     "validation_result",
 ];
 const FROZEN_STATE: &str = "frozen";
+const NONE_STATE: &str = "none";
 const TRUNK_VALIDATION_RESULT: &str = "TRUNK";
 const VALID_VALIDATION_RESULT: &str = "VALID";
 const STATE_FOUND: &str = "branch_metadata.state";
@@ -75,6 +86,7 @@ const TRUNK_MARK_REASON: &str =
 const TOO_MANY_MIGRATIONS_REASON: &str = "Graphite metadata lists more migrations than expected";
 const TOO_MANY_BRANCHES_REASON: &str =
     "Graphite metadata lists more branches than the import bound";
+const INVALID_BRANCH_NAME_REASON: &str = "Graphite metadata contains an invalid local branch name";
 const TOO_MANY_PULL_REQUESTS_REASON: &str =
     "Graphite pull request info lists more pull requests than the import bound";
 
@@ -105,7 +117,28 @@ struct SubmittedVersion {
     #[serde(rename = "baseName")]
     base_name: String,
     #[serde(rename = "versionNumber")]
-    _version_number: u64,
+    _version_number: Option<u64>,
+    #[serde(rename = "createdAt")]
+    _created_at: Option<String>,
+    #[serde(rename = "isGraphiteGenerated")]
+    _is_graphite_generated: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RefBranchMetadata {
+    #[serde(rename = "parentBranchName")]
+    parent: Option<String>,
+    #[serde(rename = "parentBranchRevision")]
+    fork: Option<String>,
+    children: Option<Vec<String>>,
+    #[serde(rename = "branchRevision")]
+    branch_revision: Option<String>,
+    #[serde(rename = "lastSubmittedVersion")]
+    submitted_version: Option<SubmittedVersion>,
+    state: Option<String>,
+    #[serde(rename = "validationResult")]
+    validation_result: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -183,7 +216,104 @@ type BranchRowColumns = (
     Option<String>,
 );
 
-pub(crate) fn read(common_dir: &Path) -> Result<Option<ForeignRead>, Error> {
+pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
+    if let Some(read) = read_refs(git)? {
+        return Ok(Some(read));
+    }
+    read_database(git.commondir())
+}
+
+fn read_refs(git: &Repository) -> Result<Option<ForeignRead>, Error> {
+    let refs = git.references().map_err(|err| git_err(OPERATION, err))?;
+    let odb = git.odb().map_err(|err| git_err(OPERATION, err))?;
+    let mut rows = BTreeMap::new();
+    let mut ref_count = 0_usize;
+    for reference in refs {
+        let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+        let Some(name) = reference.name().and_then(|name| name.strip_prefix(REF_PREFIX)) else {
+            continue;
+        };
+        ref_count += 1;
+        bounded_row_count(ref_count, FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
+        let name = checked_branch_name(name)?;
+        let target = reference.resolve().map_err(|err| git_err(OPERATION, err))?;
+        let oid = target
+            .target()
+            .ok_or_else(|| Error::Validation { reason: INVALID_REF_REASON.to_string() })?;
+        let (object_size, object_type) =
+            odb.read_header(oid).map_err(|err| git_err(OPERATION, err))?;
+        let size = u64::try_from(object_size)
+            .map_err(|_| Error::Validation { reason: OVERSIZED_REF_REASON.to_string() })?;
+        if size > FOREIGN_STACK_JSON_MAX_BYTES {
+            return Err(Error::Validation { reason: OVERSIZED_REF_REASON.to_string() });
+        }
+        if object_type != ObjectType::Blob {
+            return Err(Error::Validation { reason: INVALID_REF_REASON.to_string() });
+        }
+        let blob = git.find_blob(oid).map_err(|err| git_err(OPERATION, err))?;
+        let metadata: RefBranchMetadata =
+            serde_json::from_slice(blob.content()).map_err(|err| Error::Validation {
+                reason: format!("{MALFORMED_REF_REASON}: {err}"),
+            })?;
+        if let Some(revision) = &metadata.branch_revision {
+            if !is_canonical_oid_hex(revision) {
+                return Err(Error::Validation { reason: MALFORMED_REF_REASON.to_string() });
+            }
+        }
+        if let Some(version) = metadata.submitted_version {
+            validate_submitted_version(&version)?;
+        }
+        let children = match metadata.children {
+            Some(children) => {
+                bounded_row_count(
+                    children.len(),
+                    FOREIGN_STACK_MAX_BRANCHES,
+                    TOO_MANY_BRANCHES_REASON,
+                )?;
+                children
+                    .into_iter()
+                    .map(|child| checked_branch_name(&child))
+                    .collect::<Result<Vec<_>, _>>()
+            }
+            None => Ok(Vec::new()),
+        }?;
+        if metadata.fork.as_ref().is_some_and(|fork| !is_canonical_oid_hex(fork)) {
+            return Err(Error::Validation { reason: MALFORMED_REF_REASON.to_string() });
+        }
+        let row = BranchRow {
+            parent: metadata.parent.map(|parent| checked_branch_name(&parent)).transpose()?,
+            fork: metadata.fork.map(bounded_text).transpose()?,
+            children,
+            frozen: frozen_state(metadata.state)?,
+            trunk_marked: trunk_marked(metadata.validation_result)?,
+        };
+        if rows.insert(name, row).is_some() {
+            return Err(Error::Validation { reason: DUPLICATE_REF_REASON.to_string() });
+        }
+        bounded_row_count(rows.len(), FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
+    }
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let config = repo_config(git.commondir())?;
+    let trunks = trunk_names(config)?;
+    validate_ref_children(&rows, &trunks)?;
+    validate_ref_graph(&rows, &trunks)?;
+    let numbers_by_branch = pull_request_numbers(git.commondir())?;
+    let (stacks, skipped) = rooted_stacks(&rows, &trunks, &numbers_by_branch);
+    Ok(Some(ForeignRead {
+        detection: ForeignStackDetection {
+            tool: TOOL,
+            location: REF_PREFIX.to_string(),
+            format: REF_FORMAT.to_string(),
+            version: REF_VERSION.to_string(),
+        },
+        stacks,
+        skipped,
+    }))
+}
+
+fn read_database(common_dir: &Path) -> Result<Option<ForeignRead>, Error> {
     let database_path = common_dir.join(METADATA_FILE);
     if !entry_present(&database_path)? {
         return Ok(None);
@@ -312,7 +442,7 @@ fn branch_rows(connection: &Connection) -> Result<BTreeMap<String, BranchRow>, E
 
 fn frozen_state(state: Option<String>) -> Result<bool, Error> {
     match state.as_deref() {
-        None => Ok(false),
+        None | Some(NONE_STATE) => Ok(false),
         Some(FROZEN_STATE) => Ok(true),
         Some(_) => Err(schema_unsupported(TOOL, STATE_FOUND)),
     }
@@ -335,10 +465,81 @@ fn checked_submitted_version(submitted_version: Option<String>) -> Result<(), Er
     })?;
     let version: SubmittedVersion = serde_json::from_value(document)
         .map_err(|_| schema_unsupported(TOOL, SUBMITTED_VERSION_FOUND))?;
+    validate_submitted_version(&version)
+}
+
+fn validate_submitted_version(version: &SubmittedVersion) -> Result<(), Error> {
     if !is_canonical_oid_hex(&version.head_sha) || !is_canonical_oid_hex(&version.base_sha) {
         return Err(Error::Validation { reason: MALFORMED_SUBMITTED_VERSION_REASON.to_string() });
     }
-    bounded_text(version.base_name)?;
+    bounded_text(version.base_name.clone())?;
+    Ok(())
+}
+
+fn validate_ref_children(
+    rows: &BTreeMap<String, BranchRow>,
+    trunks: &BTreeSet<String>,
+) -> Result<(), Error> {
+    for (name, row) in rows {
+        if trunks.contains(name) && row.parent.is_some() {
+            return Err(Error::Validation { reason: TRUNK_WITH_PARENT_REASON.to_string() });
+        }
+        if row.trunk_marked && !trunks.contains(name) {
+            return Err(Error::Validation { reason: TRUNK_MARK_REASON.to_string() });
+        }
+        for child in &row.children {
+            if rows.get(child).is_none_or(|item| item.parent.as_deref() != Some(name)) {
+                return Err(Error::Validation { reason: CHILDREN_MISMATCH_REASON.to_string() });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn checked_branch_name(name: &str) -> Result<String, Error> {
+    let name = bounded_text(name.to_string())?;
+    if !local_branch_name_is_valid(&name).map_err(|err| git_err(OPERATION, err))? {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME_REASON.to_string() });
+    }
+    Ok(name)
+}
+
+fn validate_ref_graph(
+    rows: &BTreeMap<String, BranchRow>,
+    trunks: &BTreeSet<String>,
+) -> Result<(), Error> {
+    let mut rooted = BTreeSet::new();
+    for name in rows.keys() {
+        let mut chain = Vec::new();
+        let mut positions = BTreeMap::new();
+        let mut current = name.as_str();
+        loop {
+            if trunks.contains(current) || rooted.contains(current) {
+                rooted.extend(chain);
+                break;
+            }
+            if let Some(position) = positions.insert(current, chain.len()) {
+                return Err(Error::Stack {
+                    reason: StackRejection::CycleDetected {
+                        cycle: chain[position..]
+                            .iter()
+                            .map(|branch: &&str| (*branch).to_string())
+                            .collect(),
+                    },
+                });
+            }
+            chain.push(current);
+            let row = rows.get(current).ok_or_else(|| Error::Stack {
+                reason: StackRejection::DanglingParent {
+                    branch_name: name.clone(),
+                    parent_branch: current.to_string(),
+                },
+            })?;
+            current = row.parent.as_deref().ok_or_else(|| Error::Stack {
+                reason: StackRejection::ParentlessNode { branch_name: current.to_string() },
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -425,6 +626,16 @@ fn rooted_stacks(
     for (name, row) in rows {
         if let Some(parent) = row.parent.as_deref() {
             children_by_parent.entry(parent).or_default().push((name.as_str(), row));
+        }
+    }
+    for (parent, children) in &mut children_by_parent {
+        if let Some(parent_row) = rows.get(*parent) {
+            children.sort_by_key(|(name, _)| {
+                match parent_row.children.iter().position(|child| child.as_str() == *name) {
+                    Some(position) => position,
+                    None => usize::MAX,
+                }
+            });
         }
     }
     let mut visited: BTreeSet<&str> = BTreeSet::new();

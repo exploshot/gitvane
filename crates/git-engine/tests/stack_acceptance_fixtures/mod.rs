@@ -7,7 +7,8 @@ use shared_types::{Stack, StackEdge, StackId, StackNode, StackProvenance, STACK_
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
 use crate::stack_interop_support::{
-    branch_commit, commit_on, git_dir, install_capture, main_tip, set_branch,
+    branch_commit, commit_on, git_dir, install_capture, install_graphite_ref_capture, main_tip,
+    set_branch,
 };
 
 pub const A: &str = "stack/a";
@@ -162,33 +163,8 @@ pub fn install_gh_capture(fixture: &BareRemoteFixture) -> PathBuf {
     path
 }
 
-pub fn install_graphite_capture(fixture: &BareRemoteFixture) -> PathBuf {
-    let repo = &fixture.local;
-    let main = main_tip(repo);
-    let parent = branch_commit(repo, "capture-parent", main);
-    let left = branch_commit(repo, "capture-left", parent);
-    let right = branch_commit(repo, "capture-right", parent);
-    let sql = include_str!("../fixtures/stack_interop/graphite/captured_tree.sql")
-        .replace("{{MAIN_OID}}", &main.to_string())
-        .replace("{{PARENT_OID}}", &parent.to_string())
-        .replace("{{LEFT_OID}}", &left.to_string())
-        .replace("{{RIGHT_OID}}", &right.to_string());
-    assert!(!sql.contains("{{"));
-    let path = git_dir(fixture).join(".graphite_metadata.db");
-    let connection = Connection::open(&path).unwrap();
-    connection.execute_batch(&sql).unwrap();
-    connection.close().unwrap();
-    std::fs::write(
-        git_dir(fixture).join(".graphite_repo_config"),
-        include_str!("../fixtures/stack_interop/graphite/captured_tree_config.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        git_dir(fixture).join(".graphite_pr_info"),
-        include_str!("../fixtures/stack_interop/graphite/captured_tree_pr_info.json"),
-    )
-    .unwrap();
-    path
+pub fn install_graphite_capture(fixture: &BareRemoteFixture) {
+    install_graphite_ref_capture(fixture);
 }
 
 pub fn install_gitbutler_capture(fixture: &BareRemoteFixture) -> PathBuf {

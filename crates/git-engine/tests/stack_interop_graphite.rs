@@ -1,10 +1,9 @@
 pub mod common;
 pub mod stack_interop_support;
 
-use std::path::{Path, PathBuf};
-
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH};
 use git2::Oid;
+use git_engine::FOREIGN_STACK_JSON_MAX_BYTES;
 use git_engine::{
     confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
 };
@@ -15,8 +14,8 @@ use shared_types::{
 };
 use stack_interop_support::{
     assert_files_unchanged, assert_validation, branch_commit, edge_triples, file_states, git_dir,
-    main_tip, node_names, ref_snapshot, repo_path, request, stack_rejection, IMPORTED_AT_UNIX_MS,
-    PREVIEWED_AT_UNIX_MS,
+    install_graphite_ref_capture, main_tip, node_names, ref_snapshot, repo_path, request,
+    stack_rejection, IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::Graphite;
@@ -76,19 +75,21 @@ const LOCK_ID: &str = "migration_lock";
 const UNLOCKED: i64 = 0;
 const LOCKED: i64 = 1;
 const EXPECTED_BRANCH_ROWS: usize = 8;
-const CAPTURED_REPO_CONFIG: &str = include_str!("fixtures/stack_interop/graphite/repo_config.json");
-const CAPTURED_PULL_REQUEST_INFO: &str =
-    include_str!("fixtures/stack_interop/graphite/pr_info.json");
-const CAPTURED_FEATURE_BRANCH: &str = "feature/one";
-const CAPTURED_PULL_REQUEST_NUMBER: u64 = 9001;
-const CAPTURED_TREE_SQL: &str = include_str!("fixtures/stack_interop/graphite/captured_tree.sql");
-const CAPTURED_TREE_CONFIG: &str =
-    include_str!("fixtures/stack_interop/graphite/captured_tree_config.json");
-const CAPTURED_TREE_PR_INFO: &str =
-    include_str!("fixtures/stack_interop/graphite/captured_tree_pr_info.json");
-const CAPTURED_PARENT: &str = "capture-parent";
-const CAPTURED_LEFT: &str = "capture-left";
-const CAPTURED_RIGHT: &str = "capture-right";
+const CAPTURED_PARENT: &str = "CI_add_report_generation";
+const CAPTURED_CHILD: &str = "dependencies_try_overrides";
+const CAPTURED_FIRST_ROOT: &str = "ABC-102-services-missing-from-report";
+const CAPTURED_THIRD_ROOT: &str = "ABC-101-nested-report-hierarchy";
+const CAPTURED_FOURTH_ROOT: &str = "fix-ci-with-package-feed";
+const CAPTURED_REF_COUNT: usize = 6;
+const CAPTURED_STACK_COUNT: usize = 4;
+const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
+const GRAPHITE_REF_LOG: &str = "Graphite test metadata";
+const OVERSIZED_BLOB_EXTRA_BYTES: usize = 1;
+const GRAPH_REJECTION_CASES: usize = 2;
+const INVALID_NAME_CASES: usize = 2;
+const SINGLE_METADATA_REF: usize = 1;
+const CYCLE_METADATA_REFS: usize = 2;
+const INVALID_BRANCH_NAME: &str = "invalid..branch";
 
 struct Tree {
     a: Oid,
@@ -583,139 +584,144 @@ fn missing_config_foreign_trunk_mark_and_invalid_numbers_are_validation_errors()
 }
 
 #[test]
-fn captured_repo_config_trunks_array_and_pull_request_versions_are_accepted() {
-    let fixture = BareRemoteFixture::new("interop-graphite-captured");
-    let main = main_tip(&fixture.local);
-    let feature_one = branch_commit(&fixture.local, CAPTURED_FEATURE_BRANCH, main);
-    let rows = vec![
-        BranchRow {
-            name: MAIN_BRANCH,
-            parent: None,
-            revision: None,
-            children: &[CAPTURED_FEATURE_BRANCH],
-            tip: Some(main),
-            state: None,
-            validation_result: Some(TRUNK_RESULT),
-            submitted_version: None,
-        },
-        BranchRow {
-            name: CAPTURED_FEATURE_BRANCH,
-            parent: Some(MAIN_BRANCH),
-            revision: Some(main),
-            children: &[],
-            tip: Some(feature_one),
-            state: None,
-            validation_result: Some(VALID_RESULT),
-            submitted_version: None,
-        },
-    ];
-    write_database(&fixture, &CONFIRMED_MIGRATIONS, UNLOCKED, &rows);
-    std::fs::write(git_dir(&fixture).join(CONFIG_FILE), CAPTURED_REPO_CONFIG).unwrap();
-    std::fs::write(git_dir(&fixture).join(PULL_REQUEST_INFO_FILE), CAPTURED_PULL_REQUEST_INFO)
-        .unwrap();
-    let files = file_states(&[
-        database_path(&fixture),
-        git_dir(&fixture).join(CONFIG_FILE),
-        git_dir(&fixture).join(PULL_REQUEST_INFO_FILE),
-    ]);
+fn real_graphite_ref_corpus_imports_parent_chain_in_recorded_order() {
+    let fixture = BareRemoteFixture::new("interop-graphite-real-refs");
+    let metadata_paths = install_graphite_ref_capture(&fixture);
+    assert_eq!(metadata_paths.len(), CAPTURED_REF_COUNT + 1);
+    let files = file_states(&metadata_paths);
     let refs = ref_snapshot(&fixture.local);
-
     let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
-    assert_eq!(detection.format, "graphite-sqlite");
-    assert_eq!(detection.version, CONFIRMED_MIGRATIONS[2]);
-
+    assert_eq!(detection.location, "refs/branch-metadata/");
+    assert_eq!(detection.format, "graphite-branch-metadata-json");
     let request = request(&fixture, TOOL);
     let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
-    assert_eq!(preview.stacks.len(), 1);
+    assert_eq!(preview.stacks.len(), CAPTURED_STACK_COUNT);
     assert!(preview.unimportable.is_empty());
-    assert!(preview.frozen_branches.is_empty());
-    assert_eq!(node_names(&preview.stacks[0]), [CAPTURED_FEATURE_BRANCH]);
+    assert!(preview.stacks.iter().all(|stack| stack.trunk_branch == MAIN_BRANCH));
+    assert_eq!(node_names(&preview.stacks[0]), [CAPTURED_FIRST_ROOT]);
+    assert_eq!(node_names(&preview.stacks[1]), [CAPTURED_PARENT, CAPTURED_CHILD]);
+    assert_eq!(node_names(&preview.stacks[2]), [CAPTURED_THIRD_ROOT]);
+    assert_eq!(node_names(&preview.stacks[3]), [CAPTURED_FOURTH_ROOT]);
+    let parent = fixture.local.refname_to_id(&format!("refs/heads/{CAPTURED_PARENT}")).unwrap();
     assert_eq!(
-        preview.binding_hints,
-        [StackImportBindingHint {
-            branch_name: CAPTURED_FEATURE_BRANCH.to_string(),
-            change_request_number: CAPTURED_PULL_REQUEST_NUMBER,
-        }]
+        edge_triples(&preview.stacks[1]),
+        [
+            (
+                CAPTURED_PARENT.to_string(),
+                MAIN_BRANCH.to_string(),
+                main_tip(&fixture.local).to_string()
+            ),
+            (CAPTURED_CHILD.to_string(), CAPTURED_PARENT.to_string(), parent.to_string()),
+        ]
     );
-
     let plan =
         confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
-    assert_eq!(plan.imported_stacks.len(), 1);
-
+    assert_eq!(plan.imported_stacks.len(), CAPTURED_STACK_COUNT);
     assert_files_unchanged(&files);
     assert_eq!(ref_snapshot(&fixture.local), refs);
 }
 
-fn repository_files(directory: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            files.extend(repository_files(&entry.path()));
-        } else {
-            files.push(entry.path());
-        }
-    }
-    files.sort();
-    files
+fn write_ref_metadata(fixture: &BareRemoteFixture, name: &str, metadata: serde_json::Value) {
+    let bytes = serde_json::to_vec(&metadata).unwrap();
+    let oid = fixture.local.blob(&bytes).unwrap();
+    fixture
+        .local
+        .reference(&format!("{GRAPHITE_REF_PREFIX}{name}"), oid, true, GRAPHITE_REF_LOG)
+        .unwrap();
+}
+
+fn write_ref_config(fixture: &BareRemoteFixture) {
+    std::fs::write(git_dir(fixture).join(CONFIG_FILE), br#"{"trunk":"main"}"#).unwrap();
+}
+
+fn assert_metadata_ref_count(fixture: &BareRemoteFixture, expected: usize) {
+    let actual = fixture
+        .local
+        .references()
+        .unwrap()
+        .map(|reference| reference.unwrap())
+        .filter(|reference| {
+            reference.name().is_some_and(|name| name.starts_with(GRAPHITE_REF_PREFIX))
+        })
+        .count();
+    assert_eq!(actual, expected);
 }
 
 #[test]
-fn real_graphite_tree_corpus_is_confirmed_without_writes() {
-    let fixture = BareRemoteFixture::new("interop-graphite-real-tree");
-    let main = main_tip(&fixture.local);
-    let parent = branch_commit(&fixture.local, CAPTURED_PARENT, main);
-    let left = branch_commit(&fixture.local, CAPTURED_LEFT, parent);
-    let right = branch_commit(&fixture.local, CAPTURED_RIGHT, parent);
-    let sql = CAPTURED_TREE_SQL
-        .replace("{{MAIN_OID}}", &main.to_string())
-        .replace("{{PARENT_OID}}", &parent.to_string())
-        .replace("{{LEFT_OID}}", &left.to_string())
-        .replace("{{RIGHT_OID}}", &right.to_string());
-    assert!(!sql.contains("{{"));
-    let connection = Connection::open(database_path(&fixture)).unwrap();
-    connection.execute_batch(&sql).unwrap();
-    let row_count: usize =
-        connection.query_row("SELECT COUNT(*) FROM branch_metadata", [], |row| row.get(0)).unwrap();
-    assert_eq!(row_count, 4);
-    connection.close().unwrap();
-    std::fs::write(git_dir(&fixture).join(CONFIG_FILE), CAPTURED_TREE_CONFIG).unwrap();
-    std::fs::write(git_dir(&fixture).join(PULL_REQUEST_INFO_FILE), CAPTURED_TREE_PR_INFO).unwrap();
-    let paths = repository_files(git_dir(&fixture));
-    assert!(paths.contains(&database_path(&fixture)));
-    assert!(paths.contains(&git_dir(&fixture).join(CONFIG_FILE)));
-    assert!(paths.contains(&git_dir(&fixture).join(PULL_REQUEST_INFO_FILE)));
-    let files = file_states(&paths);
-    let refs = ref_snapshot(&fixture.local);
-    assert!(!refs.is_empty());
-    let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
-    assert_eq!(detection.format, "graphite-sqlite");
-    assert_eq!(detection.version, CONFIRMED_MIGRATIONS[2]);
-    let request = request(&fixture, TOOL);
-    let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
-    assert_eq!(preview.stacks.len(), 1);
-    assert_eq!(preview.stacks[0].nodes.len(), row_count - 1);
-    let mut branches = node_names(&preview.stacks[0]);
-    branches.sort();
-    assert_eq!(branches, [CAPTURED_LEFT, CAPTURED_PARENT, CAPTURED_RIGHT]);
-    let expected_edges = vec![
-        (CAPTURED_LEFT.to_string(), CAPTURED_PARENT.to_string(), parent.to_string()),
-        (CAPTURED_PARENT.to_string(), MAIN_BRANCH.to_string(), main.to_string()),
-        (CAPTURED_RIGHT.to_string(), CAPTURED_PARENT.to_string(), parent.to_string()),
+fn oversized_graphite_ref_is_rejected_from_odb_header() {
+    let fixture = BareRemoteFixture::new("interop-graphite-oversized-ref");
+    let size = usize::try_from(FOREIGN_STACK_JSON_MAX_BYTES).unwrap() + OVERSIZED_BLOB_EXTRA_BYTES;
+    let oid = fixture.local.blob(&vec![b' '; size]).unwrap();
+    fixture
+        .local
+        .reference(&format!("{GRAPHITE_REF_PREFIX}{BRANCH_A}"), oid, true, GRAPHITE_REF_LOG)
+        .unwrap();
+    assert_metadata_ref_count(&fixture, SINGLE_METADATA_REF);
+    assert_eq!(fixture.local.odb().unwrap().read_header(oid).unwrap().0, size);
+    let error = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err();
+    match error {
+        shared_errors::Error::Validation { reason } => {
+            assert!(reason.contains("exceeds its size bound"));
+        }
+        other => panic!("expected oversized metadata rejection: {other:?}"),
+    }
+}
+
+#[test]
+fn graphite_ref_parent_cycles_and_dangling_parents_are_rejected() {
+    let cases = [("cycle", BRANCH_B, Some(BRANCH_A)), ("dangling", GHOST_PARENT, None)];
+    assert_eq!(cases.len(), GRAPH_REJECTION_CASES);
+    for (label, parent, second_parent) in cases {
+        let fixture = BareRemoteFixture::new(&format!("interop-graphite-ref-{label}"));
+        write_ref_config(&fixture);
+        write_ref_metadata(
+            &fixture,
+            BRANCH_A,
+            serde_json::json!({"parentBranchName": parent, "children": second_parent.map(|_| vec![BRANCH_B])}),
+        );
+        if let Some(second_parent) = second_parent {
+            write_ref_metadata(
+                &fixture,
+                BRANCH_B,
+                serde_json::json!({"parentBranchName": second_parent, "children": [BRANCH_A]}),
+            );
+        }
+        let expected_refs =
+            if label == "cycle" { CYCLE_METADATA_REFS } else { SINGLE_METADATA_REF };
+        assert_metadata_ref_count(&fixture, expected_refs);
+        let rejection =
+            stack_rejection(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+        match label {
+            "cycle" => assert!(matches!(rejection, StackRejection::CycleDetected { .. })),
+            "dangling" => assert_eq!(
+                rejection,
+                StackRejection::DanglingParent {
+                    branch_name: BRANCH_A.to_string(),
+                    parent_branch: GHOST_PARENT.to_string(),
+                }
+            ),
+            other => panic!("unexpected graph case: {other}"),
+        }
+    }
+}
+
+#[test]
+fn graphite_ref_parent_and_child_names_are_validated_during_parsing() {
+    let cases = [
+        ("parent", serde_json::json!({"parentBranchName": INVALID_BRANCH_NAME})),
+        ("child", serde_json::json!({"children": [INVALID_BRANCH_NAME]})),
     ];
-    assert_eq!(edge_triples(&preview.stacks[0]), expected_edges);
-    assert!(preview.unimportable.is_empty());
-    assert!(preview.binding_hints.is_empty());
-    assert!(preview.frozen_branches.is_empty());
-    let plan =
-        confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
-    assert_eq!(plan.imported_stacks.len(), preview.stacks.len());
-    assert_eq!(node_names(&plan.imported_stacks[0]), node_names(&preview.stacks[0]));
-    assert_eq!(edge_triples(&plan.imported_stacks[0]), expected_edges);
-    assert_eq!(plan.record.snapshot, preview.snapshot);
-    assert_files_unchanged(&files);
-    assert_eq!(repository_files(git_dir(&fixture)), paths);
-    assert_eq!(ref_snapshot(&fixture.local), refs);
-    assert!(!git_dir(&fixture).join(JOURNAL_FILE).exists());
-    assert!(!git_dir(&fixture).join(WAL_FILE).exists());
+    assert_eq!(cases.len(), INVALID_NAME_CASES);
+    for (label, metadata) in cases {
+        let fixture = BareRemoteFixture::new(&format!("interop-graphite-invalid-{label}"));
+        write_ref_metadata(&fixture, BRANCH_A, metadata);
+        assert_metadata_ref_count(&fixture, SINGLE_METADATA_REF);
+        let error = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err();
+        match error {
+            shared_errors::Error::Validation { reason } => {
+                assert!(reason.contains("invalid local branch name"));
+            }
+            other => panic!("expected invalid branch name rejection: {other:?}"),
+        }
+    }
 }

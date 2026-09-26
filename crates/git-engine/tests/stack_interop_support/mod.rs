@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use git2::{Commit, Oid, Repository};
+use git2::{Commit, ObjectType, Oid, Repository};
 use git_engine::ForeignStackImportRequest;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -17,6 +17,20 @@ pub const IMPORTED_AT_UNIX_MS: i64 = 1_760_000_100_000;
 const REF_PREFIX: &str = "refs/heads/";
 const REF_LOG: &str = "stack interop fixture";
 const FILE_MODE: i32 = 0o100644;
+const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
+const GRAPHITE_CONFIG: &[u8] =
+    include_bytes!("../fixtures/stack_interop/graphite/repo_config.json");
+const GRAPHITE_BLOBS: [(&str, &[u8], &str); 6] = [
+    ("CI_add_report_generation", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json"), "0000000000000000000000000000000000000008"),
+    ("ABC-101-nested-report-hierarchy", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json"), "000000000000000000000000000000000000000f"),
+    ("ABC-102-services-missing-from-report", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/ABC-102-services-missing-from-report.json"), "0000000000000000000000000000000000000002"),
+    ("dependencies_try_overrides", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json"), "0000000000000000000000000000000000000005"),
+    ("fix-ci-with-package-feed", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json"), "000000000000000000000000000000000000000d"),
+    ("main", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/main.json"), "0000000000000000000000000000000000000015"),
+];
+const GRAPHITE_CHILD: &str = "dependencies_try_overrides";
+const GRAPHITE_PARENT: &str = "CI_add_report_generation";
+const GRAPHITE_REF_LOG: &str = "Graphite fixture";
 
 type EdgeTriple = (String, String, String);
 
@@ -91,6 +105,42 @@ pub fn branch_commit(repo: &Repository, branch_name: &str, parent: Oid) -> Oid {
     let oid = commit_on(repo, &[parent], branch_name);
     set_branch(repo, branch_name, oid);
     oid
+}
+
+pub fn install_graphite_ref_capture(fixture: &BareRemoteFixture) -> Vec<PathBuf> {
+    let repo = &fixture.local;
+    let main = main_tip(repo);
+    let mut tips = std::collections::BTreeMap::new();
+    for (name, _, _) in GRAPHITE_BLOBS {
+        if name != MAIN_BRANCH && name != GRAPHITE_CHILD {
+            tips.insert(name, branch_commit(repo, name, main));
+        }
+    }
+    let parent = *tips.get(GRAPHITE_PARENT).unwrap();
+    tips.insert(GRAPHITE_CHILD, branch_commit(repo, GRAPHITE_CHILD, parent));
+    let config_path = git_dir(fixture).join(".graphite_repo_config");
+    std::fs::write(&config_path, GRAPHITE_CONFIG).unwrap();
+    let mut paths = vec![config_path];
+    for (name, bytes, expected_oid) in GRAPHITE_BLOBS {
+        assert_eq!(Oid::hash_object(ObjectType::Blob, bytes).unwrap().to_string(), expected_oid);
+        let mut document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let tip = if name == MAIN_BRANCH { main } else { *tips.get(name).unwrap() };
+        document["branchRevision"] = serde_json::json!(tip.to_string());
+        if let Some(parent_name) = document["parentBranchName"].as_str() {
+            let parent_tip =
+                if parent_name == MAIN_BRANCH { main } else { *tips.get(parent_name).unwrap() };
+            document["parentBranchRevision"] = serde_json::json!(parent_tip.to_string());
+        }
+        if let Some(submitted) = document.get_mut("lastSubmittedVersion") {
+            submitted["headSha"] = serde_json::json!(tip.to_string());
+            submitted["baseSha"] = serde_json::json!(main.to_string());
+        }
+        let blob = repo.blob(&serde_json::to_vec(&document).unwrap()).unwrap();
+        repo.reference(&format!("{GRAPHITE_REF_PREFIX}{name}"), blob, true, GRAPHITE_REF_LOG)
+            .unwrap();
+        paths.push(git_dir(fixture).join("refs").join("branch-metadata").join(name));
+    }
+    paths
 }
 
 pub fn file_states(paths: &[PathBuf]) -> Vec<FileState> {

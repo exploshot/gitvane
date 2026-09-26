@@ -4398,6 +4398,97 @@ fn converged_filtered_parents_reuse_shared_ancestry() {
 }
 
 #[test]
+fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "visible base", ALICE);
+    let mut chain_tip = base;
+    for index in 0..CONVERGED_FILTERED_CHAIN {
+        chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
+    }
+    let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    for index in 0..CONVERGED_FILTERED_PARENTS {
+        let left = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 1,
+            &[base],
+            &format!("left {index}"),
+            ALICE,
+        );
+        let right = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 2,
+            &[base],
+            &format!("right {index}"),
+            ALICE,
+        );
+        let merge = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 3,
+            &[left, right, chain_tip],
+            &format!("merge {index}"),
+            BOB,
+        );
+        merges.push(merge);
+        tips.push(fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 4,
+            &[merge],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(
+        (tips.len(), merges.len()),
+        (CONVERGED_FILTERED_PARENTS, CONVERGED_FILTERED_PARENTS)
+    );
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        CONVERGED_FILTERED_PARENTS as u32,
+    );
+    assert_eq!(page.nodes.len(), CONVERGED_FILTERED_PARENTS);
+    let mut expected_page = page.clone();
+    for (tip, merge) in tips.iter().zip(&merges) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &merge.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![merge.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(!resolver.contains("let mut visited = HashSet::new()"));
+}
+
+#[test]
 fn filtered_graph_parent_batch_has_no_per_parent_revwalk() {
     let source = include_str!("../src/graph_pages.rs");
     let batch = source.split("fn first_matching_graph_parents(").nth(1).unwrap();

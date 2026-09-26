@@ -1499,35 +1499,35 @@ fn read_matching_graph_parents(
                 .or_insert(owner);
         }
     }
+    let mut exact_nodes = HashMap::<Oid, bool>::new();
+    for (index, oid) in record_order.iter().rev().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let (parents, matched) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        let needs_exact = if *matched {
+            owners.get(oid) == Some(&None)
+        } else {
+            let mut needs_exact = false;
+            for parent in parents {
+                let parent_needs_exact = match exact_nodes.get(parent) {
+                    Some(value) => *value,
+                    None if !records.contains_key(parent) => true,
+                    None => return Err(invalid("filtered graph ancestry order is invalid")),
+                };
+                needs_exact |= parent_needs_exact;
+            }
+            needs_exact
+        };
+        exact_nodes.insert(*oid, needs_exact);
+    }
     let mut uncertain_roots = Vec::new();
     for root in roots.iter().filter(|root| uncertain.contains(root)) {
-        let mut pending = vec![*root];
-        let mut visited = HashSet::new();
-        let mut needs_exact = false;
-        while let Some(oid) = pending.pop() {
-            if !visited.insert(oid) {
-                continue;
-            }
-            if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-                && Instant::now() >= deadline
-            {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
-            }
-            match records.get(&oid) {
-                Some((_, true)) => {
-                    if owners.get(&oid) == Some(&None) {
-                        needs_exact = true;
-                        break;
-                    }
-                }
-                Some((parents, false)) => pending.extend(parents.iter().copied()),
-                None => {
-                    needs_exact = true;
-                    break;
-                }
-            }
-        }
-        if needs_exact {
+        if *exact_nodes
+            .get(root)
+            .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?
+        {
             uncertain_roots.push(*root);
         }
     }

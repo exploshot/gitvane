@@ -40,7 +40,6 @@ const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
 const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
-const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -89,9 +88,7 @@ pub fn stage_file_with_retry(
                 let indexed_directory =
                     index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()));
                 if !indexed && tracked.is_none() && !indexed_directory {
-                    return Err(Error::Validation {
-                        reason: format!("{PATHSPEC_UNMATCHED}: {path}"),
-                    });
+                    return Err(Error::StagePathspecUnmatched { path: path.to_owned() });
                 }
                 if tracked == Some(true) || indexed_directory {
                     for stage in INDEX_STAGES {
@@ -191,7 +188,7 @@ pub fn stage_pathspec_with_retry(
                 && !spec.is_empty()
                 && !pathspec_matches(&repo, &index, compiled, &touched)?
             {
-                return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
+                return Err(Error::StagePathspecUnmatched { path: raw.clone() });
             }
             for path in spec_touched {
                 if seen.insert(path.clone()) {

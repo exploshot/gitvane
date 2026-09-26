@@ -369,6 +369,9 @@ pub enum Error {
     )]
     StagePathIgnored { paths: Vec<String> },
 
+    #[error("pathspec '{path}' did not match any files")]
+    StagePathspecUnmatched { path: String },
+
     #[error("lock change for worktree '{worktree_path}' refused: {detail}")]
     WorktreeLockRefused { worktree_path: String, detail: String },
 

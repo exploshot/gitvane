@@ -511,7 +511,11 @@ fn log_commit_order_window_at(
     skip: usize,
     count: usize,
 ) -> Result<Vec<Oid>, Error> {
-    let mut options = vec!["--format=%H".to_owned(), format!("--max-count={count}")];
+    let mut options = vec![
+        "--format=%H".to_owned(),
+        NO_COMMIT_HEADER_OPTION.to_owned(),
+        format!("--max-count={count}"),
+    ];
     if skip > 0 {
         options.push(format!("--skip={skip}"));
     }

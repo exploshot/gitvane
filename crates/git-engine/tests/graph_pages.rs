@@ -102,6 +102,43 @@ fn collect_pages(
 }
 
 #[test]
+fn log_graph_order_parses_rev_list_oid_lines() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(2);
+    let positive = vec![commits[1].to_string()];
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        limits.clone(),
+        1,
+        None,
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), commits.len());
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let first = store.insert(session, 1).unwrap();
+    assert_eq!(page_shas(&first), vec![commits[1].to_string()]);
+    let second = store
+        .log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            &positive,
+            &LogFilter::default(),
+            true,
+        )
+        .unwrap();
+    assert_eq!(page_shas(&second), vec![commits[0].to_string()]);
+    assert!(!second.has_more);
+}
+
+#[test]
 fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
     const {
         assert!(

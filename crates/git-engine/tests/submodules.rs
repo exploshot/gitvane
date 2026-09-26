@@ -34,7 +34,10 @@ const UNTRACKED_BODY: &str = "scratch\n";
 const PARENT_COMMIT: &str = "parent commit";
 const CHILD_COMMIT: &str = "child commit";
 const AUTOCRLF_KEY: &str = "core.autocrlf";
+const EOL_KEY: &str = "core.eol";
+const CORE_KEY_PREFIX: &str = "core.";
 const AUTOCRLF_DISABLED: &str = "false";
+const INVALID_FILTER_VALUE: &[u8] = b"\xff";
 const WORKTREE_KEY: &str = "core.worktree";
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MODULES_DIRECTORY: &str = ".git/modules";
@@ -613,6 +616,34 @@ fn dirty_child_reports_modified_and_untracked_counts() {
             truncated: false,
         }
     );
+}
+
+#[test]
+fn unreadable_child_content_filter_config_is_reported() {
+    for key in [AUTOCRLF_KEY, EOL_KEY] {
+        let fixture = Fixture::new();
+        let child_root = fixture.parent_path().join(ALPHA_PATH);
+        let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+        fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+        fixture.stage_gitmodules();
+        fixture.stage_gitlink(ALPHA_PATH, alpha);
+        fixture.commit_parent();
+
+        let child = Repository::open(&child_root).unwrap();
+        let config_path = child.path().join(CONFIG_FILE);
+        let mut config = std::fs::read(&config_path).unwrap();
+        config.extend_from_slice(
+            format!("\n[core]\n\t{} = ", key.strip_prefix(CORE_KEY_PREFIX).unwrap()).as_bytes(),
+        );
+        config.extend_from_slice(INVALID_FILTER_VALUE);
+        config.push(b'\n');
+        std::fs::write(config_path, config).unwrap();
+
+        let error =
+            git_engine::inspect_submodule(&fixture.parent_argument(), ALPHA_PATH, || Ok(()))
+                .unwrap_err();
+        assert!(matches!(error, Error::Git { operation: "submodule_content_filter_config", .. }));
+    }
 }
 
 #[test]

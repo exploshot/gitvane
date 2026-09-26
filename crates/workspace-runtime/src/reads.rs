@@ -693,10 +693,6 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
             let text = if graph || oneline {
-                let portable = pages
-                    .lock()
-                    .map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?
-                    .is_portable();
                 let hidden = request
                     .seed_filter
                     .as_ref()
@@ -706,8 +702,6 @@ fn dispatch_read(
                     graph,
                     oneline,
                     &page,
-                    request.cursor.as_ref(),
-                    portable,
                     &positive_refs,
                     hidden,
                     &filter,

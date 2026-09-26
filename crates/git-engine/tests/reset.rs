@@ -6,7 +6,7 @@ use std::{
 };
 
 use common::{
-    bare_remote::{BareRemoteFixture, MAIN_BRANCH, TRACKED_FILE},
+    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     commit_all, write_file,
 };
 use git2::{Oid, Repository};
@@ -25,6 +25,8 @@ const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const GIT_DIRECTORY: &str = ".git";
 const MINIMUM_DISCARDED_COMMITS: usize = 2;
+const PREVIOUS_COMMIT: &str = "HEAD~1";
+const CURRENT_COMMIT: &str = "HEAD";
 
 fn repo_path(fixture: &BareRemoteFixture) -> String {
     fixture.local.workdir().unwrap().to_str().unwrap().to_string()
@@ -44,7 +46,12 @@ fn advance(repo: &Repository, path: &str, content: &str, message: &str) -> Oid {
 }
 
 fn request(target: Oid, mode: ResetMode) -> ResetRequest {
-    ResetRequest { branch_name: MAIN_BRANCH.to_string(), target_oid: target.to_string(), mode }
+    ResetRequest {
+        branch_name: MAIN_BRANCH.to_string(),
+        target_oid: target.to_string(),
+        target_expression: None,
+        mode,
+    }
 }
 
 fn snapshot(workdir: &Path) -> BTreeMap<String, String> {
@@ -99,6 +106,53 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
 }
 
 #[test]
+fn reset_refuses_expression_that_resolves_to_a_different_commit() {
+    let fixture = BareRemoteFixture::new("reset-expression-mismatch");
+    let (base, _, tip) = three_commit_history(&fixture);
+    let mut request = request(base, ResetMode::Soft);
+    request.target_expression = Some(CURRENT_COMMIT.to_string());
+
+    let result = reset_branch(&repo_path(&fixture), &request);
+
+    assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
+    assert_eq!(reopen(&fixture).head().unwrap().target(), Some(tip));
+}
+
+#[test]
+fn reset_uses_expression_in_head_reflog() {
+    let fixture = BareRemoteFixture::new("reset-expression-reflog");
+    let (_, middle, _) = three_commit_history(&fixture);
+    let mut request = request(middle, ResetMode::Soft);
+    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
+
+    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+
+    assert_eq!(outcome.commit_oid, middle.to_string());
+    let reflog = reopen(&fixture).reflog("HEAD").unwrap();
+    assert_eq!(reflog.get(0).unwrap().message().unwrap(), Some("reset: moving to HEAD~1"));
+}
+
+#[test]
+fn reset_preserves_old_oid_when_head_reflog_is_stale() {
+    let fixture = BareRemoteFixture::new("reset-stale-head-reflog");
+    let (base, middle, tip) = three_commit_history(&fixture);
+    fixture.local.find_reference(MAIN_REF).unwrap().set_target(middle, "external move").unwrap();
+    assert_eq!(fixture.local.reflog("HEAD").unwrap().get(0).unwrap().id_new(), tip);
+    let mut request = request(base, ResetMode::Soft);
+    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
+
+    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+
+    let repo = reopen(&fixture);
+    let reflog = repo.reflog("HEAD").unwrap();
+    let entry = reflog.get(0).unwrap();
+    assert_eq!(entry.id_old(), middle);
+    assert_eq!(entry.id_new(), base);
+    assert_eq!(entry.message().unwrap(), Some("reset: moving to HEAD~1"));
+    assert_eq!(outcome.commit_oid, entry.id_new().to_string());
+}
+
+#[test]
 fn mixed_reset_moves_the_branch_and_index_and_leaves_the_worktree() {
     let fixture = BareRemoteFixture::new("reset-mixed");
     let (base, _, _) = three_commit_history(&fixture);
@@ -144,6 +198,7 @@ fn reset_refuses_a_branch_that_is_not_checked_out() {
         &ResetRequest {
             branch_name: TOPIC.to_string(),
             target_oid: base.to_string(),
+            target_expression: None,
             mode: ResetMode::Hard,
         },
     );

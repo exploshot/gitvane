@@ -361,6 +361,7 @@ fn destructive_calls() -> Vec<(&'static str, ScopedCall)> {
                     ResetRequest {
                         branch_name: MAIN_BRANCH.to_owned(),
                         target_oid: ABSENT_OID.to_owned(),
+                        target_expression: None,
                         mode: ResetMode::Hard,
                     },
                 )

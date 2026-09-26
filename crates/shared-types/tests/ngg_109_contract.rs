@@ -626,8 +626,13 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         check!(ResetMode, mode, []);
         check!(
             ResetRequest,
-            ResetRequest { branch_name: "topic".into(), target_oid: "a".repeat(40), mode },
-            ["branchName", "mode", "targetOid"]
+            ResetRequest {
+                branch_name: "topic".into(),
+                target_oid: "a".repeat(40),
+                target_expression: None,
+                mode,
+            },
+            ["branchName", "mode", "targetExpression", "targetOid"]
         );
     }
     check!(
@@ -954,6 +959,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ResetRequest {
             branch_name: "topic".into(),
             target_oid: "a".repeat(40),
+            target_expression: None,
             mode: ResetMode::Hard
         }
     );

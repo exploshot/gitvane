@@ -390,7 +390,7 @@ describe('graph commit actions', () => {
     confirmationOf(wrapper).vm.$emit('confirm')
     await flushPromises()
     expect(commands.resetBranch).toHaveBeenCalledTimes(1)
-    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'hard' })
+    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, targetExpression: null, mode: 'hard' })
   })
 
   it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {
@@ -456,8 +456,8 @@ describe('graph commit actions', () => {
 
     expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
     expect(commands.resetBranch).toHaveBeenCalledTimes(2)
-    expect(commands.resetBranch).toHaveBeenNthCalledWith(1, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'soft' })
-    expect(commands.resetBranch).toHaveBeenNthCalledWith(2, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'mixed' })
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(1, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, targetExpression: null, mode: 'soft' })
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(2, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, targetExpression: null, mode: 'mixed' })
     expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'move', commitOid: childCommit.sha, direction: MOVE_COMMIT_DOWN_DIRECTION })
     expect(MOVE_COMMIT_DOWN_DIRECTION).toBe('older')
   })

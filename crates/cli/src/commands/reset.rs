@@ -63,7 +63,12 @@ pub struct RevertArgs {
 pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> {
     let target_oid = resolve_revision(target, RESET_COMMAND, &args.rev).await?;
     let branch_name = args.branch.clone();
-    let request = ResetRequest { branch_name: args.branch, target_oid, mode: args.mode.into() };
+    let request = ResetRequest {
+        branch_name: args.branch,
+        target_oid,
+        target_expression: Some(args.rev),
+        mode: args.mode.into(),
+    };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
     let MutationResult::ResetBranch(outcome) = &result else {
         return Err(result_mismatch(RESET_COMMAND));

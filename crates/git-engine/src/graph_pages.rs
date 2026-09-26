@@ -7,6 +7,7 @@ use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use git2::{Oid, Repository};
@@ -1418,9 +1419,16 @@ impl<'a> DatedScan<'a> {
         if repo.is_shallow() {
             roots.clear();
         } else if !candidates.is_empty() || !roots.is_empty() {
+            let mut root_cache = HashMap::new();
+            let mut root_steps = 0;
             for oid in frontier.iter().copied().chain(candidates.iter().map(|(oid, _)| *oid)) {
                 if let hash_map::Entry::Vacant(entry) = roots.entry(oid) {
-                    entry.insert(commit_roots(repo, oid, checkpoint)?);
+                    let Some(found) =
+                        commit_roots(repo, oid, &mut root_cache, &mut root_steps, checkpoint)?
+                    else {
+                        return Ok(Some(ResumeWalk::Replay));
+                    };
+                    entry.insert(found);
                 }
             }
         }
@@ -1489,24 +1497,53 @@ impl<'a> DatedScan<'a> {
     }
 }
 
-fn commit_roots<F>(repo: &Repository, tip: Oid, checkpoint: &mut F) -> Result<HashSet<Oid>, Error>
+fn commit_roots<F>(
+    repo: &Repository,
+    tip: Oid,
+    cache: &mut HashMap<Oid, Arc<HashSet<Oid>>>,
+    steps: &mut usize,
+    checkpoint: &mut F,
+) -> Result<Option<HashSet<Oid>>, Error>
 where
     F: FnMut() -> Result<(), Error>,
 {
-    let mut revwalk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-    revwalk.push(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
-    let mut roots = HashSet::new();
-    for (index, oid) in revwalk.enumerate() {
-        if index.is_multiple_of(CHECKPOINT_INTERVAL) {
-            checkpoint()?;
+    let mut pending = vec![(tip, None)];
+    while let Some((oid, parents)) = pending.pop() {
+        if cache.contains_key(&oid) {
+            continue;
         }
-        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if let Some(parents) = parents {
+            let roots = match parents.as_slice() {
+                [] => Arc::new(HashSet::from([oid])),
+                [parent] => Arc::clone(
+                    cache.get(parent).ok_or_else(|| invalid("commit root walk lost a parent"))?,
+                ),
+                _ => {
+                    let mut roots = HashSet::new();
+                    for parent in parents {
+                        let parent_roots = cache
+                            .get(&parent)
+                            .ok_or_else(|| invalid("commit root walk lost a parent"))?;
+                        roots.extend(parent_roots.iter().copied());
+                    }
+                    Arc::new(roots)
+                }
+            };
+            cache.insert(oid, roots);
+            continue;
+        }
+        checkpoint()?;
+        if *steps >= MAX_NODES {
+            return Ok(None);
+        }
+        *steps += 1;
         let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-        if commit.parent_count() == 0 {
-            roots.insert(oid);
-        }
+        let parents = commit.parent_ids().collect::<Vec<_>>();
+        pending.push((oid, Some(parents.clone())));
+        pending.extend(parents.into_iter().rev().map(|parent| (parent, None)));
     }
-    Ok(roots)
+    let roots = cache.get(&tip).ok_or_else(|| invalid("commit root walk lost its tip"))?;
+    Ok(Some(roots.as_ref().clone()))
 }
 
 fn frontier_reachable<F>(

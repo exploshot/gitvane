@@ -137,6 +137,24 @@ pub(crate) fn existing_repo_file_metadata_raw(
     let root = canonical_repository_workdir(repo)?;
     let display = path.to_string_lossy();
     let unresolved = root.join(path);
+    let mut ancestor = root.clone();
+    if let Some(parent) = path.parent() {
+        for component in parent.components() {
+            ancestor.push(component.as_os_str());
+            match ancestor.symlink_metadata() {
+                Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                    return Ok(None);
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(err) => {
+                    return Err(Error::Validation {
+                        reason: format!("path '{display}' ancestor metadata cannot be read: {err}"),
+                    });
+                }
+            }
+        }
+    }
     match unresolved.symlink_metadata() {
         Ok(metadata) if metadata.file_type().is_symlink() => return Ok(None),
         Ok(_) => {}

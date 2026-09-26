@@ -17,6 +17,8 @@ const REFRESHED_CONTENT: &str = "after\nextra\n";
 const VANISHING_FILE: &str = "vanishing.txt";
 const SURVIVING_FILE: &str = "surviving.txt";
 const OUTSIDE_FILE: &str = "outside.txt";
+const VANISHING_PARENT: &str = "vanishing";
+const NESTED_VANISHING_FILE: &str = "vanishing/changed.txt";
 
 #[derive(Clone, Copy)]
 enum Replacement {
@@ -96,6 +98,89 @@ fn file_replaced_by_directory_after_diff_creation_does_not_reject_other_changed_
 #[test]
 fn file_replaced_by_outside_symlink_after_diff_creation_does_not_reject_other_changed_files() {
     assert_replaced_file_does_not_reject_list(Replacement::OutsideSymlink);
+}
+
+#[derive(Clone, Copy)]
+enum ParentReplacement {
+    RegularFile,
+    OutsideSymlink,
+}
+
+fn assert_replaced_parent_does_not_reject_list(replacement: ParentReplacement) {
+    let directory = tempfile::tempdir().expect("temporary repository directory");
+    let outside = tempfile::tempdir().expect("temporary outside directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    std::fs::create_dir(directory.path().join(VANISHING_PARENT))
+        .expect("create changed file parent");
+    for path in [NESTED_VANISHING_FILE, SURVIVING_FILE] {
+        write_file(directory.path(), path, INITIAL_CONTENT);
+    }
+    let mut index = repo.index().expect("index");
+    for path in [NESTED_VANISHING_FILE, SURVIVING_FILE] {
+        index.add_path(std::path::Path::new(path)).expect("stage original file");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    for path in [NESTED_VANISHING_FILE, SURVIVING_FILE] {
+        write_file(directory.path(), path, CHANGED_CONTENT);
+    }
+    write_file(outside.path(), "changed.txt", CHANGED_CONTENT);
+
+    let repo_path = directory.path().to_str().expect("UTF-8 repository path");
+    let before = git_engine::list_diff_files(repo_path, &DiffTarget::WorkdirToIndex)
+        .expect("list files before replacement");
+    assert_eq!(before.len(), 2);
+    let checkpoints = Cell::new(0usize);
+    let files = git_engine::list_diff_files_filtered_with_checkpoint(
+        repo_path,
+        &DiffTarget::WorkdirToIndex,
+        false,
+        &|| {
+            checkpoints.set(checkpoints.get() + 1);
+            if checkpoints.get() == 1 {
+                let parent = directory.path().join(VANISHING_PARENT);
+                std::fs::remove_file(parent.join("changed.txt")).expect("remove changed file");
+                std::fs::remove_dir(&parent).expect("remove changed file parent");
+                match replacement {
+                    ParentReplacement::RegularFile => {
+                        std::fs::write(&parent, CHANGED_CONTENT)
+                            .expect("replace parent with regular file");
+                    }
+                    ParentReplacement::OutsideSymlink => {
+                        std::os::unix::fs::symlink(outside.path(), &parent)
+                            .expect("replace parent with outside symlink");
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
+    .expect("list both changed files after parent replacement");
+    assert_eq!(files.len(), 2);
+    let replaced_before = before
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(NESTED_VANISHING_FILE))
+        .expect("changed file before replacement");
+    let replaced_after = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(NESTED_VANISHING_FILE))
+        .expect("changed file after replacement");
+    assert!(replaced_after.identity.is_some());
+    assert_ne!(replaced_before.identity, replaced_after.identity);
+    assert!(files
+        .iter()
+        .any(|file| file.new_path.as_deref() == Some(SURVIVING_FILE) && file.identity.is_some()));
+    assert_eq!(checkpoints.get(), files.len() + 1);
+}
+
+#[test]
+fn parent_replaced_by_regular_file_after_diff_creation_keeps_other_changed_files() {
+    assert_replaced_parent_does_not_reject_list(ParentReplacement::RegularFile);
+}
+
+#[test]
+fn parent_replaced_by_outside_symlink_after_diff_creation_keeps_other_changed_files() {
+    assert_replaced_parent_does_not_reject_list(ParentReplacement::OutsideSymlink);
 }
 
 #[test]

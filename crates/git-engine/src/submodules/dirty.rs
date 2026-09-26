@@ -119,10 +119,10 @@ pub(super) fn scan_child_dirty(
     let (index, modified_seconds) = match read_index(child, checkpoint)? {
         IndexRead::Available { index, modified_seconds } => (index, modified_seconds),
         IndexRead::TooLarge => {
-            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::IndexTooLarge });
+            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::IndexTooLarge })
         }
         IndexRead::Unavailable => {
-            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::ScanFailed });
+            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::ScanFailed })
         }
     };
     if index.len() > MAX_CHILD_INDEX_ENTRIES {

@@ -92,14 +92,14 @@ fn pull_branch_with_conflict_policy(
     let remote_name = match repo.branch_upstream_remote(&branch_ref) {
         Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
         Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
         }
         Err(err) => return Err(git_err(PULL, err)),
     };
     let merge_ref = match repo.branch_upstream_merge(&branch_ref) {
         Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
         Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
+            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
         }
         Err(err) => return Err(git_err(PULL, err)),
     };
@@ -179,7 +179,7 @@ fn pull_branch_with_conflict_policy(
     match repo.merge_base(previous, target.id()) {
         Ok(_) => {}
         Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories));
+            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories))
         }
         Err(err) => return Err(git_err(PULL, err)),
     }

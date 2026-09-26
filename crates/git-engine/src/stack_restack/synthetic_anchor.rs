@@ -121,7 +121,7 @@ impl<'p> Anchors<'p> {
                     branch_name: branch_name.to_string(),
                     descendant_oid,
                     max_commits,
-                }));
+                }))
             }
             Err(error) => return Err(error),
         };

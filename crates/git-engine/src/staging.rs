@@ -386,7 +386,7 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
                 operation: READ_GITIGNORE,
                 path: Some(gitignore.clone()),
                 detail: error.to_string(),
-            });
+            })
         }
     };
     let pattern = gitignore_pattern(path);

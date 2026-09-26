@@ -702,7 +702,7 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
                 Ok(_) => Err(git_err(OPERATION, err)),
                 Err(object_err) if object_err.code() == ErrorCode::NotFound => Ok(false),
                 Err(object_err) => Err(git_err(OPERATION, object_err)),
-            };
+            }
         }
         Err(err) => return Err(git_err(OPERATION, err)),
     };

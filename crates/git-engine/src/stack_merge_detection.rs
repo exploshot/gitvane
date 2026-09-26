@@ -418,7 +418,7 @@ impl StackMergeDetector {
         let fork = match self.repository.merge_base(parent_tip, upstream_tip) {
             Ok(fork) => fork,
             Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(StackMergeDetection::NotMerged);
+                return Ok(StackMergeDetection::NotMerged)
             }
             Err(err) => return Err(git_err(OPERATION, err)),
         };
@@ -437,7 +437,7 @@ impl StackMergeDetector {
                 return Err(Error::GitRefNotFound {
                     operation: OPERATION,
                     git_ref: branch_name.to_string(),
-                });
+                })
             }
             Err(err) => return Err(git_err(OPERATION, err)),
         };

@@ -84,12 +84,12 @@ pub fn merge_local_pull_request(
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing))
         }
         LocalPullRequestForMerge::Corrupt(cause) => {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
                 cause: format!("{cause:?}"),
-            }));
+            }))
         }
     };
     if pull_request.state != LocalPullRequestState::Open {
@@ -113,7 +113,7 @@ pub fn merge_local_pull_request(
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: request.expected_base_oid.clone(),
                 observed: None,
-            }));
+            }))
         }
         Err(error) => return Err(git_err("find_local_merge_target", error)),
     };
@@ -187,7 +187,7 @@ pub fn merge_local_pull_request(
             }));
         }
         Err(error) if error.code() == ErrorCode::Locked => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy));
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
         }
         Err(error) => return Err(git_err("update_local_merge_target", error)),
     }

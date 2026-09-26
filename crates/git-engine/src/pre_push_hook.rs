@@ -100,9 +100,7 @@ pub(crate) fn run(
             Some(oid) => oid.to_string(),
             None => absent_oid,
         };
-        format!(
-            "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
-        )
+        format!("{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}")
     };
     let written = child
         .stdin

@@ -65,9 +65,7 @@ fn size_parser_refuses_missing_wrong_type_and_oversized_objects() {
 
 #[test]
 fn two_processes_require_exact_size_coverage_and_success() {
-    let body = format!(
-        "cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{ID} commit 20\\n' ;;\nesac"
-    );
+    let body = format!("cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{ID} commit 20\\n' ;;\nesac");
     let (directory, executable) = program(&body);
     let rows =
         read_with_program(directory.path(), None, &[oid(ID).unwrap()], &mut || Ok(()), &executable)
@@ -79,9 +77,7 @@ fn two_processes_require_exact_size_coverage_and_success() {
         format!("{PARENT} commit 20\\n"),
         format!("{ID} commit 20\\n{ID} commit 20\\n"),
     ] {
-        let body = format!(
-            "cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{output}' ;;\nesac"
-        );
+        let body = format!("cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{output}' ;;\nesac");
         let (directory, executable) = program(&body);
         assert!(read_with_program(
             directory.path(),

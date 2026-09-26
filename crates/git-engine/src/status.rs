@@ -92,7 +92,7 @@ pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
                 if error.code() == git2::ErrorCode::Locked
                     && repo.path().join(INDEX_LOCK_FILE).exists() =>
             {
-                return Ok(IndexAttempt::Locked);
+                return Ok(IndexAttempt::Locked)
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
         };
@@ -121,7 +121,7 @@ pub fn get_repository_status_with_retry(
                 if error.code() == git2::ErrorCode::Locked
                     && repo.path().join(INDEX_LOCK_FILE).exists() =>
             {
-                return Ok(IndexAttempt::Locked);
+                return Ok(IndexAttempt::Locked)
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
         };

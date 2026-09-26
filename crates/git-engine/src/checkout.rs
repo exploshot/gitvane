@@ -145,7 +145,7 @@ pub(crate) fn branch_is_merged(
     let head = match repo.head() {
         Ok(head) => head,
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
-            return Ok(false);
+            return Ok(false)
         }
         Err(err) => return Err(git_err(operation, err)),
     };

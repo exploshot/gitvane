@@ -410,7 +410,7 @@ fn read_workdir(repo: &Repository, path: &Path) -> Result<Source, Error> {
             Err(error)
                 if error == rustix::io::Errno::LOOP || error == rustix::io::Errno::NOTDIR =>
             {
-                return Ok(Source::Unavailable(TYPE_REASON));
+                return Ok(Source::Unavailable(TYPE_REASON))
             }
             Err(error) => return Err(io_error(error.into())),
         };

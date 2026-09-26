@@ -312,7 +312,7 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
             return Err(Error::MissingCredential {
                 host: identity.host().to_string(),
                 username: None,
-            });
+            })
         }
         RemoteEndpoint::Local => {}
     }
@@ -616,14 +616,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
             }
         }
         SubmodulePresence::NotARepository => {
-            return Err(Error::Validation {
-                reason: SUBMODULE_WORKTREE_FOREIGN_REASON.to_string(),
-            });
+            return Err(Error::Validation { reason: SUBMODULE_WORKTREE_FOREIGN_REASON.to_string() })
         }
         SubmodulePresence::Refused { reason } => {
             return Err(Error::Validation {
                 reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {reason:?}"),
-            });
+            })
         }
         SubmodulePresence::Missing | SubmodulePresence::Empty => {}
     }
@@ -998,19 +996,19 @@ fn probe_presence(resolver: &mut Resolver, _workdir: &Path, path: &str) -> Submo
         Located::Opened(file) => file,
         Located::Absent => return SubmodulePresence::Missing,
         Located::Symlink => {
-            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsSymlink };
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsSymlink }
         }
         Located::Refused => {
-            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathEscapesWorktree };
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathEscapesWorktree }
         }
         Located::Unreadable => {
-            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable };
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable }
         }
     };
     match directory.metadata() {
         Ok(metadata) if metadata.file_type().is_dir() => {}
         Ok(_) => {
-            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsNotDirectory };
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsNotDirectory }
         }
         Err(_) => return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable },
     }
@@ -1133,7 +1131,7 @@ fn validated_gitdir(
         Located::Opened(file) => file,
         Located::Symlink => return Ok(Err(SubmoduleRefusal::GitdirIsSymlink)),
         Located::Absent | Located::Refused | Located::Unreadable => {
-            return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
         }
     };
     let metadata = match file.metadata() {
@@ -1150,7 +1148,7 @@ fn validated_gitdir(
         let bytes = match read_bounded(&file, MAX_GITFILE_BYTES, checkpoint)? {
             BoundedRead::Complete(bytes) => bytes,
             BoundedRead::TooLarge | BoundedRead::Unreadable => {
-                return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
             }
         };
         let text = match std::str::from_utf8(&bytes) {
@@ -1178,7 +1176,7 @@ fn validated_gitdir(
             let bytes = match read_bounded(&file, MAX_GITFILE_BYTES, checkpoint)? {
                 BoundedRead::Complete(bytes) => bytes,
                 BoundedRead::TooLarge | BoundedRead::Unreadable => {
-                    return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                    return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
                 }
             };
             let value = match std::str::from_utf8(&bytes) {
@@ -1195,7 +1193,7 @@ fn validated_gitdir(
         }
         Located::Absent => {}
         Located::Symlink | Located::Refused | Located::Unreadable => {
-            return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
         }
     }
     let mut config_resolver = Resolver::new(&config_root);
@@ -1205,7 +1203,7 @@ fn validated_gitdir(
                 let bytes = match read_bounded(&file, limits::MAX_GITMODULES_BYTES, checkpoint)? {
                     BoundedRead::Complete(bytes) => bytes,
                     BoundedRead::TooLarge | BoundedRead::Unreadable => {
-                        return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                        return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
                     }
                 };
                 let Ok(text) = std::str::from_utf8(&bytes) else {
@@ -1220,7 +1218,7 @@ fn validated_gitdir(
             }
             Located::Absent => {}
             Located::Symlink | Located::Refused | Located::Unreadable => {
-                return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
             }
         }
     }
@@ -1277,7 +1275,7 @@ fn child_head(child: &Repository) -> Result<SubmoduleHead, SubmoduleOpenFailure>
     let head = match child.head() {
         Ok(head) => head,
         Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
-            return Ok(SubmoduleHead::Unborn);
+            return Ok(SubmoduleHead::Unborn)
         }
         Err(_) => return Err(SubmoduleOpenFailure::HeadUnreadable),
     };

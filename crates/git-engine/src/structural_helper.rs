@@ -478,7 +478,7 @@ fn compute(request: &Request) -> StructuralResolution {
     ) {
         Ok(StructuralParseOutcome::Parsed(parsed)) => parsed,
         Ok(StructuralParseOutcome::Declined(reason)) => {
-            return declined(classify_parse(reason.reason));
+            return declined(classify_parse(reason.reason))
         }
         Err(_) => return declined(StructuralAttemptDecline::HelperFailed),
     };
@@ -502,7 +502,7 @@ fn compute(request: &Request) -> StructuralResolution {
     let plan = match merge_structural_triplet(&request.path, &parsed) {
         Ok(StructuralMergeOutcome::Merged(plan)) => plan,
         Ok(StructuralMergeOutcome::Conflicted(_)) => {
-            return declined(StructuralAttemptDecline::Merge);
+            return declined(StructuralAttemptDecline::Merge)
         }
         Ok(StructuralMergeOutcome::Declined(reason)) => {
             return declined(if reason.reason == StructuralDeclineReason::ComparisonBudget {

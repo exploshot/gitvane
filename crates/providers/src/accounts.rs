@@ -149,14 +149,3 @@ pub fn load_account_credential(
         }
     }
 }
-
-pub fn resolve_account_credential(
-    registry: &AccountRegistry,
-    tool: AccountToolKind,
-    repository: Option<&RemoteRepositoryKey>,
-    app_data_root: &Path,
-) -> Result<(AccountProfile, ResolvedAccountCredential)> {
-    let profile = select_account(registry, tool, repository)?.clone();
-    let credential = load_account_credential(&profile, app_data_root)?;
-    Ok((profile, credential))
-}

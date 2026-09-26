@@ -129,10 +129,6 @@ impl Timestamp {
     pub fn as_str(&self) -> &str {
         &self.raw
     }
-
-    pub fn is_older_than(&self, other: &Self, tolerance_seconds: i64) -> bool {
-        other.epoch_seconds - self.epoch_seconds > tolerance_seconds
-    }
 }
 
 fn calendar_date(date: &str, field: &str) -> Result<(i64, i64, i64)> {

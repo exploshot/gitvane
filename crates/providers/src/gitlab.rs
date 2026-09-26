@@ -187,22 +187,6 @@ impl GitlabAdapter {
         ]);
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
     }
-    pub async fn diff_versions(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-    ) -> Result<Page<DiffVersion>> {
-        let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?, "versions".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
-            Ok(DiffVersion {
-                head_oid: wire::commit_oid_field(value, "head_commit_sha")?,
-                base_oid: wire::optional_commit_oid(value, "base_commit_sha")?,
-                start_oid: wire::optional_commit_oid(value, "start_commit_sha")?,
-            })
-        })
-    }
     pub async fn discussions(
         &self,
         repository: &RepositoryIdentity,

@@ -32,6 +32,7 @@ const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,i
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
@@ -182,11 +183,18 @@ impl Server {
         .unwrap();
         let certificate =
             trusted.then(|| reqwest::Certificate::from_der(&tls().certificate).unwrap());
-        TrackerClient::with_tls_trust(
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(CLIENT_TIMEOUT)
+            .no_proxy()
+            .resolve(host, self.address);
+        if let Some(certificate) = certificate {
+            builder = builder.add_root_certificate(certificate);
+        }
+        TrackerClient::with_transport(
             connection,
             ApiToken::new(TOKEN).unwrap(),
-            certificate,
-            self.address,
+            builder.build().unwrap(),
         )
         .unwrap()
     }

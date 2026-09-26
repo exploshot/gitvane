@@ -141,6 +141,14 @@ pub fn helper() {
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());
+        if root.join("serve-cleanup-gate").exists() {
+            fs::write(root.join("cleanup-ready"), b"waiting").unwrap();
+            let deadline = Instant::now() + WAIT;
+            while !root.join("release").exists() && Instant::now() < deadline {
+                std::thread::sleep(POLL);
+            }
+            assert!(root.join("release").exists());
+        }
         fs::remove_file(runtime.join("token")).unwrap();
         fs::remove_file(runtime.join("config.json")).unwrap();
         fs::remove_dir(runtime).unwrap();

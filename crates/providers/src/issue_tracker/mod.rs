@@ -19,16 +19,13 @@ pub use parser::parse_issue_preview;
 
 use crate::contract::auth::ApiToken;
 use crate::wire;
-use reqwest::{
-    header::AUTHORIZATION, redirect::Policy, Certificate, Client, Response, StatusCode, Url,
-};
+use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
     TrackerUnavailableReason,
 };
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -140,25 +137,7 @@ impl TrackerClient {
         Self::with_transport(connection, token, client)
     }
 
-    pub fn with_tls_trust(
-        connection: ValidatedTrackerConnection,
-        token: ApiToken,
-        certificate: Option<Certificate>,
-        address: SocketAddr,
-    ) -> Result<Self> {
-        let base = Url::parse(&connection.connection().base_url)
-            .map_err(|_| failure("invalid tracker transport origin"))?;
-        let host = base.host_str().ok_or_else(|| failure("invalid tracker transport host"))?;
-        let mut builder = transport_builder().no_proxy().resolve(host, address);
-        if let Some(certificate) = certificate {
-            builder = builder.add_root_certificate(certificate);
-        }
-        let client =
-            builder.build().map_err(|_| failure("could not initialize issue tracker transport"))?;
-        Self::with_transport(connection, token, client)
-    }
-
-    fn with_transport(
+    pub fn with_transport(
         connection: ValidatedTrackerConnection,
         token: ApiToken,
         client: Client,

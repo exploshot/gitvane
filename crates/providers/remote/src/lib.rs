@@ -43,7 +43,7 @@ pub use ssh_staging::{
 };
 
 mod ssh_bootstrap;
-pub use ssh_bootstrap::{prepare_and_launch, OwnedRemoteDaemon};
+pub use ssh_bootstrap::{deliver_owned, prepare_and_launch, OwnedRemoteDaemon};
 
 mod remote_consent;
 pub use remote_consent::{

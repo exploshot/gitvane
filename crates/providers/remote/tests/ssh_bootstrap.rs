@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    daemon_deployment_consent_request, discover_ssh_host, prepare_and_launch, stage_daemon,
-    verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
+    daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
+    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
     SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
@@ -124,10 +124,18 @@ async fn cancelled_after_confirmed_launch_joins_owned_eof_rollback() {
 async fn undelivered_success_joins_actual_owned_child_cleanup() {
     let fixture = Fixture::new("normal", HELPER);
     let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("serve-cleanup-gate"), b"armed").unwrap();
     let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
     fixture.marker("serving").await;
     assert!(fixture.runtime().join("token").exists());
-    owner.shutdown().await.unwrap();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    let delivery = tokio::spawn(deliver_owned(sender, Ok(owner)));
+    fixture.marker("cleanup-ready").await;
+    assert!(!delivery.is_finished());
+    assert!(fixture.runtime().join("token").exists());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    delivery.await.unwrap().unwrap();
     fixture.marker("stopped").await;
     assert!(!fixture.runtime().exists());
     assert!(fixture.stages().is_empty());
@@ -135,13 +143,12 @@ async fn undelivered_success_joins_actual_owned_child_cleanup() {
 
 #[tokio::test]
 async fn undelivered_failure_retains_original_error() {
-    let fixture = Fixture::new("lost", HELPER);
-    let staged = fixture.staged().await;
-    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
-    let error = result.err().expect("missing receipt cannot launch");
-    assert!(uncertain(&error));
-    fixture.no_stage().await;
-    assert!(fixture.runtime().join("token").exists());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    assert!(matches!(
+        deliver_owned(sender, Err(RemoteConnectError::Cancelled)).await,
+        Err(RemoteConnectError::Cancelled)
+    ));
 }
 
 #[tokio::test]

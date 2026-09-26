@@ -64,7 +64,7 @@ pub async fn prepare_and_launch(
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
         let result = supervise(staged, intent, stop).await;
-        deliver(sender, result).await
+        deliver_owned(sender, result).await
     });
     tokio::time::timeout(OBSERVER_LIMIT, receiver)
         .await
@@ -171,7 +171,7 @@ async fn stop_owner(owned: OwnedRemoteDaemon, primary: Error) -> Error {
         Err(cleanup) => combine(primary, cleanup),
     }
 }
-async fn deliver(
+pub async fn deliver_owned(
     sender: oneshot::Sender<Result<OwnedRemoteDaemon>>,
     result: Result<OwnedRemoteDaemon>,
 ) -> Result<()> {

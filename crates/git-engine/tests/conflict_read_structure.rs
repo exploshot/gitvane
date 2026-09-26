@@ -1,21 +1,20 @@
 use syn::visit::Visit;
 
-const EXPECTED_READER_COUNT: usize = 1;
+const EXPECTED_FUNCTION_COUNT: usize = 1;
 
 #[derive(Default)]
-struct ConflictReadCalls {
+struct Calls {
+    names: Vec<String>,
     nofollow: usize,
-    unchecked_reads: usize,
     handle_reads: usize,
     handle_metadata: usize,
-    custom_flags: usize,
+    unchecked_reads: usize,
+    unchecked_removes: usize,
 }
 
-impl<'ast> Visit<'ast> for ConflictReadCalls {
+impl<'ast> Visit<'ast> for Calls {
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
-        let segments = expression.path.segments.iter().map(|segment| segment.ident.to_string());
-        let names = segments.collect::<Vec<_>>();
-        if names.last().is_some_and(|name| name == "O_NOFOLLOW") {
+        if expression.path.segments.last().is_some_and(|segment| segment.ident == "NOFOLLOW") {
             self.nofollow += 1;
         }
         syn::visit::visit_expr_path(self, expression);
@@ -23,10 +22,20 @@ impl<'ast> Visit<'ast> for ConflictReadCalls {
 
     fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = expression.func.as_ref() {
-            let names = path.path.segments.iter().map(|segment| segment.ident.to_string());
-            let names = names.collect::<Vec<_>>();
-            if names.ends_with(&["fs".to_string(), "read".to_string()]) {
-                self.unchecked_reads += 1;
+            let names = path
+                .path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>();
+            if let Some(name) = names.last() {
+                self.names.push(name.clone());
+                if names.ends_with(&["fs".to_string(), "read".to_string()]) {
+                    self.unchecked_reads += 1;
+                }
+                if names.ends_with(&["fs".to_string(), "remove_file".to_string()]) {
+                    self.unchecked_removes += 1;
+                }
             }
         }
         syn::visit::visit_expr_call(self, expression);
@@ -36,34 +45,57 @@ impl<'ast> Visit<'ast> for ConflictReadCalls {
         match expression.method.to_string().as_str() {
             "read_to_end" => self.handle_reads += 1,
             "metadata" => self.handle_metadata += 1,
-            "custom_flags" => self.custom_flags += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, expression);
     }
 }
 
-#[test]
-fn conflict_hunks_read_a_checked_handle_without_following_symlinks() {
-    let source = include_str!("../src/conflicts.rs");
-    let parsed = syn::parse_file(source).expect("parse conflict source");
-    let readers = parsed
+fn calls_in(name: &str) -> Calls {
+    let parsed =
+        syn::parse_file(include_str!("../src/conflicts.rs")).expect("conflict source must parse");
+    let functions = parsed
         .items
         .iter()
         .filter_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "workdir_conflict_hunks" => {
-                Some(function)
-            }
+            syn::Item::Fn(function) if function.sig.ident == name => Some(function),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(readers.len(), EXPECTED_READER_COUNT, "conflict hunk reader must exist");
+    assert_eq!(functions.len(), EXPECTED_FUNCTION_COUNT, "expected one {name} function");
+    let mut calls = Calls::default();
+    calls.visit_item_fn(functions[0]);
+    calls
+}
 
-    let mut calls = ConflictReadCalls::default();
-    calls.visit_item_fn(readers[0]);
-    assert_eq!(calls.unchecked_reads, 0, "conflict reader must not reopen the path to read");
-    assert_eq!(calls.nofollow, 1, "conflict reader must refuse replacement symlinks");
-    assert_eq!(calls.custom_flags, 1, "no-follow flag must apply to the opened handle");
-    assert_eq!(calls.handle_metadata, 1, "opened handle must be checked for file type");
-    assert_eq!(calls.handle_reads, 1, "content must be read from the checked handle");
+#[test]
+fn conflict_hunks_read_from_a_checked_handle() {
+    let reader = calls_in("workdir_conflict_hunks");
+    let opener = calls_in("conflict_workdir_file");
+    let parent = calls_in("conflict_parent");
+
+    assert!(reader.names.contains(&"conflict_workdir_file".to_string()));
+    assert_eq!(reader.handle_reads, 1);
+    assert_eq!(reader.unchecked_reads, 0);
+    assert!(opener.names.contains(&"conflict_parent".to_string()));
+    assert!(opener.names.contains(&"openat".to_string()));
+    assert_eq!(opener.handle_metadata, 1);
+    assert!(opener.nofollow >= 1);
+    assert!(parent.names.contains(&"openat".to_string()));
+    assert!(parent.nofollow >= 1);
+}
+
+#[test]
+fn conflict_deletion_uses_a_checked_parent_handle() {
+    let resolver = calls_in("resolve_merge_conflicts");
+    let remover = calls_in("remove_conflict_path");
+    let parent = calls_in("conflict_parent");
+
+    assert!(resolver.names.contains(&"remove_conflict_path".to_string()));
+    assert_eq!(resolver.unchecked_removes, 0);
+    assert!(remover.names.contains(&"conflict_parent".to_string()));
+    assert!(remover.names.contains(&"unlinkat".to_string()));
+    assert_eq!(remover.unchecked_removes, 0);
+    assert!(parent.names.contains(&"openat".to_string()));
+    assert!(parent.nofollow >= 1);
 }

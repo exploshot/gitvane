@@ -5,11 +5,13 @@ pub(crate) use index_paths::{
 };
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
+use rustix::fs::{open, openat, statat, unlinkat, AtFlags, FileType, Mode, OFlags};
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
@@ -94,15 +96,7 @@ pub fn resolve_merge_conflicts(
 
     for resolution in &prepared {
         if resolution.content.is_none() {
-            let target = validated_index_entry_path(&repo, &resolution.path)?;
-            match target.symlink_metadata() {
-                Ok(_) => std::fs::remove_file(&target)
-                    .map_err(|err| conflict_io_err(&resolution.path, "remove_conflict", err))?,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    return Err(conflict_io_err(&resolution.path, "inspect_conflict", err));
-                }
-            }
+            remove_conflict_path(&repo, &resolution.path)?;
         }
     }
 
@@ -249,20 +243,9 @@ fn workdir_conflict_hunks(
     conflict: &IndexConflict,
     path: &str,
 ) -> Result<Vec<ConflictHunk>, Error> {
-    let Some(target) = conflict_workdir_file(repo, conflict, path)? else {
+    let Some(mut file) = conflict_workdir_file(repo, conflict, path)? else {
         return Ok(Vec::new());
     };
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(target)
-        .map_err(|err| conflict_io_err(path, "open_conflict", err))?;
-    let metadata = file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?;
-    if !metadata.is_file() {
-        return Err(Error::Validation {
-            reason: format!("path '{path}' is not a regular conflict file"),
-        });
-    }
     let mut content = Vec::new();
     file.read_to_end(&mut content).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
     parse_conflict_hunks(&content, path)
@@ -272,25 +255,79 @@ fn conflict_workdir_file(
     repo: &Repository,
     conflict: &IndexConflict,
     path: &str,
-) -> Result<Option<PathBuf>, Error> {
+) -> Result<Option<std::fs::File>, Error> {
     const SYMLINK_MODE: u32 = 0o120000;
-    let target = validated_index_entry_path(repo, path)?;
-    match target.symlink_metadata() {
-        Ok(metadata) if metadata.is_file() => Ok(Some(target)),
-        Ok(metadata)
-            if metadata.file_type().is_symlink()
-                && [conflict.ancestor.as_ref(), conflict.our.as_ref(), conflict.their.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|entry| entry.mode == SYMLINK_MODE) =>
-        {
-            Ok(None)
-        }
-        Ok(_) => Err(Error::Validation {
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(None);
+    };
+    let info = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => info,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(err) => return Err(conflict_io_err(path, "inspect_conflict", err.into())),
+    };
+    let kind = FileType::from_raw_mode(info.st_mode);
+    if kind == FileType::Symlink
+        && [conflict.ancestor.as_ref(), conflict.our.as_ref(), conflict.their.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|entry| entry.mode == SYMLINK_MODE)
+    {
+        return Ok(None);
+    }
+    if kind != FileType::RegularFile {
+        return Err(Error::Validation {
             reason: format!("path '{path}' is not a regular conflict file or index symlink"),
-        }),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(conflict_io_err(path, "inspect_conflict", err)),
+        });
+    }
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| conflict_io_err(path, "open_conflict", err.into()))?;
+    let file = std::fs::File::from(descriptor);
+    if !file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.is_file() {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file"),
+        });
+    }
+    Ok(Some(file))
+}
+
+fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    validated_index_entry_path(repo, path)?;
+    let relative = validated_path(path)?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let root = root.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {err}"),
+    })?;
+    let mut components = relative.components().peekable();
+    let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent = open(root, root_flags, Mode::empty())
+        .map_err(|err| conflict_io_err(path, "open_conflict_root", err.into()))?;
+    while let Some(component) = components.next() {
+        if components.peek().is_none() {
+            return Ok(Some((parent, component.as_os_str().to_os_string())));
+        }
+        parent = match openat(&parent, component.as_os_str(), root_flags, Mode::empty()) {
+            Ok(directory) => directory,
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(err) => return Err(conflict_io_err(path, "open_conflict_parent", err.into())),
+        };
+    }
+    Err(conflict_error(path, "conflict path has no file name"))
+}
+
+fn remove_conflict_path(repo: &Repository, path: &str) -> Result<(), Error> {
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(());
+    };
+    match unlinkat(&parent, &name, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(err) => Err(conflict_io_err(path, "remove_conflict", err.into())),
     }
 }
 

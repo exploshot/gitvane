@@ -18,6 +18,8 @@ const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
 const DELETE_ABOUT: &str = "Delete a stack";
 const PREVIEW_ABOUT: &str = "Preview restacking a stack onto its current bases";
+const SHOW_BEFORE_HELP: &str = "Show the current topology before the proposed topology";
+const SHOW_VERDICTS_HELP: &str = "Show the restack verdict for each node";
 const RESTACK_ABOUT: &str = "Restack a stack onto its current bases";
 const CONTINUE_ABOUT: &str = "Continue a paused restack past a resolved branch";
 const SKIP_ABOUT: &str = "Skip a paused restack node";
@@ -66,6 +68,10 @@ pub enum StackCommand {
     Preview {
         #[arg(value_parser = crate::parse_text)]
         stack_id: String,
+        #[arg(long, help = SHOW_BEFORE_HELP)]
+        show_before: bool,
+        #[arg(long, help = SHOW_VERDICTS_HELP)]
+        show_verdicts: bool,
     },
     #[command(about = RESTACK_ABOUT)]
     Restack {
@@ -126,7 +132,9 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
-        StackCommand::Preview { stack_id } => preview(local, stack_id).await,
+        StackCommand::Preview { stack_id, show_before, show_verdicts } => {
+            preview(local, stack_id, show_before, show_verdicts).await
+        }
         StackCommand::Restack { stack_id } => restack(local, stack_id).await,
         StackCommand::Continue { operation_id, branch_name } => {
             continue_restack(local, operation_id, branch_name).await
@@ -233,7 +241,12 @@ async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     Output::new(DELETE_COMMAND, &result, text)
 }
 
-async fn preview(local: &Local, stack_id: String) -> Result<Output, Failure> {
+async fn preview(
+    local: &Local,
+    stack_id: String,
+    show_before: bool,
+    show_verdicts: bool,
+) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(repo_path.clone()).await?;
     let store = open_store().await?;
@@ -243,7 +256,7 @@ async fn preview(local: &Local, stack_id: String) -> Result<Output, Failure> {
         stack_commands::preview_stack_restack_impl(&STACK_SERVICES, repo_path, stack, identity)
     })
     .await?;
-    let text = views::stack::preview(&preview);
+    let text = views::stack::preview(&preview, show_before, show_verdicts);
     let result = StackResult::Preview(preview);
     Output::new(PREVIEW_COMMAND, &result, text)
 }

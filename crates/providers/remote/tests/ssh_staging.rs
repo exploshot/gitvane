@@ -101,7 +101,12 @@ impl Fixture {
         .unwrap();
         Self {
             root,
-            config: SshStagingConfig { ssh_binary: shim, known_hosts: hosts, intent },
+            config: SshStagingConfig {
+                ssh_binary: shim,
+                known_hosts: hosts,
+                intent,
+                pinned_host: None,
+            },
             artifact,
         }
     }

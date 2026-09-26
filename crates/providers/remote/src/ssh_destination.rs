@@ -1,5 +1,8 @@
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
@@ -8,6 +11,9 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 
 type Result<T> = std::result::Result<T, Error>;
+const CONFIG_LIMIT: Duration = Duration::from_secs(10);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const OUTPUT_LIMIT: u64 = 16 * 1024;
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
@@ -21,12 +27,39 @@ pub fn resolve_ssh_deployment_target(
     if let Some(user) = target.user() {
         command.arg("-l").arg(user);
     }
-    let output =
-        command.arg("--").arg(target.host()).output().map_err(|_| Error::ConsentUnreadable)?;
-    if !output.status.success() {
+    let mut output = tempfile::tempfile().map_err(|_| Error::ConsentUnreadable)?;
+    let writer = output.try_clone().map_err(|_| Error::ConsentUnreadable)?;
+    let mut child = command
+        .arg("--")
+        .arg(target.host())
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Error::ConsentUnreadable)?;
+    let deadline = Instant::now() + CONFIG_LIMIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Err(_) => {
+                stop(&mut child)?;
+                return Err(Error::ConsentUnreadable);
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                stop(&mut child)?;
+                return Err(Error::ConsentUnreadable);
+            }
+            Ok(None) => thread::sleep(POLL_INTERVAL),
+        }
+    };
+    if !status.success()
+        || output.metadata().map_err(|_| Error::ConsentUnreadable)?.len() > OUTPUT_LIMIT
+    {
         return Err(Error::ConsentUnreadable);
     }
-    let output = std::str::from_utf8(&output.stdout).map_err(|_| Error::ConsentUnreadable)?;
+    output.seek(SeekFrom::Start(0)).map_err(|_| Error::ConsentUnreadable)?;
+    let mut bytes = Vec::new();
+    output.read_to_end(&mut bytes).map_err(|_| Error::ConsentUnreadable)?;
+    let output = std::str::from_utf8(&bytes).map_err(|_| Error::ConsentUnreadable)?;
     let mut host = None;
     let mut user = None;
     let mut port = None;
@@ -47,4 +80,12 @@ pub fn resolve_ssh_deployment_target(
         port.filter(|port| *port != SSH_CONFIG_PORT).ok_or(Error::ConsentUnreadable)?,
     )
     .map_err(|_| Error::ConsentUnreadable)
+}
+
+fn stop(child: &mut std::process::Child) -> Result<()> {
+    let kill = child.kill();
+    let reap = child.wait();
+    kill.map_err(|_| Error::ConsentUnreadable)?;
+    reap.map_err(|_| Error::ConsentUnreadable)?;
+    Ok(())
 }

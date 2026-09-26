@@ -72,15 +72,6 @@ impl DeploymentConsentService {
 
 impl DaemonDeploymentConsent for DeploymentConsentService {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
-        let ssh_binary = crate::remote_connection_service::discover_ssh_binary()
-            .map_err(|_| RemoteConnectError::ConsentUnreadable)?;
-        let target = RemoteDeploymentTarget::new(
-            request.host().to_owned(),
-            request.user().map(str::to_owned),
-            request.port(),
-        )?;
-        let resolved = resolve_ssh_deployment_target(&ssh_binary, &target)?;
-        let request = RemoteDeploymentConsentRequest::new(resolved, request.artifacts().to_vec())?;
         let grant = store::get_remote_deployment_consent(
             self.database.as_ref(),
             store::DurableGrantee::Gui,
@@ -101,7 +92,13 @@ pub async fn prepare_remote_deployment_consent(
     target: RemoteDeploymentTarget,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentRequest, IpcError> {
-    Ok(consent.inner().request(target)?)
+    let consent = Arc::clone(consent.inner());
+    tokio::task::spawn_blocking(move || consent.request(target))
+        .await
+        .map_err(|_| shared_errors::Error::Ipc {
+            detail: "remote deployment consent task failed".to_owned(),
+        })?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

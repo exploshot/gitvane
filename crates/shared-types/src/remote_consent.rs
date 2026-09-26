@@ -1,7 +1,7 @@
 use crate::daemon_artifact::{
     valid_sha256_hex, valid_version, DaemonArtifactManifest, DaemonArtifactTarget,
 };
-use crate::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use crate::remote_connect::{ssh_label, valid_ssh_host, USER_BYTES};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
 use specta::Type;
@@ -36,7 +36,7 @@ fn consent_key(host: &str, user: Option<&str>, port: u16) -> String {
 }
 
 fn valid_destination(host: &str, user: Option<&str>, port: u16) -> Result<()> {
-    if !ssh_label(host, HOST_BYTES) {
+    if !valid_ssh_host(host) {
         return Err(invalid("host"));
     }
     if user.is_some_and(|user| !ssh_label(user, USER_BYTES)) {

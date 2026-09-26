@@ -275,6 +275,7 @@ where
         host: "fixture.example.test".into(),
         user: None,
         port: 22,
+        pinned_host: None,
         remote_socket: "/run/fixture.sock".into(),
         startup_timeout: WAIT,
     })
@@ -298,6 +299,7 @@ where
             host: "fixture.example.test".into(),
             user: None,
             port: 22,
+            pinned_host: None,
             graceful_timeout: Duration::from_secs(3),
         },
         &receipt,

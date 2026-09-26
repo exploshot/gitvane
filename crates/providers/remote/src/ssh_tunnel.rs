@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use shared_errors::SshTunnelError;
-use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{ssh_label, valid_ssh_host, HOST_BYTES, USER_BYTES};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
@@ -31,6 +31,7 @@ pub struct SshTunnelConfig {
     pub host: String,
     pub user: Option<String>,
     pub port: u16,
+    pub pinned_host: Option<String>,
     pub remote_socket: PathBuf,
     pub startup_timeout: Duration,
 }
@@ -142,6 +143,9 @@ impl SshTunnel {
             "StreamLocalBindUnlink=no",
         ]);
         add_port(&mut command, config.port);
+        if let Some(host) = &config.pinned_host {
+            command.arg("-o").arg(format!("HostName={host}"));
+        }
         command.arg("-L").arg(format!("{local}:{remote}"));
         if let Some(user) = &config.user {
             command.arg("-l").arg(user);
@@ -299,6 +303,9 @@ async fn read_stderr(
 }
 
 fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
+    if config.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
     if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }

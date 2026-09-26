@@ -9,7 +9,7 @@ use shared_types::daemon_bootstrap::{
     DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::daemon_probe::DaemonProbeIdentity;
-use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_connect::{valid_ssh_host, RemoteConnectIntent};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -42,6 +42,7 @@ pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
+    pub pinned_host: Option<String>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -50,6 +51,7 @@ struct Trust {
     host: String,
     user: Option<String>,
     port: u16,
+    pinned_host: Option<String>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -467,6 +469,9 @@ async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {
+    if config.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
     ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     path(config.ssh_binary.to_str().ok_or_else(|| invalid("local_path"))?)?;
     let metadata = config
@@ -482,6 +487,7 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
         host: config.intent.host().to_owned(),
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
+        pinned_host: config.pinned_host.clone(),
     })
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
@@ -493,6 +499,9 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
+    if let Some(host) = &trust.pinned_host {
+        command.arg("-o").arg(format!("HostName={host}"));
+    }
     add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {
         command.arg("-l").arg(user);
@@ -594,6 +603,7 @@ impl StagedDaemon {
             host: trust.host.clone(),
             user: trust.user.clone(),
             port: trust.port,
+            pinned_host: trust.pinned_host.clone(),
             graceful_timeout: OWNER_GRACE,
         })
     }

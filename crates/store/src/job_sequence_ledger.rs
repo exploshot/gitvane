@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use shared_errors::Error;
 use tempfile::TempDir;
@@ -20,17 +18,12 @@ const CREATE_TABLE: &str =
 const TEMPORARY_LEDGER_PRAGMAS: &str =
     "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-1024; PRAGMA mmap_size=0";
 const READ_SEQUENCE: &str = "SELECT sequence FROM job_sequences WHERE query_key = ?1";
-const READ_OLDEST_MARK: &str =
-    "SELECT query_key, sequence FROM job_sequences ORDER BY rowid LIMIT 1";
-const DELETE_OLDEST_MARK: &str =
-    "DELETE FROM job_sequences WHERE rowid = (SELECT rowid FROM job_sequences ORDER BY rowid LIMIT 1)";
 const WRITE_SEQUENCE: &str = "INSERT INTO job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = excluded.sequence";
 
 pub struct JobSequenceLedger {
     connection: Connection,
     capacity: i64,
     marks: i64,
-    evicted: HashMap<String, u32>,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
     _directory: TempDir,
@@ -72,7 +65,6 @@ impl JobSequenceLedger {
             connection,
             capacity,
             marks: 0,
-            evicted: HashMap::new(),
             #[cfg(feature = "test-support")]
             fail_next_write: false,
             _directory: directory,
@@ -89,7 +81,7 @@ impl JobSequenceLedger {
             Some(sequence) => {
                 u32::try_from(sequence).map(Some).map_err(|error| failure(READ, error))
             }
-            None => Ok(self.evicted.get(query_key).copied()),
+            None => Ok(None),
         }
     }
 
@@ -104,40 +96,14 @@ impl JobSequenceLedger {
             .optional()
             .map_err(|error| failure(WRITE, error))?;
         let new_mark = existing.is_none();
-        let evict = new_mark && self.marks >= self.capacity;
-        let removed_mark = if evict {
-            Some(
-                transaction
-                    .query_row(READ_OLDEST_MARK, [], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                    })
-                    .map_err(|error| failure(WRITE, error))?,
-            )
-        } else {
-            None
-        };
-        if evict {
-            let removed = transaction
-                .execute(DELETE_OLDEST_MARK, [])
-                .map_err(|error| failure(WRITE, error))?;
-            if removed != 1 {
-                return Err(Error::Validation {
-                    reason: "job sequence ledger is inconsistent".to_owned(),
-                });
-            }
+        if new_mark && self.marks >= self.capacity {
+            return Err(Error::Validation { reason: "job sequence ledger is full".to_owned() });
         }
         transaction
             .execute(WRITE_SEQUENCE, params![query_key, i64::from(sequence)])
             .map_err(|error| failure(WRITE, error))?;
         transaction.commit().map_err(|error| failure(WRITE, error))?;
-        if let Some((key, sequence)) = removed_mark {
-            let sequence = u32::try_from(sequence).map_err(|error| failure(WRITE, error))?;
-            self.evicted
-                .entry(key)
-                .and_modify(|mark| *mark = (*mark).max(sequence))
-                .or_insert(sequence);
-        }
-        if new_mark && !evict {
+        if new_mark {
             self.marks += 1;
         }
         Ok(())

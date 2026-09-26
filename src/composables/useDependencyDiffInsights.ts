@@ -26,7 +26,56 @@ export interface DependencyDiffContext {
   surface: 'pr' | 'history'
 }
 
-function matchesConstraint(token: string, constraint: string, ecosystem: string): boolean {
+function isWorkspaceInheritanceField(field: string): boolean {
+  const match = /^(workspace|'workspace'|"(?:[^"\\]|\\.)*")\s*=\s*true$/.exec(field)
+  if (match === null) return false
+  const key = match[1]
+  if (key === 'workspace' || key === "'workspace'") return true
+  if (key === undefined) return false
+  const decoded = key.slice(1, -1).replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))/g, (escape, short: string | undefined, long: string | undefined) => {
+    const codePoint = Number.parseInt(short ?? long ?? '', 16)
+    return codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
+      ? String.fromCodePoint(codePoint) : escape
+  })
+  return decoded === 'workspace'
+}
+
+function hasWorkspaceInheritanceField(declaration: string): boolean {
+  if (!declaration.startsWith('{') || !declaration.endsWith('}')) return false
+  const fields: string[] = []
+  const nesting: string[] = []
+  let quote: '"' | "'" | null = null
+  let escaped = false
+  let fieldStart = 1
+  for (let index = fieldStart; index < declaration.length - 1; index += 1) {
+    const character = declaration[index]
+    if (quote !== null) {
+      if (quote === '"' && escaped) escaped = false
+      else if (quote === '"' && character === '\\') escaped = true
+      else if (character === quote) quote = null
+      continue
+    }
+    if (character === '"' || character === "'") quote = character
+    else if (character === '{' || character === '[') nesting.push(character)
+    else if (character === '}' || character === ']') {
+      const opening = nesting.pop()
+      if (opening !== (character === '}' ? '{' : '[')) return false
+    } else if (character === ',' && nesting.length === 0) {
+      fields.push(declaration.slice(fieldStart, index).trim())
+      fieldStart = index + 1
+    }
+  }
+  if (quote !== null || nesting.length !== 0) return false
+  fields.push(declaration.slice(fieldStart, -1).trim())
+  return fields.some(isWorkspaceInheritanceField)
+}
+
+function matchesConstraint(token: string, constraint: string, ecosystem: string, inherited: boolean): boolean {
+  if (ecosystem === 'cratesIo' && inherited) {
+    const declaration = token.trim()
+    return declaration === 'true' || isWorkspaceInheritanceField(declaration)
+      || hasWorkspaceInheritanceField(declaration)
+  }
   if (token === constraint || token === JSON.stringify(constraint) || token === `'${constraint}'`) return true
   if (ecosystem !== 'npm') return false
   try {
@@ -174,7 +223,9 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       }
       const segments = dependencySegments(line, new Map([[key, [decoration]]]))
       const token = segments?.find(segment => segment.decoration !== null)?.text
-      if (token === undefined || sourceText === undefined || !matchesConstraint(token, sourceText, insight.identity.ecosystem)) {
+      if (token === undefined || sourceText === undefined || !matchesConstraint(
+        token, sourceText, insight.identity.ecosystem, manifest && insight.declared.kind === 'inherited',
+      )) {
         incomplete = true
         continue
       }

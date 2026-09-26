@@ -30,7 +30,7 @@ fn checked_in_corpus_parses_supported_languages_and_declines_opaque_vue() {
     let entries = fs::read_dir(corpus).expect("corpus directory");
     let cases: Vec<_> = entries
         .map(|entry| entry.expect("corpus entry").path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.join("case.json").is_file())
         .collect();
     assert!(cases.len() >= MIN_CORPUS_POPULATION);
     assert_eq!(cases.len(), EXPECTED_CORPUS_CASES);

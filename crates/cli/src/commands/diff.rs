@@ -68,10 +68,10 @@ pub async fn run(
         return files(target, diff_target, paths).await;
     }
     if paths.iter().any(String::is_empty) {
-        return full(target, diff_target).await;
+        return full(target, diff_target, false).await;
     }
     match paths.as_slice() {
-        [] => full(target, diff_target).await,
+        [] => full(target, diff_target, true).await,
         [path] => single_file(target, diff_target, path.clone()).await,
         _ => multiple_files(target, diff_target, paths).await,
     }
@@ -155,12 +155,21 @@ async fn target_selector(
     Ok(DiffTarget::WorkdirToIndex)
 }
 
-async fn full(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {
+async fn full(
+    target: &Target,
+    diff_target: DiffTarget,
+    show_empty_message: bool,
+) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
     let ReadResult::Diff(files) = &result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::diff_patch(files))
+    let text = if files.is_empty() && !show_empty_message {
+        String::new()
+    } else {
+        views::diff_patch(files)
+    };
+    Output::new(COMMAND, &result, text)
 }
 
 async fn single_file(

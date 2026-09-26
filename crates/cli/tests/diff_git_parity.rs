@@ -95,6 +95,23 @@ fn patch_with_repository_root_and_file_matches_stock_git() {
 }
 
 #[test]
+fn patch_with_repository_root_and_file_prints_nothing_when_clean() {
+    let fixture = common::repository();
+    let stock = stock_diff(&fixture.path, &["--", ".", TRACKED]);
+    assert_eq!(stock.status.code(), Some(0));
+    assert!(stock.stdout.is_empty());
+
+    let human = gv_in(&fixture.path, ["diff", "--", ".", TRACKED]);
+    assert_eq!(human.status.code(), stock.status.code());
+    assert_eq!(human.stdout, stock.stdout);
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", ".", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    assert!(reply["result"]["data"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn patch_with_unchanged_paths_prints_nothing() {
     const OTHER: &str = "other.txt";
 

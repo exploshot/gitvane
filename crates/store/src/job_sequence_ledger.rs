@@ -19,7 +19,7 @@ const TEMPORARY_LEDGER_PRAGMAS: &str =
     "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-1024; PRAGMA mmap_size=0";
 const READ_SEQUENCE: &str = "SELECT sequence FROM job_sequences WHERE query_key = ?1";
 const WRITE_SEQUENCE: &str = "INSERT INTO job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = excluded.sequence";
-const EVICT_OLDEST_SEQUENCE: &str = "DELETE FROM job_sequences WHERE rowid = (SELECT rowid FROM job_sequences ORDER BY rowid LIMIT 1)";
+const FULL_LEDGER: &str = "job sequence ledger is full";
 
 pub struct JobSequenceLedger {
     connection: Connection,
@@ -98,15 +98,13 @@ impl JobSequenceLedger {
             .map_err(|error| failure(WRITE, error))?;
         let new_mark = existing.is_none();
         if new_mark && self.marks >= self.capacity {
-            transaction
-                .execute(EVICT_OLDEST_SEQUENCE, [])
-                .map_err(|error| failure(WRITE, error))?;
+            return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
         }
         transaction
             .execute(WRITE_SEQUENCE, params![query_key, i64::from(sequence)])
             .map_err(|error| failure(WRITE, error))?;
         transaction.commit().map_err(|error| failure(WRITE, error))?;
-        if new_mark && self.marks < self.capacity {
+        if new_mark {
             self.marks += 1;
         }
         Ok(())

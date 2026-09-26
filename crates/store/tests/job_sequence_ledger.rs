@@ -27,35 +27,34 @@ fn fresh_keys_remain_available_after_previous_mark_capacity() {
 }
 
 #[test]
-fn full_ledger_admits_fresh_keys_and_retains_recent_sequence_marks() {
+fn full_ledger_rejects_fresh_keys_and_preserves_sequence_marks() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     ledger.put("oldest", 1).unwrap();
     ledger.put("retained", 2).unwrap();
 
-    ledger.put("fresh", 1).unwrap();
-    assert_eq!(ledger.get("oldest").unwrap(), None);
+    assert!(ledger.put("fresh", 1).is_err());
+    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
     assert_eq!(ledger.get("retained").unwrap(), Some(2));
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
+    assert_eq!(ledger.get("fresh").unwrap(), None);
 
     ledger.put("retained", 3).unwrap();
     assert_eq!(ledger.get("retained").unwrap(), Some(3));
-    ledger.put("newest", 1).unwrap();
-    assert_eq!(ledger.get("retained").unwrap(), None);
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
-    assert_eq!(ledger.get("newest").unwrap(), Some(1));
+    assert!(ledger.put("newest", 1).is_err());
+    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
+    assert_eq!(ledger.get("retained").unwrap(), Some(3));
 }
 
 #[test]
-fn new_keys_continue_after_production_mark_capacity() {
+fn production_capacity_preserves_the_first_sequence_mark() {
     let mut ledger = JobSequenceLedger::new().unwrap();
     for index in 0..PRODUCTION_MARK_CAPACITY {
         ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
     }
     let last_retained = format!("{DISTINCT_KEY_PREFIX}{}", PRODUCTION_MARK_CAPACITY - 1);
-    ledger.put(FIRST_KEY, 1).unwrap();
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), None);
+    assert!(ledger.put(FIRST_KEY, 1).is_err());
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), Some(1));
     assert_eq!(ledger.get(&last_retained).unwrap(), Some(1));
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), None);
     ledger.put(&last_retained, 2).unwrap();
     assert_eq!(ledger.get(&last_retained).unwrap(), Some(2));
 }
@@ -72,14 +71,14 @@ fn retained_sequence_allows_higher_sequence_at_capacity() {
 }
 
 #[test]
-fn capacity_replacement_assigns_a_sequence_to_a_fresh_key() {
+fn full_ledger_does_not_replace_an_existing_sequence() {
     let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
     ledger.put("retained", 1).unwrap();
 
     assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
-    ledger.put("fresh-unsubmitted", 1).unwrap();
-    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), Some(1));
-    assert_eq!(ledger.get("retained").unwrap(), None);
+    assert!(ledger.put("fresh-unsubmitted", 1).is_err());
+    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
+    assert_eq!(ledger.get("retained").unwrap(), Some(1));
 }
 
 #[test]
@@ -96,19 +95,23 @@ fn repeated_sequence_updates_keep_temporary_database_bounded() {
     assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
     assert_eq!(ledger.get(&first).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
     assert_eq!(ledger.get(&second).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
-    ledger.put("third", 1).unwrap();
-    assert_eq!(ledger.get("third").unwrap(), Some(1));
+    assert!(ledger.put("third", 1).is_err());
+    assert_eq!(ledger.get("third").unwrap(), None);
 }
 
 #[test]
 fn distinct_key_churn_keeps_temporary_database_bounded() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    for index in 0..STRESS_KEY_COUNT {
+    for index in 0..TEST_MARK_CAPACITY {
         let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
         ledger.put(&key, 1).unwrap();
     }
 
+    for index in TEST_MARK_CAPACITY..STRESS_KEY_COUNT {
+        let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
+        assert!(ledger.put(&key, 1).is_err());
+    }
     assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
-    let latest = format!("{:0>width$}", STRESS_KEY_COUNT - 1, width = STRESS_KEY_BYTES);
+    let latest = format!("{:0>width$}", TEST_MARK_CAPACITY - 1, width = STRESS_KEY_BYTES);
     assert_eq!(ledger.get(&latest).unwrap(), Some(1));
 }

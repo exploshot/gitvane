@@ -77,4 +77,16 @@ describe('useCommitActions createWorktreeAt', () => {
     expect(actions.error.value).toBe(hookError.message)
     expect(actions.notice.value).toBeNull()
   })
+
+  it('refreshes after a failed rollback leaves a worktree registered', async () => {
+    const rollbackError = { code: 'worktree_rollback_failed', message: 'cleanup failed' }
+    commands.addDetachedWorktree.mockResolvedValue({ status: 'error', error: rollbackError })
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const actions = useCommitActions(ref(path), refresh)
+
+    expect(await actions.createWorktreeAt('detached', '/detached', 'checked-out-sha')).toBe(false)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(actions.error.value).toBe(rollbackError.message)
+    expect(actions.notice.value).toBeNull()
+  })
 })

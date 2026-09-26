@@ -38,7 +38,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
       if (attempt !== epoch) return false
       if (result.status === 'error') {
         error.value = result.error.message
-        if (refreshAfterError && result.error.code === 'worktree') await refresh()
+        if (refreshAfterError && (result.error.code === 'worktree' || result.error.code === 'worktree_rollback_failed')) await refresh()
         return false
       }
       notice.value = succeeded(result.data)

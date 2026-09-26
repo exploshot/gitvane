@@ -133,18 +133,25 @@ fn tool_schema(command: &clap::Command) -> Value {
             ArgAction::SetTrue | ArgAction::SetFalse => json!({"type": "boolean"}),
             ArgAction::Count => json!({"type": "integer", "minimum": 0, "maximum": MAX_ARGUMENTS}),
             ArgAction::Append => {
-                json!({"type": "array", "items": {"type": "string"}, "minItems": MIN_EMITTED_VALUES, "maxItems": MAX_ARGUMENTS})
+                json!({"type": "array", "items": {"type": "string"}})
             }
             _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
-                json!({"type": "array", "items": {"type": "string"}, "minItems": MIN_EMITTED_VALUES, "maxItems": MAX_ARGUMENTS})
+                json!({"type": "array", "items": {"type": "string"}})
             }
             _ if numeric_arg(arg) => json!({"type": "integer"}),
             _ => json!({"type": "string"}),
         };
         if field["type"] == "array" {
-            if let Some(range) = arg.get_num_args() {
-                field["minItems"] = json!(range.min_values().max(MIN_EMITTED_VALUES));
-            }
+            let minimum = if arg.is_required_set() {
+                match arg.get_num_args() {
+                    Some(range) => range.min_values().max(MIN_EMITTED_VALUES),
+                    None => MIN_EMITTED_VALUES,
+                }
+            } else {
+                0
+            };
+            field["minItems"] = json!(minimum);
+            field["maxItems"] = json!(max_array_items(command, arg));
         }
         if rejects_empty_value(arg) {
             if field["type"] == "array" {
@@ -246,8 +253,34 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
         ArgAction::Count => {
             json!({"required": [name], "properties": {(name): {"minimum": MIN_EMITTED_VALUES}}})
         }
+        ArgAction::Append => {
+            json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
+        }
+        _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+            json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
+        }
         _ => json!({"required": [name]}),
     }
+}
+
+fn max_array_items(command: &clap::Command, arg: &Arg) -> usize {
+    let required_words: usize = command
+        .get_arguments()
+        .filter(|other| other.get_id() != arg.get_id() && other.is_required_set())
+        .map(|other| match other.get_num_args() {
+            Some(range) => range.min_values().max(MIN_EMITTED_VALUES),
+            None => MIN_EMITTED_VALUES,
+        })
+        .sum();
+    let positional_separator = usize::from(
+        arg.get_index().is_some()
+            || command.get_arguments().any(|other| {
+                other.get_id() != arg.get_id()
+                    && other.is_required_set()
+                    && other.get_index().is_some()
+            }),
+    );
+    MAX_ARGUMENTS.saturating_sub(required_words + positional_separator)
 }
 
 fn add_conflict<'a>(

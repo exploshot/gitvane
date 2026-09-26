@@ -114,6 +114,11 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
                     return false;
                 }
             }
+            if let Some(maximum) = field["maxItems"].as_u64() {
+                if (items.len() as u64) > maximum {
+                    return false;
+                }
+            }
             if let Some(minimum) = field["items"]["minLength"].as_u64() {
                 return items
                     .iter()
@@ -348,9 +353,68 @@ fn empty_path_arrays_are_rejected_like_clap() {
         let command = root.find_subcommand(name).unwrap().clone();
         assert!(command.try_get_matches_from([name]).is_err(), "{name} accepts no paths");
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
-        assert_eq!(tool["inputSchema"]["properties"]["paths"]["minItems"], 1);
+        assert_eq!(tool["inputSchema"]["properties"]["paths"]["minItems"], 0);
+        let choices = tool["inputSchema"]["oneOf"].as_array().unwrap();
+        assert!(choices.iter().any(|choice| choice["properties"]["paths"]["minItems"] == 1));
         assert!(!schema_accepts(&tool["inputSchema"], &arguments));
     }
+}
+
+#[test]
+fn positional_array_limits_include_separator_and_required_options() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for (name, field, fixed_words) in [("log", "refs", 1), ("lease.take", "command", 3)] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let limit = MAX_ARGUMENTS - fixed_words;
+        assert_eq!(tool["inputSchema"]["properties"][field]["maxItems"], limit);
+        let mut arguments = if name == "lease.take" {
+            json!({"owner": "agent", "task": "task"})
+        } else {
+            json!({})
+        };
+        arguments[field] = json!(vec!["HEAD"; limit]);
+        assert!(schema_accepts(&tool["inputSchema"], &arguments), "{name} rejects limit");
+        arguments[field] = json!(vec!["HEAD"; limit + 1]);
+        assert!(!schema_accepts(&tool["inputSchema"], &arguments), "{name} accepts limit + 1");
+    }
+    let at_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 98, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS - 1]}}
+    }));
+    assert!(at_limit["error"].is_null(), "{at_limit}");
+    let over_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS]}}
+    }));
+    assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 100, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let log = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    let arguments = json!({"refs": []});
+    assert!(Cli::command()
+        .find_subcommand("log")
+        .unwrap()
+        .clone()
+        .try_get_matches_from(["log"])
+        .is_ok());
+    assert!(schema_accepts(&log["inputSchema"], &arguments));
+    let (_, expected) = json_in(&fixture.path, ["log"]);
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+        "params": {"name": "log", "arguments": arguments}
+    }));
+    assert_eq!(actual["result"]["structuredContent"], expected);
 }
 
 #[test]

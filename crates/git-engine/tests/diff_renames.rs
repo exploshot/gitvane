@@ -68,7 +68,11 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
     for selected in [OLD_PATH, NEW_PATH] {
         let files =
             git_engine::get_diff_path_with_checkpoint(path, target, selected, &|| Ok(())).unwrap();
-        assert_rename(&files);
+        assert_eq!(files.len(), EXPECTED_RENAME_FILES);
+        assert_eq!(
+            files[0].status,
+            if selected == OLD_PATH { DiffFileStatus::Deleted } else { DiffFileStatus::Added }
+        );
         let file = git_engine::get_diff_file(path, target, selected).unwrap();
         assert_rename(&[file]);
         let stats = git_engine::get_diff_file_stats(path, target, &[selected.to_string()]).unwrap();
@@ -86,7 +90,7 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
 }
 
 #[test]
-fn selected_rename_matches_both_paths_after_similarity_detection() {
+fn selected_paths_match_path_limited_git_diff_while_full_files_detect_renames() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();

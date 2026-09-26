@@ -8,8 +8,8 @@ import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
-import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
-import { graphDisplayRows, graphLayoutMatches } from '@/composables/useGraphDisplayRows'
+import type { GraphDisplayRow, GraphRevealTarget } from '@/composables/useGraphDisplayRows'
+import { graphDisplayRows, graphFilterDisplayRows, graphLayoutMatches } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
@@ -35,7 +35,16 @@ const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
 const revealUnavailable = ref(false)
-const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.layout, props.query))
+const baseRows = computed(() => graphDisplayRows(props.commits, new Map(), props.worktrees, props.layout))
+let previousBaseRows: GraphDisplayRow[] | null = null
+let previousDisplayRows: GraphDisplayRow[] | null = null
+const displayRows = computed(() => {
+  const base = baseRows.value
+  const rows = graphFilterDisplayRows(base, props.refsBySha, props.query, previousBaseRows === base ? previousDisplayRows : null)
+  previousBaseRows = base
+  previousDisplayRows = rows
+  return rows
+})
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()
   for (const worktree of props.worktrees) {

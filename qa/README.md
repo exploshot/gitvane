@@ -18,12 +18,20 @@ window.__NGG_QA__.reset()
 
 The log snapshots command/args in invocation order. `fail` rejects that command
 with `{ code: 'ipc', message: '...' }` until reset. Reset clears the log and forced
-failures and restores the dialog path; it does not reset Vue state. Click Open
-again to reload. A null dialog path simulates cancellation.
+failures and restores the picker path; it does not reset Vue state. Click Open
+again to reload. A null picker path simulates cancellation.
+
+For a `dev:qa` smoke check, start with cleared localStorage and click Open.
+After the repository view appears, run this assertion in the browser console:
+
+```js
+if (!document.querySelector('[data-ui="repo.workspace"]')) throw new Error('Repository did not open')
+if (document.querySelector('[data-ui="repo.refresh-retry"]')) throw new Error('Retry refresh appeared after open')
+```
 
 Every command registered in `src-tauri/src/lib.rs`'s `collect_commands!` has a
-literal fixture, plus `plugin:dialog|open`; `src/tests/qaIpcMock.spec.ts`
-proves the two sets match. `get_commit_graph`, `list_branches` and
+literal fixture; `src/tests/qaIpcMock.spec.ts` proves the two sets match.
+`get_commit_graph`, `list_branches` and
 `get_repository_status` carry realistic graph/branch/status data; the rest
 resolve minimal valid values. A command with no fixture rejects with an
 IpcError naming it; mutations have no simulated filesystem effects.

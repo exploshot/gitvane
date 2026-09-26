@@ -67,6 +67,9 @@ pub async fn run(
     if name_only {
         return files(target, diff_target, paths).await;
     }
+    if paths.iter().any(String::is_empty) {
+        return full(target, diff_target).await;
+    }
     match paths.as_slice() {
         [] => full(target, diff_target).await,
         [path] => single_file(target, diff_target, path.clone()).await,
@@ -198,7 +201,7 @@ async fn multiple_files(
             .or(left.old_path.as_deref())
             .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
     });
-    let text = views::diff_patch(&files);
+    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
     Output::new(COMMAND, &ReadResult::Diff(files), text)
 }
 

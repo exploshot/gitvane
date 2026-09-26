@@ -125,7 +125,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
-    <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
+    <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ REPOSITORY_STATUS_COPY.unavailable }} {{ stagingError.message }}</p>
       <p v-if="bulkProgress" role="status" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-tx2">
         {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, bulkProgress.current, bulkProgress.total) }}
       </p>
@@ -187,7 +187,6 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       <GcEmptyState v-else-if="loadState === 'loading'" icon="clock" :line="REPOSITORY_COPY.loading" />
       <div v-else-if="loadState === 'error'" role="alert">
         <GcEmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
-        <p v-if="error" class="px-gc-8 pb-gc-12 font-mono text-gc-11 text-red">{{ error.code }}</p>
       </div>
       <GcEmptyState v-else-if="status === null && stagingError === null" icon="clock" :line="INDEX_COPY.loadingStatus" />
       <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />

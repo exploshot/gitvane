@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -720,7 +721,7 @@ watch(tab, async value => {
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit @focus-commit="focusCommit" />
       </div>
-      <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
+      <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || copy.noRemotes }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
       <button v-if="repository.refreshError" role="alert" class="refresh-note text-red" :title="repository.refreshError.message" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>

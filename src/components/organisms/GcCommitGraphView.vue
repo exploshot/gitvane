@@ -5,7 +5,10 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
-const { loadState, error, commitGraph } = storeToRefs(store)
+const { loadState, error, branchLoadError, graphLoadError, commitGraph } = storeToRefs(store)
+function retry(): void {
+  if (store.repoPath !== null) void store.loadRepository(store.repoPath)
+}
 </script>
 
 <template>
@@ -16,10 +19,11 @@ const { loadState, error, commitGraph } = storeToRefs(store)
     <div v-else-if="loadState === 'loading'" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">
       {{ REPOSITORY_COPY.loading }}
     </div>
-    <div v-else-if="loadState === 'error'" class="flex flex-1 items-center justify-center text-red">
-      <div class="text-center">
-        <p class="font-medium">{{ REPOSITORY_COPY.errorHeading }}</p>
-        <p class="mt-gc-4 text-gc-11_5 text-red">{{ error?.code }}: {{ error?.message }}</p>
+    <div v-else-if="graphLoadError !== null || loadState === 'error' && branchLoadError === null" role="alert" class="flex flex-1 items-center justify-center text-red">
+      <div class="max-w-full px-gc-8 text-center">
+        <p class="font-medium">{{ graphLoadError === null ? REPOSITORY_COPY.errorHeading : REPOSITORY_COPY.graphErrorHeading }}</p>
+        <p class="mt-gc-4 break-words text-gc-11_5 text-red">{{ (graphLoadError ?? error)?.message }}</p>
+        <button v-if="store.repoPath !== null" data-ui="graph.retry" class="mt-gc-6 underline" @click="retry">{{ REPOSITORY_COPY.retry }}</button>
       </div>
     </div>
     <div v-else-if="commitGraph.length === 0" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">

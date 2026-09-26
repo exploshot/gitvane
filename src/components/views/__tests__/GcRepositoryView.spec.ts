@@ -67,6 +67,34 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Branch scan failed' },
+      branchLoadError: { code: 'git', message: 'Branch scan failed' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="explorer-branches-error"]').text()).toContain('Branch scan failed')
+    expect(wrapper.text()).not.toContain('No local branches')
+    expect(wrapper.text()).not.toContain('No remote branches')
+    expect(wrapper.text()).not.toContain('Detached HEAD')
+    await wrapper.get('[data-ui="explorer-branches-retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
+  it('shows a graph failure in the history viewport and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Graph scan failed' },
+      graphLoadError: { code: 'git', message: 'Graph scan failed' }, commitGraph: [childCommit],
+      commitGraphLayout: graphData([childCommit]).layout })
+    await flushPromises()
+    const panel = wrapper.getComponent(GcCommitGraphPanel)
+    expect(panel.get('[role="alert"]').text()).toContain('Graph scan failed')
+    expect(panel.find('[data-index-row]').exists()).toBe(false)
+    await panel.get('[data-ui="graph.retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
   it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })

@@ -1,0 +1,62 @@
+mod common;
+
+use clap::CommandFactory;
+use common::gv;
+use gitvane_cli::Cli;
+
+const MINIMUM_HELP_ENTRIES: usize = 70;
+const HELP_SECTIONS: [&str; 3] = ["Arguments:", "Options:", "Commands:"];
+
+fn command_paths(command: &clap::Command, path: Vec<String>, paths: &mut Vec<Vec<String>>) {
+    paths.push(path.clone());
+    for subcommand in command.get_subcommands() {
+        let mut child_path = path.clone();
+        child_path.push(subcommand.get_name().to_owned());
+        command_paths(subcommand, child_path, paths);
+    }
+}
+
+#[test]
+fn every_help_entry_has_a_description() {
+    let mut paths = Vec::new();
+    command_paths(&Cli::command(), Vec::new(), &mut paths);
+    assert!(paths.len() >= 70, "only {} help pages were found", paths.len());
+
+    let mut population = 0;
+    let mut missing = Vec::new();
+    for path in paths {
+        let mut arguments = path.clone();
+        arguments.push("--help".to_owned());
+        let output = gv(&arguments);
+        assert!(
+            output.status.success(),
+            "{arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let help = String::from_utf8(output.stdout).unwrap();
+        let mut in_section = false;
+        for line in help.lines() {
+            if HELP_SECTIONS.contains(&line) {
+                in_section = true;
+                continue;
+            }
+            if line.is_empty() {
+                in_section = false;
+                continue;
+            }
+            if !in_section || !line.starts_with("  ") || line.starts_with("    ") {
+                continue;
+            }
+            population += 1;
+            let entry = line.trim_start();
+            let has_description = entry
+                .split_once("  ")
+                .is_some_and(|(_, description)| !description.trim().is_empty());
+            if !has_description {
+                missing.push(format!("gv {}: {entry}", path.join(" ")));
+            }
+        }
+    }
+    assert!(population >= MINIMUM_HELP_ENTRIES, "only {population} help entries were found");
+    assert!(missing.is_empty(), "help entries without descriptions:\n{}", missing.join("\n"));
+}

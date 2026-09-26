@@ -29,9 +29,9 @@ const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
 pub struct TokenArgs {
-    #[arg(long, value_name = "VAR", value_parser = crate::parse_text, conflicts_with = "token_file")]
+    #[arg(help = "Read an access token from this environment variable", long, value_name = "VAR", value_parser = crate::parse_text, conflicts_with = "token_file")]
     pub token_env: Option<String>,
-    #[arg(long, value_name = "PATH", value_parser = crate::parse_path, conflicts_with = "token_env")]
+    #[arg(help = "Read an access token from this file", long, value_name = "PATH", value_parser = crate::parse_path, conflicts_with = "token_env")]
     pub token_file: Option<PathBuf>,
 }
 

@@ -12,15 +12,18 @@ const ABORT_COMMAND: &str = "merge.abort";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum MergeCommand {
+    #[command(about = "Merge a revision into the current branch")]
     Start {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Revision to merge", value_parser = crate::parse_text)]
         revision: String,
-        #[arg(long)]
+        #[arg(long, help = "Create a merge commit even when fast-forward is possible")]
         no_ff: bool,
-        #[arg(short = 'm', value_parser = crate::parse_text)]
+        #[arg(short = 'm', help = "Use this merge commit message", value_parser = crate::parse_text)]
         message: Option<String>,
     },
+    #[command(about = "Complete a merge after resolving conflicts")]
     Continue,
+    #[command(about = "Abort the merge and restore the previous state")]
     Abort,
 }
 

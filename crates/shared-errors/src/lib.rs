@@ -357,6 +357,12 @@ pub enum Error {
     #[error("patch application conflicted in {paths:?}")]
     PatchConflict { paths: Vec<String> },
 
+    #[error(
+        "the following paths are ignored by one of your .gitignore files: {paths:?}; \
+         use --force if you really want to stage them"
+    )]
+    StagePathIgnored { paths: Vec<String> },
+
     #[error("lock change for worktree '{worktree_path}' refused: {detail}")]
     WorktreeLockRefused { worktree_path: String, detail: String },
 

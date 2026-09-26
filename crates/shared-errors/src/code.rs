@@ -146,6 +146,7 @@ define_error_codes! {
     Error::PatchRejected { .. } => "patch_rejected", Refused,
     Error::PatchPathRefused { .. } => "patch_path_refused", Refused,
     Error::PatchConflict { .. } => "patch_conflict", Conflict,
+    Error::StagePathIgnored { .. } => "stage_path_ignored", Refused,
     Error::WorktreeLockRefused { .. } => "worktree_lock_refused", Refused,
     Error::WorktreeRemoveDirty { .. } => "worktree_remove_dirty", Refused,
     Error::WorktreeNotAWorkingTree { .. } => "worktree_not_a_working_tree", NotFound,

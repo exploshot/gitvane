@@ -784,6 +784,117 @@ fn hash_prefixed_pathspec_stages_the_literal_file_like_stock_git() {
 }
 
 #[test]
+fn bang_prefixed_pathspec_stages_the_literal_file_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join("!important.md"), "important\n").unwrap();
+        fs::write(fixture.path.join("other.txt"), "other\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "!important.md"]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "!important.md"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == "!important.md"), "{gv_staged:?}");
+    assert!(!gv_staged.iter().any(|path| path == "other.txt"), "{gv_staged:?}");
+}
+
+#[test]
+fn ignored_literal_path_is_refused_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join(".gitignore"), "secret.log\n").unwrap();
+        fs::write(fixture.path.join("secret.log"), "secret\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "secret.log"]);
+    assert_ne!(exit, 0, "{reply}");
+    common::assert_failure(&reply, "stage_path_ignored", "refused");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("ignored"), "{reply}");
+    assert!(message.contains("secret.log"), "{reply}");
+
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "secret.log"])
+        .status()
+        .unwrap();
+    assert!(!git_status.success());
+
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(!gv_staged.iter().any(|path| path == "secret.log"), "{gv_staged:?}");
+}
+
+#[test]
+fn force_flag_stages_ignored_literal_path_like_stock_git_add_force() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join(".gitignore"), "secret.log\n").unwrap();
+        fs::write(fixture.path.join("secret.log"), "secret\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--force", "--", "secret.log"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["secret.log"]);
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--force", "--", "secret.log"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == "secret.log"), "{gv_staged:?}");
+}
+
+#[test]
+fn already_tracked_ignored_path_stages_without_force_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join("tracked-ignored.log"), "one\n").unwrap();
+        let mut index = fixture.repo.index().unwrap();
+        index.add_path(Path::new("tracked-ignored.log")).unwrap();
+        index.write().unwrap();
+        let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        let parent = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, "track ignored file", &tree, &[&parent])
+            .unwrap();
+        fs::write(fixture.path.join(".gitignore"), "tracked-ignored.log\n").unwrap();
+        fs::write(fixture.path.join("tracked-ignored.log"), "changed\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "tracked-ignored.log"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["tracked-ignored.log"]);
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "tracked-ignored.log"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+}
+
+#[test]
 fn stage_omits_staged_text_when_the_touched_set_is_empty() {
     let fixture = repository();
     fs::write(fixture.path.join("existing.log"), "existing\n").unwrap();

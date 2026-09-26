@@ -566,6 +566,32 @@ fn initialize_and_list_match_the_clap_tree() {
 }
 
 #[test]
+fn explicit_null_id_receives_a_response_and_missing_id_remains_a_notification() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let notification = json!({"jsonrpc": "2.0", "method": "tools/list"});
+    let null_id = json!({"jsonrpc": "2.0", "id": null, "method": "initialize"});
+    let followup = json!({"jsonrpc": "2.0", "id": 742, "method": "tools/list"});
+    for request in [&notification, &null_id, &followup] {
+        writeln!(server.input, "{request}").unwrap();
+    }
+    server.input.flush().unwrap();
+
+    let mut line = String::new();
+    server.output.read_line(&mut line).unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert!(response.as_object().unwrap().contains_key("id"), "{response}");
+    assert_eq!(response["id"], Value::Null, "{response}");
+    assert_eq!(response["result"]["protocolVersion"], "2025-06-18");
+
+    line.clear();
+    server.output.read_line(&mut line).unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(response["id"], 742, "{response}");
+    assert!(!response["result"]["tools"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn structured_tool_arguments_dispatch_and_reject_wrong_types() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

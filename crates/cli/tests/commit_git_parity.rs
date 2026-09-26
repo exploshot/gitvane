@@ -64,8 +64,8 @@ fn assert_message_only_amend_matches_git(root: bool) {
     assert_eq!(stock_after.parent_ids().collect::<Vec<_>>(), stock_before.parent_ids().collect());
     assert_eq!(gv_after.parent_ids().collect::<Vec<_>>(), gv_before.parent_ids().collect());
     assert_eq!(stock_after.parent_count(), gv_after.parent_count());
-    assert_eq!(stock_after.author(), stock_before.author());
-    assert_eq!(gv_after.author(), gv_before.author());
+    assert_eq!(identity(&stock_after.author()), identity(&stock_before.author()));
+    assert_eq!(identity(&gv_after.author()), identity(&gv_before.author()));
     assert_eq!(stock.repo.index().unwrap().write_tree().unwrap(), stock_after.tree_id());
     assert_eq!(gv.repo.index().unwrap().write_tree().unwrap(), gv_after.tree_id());
 
@@ -145,4 +145,14 @@ fn message_only_amend_runs_git_hooks_in_git_order() {
     let gv_hooks = std::fs::read_to_string(gv.path.join("hook-order")).unwrap();
     assert_eq!(stock_hooks.lines().collect::<Vec<_>>(), AMEND_HOOKS);
     assert_eq!(gv_hooks, stock_hooks);
+}
+
+fn identity(signature: &git2::Signature<'_>) -> (Vec<u8>, Vec<u8>, i64, i32) {
+    let when = signature.when();
+    (
+        signature.name_bytes().to_vec(),
+        signature.email_bytes().to_vec(),
+        when.seconds(),
+        when.offset_minutes(),
+    )
 }

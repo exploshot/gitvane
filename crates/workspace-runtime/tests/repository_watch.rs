@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use shared_errors::{Error, Result as EngineResult};
@@ -52,6 +54,88 @@ fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
     }
     service.shutdown().unwrap();
     assert!(service.begin_subscription("main").is_err());
+}
+
+#[test]
+fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
+    const DELIVERY_DEADLINE: Duration = Duration::from_secs(10);
+    const RETIREMENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let fail_next = Arc::new(AtomicBool::new(true));
+    let emit_failure = Arc::clone(&fail_next);
+    let service = RepositoryWatchService::new(move |event| {
+        sender
+            .send(event.subscription)
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        if emit_failure.swap(false, Ordering::AcqRel) {
+            return Err(Error::Ipc { detail: "injected delivery failure".to_string() });
+        }
+        Ok(())
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main").unwrap().unwrap();
+    let failed = service.subscribe(request, directory.path().to_str().unwrap(), 1).unwrap();
+    std::fs::write(directory.path().join("changed.txt"), "first change").unwrap();
+    assert_eq!(receiver.recv_timeout(DELIVERY_DEADLINE).unwrap(), failed.subscription);
+
+    let deadline = Instant::now() + DELIVERY_DEADLINE;
+    while service.active_subscription_count().unwrap() != 0 {
+        assert!(Instant::now() < deadline, "failed subscription remained registered");
+        std::thread::sleep(RETIREMENT_POLL_INTERVAL);
+    }
+    assert_eq!(service.owner_count().unwrap(), 1);
+
+    let request = service.begin_subscription("main").unwrap().unwrap();
+    let recovered = service.subscribe(request, directory.path().to_str().unwrap(), 2).unwrap();
+    assert_ne!(recovered.subscription, failed.subscription);
+    std::fs::write(directory.path().join("changed.txt"), "second change").unwrap();
+    assert_eq!(receiver.recv_timeout(DELIVERY_DEADLINE).unwrap(), recovered.subscription);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn failed_delivery_reports_the_worker_error() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "failed_delivery_retires_subscription_and_owner_can_subscribe_again",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("injected delivery failure"),
+        "failed watch worker error was not reported: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn dropping_service_stops_active_worker_and_releases_callback() {
+    const WORKER_EXIT_DEADLINE: Duration = Duration::from_secs(2);
+
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |_| {
+        let _ = &sender;
+        Ok(())
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main").unwrap().unwrap();
+    let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 1).unwrap();
+    assert!(subscription.watched_directories > 0);
+
+    drop(service);
+
+    assert!(matches!(
+        receiver.recv_timeout(WORKER_EXIT_DEADLINE),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
 }
 
 #[test]

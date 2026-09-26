@@ -75,7 +75,7 @@ export function useGraphPages() {
     ([context, graph]) => {
       if (context !== ownedScope || graph !== ownedGraph) reset()
     }, { flush: 'sync' })
-  watch(() => repository.refreshRevision, () => {
+  watch(() => repository.graphRefreshRevision, () => {
     if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
 

@@ -86,6 +86,7 @@ export interface RepositoryTabState {
   refreshState: RepositoryLoadState
   refreshError: IpcError | null
   refreshRevision: number
+  graphRefreshRevision: number
   stagingPending: Record<string, boolean>
   stagingError: IpcError | null
   discardConfirmation: DiscardConfirmation | null
@@ -162,6 +163,7 @@ function initialTabState(): RepositoryTabState {
     refreshState: 'idle',
     refreshError: null,
     refreshRevision: 0,
+    graphRefreshRevision: 0,
     stagingPending: {},
     stagingError: null,
     discardConfirmation: null,
@@ -224,6 +226,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     refreshState: source.refreshState,
     refreshError: source.refreshError,
     refreshRevision: source.refreshRevision,
+    graphRefreshRevision: source.graphRefreshRevision,
     stagingPending: { ...source.stagingPending },
     stagingError: source.stagingError,
     discardConfirmation: source.discardConfirmation,
@@ -689,6 +692,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.discardConfirmation = null
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision
+          if (graph !== null) ++settled.state.graphRefreshRevision
           return true
         } catch (reason: unknown) {
           const failed = current()

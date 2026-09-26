@@ -169,7 +169,7 @@ it('invalidates paging cursors silently after a completed refresh even if its in
   getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
     .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
   await pages.loadMore()
-  repository.refreshRevision += 1
+  repository.graphRefreshRevision += 1
   expect(pages.initialized.value).toBe(false)
   expect(pages.message.value).toBeNull()
   expect(await pages.loadMore()).toBe(true)
@@ -182,7 +182,7 @@ it('silently resets expanded history after refresh', async () => {
   await pages.loadMore()
   expect(repository.commitGraph).toHaveLength(2)
   repository.commitGraph = [node(1)]
-  repository.refreshRevision += 1
+  repository.graphRefreshRevision += 1
   expect(pages.initialized.value).toBe(false)
   expect(pages.message.value).toBeNull()
   expect(repository.commitGraph).toHaveLength(1)
@@ -199,7 +199,7 @@ it.each(['refresh', 'dispose'])('sends an accepted cancellation when %s interrup
   })
   const loading = pages.loadMore()
   const job = getCommitGraphPage.mock.calls[0]?.[2]
-  if (action === 'refresh') repository.refreshRevision += 1
+  if (action === 'refresh') repository.graphRefreshRevision += 1
   else scopes[scopes.length - 1]!.stop()
   expect(cancelJob).toHaveBeenCalledWith({ job, reason: 'requestedByUser' })
   expect(await loading).toBe(false)

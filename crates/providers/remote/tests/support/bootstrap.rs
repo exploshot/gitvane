@@ -66,9 +66,7 @@ impl Fixture {
         }
         let mut repo = root.path().join("repository");
         if mode == "early" {
-            while repo.as_os_str().len() + EARLY_PATH_SEGMENT_BYTES + 1
-                <= EARLY_REPOSITORY_PATH_BYTES
-            {
+            while repo.as_os_str().len() + EARLY_PATH_SEGMENT_BYTES < EARLY_REPOSITORY_PATH_BYTES {
                 repo.push("r".repeat(EARLY_PATH_SEGMENT_BYTES));
             }
         }
@@ -211,7 +209,7 @@ fn early_receipt(root: &Path) {
     assert!(frame_length - consumed > capacity as usize);
     let mut unread = 0;
     assert_eq!(unsafe { ioctl(input.as_raw_fd(), FIONREAD, &mut unread) }, 0);
-    assert!(consumed + unread as usize < frame_length);
+    assert!(consumed + (unread as usize) < frame_length);
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bundle/manifest.json")).unwrap()).unwrap();
     let hash = manifest["sha256"].as_str().unwrap();

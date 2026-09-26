@@ -7,7 +7,7 @@ use shared_types::{LocalMergeProjection, LocalMergeRefusal, MergeLocalPullReques
 const COMMAND_SOURCE: &str = include_str!("../src/local_merge_commands.rs");
 const REGISTRY_SOURCE: &str = include_str!("../src/lib.rs");
 const COMMAND_NAME: &str = "merge_local_pull_request";
-const MUTATION_HELPER: &str = "run_repository_mutation";
+const MUTATION_HELPER: &str = "run_custom_repository_identity_mutation";
 const THREAD_INTEGRATION: &str = "unresolved_thread_count_for_merge";
 const CHECK_INTEGRATION: &str = "latest_local_check_verdict";
 const REPOSITORY_PATH: &str = "/missing/local-merge-repository";

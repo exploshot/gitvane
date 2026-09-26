@@ -271,7 +271,7 @@ async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
         move || {
             admitted.send(()).expect("admission notification");
         },
-        move |_path, _checkpoint| {
+        move |_path, _common, _checkpoint| {
             invoked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         },

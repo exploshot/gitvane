@@ -130,9 +130,9 @@ pub use local_pull_request::{
     MAX_LOCAL_REVIEW_ID_BYTES, MAX_LOCAL_REVIEW_THREADS,
 };
 pub use local_pull_request_merge::{
-    merge_local_pull_request, LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal,
-    LocalMergeStrategy, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
-    MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATHS,
+    merge_local_pull_request, merge_local_pull_request_with_rendezvous, LocalCheckVerdict,
+    LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATHS,
     MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES, MAX_LOCAL_MERGE_FAILED_CHECKS,
     MAX_LOCAL_MERGE_INDEX_ENTRIES, MAX_LOCAL_MERGE_MESSAGE_BYTES,
     MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,

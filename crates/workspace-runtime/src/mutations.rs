@@ -819,16 +819,17 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
             merge_local_pull_request_mutation(path, request, checks, unresolved_threads)
+                .map(MutationResult::MergeLocalPullRequest)
         }
     }
 }
 
-fn merge_local_pull_request_mutation(
+pub fn merge_local_pull_request_mutation(
     path: &str,
     request: MergeLocalPullRequestRequest,
     checks: LocalCheckVerdict,
     unresolved_threads: u64,
-) -> Result<MutationResult, Error> {
+) -> Result<MergeLocalPullRequestOutcome, Error> {
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let strategy = match request.strategy {
         LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
@@ -851,7 +852,7 @@ fn merge_local_pull_request_mutation(
         .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
     let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
     let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate)?;
-    Ok(MutationResult::MergeLocalPullRequest(merge_outcome(outcome)))
+    Ok(merge_outcome(outcome))
 }
 
 fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalPullRequestOutcome {

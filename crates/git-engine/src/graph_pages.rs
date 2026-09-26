@@ -48,9 +48,6 @@ const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v9";
 const MAX_FRONTIER_COMMITS: usize = MAX_SEED_TIPS;
-const MAX_SEEN_COMMITS: usize = 2_048;
-const RETAINED_SEEN_COMMITS: usize = 64;
-const SKEW_ALLOWANCE_SECONDS: i64 = 86_400;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
@@ -71,14 +68,11 @@ const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
 const MERGE_BASE_COMMAND: &str = "merge-base";
 const INDEPENDENT_OPTION: &str = "--independent";
-const SKEWED_WALK: &str = "log walk clock skew exceeds the resumable window";
 const UNKNOWN_WALK_RECORD: &str = "log walk left the resumable frontier";
-const SEEN_OVERFLOW: &str = "log walk clock skew exceeds the cursor budget";
 const FRONTIER_OVERFLOW: &str = "log walk frontier exceeds the cursor budget";
 const PHASE_OVERLAP: &str = "topological walk crosses an excluded history";
 const WALK_INCOMPLETE: &str = "log walk ended before the page boundary";
 const MISSING_WALK_STATE: &str = "log cursor carries no walk state";
-const GRAPH_UNTIL_UNRESUMABLE: &str = "graph log with an until bound cannot resume exactly";
 const LINE_TERMINATOR: u8 = b'\n';
 const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
@@ -111,7 +105,6 @@ enum ResumeWalk {
 struct DatedWalk {
     queue: Vec<String>,
     seen: Vec<(String, i64)>,
-    ceiling: i64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -818,10 +811,7 @@ impl ResumeWalk {
         match self {
             Self::Dated(dated) => {
                 well_formed_commits(&dated.queue)
-                    && dated.seen.len() <= MAX_SEEN_COMMITS
-                    && dated.seen.iter().all(|(oid, time)| {
-                        *time <= dated.ceiling && crate::validation::is_canonical_oid(oid)
-                    })
+                    && dated.seen.iter().all(|(oid, _)| crate::validation::is_canonical_oid(oid))
             }
             Self::Topo(topo) => well_formed_commits(&topo.stack),
         }
@@ -845,15 +835,12 @@ impl PagePlan {
                     .filter(|start| unique.insert(start.as_str()))
                     .cloned()
                     .collect();
-                Ok(Self::Dated(DatedWalk { queue, seen: Vec::new(), ceiling: i64::MAX }))
+                Ok(Self::Dated(DatedWalk { queue, seen: Vec::new() }))
             }
             (0, _, true) => Ok(Self::Topo { stack: Vec::new(), root: true }),
             (_, Some(ResumeWalk::Dated(dated)), false) => Ok(Self::Dated(dated.clone())),
             (_, Some(ResumeWalk::Topo(topo)), true) => {
                 Ok(Self::Topo { stack: topo.stack.clone(), root: false })
-            }
-            (_, None, true) if walk.filter.until.is_some() => {
-                Err(unresumable(walk.snapshot_id, GRAPH_UNTIL_UNRESUMABLE))
             }
             _ => Err(unresumable(walk.snapshot_id, MISSING_WALK_STATE)),
         }
@@ -917,6 +904,33 @@ where
     }
 }
 
+fn log_commit_records_window<F>(
+    walk: &LogWalk<'_>,
+    starts: &[String],
+    count: usize,
+    checkpoint: &mut F,
+) -> Result<Vec<(Oid, i64, Vec<Oid>)>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    if starts.is_empty() && !walk.hidden.is_empty() {
+        return Ok(Vec::new());
+    }
+    let command = git_log_command(
+        walk.repo,
+        &[WALK_RECORD_FORMAT.to_owned(), format!("--max-count={count}")],
+        starts,
+        walk.hidden,
+        walk.filter,
+    )?;
+    let mut records = Vec::new();
+    scan_walk_records(command, checkpoint, |oid, time, parents| {
+        records.push((oid, time, parents));
+        Ok(Scan::Continue)
+    })?;
+    Ok(records)
+}
+
 fn read_walk_records<F, V>(
     stream: &mut GitLogStream,
     checkpoint: &mut F,
@@ -946,12 +960,10 @@ struct DatedScan<'a> {
     seen: HashMap<Oid, i64>,
     queue: WalkQueue,
     known: HashSet<Oid>,
-    ceiling: i64,
     last: Oid,
     has_more: bool,
     popped: Vec<(Oid, i64)>,
     boundary: Option<Vec<String>>,
-    successor: Option<i64>,
 }
 
 impl<'a> DatedScan<'a> {
@@ -974,12 +986,10 @@ impl<'a> DatedScan<'a> {
             seen,
             queue,
             known,
-            ceiling: state.ceiling,
             last,
             has_more,
             popped: Vec::new(),
             boundary: None,
-            successor: None,
         })
     }
 
@@ -987,15 +997,8 @@ impl<'a> DatedScan<'a> {
         if self.seen.contains_key(&oid) {
             return Ok(Scan::Continue);
         }
-        if time > self.ceiling {
-            return Err(unresumable(self.snapshot_id, SKEWED_WALK));
-        }
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
-        }
-        if self.boundary.is_some() {
-            self.successor = Some(time);
-            return Ok(Scan::Stop);
         }
         self.popped.push((oid, time));
         for parent in parents {
@@ -1007,7 +1010,7 @@ impl<'a> DatedScan<'a> {
             return Ok(Scan::Continue);
         }
         self.boundary = Some(self.queue.oids());
-        Ok(if self.has_more { Scan::Continue } else { Scan::Stop })
+        Ok(Scan::Stop)
     }
 
     fn resume(self) -> Result<Option<DatedWalk>, Error> {
@@ -1015,33 +1018,13 @@ impl<'a> DatedScan<'a> {
         if !self.has_more {
             return Ok(None);
         }
-        let successor =
-            self.successor.ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
         if queue.len() > MAX_FRONTIER_COMMITS {
             return Err(unresumable(self.snapshot_id, FRONTIER_OVERFLOW));
         }
-        let window = self.ceiling.min(successor.saturating_add(SKEW_ALLOWANCE_SECONDS));
-        let mut ceiling = self.ceiling;
-        let mut seen = self
-            .seen
-            .into_iter()
-            .chain(self.popped)
-            .filter(|(_, time)| *time <= ceiling)
-            .collect::<Vec<_>>();
-        seen.sort_unstable_by_key(|(oid, time)| (*time, *oid));
-        let windowed = seen.partition_point(|(_, time)| *time <= window);
-        let retained = windowed.max(RETAINED_SEEN_COMMITS).min(MAX_SEEN_COMMITS);
-        if let Some(&(_, bound)) = seen.get(retained) {
-            if bound <= successor {
-                return Err(unresumable(self.snapshot_id, SEEN_OVERFLOW));
-            }
-            ceiling = bound - 1;
-            seen.retain(|(_, time)| *time < bound);
-        }
+        let seen = self.seen.into_iter().chain(self.popped).collect::<Vec<_>>();
         Ok(Some(DatedWalk {
             queue,
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
-            ceiling,
         }))
     }
 }
@@ -1065,6 +1048,22 @@ where
         &since_filter(walk.filter),
     )?;
     scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
+    scan.resume()
+}
+
+fn advance_dated_records(
+    snapshot_id: &str,
+    state: &DatedWalk,
+    records: &[(Oid, i64, Vec<Oid>)],
+    last: Oid,
+    has_more: bool,
+) -> Result<Option<DatedWalk>, Error> {
+    let mut scan = DatedScan::new(snapshot_id, state, last, has_more)?;
+    for (oid, time, parents) in records {
+        if let Scan::Stop = scan.visit(*oid, *time, parents.clone())? {
+            break;
+        }
+    }
     scan.resume()
 }
 
@@ -1419,22 +1418,29 @@ impl GraphPageStore {
         let plan = PagePlan::for_position(walk, position)?;
         let mut touched = Vec::new();
         let mut phase_rows = Vec::new();
+        let mut dated_records = Vec::new();
         let oids = match &plan {
             PagePlan::Dated(dated) => {
                 let seen = dated_seen(dated)?;
-                let window =
+                let max_window =
                     count.checked_add(seen.len()).ok_or_else(|| invalid("log cursor overflow"))?;
-                let mut oids = log_commit_order_window(
-                    walk.repo,
-                    &dated.queue,
-                    walk.hidden,
-                    walk.filter,
-                    false,
-                    window,
-                )?;
-                oids.retain(|oid| !seen.contains_key(oid));
-                oids.truncate(count);
-                oids
+                let mut window = count;
+                loop {
+                    let mut records =
+                        log_commit_records_window(walk, &dated.queue, window, checkpoint)?;
+                    let exhausted = records.len() < window;
+                    records.retain(|(oid, _, _)| !seen.contains_key(oid));
+                    if records.len() >= count || exhausted || window == max_window {
+                        records.truncate(count);
+                        let oids = records.iter().map(|(oid, _, _)| *oid).collect();
+                        dated_records = records;
+                        break oids;
+                    }
+                    window = window
+                        .checked_add(count)
+                        .ok_or_else(|| invalid("log cursor overflow"))?
+                        .min(max_window);
+                }
             }
             PagePlan::Topo { stack, root } => {
                 let mut oids = Vec::new();
@@ -1542,9 +1548,19 @@ impl GraphPageStore {
         let boundary = end.checked_sub(1).and_then(|row| oids.get(row).map(|oid| (row, *oid)));
         let next_walk = match (boundary, &plan) {
             (Some((_, last)), PagePlan::Dated(dated)) if has_more || resumed => {
-                advance_dated(walk, dated, last, has_more, checkpoint)?.map(ResumeWalk::Dated)
+                let next = if walk.filter == &LogFilter::default() {
+                    advance_dated_records(
+                        walk.snapshot_id,
+                        dated,
+                        &dated_records[..end],
+                        last,
+                        has_more,
+                    )?
+                } else {
+                    advance_dated(walk, dated, last, has_more, checkpoint)?
+                };
+                next.map(ResumeWalk::Dated)
             }
-            (Some(_), PagePlan::Topo { .. }) if walk.filter.until.is_some() => None,
             (Some((row, last)), PagePlan::Topo { stack, .. }) if has_more || resumed => {
                 let phase = phase_rows
                     .get(row)

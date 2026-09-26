@@ -26,9 +26,7 @@ const ALICE: &str = "Alice";
 const BOB: &str = "Bob";
 const DEEP_PAGE_LIMIT: u32 = 2;
 const MIN_DEEP_PAGES: usize = 3;
-const SKEWED_WALK_DETAIL: &str = "log walk clock skew exceeds the resumable window";
 const FRONTIER_OVERFLOW_DETAIL: &str = "log walk frontier exceeds the cursor budget";
-const GRAPH_UNTIL_DETAIL: &str = "graph log with an until bound cannot resume exactly";
 
 struct Fixture {
     directory: TempDir,
@@ -1847,6 +1845,73 @@ fn deep_dated_and_topo_pages_match_stock_git_without_reading_emitted_commits() {
     assert!(deleted > EXPECTED_CASES);
 }
 
+#[cfg(unix)]
+#[test]
+fn dated_page_reads_no_more_than_the_page_and_frontier() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "counted_dated_page_worker", "--nocapture"])
+        .env("GV_COUNT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn counted_dated_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHAIN_LENGTH: usize = 300;
+    const FIRST_PAGE: u32 = 250;
+    const MEASURED_PAGE: u32 = 2;
+    if std::env::var("GV_COUNT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let commits = fixture.chain(CHAIN_LENGTH);
+    let tip = *commits.last().unwrap();
+    let case = LogCase::new(tip, &[], None, CHAIN_LENGTH);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
+    let cursor = first.next_cursor.unwrap();
+    let frontier = frontier_queue(&cursor).len();
+    assert_eq!(frontier, 1);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("reads");
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" log \"*)\n    output=$(mktemp \"${GV_COUNT_FILE}.XXXXXX\") || exit 1\n    \"$GV_REAL_GIT\" \"$@\" > \"$output\"\n    status=$?\n    wc -l < \"$output\" >> \"$GV_COUNT_FILE\"\n    cat \"$output\"\n    rm \"$output\"\n    exit $status\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let measured = case_page(&store, &fixture, &case, false, Some(cursor), MEASURED_PAGE).unwrap();
+    assert_eq!(measured.nodes.len(), MEASURED_PAGE as usize);
+    let reads = std::fs::read_to_string(&counts)
+        .unwrap()
+        .lines()
+        .map(|line| line.trim().parse::<usize>().unwrap())
+        .sum::<usize>();
+    assert!(reads > 0);
+    assert!(reads <= MEASURED_PAGE as usize + frontier, "read {reads} commits");
+}
+
 #[test]
 fn skewed_multi_tip_pages_match_stock_git_text_and_order() {
     let fixture = Fixture::new();
@@ -1867,9 +1932,9 @@ fn skewed_multi_tip_pages_match_stock_git_text_and_order() {
 }
 
 #[test]
-fn graph_log_with_an_until_bound_refuses_to_resume() {
+fn graph_log_with_an_until_bound_pages_to_completion() {
     const CHAIN_LENGTH: usize = 5;
-    const UNTIL: &str = "1970-02-01";
+    const UNTIL: &str = "1970-01-04";
     let fixture = Fixture::new();
     let mut parent: Option<Oid> = None;
     for index in 1..=CHAIN_LENGTH {
@@ -1883,31 +1948,29 @@ fn graph_log_with_an_until_bound_refuses_to_resume() {
         positive: vec![tip.to_string()],
         hidden: Vec::new(),
         filter: filter.clone(),
-        commits: CHAIN_LENGTH,
+        commits: 0,
     };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let dated = collect_filtered(&store, &fixture, &case, false);
-    assert_eq!(dated.len(), CHAIN_LENGTH);
-    let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
-    assert_eq!(first.nodes.len(), 1);
-    let cursor = first.next_cursor.unwrap();
-    let result = case_page(&store, &fixture, &case, true, Some(cursor), 1);
-    assert!(matches!(
-        result,
-        Err(Error::GraphCursorRejected { detail, .. }) if detail == GRAPH_UNTIL_DETAIL
-    ));
+    let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(expected.len() >= 2);
+    let case = LogCase { commits: expected.len(), ..case };
+    assert_eq!(collect_filtered_from_cursor(&store, &fixture, &case, true, None, 1), expected);
 }
 
-fn collect_filtered(
+fn collect_filtered_from_cursor(
     store: &GraphPageStore,
     fixture: &Fixture,
     case: &LogCase,
     graph: bool,
+    mut cursor: Option<GraphCursor>,
+    limit: u32,
 ) -> Vec<String> {
     let mut shas = Vec::new();
-    let mut cursor = None;
     loop {
-        let page = case_page(store, fixture, case, graph, cursor, 1).unwrap();
+        let page = case_page(store, fixture, case, graph, cursor, limit).unwrap();
         shas.extend(page_shas(&page));
         assert!(shas.len() <= case.commits);
         cursor = page.next_cursor;
@@ -1918,7 +1981,7 @@ fn collect_filtered(
 }
 
 #[test]
-fn future_dated_parent_beyond_the_retained_window_is_a_typed_error() {
+fn future_dated_parent_beyond_the_retained_window_pages_to_completion() {
     const CHAIN_LENGTH: usize = 100;
     const PAGE_LENGTH: u32 = 70;
     let fixture = Fixture::new();
@@ -1937,11 +2000,49 @@ fn future_dated_parent_beyond_the_retained_window_is_a_typed_error() {
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let first = case_page(&store, &fixture, &case, false, None, PAGE_LENGTH).unwrap();
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
-    let result = case_page(&store, &fixture, &case, false, first.next_cursor, PAGE_LENGTH);
-    assert!(matches!(
-        result,
-        Err(Error::GraphCursorRejected { detail, .. }) if detail == SKEWED_WALK_DETAIL
+    assert!(first.next_cursor.is_some());
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        false,
+        first.next_cursor,
+        PAGE_LENGTH,
     ));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
+    const CHAIN_LENGTH: usize = 2_052;
+    const FIRST_PAGE: u32 = 2_048;
+    const FOLLOWING_PAGE: u32 = 1;
+    let fixture = Fixture::new();
+    let mut parent = None;
+    for index in 0..CHAIN_LENGTH {
+        let parents: Vec<Oid> = parent.into_iter().collect();
+        parent = Some(fixture.commit(DAY, &parents, &format!("commit {index}")));
+    }
+    let tip = parent.unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let case = LogCase::new(tip, &[], None, CHAIN_LENGTH);
+    let expected: Vec<String> =
+        git_log_output(&fixture, &["--format=%H"], &case).lines().map(str::to_owned).collect();
+    assert_eq!(expected.len(), CHAIN_LENGTH);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
+    assert!(first.next_cursor.is_some());
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        false,
+        first.next_cursor,
+        FOLLOWING_PAGE,
+    ));
+    assert_eq!(actual, expected);
 }
 
 #[test]

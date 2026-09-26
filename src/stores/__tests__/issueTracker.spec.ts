@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
@@ -25,6 +26,36 @@ describe('issue tracker configuration', () => {
     await flushPromises()
     expect(store.repoPath).toBe('/new'); expect(store.bindings).toEqual([])
     expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+  })
+  it('releases the mutation guard on repository switch without letting the old request finish the new mutation', async () => {
+    type BindingOutcome = ReturnType<typeof success<null>> | { status: 'error'; error: { code: string; message: string } }
+    let finishOld!: (value: BindingOutcome) => void
+    let finishNew!: (value: BindingOutcome) => void
+    ipc.putIssueTrackerBinding
+      .mockImplementationOnce(() => new Promise<BindingOutcome>(resolve => { finishOld = resolve }))
+      .mockImplementationOnce(() => new Promise<BindingOutcome>(resolve => { finishNew = resolve }))
+    const store = useIssueTrackerStore()
+    store.setRepository('/old'); await flushPromises()
+    const oldMutation = store.savePrefixes('work', ['OLD'])
+    expect(store.pending).toBe(true)
+
+    store.setRepository('/new'); await flushPromises()
+    expect(store.pending).toBe(false)
+    const newMutation = store.savePrefixes('work', ['NEW'])
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledWith({ repositoryPath: '/new', connectionId: 'work', prefixes: ['NEW'] })
+    expect(store.pending).toBe(true)
+
+    finishOld({ status: 'error', error: { code: 'store', message: 'Old repository failed' } })
+    await oldMutation
+    expect(store.pending).toBe(true)
+    expect(store.error).toBeNull()
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+
+    finishNew(success(null))
+    await newMutation
+    expect(store.pending).toBe(false)
+    expect(store.notice).toBe(ISSUE_TRACKER_COPY.bound)
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new'], ['/new']])
   })
   it('keeps partial setup recoverable without claiming success or storing tokens', async () => {
     const partial = { kind: 'partial', connection, credentials: 'cleanupUncertain', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: { code: 'provider', message: 'Keychain unavailable' } }

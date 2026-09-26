@@ -3,7 +3,34 @@ use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use shared_errors::Result;
 
+use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::sql::error::{sql_err, sql_failure};
+
+const OVERSIZED_OPERATION: &str = "durable_oversized";
+const OVER_BUDGET_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
+
+fn validate_payload(table: &'static str, payload: &[u8]) -> Result<()> {
+    if payload.len() > DURABLE_RECORD_BUDGET_BYTES {
+        return Err(sql_failure(
+            OVERSIZED_OPERATION,
+            table,
+            format!("durable payload exceeds budget {DURABLE_RECORD_BUDGET_BYTES} bytes"),
+        ));
+    }
+    Ok(())
+}
+
+fn checked_payload(table: &'static str, payload: Vec<u8>) -> Result<Vec<u8>> {
+    validate_payload(table, &payload)?;
+    Ok(payload)
+}
+
+fn checked_rows(table: &'static str, rows: Vec<DurableRecordRow>) -> Result<Vec<DurableRecordRow>> {
+    for row in &rows {
+        validate_payload(table, &row.payload)?;
+    }
+    Ok(rows)
+}
 
 #[derive(QueryableByName)]
 pub(crate) struct DurableRecordRow {
@@ -24,21 +51,26 @@ pub(crate) fn get(
     table: &'static str,
     key: &str,
 ) -> Result<Option<Vec<u8>>> {
-    diesel::sql_query(format!("SELECT payload FROM {table} WHERE record_key = ?1"))
+    diesel::sql_query(format!(
+        "SELECT substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key = ?1"
+    ))
         .bind::<Text, _>(key)
         .get_result::<DurablePayloadRow>(connection)
         .optional()
-        .map(|row| row.map(|value| value.payload))
         .map_err(sql_err("durable_get", table))
+        .and_then(|row| row.map(|value| checked_payload(table, value.payload)).transpose())
 }
 
 pub(crate) fn list(
     connection: &mut SqliteConnection,
     table: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
-    diesel::sql_query(format!("SELECT record_key, payload FROM {table} ORDER BY record_key"))
+    diesel::sql_query(format!(
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key"
+    ))
         .load(connection)
         .map_err(sql_err("durable_list", table))
+        .and_then(|rows| checked_rows(table, rows))
 }
 
 pub(crate) fn list_prefix(
@@ -47,13 +79,14 @@ pub(crate) fn list_prefix(
     prefix: &str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, payload FROM {table} WHERE record_key >= ?1 \
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
          AND record_key < ?2 ORDER BY record_key"
     ))
     .bind::<Text, _>(prefix)
     .bind::<Text, _>(&prefix_upper_bound(prefix)?)
     .load(connection)
     .map_err(sql_err("durable_list_prefix", table))
+    .and_then(|rows| checked_rows(table, rows))
 }
 
 pub(crate) fn count(connection: &mut SqliteConnection, table: &'static str) -> Result<u64> {
@@ -136,13 +169,15 @@ pub(crate) fn security_get(
     grantee: &'static str,
     key: &str,
 ) -> Result<Option<Vec<u8>>> {
-    diesel::sql_query(format!("SELECT payload FROM {table} WHERE grantee = ?1 AND record_key = ?2"))
+    diesel::sql_query(format!(
+        "SELECT substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 AND record_key = ?2"
+    ))
         .bind::<Text, _>(grantee)
         .bind::<Text, _>(key)
         .get_result::<DurablePayloadRow>(connection)
         .optional()
-        .map(|row| row.map(|value| value.payload))
         .map_err(sql_err("durable_security_get", table))
+        .and_then(|row| row.map(|value| checked_payload(table, value.payload)).transpose())
 }
 
 pub(crate) fn security_list(
@@ -151,12 +186,13 @@ pub(crate) fn security_list(
     grantee: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, payload FROM {table} WHERE grantee = ?1 \
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 \
          ORDER BY record_key"
     ))
     .bind::<Text, _>(grantee)
     .load(connection)
     .map_err(sql_err("durable_security_list", table))
+    .and_then(|rows| checked_rows(table, rows))
 }
 
 pub(crate) fn security_put(

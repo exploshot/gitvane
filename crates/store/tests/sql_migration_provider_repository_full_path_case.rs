@@ -18,7 +18,8 @@ const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const RESTORE_EDGE_VERSION: &str = "00000000000038";
 const DROPPED_ENTITY_VERSION: &str = "00000000000039";
 const CACHE_REVISION_VERSION: &str = "00000000000040";
-const MIGRATION_COUNT: usize = 40;
+const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
+const MIGRATION_COUNT: usize = 41;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
 const MIXED_PATH: &str = "GitVane/GitVane";
@@ -173,25 +174,27 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 2], DROPPED_ENTITY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 3], RESTORE_EDGE_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 4], RECORDED_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 5], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 6], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 7], FROZEN_BRANCHES_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 8], CASE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 1], DURABLE_PAYLOAD_LIMIT_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 2], CACHE_REVISION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 3], DROPPED_ENTITY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 4], RESTORE_EDGE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 5], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 6], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 7], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 8], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 9], CASE_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(CACHE_REVISION_VERSION));
+    assert_eq!(applied.last().map(String::as_str), Some(DURABLE_PAYLOAD_LIMIT_VERSION));
     revert_after(&mut connection, CASE_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
     assert_eq!(reverted.to_string(), CASE_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 8);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 9);
     assert_eq!(after_revert.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");

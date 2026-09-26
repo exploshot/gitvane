@@ -47,9 +47,11 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v10";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v11";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
+const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
+const MAX_ROOTED_WALK_BYTES: usize = MAX_RESPONSE_BYTES / 4;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
@@ -112,6 +114,7 @@ enum ResumeWalk {
 struct DatedWalk {
     queue: Vec<String>,
     seen: Vec<(String, i64)>,
+    roots: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1144,6 +1147,13 @@ impl ResumeWalk {
                 well_formed_commits(&dated.queue)
                     && dated.seen.len() <= MAX_DATED_SEEN_COMMITS
                     && dated.seen.iter().all(|(oid, _)| crate::validation::is_canonical_oid(oid))
+                    && dated.roots.len() <= MAX_ROOT_ASSOCIATIONS
+                    && dated.roots.iter().map(|(_, roots)| roots.len()).sum::<usize>()
+                        <= MAX_ROOT_ASSOCIATIONS
+                    && dated.roots.iter().all(|(oid, roots)| {
+                        crate::validation::is_canonical_oid(oid)
+                            && roots.iter().all(|root| crate::validation::is_canonical_oid(root))
+                    })
             }
             Self::Topo(topo) => well_formed_commits(&topo.stack),
             Self::Replay => true,
@@ -1168,7 +1178,7 @@ impl PagePlan {
                     .filter(|start| unique.insert(start.as_str()))
                     .cloned()
                     .collect();
-                Ok(Self::Dated(DatedWalk { queue, seen: Vec::new() }))
+                Ok(Self::Dated(DatedWalk { queue, seen: Vec::new(), roots: Vec::new() }))
             }
             (0, _, true) => Ok(Self::Topo { stack: Vec::new(), root: true }),
             (_, Some(ResumeWalk::Dated(dated)), false) => Ok(Self::Dated(dated.clone())),
@@ -1292,6 +1302,7 @@ where
 struct DatedScan<'a> {
     snapshot_id: &'a str,
     seen: HashMap<Oid, i64>,
+    roots: HashMap<Oid, HashSet<Oid>>,
     queue: WalkQueue,
     known: HashSet<Oid>,
     last: Oid,
@@ -1308,6 +1319,19 @@ impl<'a> DatedScan<'a> {
         has_more: bool,
     ) -> Result<Self, Error> {
         let seen = dated_seen(state)?;
+        let roots = state
+            .roots
+            .iter()
+            .map(|(oid, roots)| {
+                Ok((
+                    crate::validation::validated_oid(oid)?,
+                    roots
+                        .iter()
+                        .map(|root| crate::validation::validated_oid(root))
+                        .collect::<Result<HashSet<_>, _>>()?,
+                ))
+            })
+            .collect::<Result<HashMap<_, _>, Error>>()?;
         let mut queue = WalkQueue::default();
         let mut known = seen.keys().copied().collect::<HashSet<_>>();
         for start in &state.queue {
@@ -1318,6 +1342,7 @@ impl<'a> DatedScan<'a> {
         Ok(Self {
             snapshot_id,
             seen,
+            roots,
             queue,
             known,
             last,
@@ -1334,9 +1359,13 @@ impl<'a> DatedScan<'a> {
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
         }
+        let inherited_roots = self.roots.get(&oid).cloned();
         for parent in &parents {
             if self.known.insert(*parent) {
                 self.queue.push(*parent);
+            }
+            if let Some(roots) = &inherited_roots {
+                self.roots.entry(*parent).or_default().extend(roots);
             }
         }
         self.popped.push((oid, time, parents));
@@ -1385,7 +1414,33 @@ impl<'a> DatedScan<'a> {
             .chain(self.popped.into_iter().map(|(oid, time, _)| (oid, time)))
             .filter(|(oid, _)| !descendants.contains(oid))
             .collect::<Vec<_>>();
-        let wanted = candidates.iter().map(|(oid, _)| *oid).collect::<HashSet<_>>();
+        let mut roots = self.roots;
+        if repo.is_shallow() {
+            roots.clear();
+        } else if !candidates.is_empty() || !roots.is_empty() {
+            for oid in frontier.iter().copied().chain(candidates.iter().map(|(oid, _)| *oid)) {
+                if let hash_map::Entry::Vacant(entry) = roots.entry(oid) {
+                    entry.insert(commit_roots(repo, oid, checkpoint)?);
+                }
+            }
+        }
+        let frontier_roots = frontier
+            .iter()
+            .filter_map(|oid| roots.get(oid))
+            .flat_map(|roots| roots.iter().copied())
+            .collect::<HashSet<_>>();
+        let unknown_frontier_roots =
+            frontier.iter().any(|oid| roots.get(oid).is_none_or(HashSet::is_empty));
+        let wanted = candidates
+            .iter()
+            .filter(|(oid, _)| {
+                unknown_frontier_roots
+                    || roots.get(oid).is_none_or(|candidate_roots| {
+                        candidate_roots.is_empty() || !candidate_roots.is_disjoint(&frontier_roots)
+                    })
+            })
+            .map(|(oid, _)| *oid)
+            .collect::<HashSet<_>>();
         let reachable = match frontier_reachable(repo, &frontier, wanted, checkpoint)? {
             Some(reachable) => reachable,
             None => return Ok(Some(ResumeWalk::Replay)),
@@ -1395,11 +1450,63 @@ impl<'a> DatedScan<'a> {
         if seen.len() > MAX_DATED_SEEN_COMMITS {
             return Ok(Some(ResumeWalk::Replay));
         }
-        Ok(Some(ResumeWalk::Dated(DatedWalk {
+        let retained = frontier.iter().copied().chain(seen.iter().map(|(oid, _)| *oid));
+        let mut retained_roots = if roots.is_empty() {
+            Vec::new()
+        } else {
+            retained
+                .map(|oid| {
+                    let values = roots
+                        .remove(&oid)
+                        .ok_or_else(|| invalid("dated walk lost ancestry roots"))?;
+                    let mut values =
+                        values.into_iter().map(|root| root.to_string()).collect::<Vec<_>>();
+                    values.sort();
+                    Ok((oid.to_string(), values))
+                })
+                .collect::<Result<Vec<_>, Error>>()?
+        };
+        if retained_roots.iter().map(|(_, values)| values.len()).sum::<usize>()
+            > MAX_ROOT_ASSOCIATIONS
+        {
+            return Ok(Some(ResumeWalk::Replay));
+        }
+        retained_roots.sort_by(|left, right| left.0.cmp(&right.0));
+        let dated = DatedWalk {
             queue,
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
-        })))
+            roots: retained_roots,
+        };
+        if !dated.roots.is_empty()
+            && serde_json::to_vec(&dated)
+                .map_err(|error| invalid(&format!("dated walk serialization failed: {error}")))?
+                .len()
+                > MAX_ROOTED_WALK_BYTES
+        {
+            return Ok(Some(ResumeWalk::Replay));
+        }
+        Ok(Some(ResumeWalk::Dated(dated)))
     }
+}
+
+fn commit_roots<F>(repo: &Repository, tip: Oid, checkpoint: &mut F) -> Result<HashSet<Oid>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    let mut revwalk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    revwalk.push(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    let mut roots = HashSet::new();
+    for (index, oid) in revwalk.enumerate() {
+        if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+            checkpoint()?;
+        }
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if commit.parent_count() == 0 {
+            roots.insert(oid);
+        }
+    }
+    Ok(roots)
 }
 
 fn frontier_reachable<F>(

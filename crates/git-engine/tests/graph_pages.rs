@@ -37,6 +37,10 @@ const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 96;
 const FULL_WIDE_PAGE: u32 = 512;
 const FULL_WIDE_FRONTIER: usize = 1_024;
 const SINGLE_REACHABILITY_WALK: usize = 1;
+const ROOT_BOUND_TIPS: usize = 128;
+const ROOT_BOUND_CHAIN: usize = 2_048;
+const ROOT_BOUND_PAGE: u32 = 8;
+const MAX_RESUMED_ROOT_CHECKPOINTS: usize = 128;
 
 struct Fixture {
     directory: TempDir,
@@ -1735,6 +1739,85 @@ fn full_dated_page_with_a_wide_frontier_uses_one_bounded_reachability_walk() {
     let cursor = first.next_cursor.unwrap();
     assert_eq!(frontier_queue(&cursor).len(), FULL_WIDE_FRONTIER);
     assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+}
+
+#[test]
+fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
+    let fixture = Fixture::new();
+    let mut chain = Vec::with_capacity(ROOT_BOUND_CHAIN);
+    for index in 0..ROOT_BOUND_CHAIN {
+        let parents: Vec<Oid> = chain.last().copied().into_iter().collect();
+        chain.push(fixture.commit(index as i64, &parents, "chain"));
+    }
+    assert_eq!(chain.len(), ROOT_BOUND_CHAIN);
+    let mut positive = (0..ROOT_BOUND_TIPS)
+        .map(|index| {
+            fixture.commit((ROOT_BOUND_CHAIN + index) as i64, &[], "independent").to_string()
+        })
+        .collect::<Vec<_>>();
+    positive.push(chain[ROOT_BOUND_CHAIN - 1].to_string());
+    assert_eq!(positive.len(), ROOT_BOUND_TIPS + 1);
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), ROOT_BOUND_TIPS + ROOT_BOUND_CHAIN);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    let mut actual = Vec::new();
+    for page_index in 0..3 {
+        let mut checkpoints = 0;
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor,
+                    limit: ROOT_BOUND_PAGE,
+                },
+                &positive,
+                &LogFilter::default(),
+                false,
+                || {
+                    checkpoints += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(page.nodes.len(), ROOT_BOUND_PAGE as usize);
+        assert!(page.has_more);
+        cursor = page.next_cursor;
+        assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+        if page_index > 0 {
+            assert!(
+                checkpoints <= MAX_RESUMED_ROOT_CHECKPOINTS,
+                "page {page_index} visited {checkpoints} commits"
+            );
+        }
+        actual.extend(page_shas(&page));
+    }
+    let remaining = collect_streamed(&store, &fixture, &positive, cursor, FULL_WIDE_PAGE);
+    actual.extend(remaining);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn day_scale_clock_skew_keeps_a_previously_emitted_ancestor() {
+    const EXPECTED_COMMITS: usize = 3;
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let ancestor = fixture.commit(3 * DAY, &[], "ancestor");
+    let child = fixture.commit(DAY, &[ancestor], "child");
+    let tip = fixture.commit(2 * DAY, &[child], "tip");
+    let positive = vec![ancestor.to_string(), tip.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), EXPECTED_COMMITS);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
+    assert_eq!(page_shas(&first), vec![ancestor.to_string()]);
+    let mut actual = page_shas(&first);
+    actual.extend(collect_streamed(&store, &fixture, &positive, first.next_cursor, PAGE_LENGTH));
+    assert_eq!(actual, expected);
+    assert_eq!(actual.iter().collect::<HashSet<_>>().len(), EXPECTED_COMMITS);
 }
 
 #[test]

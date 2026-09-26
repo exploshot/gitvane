@@ -160,6 +160,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     async loadPage(page: number): Promise<void> {
       const repository = this.repository
       if (repository === null) return
+      if (page === 0) this.generation++
       const generation = this.generation
       this.loadState = 'loading'
       this.listError = null
@@ -195,7 +196,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       }
     },
     async reload(): Promise<void> {
+      const generation = this.generation + 1
       await this.loadPage(0)
+      if (generation !== this.generation) return
       if (this.searchQuery.length > 0 || this.sort !== DEFAULT_PR_SORT) await this.loadSearchResults()
     },
     async refresh(): Promise<void> {
@@ -216,8 +219,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.syncError = failureMessage(reason)
         return
       }
+      const reloadGeneration = this.generation + 1
       await this.reload()
-      if (generation !== this.generation) return
+      if (reloadGeneration !== this.generation) return
       this.accountId = summary.kind === 'synced' ? summary.providerAccountId : null
     },
     selectNext(): void {

@@ -14,6 +14,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 pub const MAX_LINE_BYTES: usize = 65_536;
 pub const MAX_ARGUMENTS: usize = 64;
 const MIN_EMITTED_VALUES: usize = 1;
+const MAX_FORCE_FLAGS: usize = 2;
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "gv";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -130,8 +131,11 @@ fn tool_schema(command: &clap::Command) -> Value {
             required.push(name.to_owned());
         }
         let mut field = match arg.get_action() {
-            ArgAction::SetTrue | ArgAction::SetFalse | ArgAction::Count => {
+            ArgAction::SetTrue | ArgAction::SetFalse => {
                 json!({"type": "boolean"})
+            }
+            ArgAction::Count => {
+                json!({"type": "integer", "minimum": 0, "maximum": MAX_FORCE_FLAGS})
             }
             ArgAction::Append => {
                 json!({"type": "array", "items": {"type": "string"}})
@@ -251,7 +255,9 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
         ArgAction::SetFalse => {
             json!({"required": [name], "properties": {(name): {"const": false}}})
         }
-        ArgAction::Count => json!({"required": [name], "properties": {(name): {"const": true}}}),
+        ArgAction::Count => {
+            json!({"required": [name], "properties": {(name): {"minimum": MIN_EMITTED_VALUES}}})
+        }
         ArgAction::Append => {
             json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
         }
@@ -266,9 +272,12 @@ fn max_array_items(command: &clap::Command, arg: &Arg) -> usize {
     let other_words: usize = command
         .get_arguments()
         .filter(|other| other.get_id() != arg.get_id())
-        .map(|other| match (other.is_required_set(), other.get_num_args()) {
-            (true, Some(range)) => range.min_values().max(MIN_EMITTED_VALUES),
-            _ => MIN_EMITTED_VALUES,
+        .map(|other| match other.get_action() {
+            ArgAction::Count => MAX_FORCE_FLAGS,
+            _ => match (other.is_required_set(), other.get_num_args()) {
+                (true, Some(range)) => range.min_values().max(MIN_EMITTED_VALUES),
+                _ => MIN_EMITTED_VALUES,
+            },
         })
         .sum();
     let positional_separator = usize::from(
@@ -362,7 +371,7 @@ async fn call(
     };
     let arguments = match tool_arguments(tool, &call.arguments) {
         Ok(arguments) => arguments,
-        Err(message) => return Ok(rpc_error(id, INVALID_PARAMS, message)),
+        Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(output) => (Reply::from_output(&output), output.is_error()),
@@ -381,8 +390,8 @@ async fn call(
     }))
 }
 
-fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static str> {
-    let object = input.as_object().ok_or(INVALID_TOOL_PARAMS)?;
+fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
+    let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {
@@ -390,52 +399,72 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static st
             .command
             .get_arguments()
             .find(|arg| arg.get_id().as_str() == name)
-            .ok_or(INVALID_TOOL_PARAMS)?;
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
         let mut words = Vec::new();
         match arg.get_action() {
             ArgAction::SetTrue => {
-                let selected = value.as_bool().ok_or(INVALID_TOOL_PARAMS)?;
+                let selected =
+                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
                 if selected {
-                    words.push(option_name(arg)?);
+                    words.push(option_name(arg).map_err(argument_error)?);
                 }
             }
             ArgAction::SetFalse => {
-                let selected = value.as_bool().ok_or(INVALID_TOOL_PARAMS)?;
+                let selected =
+                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
                 if !selected {
-                    words.push(option_name(arg)?);
+                    words.push(option_name(arg).map_err(argument_error)?);
                 }
             }
             ArgAction::Count => {
-                if value.as_bool().ok_or(INVALID_TOOL_PARAMS)? {
-                    words.push(option_name(arg)?);
+                let count = value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                if count > MAX_FORCE_FLAGS as u64 {
+                    return Err(argument_error(INVALID_TOOL_PARAMS));
+                }
+                for _ in 0..count {
+                    words.push(option_name(arg).map_err(argument_error)?);
                 }
             }
             ArgAction::Append => {
-                let values = value.as_array().ok_or(INVALID_TOOL_PARAMS)?;
+                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
                 for value in values {
-                    words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned());
+                    words.push(
+                        value
+                            .as_str()
+                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                            .to_owned(),
+                    );
                 }
             }
             _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
-                let values = value.as_array().ok_or(INVALID_TOOL_PARAMS)?;
+                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
                 for value in values {
-                    words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned());
+                    words.push(
+                        value
+                            .as_str()
+                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                            .to_owned(),
+                    );
                 }
             }
             _ if numeric_arg(arg) => {
-                words.push(value.as_u64().ok_or(INVALID_TOOL_PARAMS)?.to_string());
+                words.push(
+                    value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
+                );
             }
-            _ => words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned()),
+            _ => words.push(
+                value.as_str().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_owned(),
+            ),
         }
         if let Some(index) = arg.get_index() {
             positionals.insert(index, words);
         } else if matches!(arg.get_action(), ArgAction::Append) {
-            let flag = option_name(arg)?;
+            let flag = option_name(arg).map_err(argument_error)?;
             for word in words {
                 options.push(format!("{flag}={word}"));
             }
         } else if matches!(arg.get_action(), ArgAction::Set) {
-            let flag = option_name(arg)?;
+            let flag = option_name(arg).map_err(argument_error)?;
             for word in words {
                 options.push(format!("{flag}={word}"));
             }
@@ -450,9 +479,13 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static st
         }
     }
     if options.len() > MAX_ARGUMENTS {
-        return Err(TOO_MANY_ARGUMENTS);
+        return Err(argument_error(TOO_MANY_ARGUMENTS));
     }
     Ok(options)
+}
+
+fn argument_error(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
 }
 
 fn option_name(arg: &clap::Arg) -> Result<String, &'static str> {

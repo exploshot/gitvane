@@ -118,6 +118,11 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
                 return false;
             }
         }
+        if let Some(maximum) = field["maximum"].as_u64() {
+            if !value.as_u64().is_some_and(|number| number <= maximum) {
+                return false;
+            }
+        }
         if let Some(items) = value.as_array() {
             if let Some(minimum) = field["minItems"].as_u64() {
                 if (items.len() as u64) < minimum {
@@ -152,7 +157,7 @@ fn sample_value(arg: &clap::Arg) -> Value {
     match arg.get_action() {
         clap::ArgAction::SetTrue => json!(true),
         clap::ArgAction::SetFalse => json!(false),
-        clap::ArgAction::Count => json!(true),
+        clap::ArgAction::Count => json!(1),
         clap::ArgAction::Append => json!([text]),
         _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => json!([text]),
         _ => json!(text),
@@ -430,15 +435,17 @@ fn positional_array_limits_include_separator_and_other_options() {
 }
 
 #[test]
-fn worktree_remove_force_is_boolean_and_rejects_numeric_counts() {
+fn worktree_remove_force_count_is_bounded_by_the_cli_limit() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 102, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
     let remove = tools.iter().find(|tool| tool["name"] == "worktree.remove").unwrap();
-    assert_eq!(remove["inputSchema"]["properties"]["force"]["type"], "boolean");
-    for force in [false, true] {
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["type"], "integer");
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["minimum"], 0);
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["maximum"], 2);
+    for force in [0, 1, 2] {
         let arguments = json!({"path": "missing", "force": force});
         assert!(schema_accepts(&remove["inputSchema"], &arguments));
         let response = server.send(&json!({
@@ -447,7 +454,7 @@ fn worktree_remove_force_is_boolean_and_rejects_numeric_counts() {
         }));
         assert!(response["error"].is_null(), "{response}");
     }
-    for force in [json!(2), json!(MAX_ARGUMENTS)] {
+    for force in [json!(-1), json!(3), json!(MAX_ARGUMENTS), json!(true)] {
         assert!(!schema_accepts(
             &remove["inputSchema"],
             &json!({"path": "missing", "force": force})
@@ -457,8 +464,28 @@ fn worktree_remove_force_is_boolean_and_rejects_numeric_counts() {
             "params": {"name": "worktree.remove", "arguments": {"path": "missing", "force": force}}
         }));
         assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
-        assert_eq!(invalid["error"]["message"], "invalid tool parameters");
+        assert_eq!(
+            invalid["error"]["message"],
+            "validation rejected input: invalid tool parameters"
+        );
     }
+}
+
+#[test]
+fn worktree_remove_double_force_removes_a_locked_worktree() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "mcp-locked"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 105, "method": "tools/call",
+        "params": {"name": "worktree.remove", "arguments": {"path": path, "force": 2}}
+    }));
+    assert!(response["error"].is_null(), "{response}");
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert!(!std::path::Path::new(&path).exists());
 }
 
 #[test]

@@ -117,6 +117,46 @@ fn remote_rename_matches_git_config_tracking_and_output() {
 }
 
 #[test]
+fn leading_dash_remote_names_match_git_for_add_rename_and_remove() {
+    const FIRST_NAME: &str = "-origin";
+    const SECOND_NAME: &str = "-upstream";
+    const URL: &str = "https://example.invalid/project.git";
+
+    let actual = common::repository();
+    let stock = common::repository();
+    for arguments in [
+        &["remote", "add", "--", FIRST_NAME, URL][..],
+        &["remote", "rename", "--", FIRST_NAME, SECOND_NAME][..],
+        &["remote", "remove", "--", SECOND_NAME][..],
+    ] {
+        let expected = git_in(&stock.path, arguments);
+        let observed = gv_in(&actual.path, arguments);
+        assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+        assert_eq!(observed.status.code(), expected.status.code());
+        assert_eq!(observed.stdout, expected.stdout);
+        assert_eq!(observed.stderr, expected.stderr);
+        assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    }
+}
+
+#[test]
+fn leading_dash_remote_url_matches_git_add() {
+    const NAME: &str = "origin";
+    const URL: &str = "-relative.git";
+
+    let actual = common::repository();
+    let stock = common::repository();
+    let arguments = ["remote", "add", "--", NAME, URL];
+    let expected = git_in(&stock.path, &arguments);
+    let observed = gv_in(&actual.path, arguments);
+    assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(observed.stdout, expected.stdout);
+    assert_eq!(observed.stderr, expected.stderr);
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+}
+
+#[test]
 fn remote_add_existing_name_matches_git_failure_and_preserves_config() {
     let actual = common::repository();
     let stock = common::repository();
@@ -160,6 +200,38 @@ fn remote_rename_honors_configured_reference_transaction_hook() {
     let stock_events = std::fs::read(stock.repo.path().join("hook-events")).unwrap();
     assert!(!stock_events.is_empty());
     assert_eq!(actual_events, stock_events);
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_rename_succeeds_after_hook_emits_non_utf8_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const HOOK_OUTPUT: &[u8] = b"#!/bin/sh\nprintf '\\377' >&2\n";
+    const OLD_REMOTE: &str = "origin";
+    const NEW_REMOTE: &str = "upstream";
+    const URL: &str = "https://example.invalid/project.git";
+
+    let actual = common::repository();
+    let stock = common::repository();
+    for fixture in [&actual, &stock] {
+        fixture.repo.remote(OLD_REMOTE, URL).unwrap();
+        fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
+        let hooks = fixture.temp.path().join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let hook = hooks.join("reference-transaction");
+        std::fs::write(&hook, HOOK_OUTPUT).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    }
+
+    let arguments = ["remote", "rename", OLD_REMOTE, NEW_REMOTE];
+    let expected = git_in(&stock.path, &arguments);
+    let observed = gv_in(&actual.path, arguments);
+    assert!(expected.status.success());
+    assert!(String::from_utf8(expected.stderr).is_err());
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
 }
 
 #[test]

@@ -133,12 +133,12 @@ pub struct RemoteMutationOutcome {
 
 pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
-    mutate_remote(repo_path, &[ADD_COMMAND, name, url])
+    mutate_remote(repo_path, &[ADD_COMMAND, END_OF_OPTIONS, name, url])
 }
 
 pub fn remove_remote(repo_path: &str, name: &str) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
-    mutate_remote(repo_path, &[REMOVE_COMMAND, name])
+    mutate_remote(repo_path, &[REMOVE_COMMAND, END_OF_OPTIONS, name])
 }
 
 pub fn rename_remote(
@@ -148,7 +148,7 @@ pub fn rename_remote(
 ) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(old_name)?;
     validated_remote_name(new_name)?;
-    mutate_remote(repo_path, &[RENAME_COMMAND, old_name, new_name])
+    mutate_remote(repo_path, &[RENAME_COMMAND, END_OF_OPTIONS, old_name, new_name])
 }
 
 fn mutate_remote(repo_path: &str, arguments: &[&str]) -> Result<RemoteMutationOutcome, Error> {
@@ -168,14 +168,8 @@ fn mutate_remote(repo_path: &str, arguments: &[&str]) -> Result<RemoteMutationOu
         operation: REMOTE_MUTATION_OPERATION,
         detail: error.to_string(),
     })?;
-    let stdout = String::from_utf8(output.stdout).map_err(|error| Error::Git {
-        operation: REMOTE_MUTATION_OPERATION,
-        detail: error.to_string(),
-    })?;
-    let stderr = String::from_utf8(output.stderr).map_err(|error| Error::Git {
-        operation: REMOTE_MUTATION_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     Ok(RemoteMutationOutcome {
         stdout: scrub_userinfo(&stdout),
         stderr: scrub_userinfo(&stderr),

@@ -267,7 +267,7 @@ pub struct RpcFailure {
     pub message: ProtocolText,
     pub data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
     pub git_exit: Option<RemoteGitExit>,
-    pub typed: Option<RpcTypedFailure>,
+    pub typed: Option<Box<RpcTypedFailure>>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -334,7 +334,7 @@ struct RpcFailureWire {
     #[serde(rename = "gitExit", skip_serializing_if = "Option::is_none")]
     git_exit: Option<RemoteGitExit>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    typed: Option<RpcTypedFailure>,
+    typed: Option<Box<RpcTypedFailure>>,
 }
 impl TryFrom<RpcFailureWire> for RpcFailure {
     type Error = Error;

@@ -518,7 +518,7 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
         code: RpcFailureCode::ExecutionFailed,
         message,
         data: None,
-        typed: Some(typed),
+        typed: Some(Box::new(typed)),
         git_exit: None,
     })
 }

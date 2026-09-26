@@ -17,10 +17,10 @@ fn remote_validation() -> Failure {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from("invalid remote input".to_owned()).unwrap(),
             data: None,
-            typed: Some(
+            typed: Some(Box::new(
                 RpcTypedFailure::new("validation", shared_errors::ErrorClass::InvalidInput)
                     .unwrap(),
-            ),
+            )),
             git_exit: None,
         },
     })
@@ -51,13 +51,13 @@ fn rpc_capacity_refusal_reports_busy_to_cli_consumers() {
             code: RpcFailureCode::ExecutionFailed,
             message: ProtocolText::try_from("request was not started".to_owned()).unwrap(),
             data: None,
-            typed: Some(
+            typed: Some(Box::new(
                 RpcTypedFailure::new(
                     "remote_request_capacity_busy",
                     shared_errors::ErrorClass::Busy,
                 )
                 .unwrap(),
-            ),
+            )),
             git_exit: None,
         },
     });

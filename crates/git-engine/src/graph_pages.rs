@@ -1572,59 +1572,10 @@ impl GraphPageStore {
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
                 let pinned = Oid::from_str(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
-                let mut possibly_in_window = false;
                 match repo.find_commit(pinned) {
-                    Ok(_) => {
-                        for tip in snapshot.tips() {
-                            let tip_oid = Oid::from_str(tip.target_oid())
-                                .map_err(|_| invalid("graph tip is not an object id"))?;
-                            if tip_oid == pinned
-                                || repo
-                                    .graph_descendant_of(tip_oid, pinned)
-                                    .map_err(|error| git_err(PAGE_OPERATION, error))?
-                            {
-                                let (ahead, _) = repo
-                                    .graph_ahead_behind(tip_oid, pinned)
-                                    .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                                if ahead < self.limits.max_nodes {
-                                    possibly_in_window = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    Ok(_) => lanes.push(Some(pinned_sha.to_owned())),
                     Err(error) if error.code() == git2::ErrorCode::NotFound => {}
                     Err(error) => return Err(git_err(PAGE_OPERATION, error)),
-                }
-                if possibly_in_window {
-                    let starts = snapshot
-                        .tips()
-                        .iter()
-                        .map(|tip| tip.target_oid().to_owned())
-                        .collect::<Vec<_>>();
-                    let command = git_log_command(
-                        &repo,
-                        &[
-                            WALK_RECORD_FORMAT.to_owned(),
-                            format!("--max-count={}", self.limits.max_nodes),
-                            TOPO_ORDER_OPTION.to_owned(),
-                        ],
-                        &starts,
-                        &[],
-                        &LogFilter::default(),
-                    )?;
-                    let mut included = false;
-                    scan_walk_records(command, &mut checkpoint, |oid, _, _| {
-                        if oid == pinned {
-                            included = true;
-                            Ok(Scan::Stop)
-                        } else {
-                            Ok(Scan::Continue)
-                        }
-                    })?;
-                    if included {
-                        lanes.push(Some(pinned_sha.to_owned()));
-                    }
                 }
             }
             let session = DesktopGraphSession {

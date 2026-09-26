@@ -155,6 +155,38 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
 }
 
 #[test]
+fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
+    assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    let pin = commits[1].to_string();
+    let limits =
+        GraphPageLimits { max_nodes: INCREMENTAL_GRAPH_POPULATION, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut checkpoints = 0;
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pin),
+                cursor: None,
+                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+            },
+            || {
+                checkpoints += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert!(page.has_more);
+    assert!(checkpoints >= page.nodes.len());
+    assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
+    assert_eq!(page.layout[0].lane, 1);
+}
+
+#[test]
 fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
     let fixture = Fixture::new();
     let root = fixture.commit(100, &[], "root");
@@ -231,7 +263,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
 }
 
 #[test]
-fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_the_node_window() {
+fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
     let fixture = Fixture::new();
     let commits = fixture.chain(5);
     assert_eq!(commits.len(), 5);
@@ -259,7 +291,7 @@ fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_the_node_window() {
         }
     }
     assert_eq!(layouts.len(), 3);
-    assert!(layouts.iter().all(|row| row.lane == 0));
+    assert!(layouts.iter().all(|row| row.lane == 1));
 }
 
 #[test]

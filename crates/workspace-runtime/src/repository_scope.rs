@@ -355,7 +355,7 @@ impl RepositoryScope {
         if worktree_common != common {
             return Err(refuse_repository(worktree_path));
         }
-        registered_linked_worktree(common, worktree_path)?;
+        registered_worktree(common, worktree_path)?;
         let endpoint = parse_repository_endpoint(text)?;
         let entry = ScopeEntry {
             endpoint,
@@ -384,8 +384,7 @@ impl RepositoryScope {
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    registered_linked_worktree(common, &canonical)
-                        .map_err(|_| refuse_repository(path))?;
+                    registered_worktree(common, &canonical).map_err(|_| refuse_repository(path))?;
                 }
                 Ok(grant)
             }
@@ -433,7 +432,7 @@ impl RepositoryScope {
                 continue;
             }
             if entry.granted == GrantSource::LinkedWorktree {
-                match registered_linked_worktree(&source_common, &entry.canonical) {
+                match registered_worktree(&source_common, &entry.canonical) {
                     Ok(()) => {}
                     Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
                     Err(error) => return Err(error),
@@ -450,9 +449,15 @@ impl RepositoryScope {
     }
 }
 
-fn registered_linked_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
+fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    if !canonical.join(".git").is_file() {
+    let git_metadata = canonical.join(".git");
+    if git_metadata.is_dir() {
+        let directory = git_metadata.canonicalize().map_err(|_| refuse_repository(canonical))?;
+        if directory != common {
+            return Err(refuse_repository(canonical));
+        }
+    } else if !git_metadata.is_file() {
         return Err(refuse_repository(canonical));
     }
     let current =

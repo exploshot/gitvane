@@ -196,6 +196,38 @@ async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
 }
 
 #[tokio::test]
+async fn linked_checkout_worktree_state_read_grants_the_registered_main_checkout() {
+    let (_root, main, scope, scheduler) = fixture();
+    let linked = main.parent().unwrap().join("linked");
+    let repository = git2::Repository::open(&main).unwrap();
+    repository.worktree("linked", &linked, None).unwrap();
+    assert!(main.join(".git").is_dir());
+    assert!(linked.join(".git").is_file());
+    let main_identity = repository_identity_from_directory(&main).unwrap();
+    assert!(scope.remove(&main_identity).unwrap().is_some());
+    let linked_identity = repository_identity_from_directory(&linked).unwrap();
+    scope.grant_repository_identity(linked_identity, &linked, GrantSource::UserDialog).unwrap();
+
+    let state = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        linked.clone(),
+        ReadOperation::WorktreeState { worktree_path: main.to_str().unwrap().to_owned() },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_get_worktree_state()
+    .unwrap();
+    assert_eq!(std::path::Path::new(&state.worktree.path), main);
+    let entry = scope.lookup(&main_identity).unwrap().expect("main checkout grant");
+    assert_eq!(entry.granted, GrantSource::LinkedWorktree);
+    let admission = scope.admit(&main).unwrap();
+    scope.validate_repository_admission(&admission).unwrap();
+}
+
+#[tokio::test]
 async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
     let (_root, path, scope, scheduler) = fixture();
     std::fs::write(

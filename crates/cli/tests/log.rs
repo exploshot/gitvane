@@ -8,6 +8,10 @@ use std::path::Path;
 use std::process::Command;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const MERGED_HISTORY_COMMITS: usize = 4;
+const CONFIGURED_ABBREV: i32 = 12;
+const AMBIGUOUS_ABBREV: i32 = 4;
+
 fn append_commit(
     repo: &git2::Repository,
     directory: &Path,
@@ -143,6 +147,120 @@ fn log_graph_and_oneline_render_commit_rows() {
     assert_eq!(exit, 0);
     assert_success(&reply, "log", "graphPage");
     assert_eq!(reply["result"]["data"]["nodes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn filtered_log_matches_git_in_a_bare_repository() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "alice", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "bob", "Bob", 1_710_000_000);
+    let bare = fixture.temp.path().join("bare.git");
+    let clone = Command::new("git")
+        .args(["clone", "--bare"])
+        .arg(&fixture.path)
+        .arg(&bare)
+        .output()
+        .unwrap();
+    assert!(clone.status.success(), "{}", String::from_utf8_lossy(&clone.stderr));
+    let unfiltered = json_in(&bare, ["log"]);
+    assert_eq!(unfiltered.0, 0, "{}", unfiltered.1);
+    for flags in [vec!["--author=Alice"], vec!["--since=2024-03-01"], vec!["--until=2024-03-01"]] {
+        let expected = git_log_shas(&bare, &flags);
+        assert!(!expected.is_empty());
+        let mut args = vec!["log"];
+        args.extend(flags);
+        let (exit, reply) = json_in(&bare, args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let actual: Vec<_> = reply["result"]["data"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["sha"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn log_graph_matches_git_for_a_branch_and_merge() {
+    let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    fixture.repo.config().unwrap().set_i32("core.abbrev", CONFIGURED_ABBREV).unwrap();
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "feature"]);
+    commit_file(&fixture.path, "feature.txt", "feature\n", "feature");
+    git_in(&fixture.path, &["switch", &base]);
+    commit_file(&fixture.path, "main.txt", "main\n", "main");
+    git_in(&fixture.path, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    assert_eq!(git_log_shas(&fixture.path, &[]).len(), MERGED_HISTORY_COMMITS);
+    for flags in [vec!["--graph"], vec!["--graph", "--oneline"]] {
+        assert_git_log_text(&fixture.path, &flags);
+    }
+}
+
+#[test]
+fn log_oneline_honors_configured_abbreviation_and_ambiguity() {
+    let fixture = common::repository();
+    let head = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    fixture.repo.config().unwrap().set_i32("core.abbrev", CONFIGURED_ABBREV).unwrap();
+    assert_eq!(git_abbrev(&fixture.path).len(), CONFIGURED_ABBREV as usize);
+    assert_git_log_text(&fixture.path, &["--oneline"]);
+    fixture.repo.config().unwrap().set_i32("core.abbrev", AMBIGUOUS_ABBREV).unwrap();
+    const MAX_BLOBS: usize = 1_000_000;
+    let head_hex = head.to_string();
+    let prefix = &head_hex[..AMBIGUOUS_ABBREV as usize];
+    let mut collision = false;
+    for number in 0..MAX_BLOBS {
+        let blob =
+            fixture.repo.blob(format!("abbreviation collision {number}").as_bytes()).unwrap();
+        if blob.to_string().starts_with(prefix) {
+            collision = true;
+            break;
+        }
+    }
+    assert!(collision, "failed to create an ambiguous four-character prefix");
+    assert!(git_abbrev(&fixture.path).len() > AMBIGUOUS_ABBREV as usize);
+    assert_git_log_text(&fixture.path, &["--oneline"]);
+}
+
+fn git_abbrev(directory: &Path) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["log", "-1", "--format=%h"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn git_in(directory: &Path, args: &[&str]) {
+    let output = Command::new("git").arg("-C").arg(directory).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn commit_file(directory: &Path, name: &str, contents: &str, message: &str) {
+    std::fs::write(directory.join(name), contents).unwrap();
+    git_in(directory, &["add", name]);
+    git_in(directory, &["commit", "-m", message]);
+}
+
+fn assert_git_log_text(directory: &Path, flags: &[&str]) {
+    let mut args = vec!["log"];
+    args.extend_from_slice(flags);
+    let actual = gv_in(directory, args);
+    assert!(actual.status.success(), "{}", String::from_utf8_lossy(&actual.stderr));
+    let expected = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["log", "--no-decorate"])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+    assert_eq!(actual.stdout, expected.stdout);
 }
 
 #[test]

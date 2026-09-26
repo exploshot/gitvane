@@ -375,7 +375,7 @@ fn matching_log_commits(
         return Ok(HashSet::new());
     }
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location(&mut command, repo)?;
+    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
     command.arg("log").arg("--format=%H").arg(format!("--max-count={MAX_NODES}"));
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
@@ -405,6 +405,63 @@ fn matching_log_commits(
             })
         })
         .collect()
+}
+
+pub fn render_stock_log(
+    repo_path: &str,
+    graph: bool,
+    oneline: bool,
+    limit: usize,
+    skip: usize,
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<String, Error> {
+    if limit == 0 {
+        return Ok(String::new());
+    }
+    if limit > MAX_PAGE_NODES as usize
+        || positive_refs
+            .iter()
+            .chain(hidden_refs)
+            .any(|reference| !crate::validation::is_canonical_oid(reference))
+    {
+        return Err(invalid("invalid log rendering selection"));
+    }
+    let repo = open_repository(repo_path)?;
+    let mut command = Command::new("git");
+    crate::git_environment::scrub_repository_location_for_read(&mut command, &repo)?;
+    command.arg("log").arg("--no-decorate").arg(format!("--max-count={limit}"));
+    if skip != 0 {
+        command.arg(format!("--skip={skip}"));
+    }
+    if graph {
+        command.arg("--graph");
+    }
+    if oneline {
+        command.arg("--oneline");
+    }
+    if let Some(author) = &filter.author {
+        command.arg(format!("--author={author}"));
+    }
+    if let Some(since) = &filter.since {
+        command.arg(format!("--since={since}"));
+    }
+    if let Some(until) = &filter.until {
+        command.arg(format!("--until={until}"));
+    }
+    command.args(positive_refs);
+    command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
+    let output = command
+        .output()
+        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
+    if !output.status.success() {
+        return Err(Error::Validation {
+            reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })
 }
 
 fn excluded_ancestry<F>(

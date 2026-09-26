@@ -32,6 +32,20 @@ pub(crate) fn scrub_repository_location(
     Ok(())
 }
 
+pub(crate) fn scrub_repository_location_for_read(
+    command: &mut Command,
+    repository: &Repository,
+) -> Result<(), Error> {
+    scrub_repository_location_without_selection(command);
+    let git_dir = crate::repository::subprocess_git_directory(repository)?;
+    command.env(GIT_DIR_ENV, git_dir);
+    if let Some(workdir) = repository.workdir() {
+        command.env(GIT_WORK_TREE_ENV, workdir);
+    }
+    crate::repository::apply_subprocess_repository_selection(command);
+    Ok(())
+}
+
 pub(crate) fn scrub_repository_location_without_selection(command: &mut Command) {
     for name in REPOSITORY_LOCATION_VARIABLES {
         command.env_remove(name);

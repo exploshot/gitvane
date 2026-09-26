@@ -1,5 +1,5 @@
 CREATE TABLE local_pull_request_projection_next (
-    generation INTEGER PRIMARY KEY AUTOINCREMENT,
+    generation INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     repository_identity TEXT NOT NULL,
     local_pull_request_id TEXT NOT NULL,
     title TEXT NOT NULL,

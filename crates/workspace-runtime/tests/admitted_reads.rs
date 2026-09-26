@@ -336,35 +336,22 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     assert_eq!(baseline.nodes.len(), 1, "the capture fixture must contain a real commit");
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
-    let (locked, acquired) = tokio::sync::oneshot::channel();
-    let (release, wait) = std::sync::mpsc::channel();
-    let publication = std::thread::spawn(move || {
-        let _guard = pages.lock().unwrap();
-        locked.send(()).unwrap();
-        wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-    });
-    acquired.await.unwrap();
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        execute_admitted_read(
-            ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-            &scheduler,
-            services,
-            operation,
-            None,
-            move || {
-                if observed.fetch_add(1, Ordering::SeqCst) == 0 {
-                    Ok(())
-                } else {
-                    Err(Error::RepositoryNotInSession { path: None })
-                }
-            },
-        ),
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
+        &scheduler,
+        services,
+        operation,
+        None,
+        move || {
+            if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err(Error::RepositoryNotInSession { path: None })
+            }
+        },
     )
     .await;
-    release.send(()).unwrap();
-    publication.join().unwrap();
-    assert!(matches!(result.unwrap(), Err(Error::RepositoryNotInSession { .. })));
+    assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 

@@ -21,13 +21,14 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 10] = [
+const CHOKEPOINTS: [&str; 11] = [
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
     "run_custom_repository_mutation",
+    "run_custom_repository_identity_mutation",
     "run_repository_stack_mutation",
     "run_resumable_repository_stack_mutation",
     "run_repository_transport",
@@ -103,8 +104,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 38;
-const TYPED_READ_COMMANDS: usize = 25;
+const READ_REGISTRY_COMMANDS: usize = 39;
+const TYPED_READ_COMMANDS: usize = 26;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const CLI_TYPED_READ_COMMANDS: usize = 9;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
@@ -154,6 +155,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
     "RemoveRemote",
     "RenameRemote",
 ];
+const CUSTOM_ADMITTED_MUTATIONS: [&str; 1] = ["MergeLocalPullRequest"];
 const IPC_TRANSPORT_VARIANTS: [&str; 4] =
     ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];
 const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "PushRefspec"];
@@ -1874,7 +1876,7 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         });
         let calls = EngineScan::of_block(block);
         let wrapper = if name == MERGE_LOCAL_PULL_REQUEST_COMMAND {
-            "run_repository_mutation"
+            "run_custom_repository_identity_mutation"
         } else {
             "run_custom_repository_mutation"
         };
@@ -3052,7 +3054,9 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         .collect();
     assert_eq!(
         variants.len(),
-        MUTATION_REGISTRY_COMMANDS + CLI_DAEMON_ONLY_MUTATIONS.len(),
+        MUTATION_REGISTRY_COMMANDS
+            + CLI_DAEMON_ONLY_MUTATIONS.len()
+            + CUSTOM_ADMITTED_MUTATIONS.len(),
         "mutation registry must contain the reviewed mutation family"
     );
     assert!(variants.contains(SET_BRANCH_UPSTREAM_OPERATION));
@@ -3123,11 +3127,18 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         }
     }
     let cli_daemon_only: BTreeSet<_> = variants.difference(&operations).cloned().collect();
-    assert_eq!(cli_daemon_only.len(), CLI_DAEMON_ONLY_MUTATIONS.len());
+    assert_eq!(
+        cli_daemon_only.len(),
+        CLI_DAEMON_ONLY_MUTATIONS.len() + CUSTOM_ADMITTED_MUTATIONS.len()
+    );
     assert!(variants.len() > cli_daemon_only.len());
     assert_eq!(
         cli_daemon_only,
-        CLI_DAEMON_ONLY_MUTATIONS.iter().map(|name| (*name).to_owned()).collect()
+        CLI_DAEMON_ONLY_MUTATIONS
+            .iter()
+            .chain(CUSTOM_ADMITTED_MUTATIONS.iter())
+            .map(|name| (*name).to_owned())
+            .collect()
     );
     assert_eq!(covered.len(), MUTATION_REGISTRY_COMMANDS);
     covered

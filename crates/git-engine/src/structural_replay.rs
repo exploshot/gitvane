@@ -107,8 +107,14 @@ fn resolve_merge_conflicts_with_checkout(
     let mut checkout = CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for (path, mut entry, bytes) in resolutions {
+        entry.id = repository.blob(&bytes).map_err(|error| git_err(OPERATION, error))?;
+        entry.file_size = u32::try_from(bytes.len())
+            .map_err(|_| Error::Validation { reason: STRUCTURAL_FILE_TOO_LARGE.to_string() })?;
         entry.flags &= !INDEX_STAGE_MASK;
-        index.add_frombuffer(&entry, &bytes).map_err(|error| git_err(OPERATION, error))?;
+        index
+            .conflict_remove(std::path::Path::new(&path))
+            .map_err(|error| git_err(OPERATION, error))?;
+        index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
         checkout.path(path.as_str());
         paths.push(path);
     }

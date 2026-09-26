@@ -682,7 +682,7 @@ pub fn render_stock_log(
     {
         return Err(invalid("invalid log rendering selection"));
     }
-    let end = start.checked_add(commits.len()).ok_or_else(|| invalid("log rendering overflow"))?;
+    start.checked_add(commits.len()).ok_or_else(|| invalid("log rendering overflow"))?;
     let repo = open_repository(repo_path)?;
     let mut options = vec!["--no-decorate".to_owned()];
     if oneline {
@@ -693,12 +693,7 @@ pub fn render_stock_log(
         let command = git_log_command(&repo, &options, commits, &[], &LogFilter::default())?;
         return render_log_slice(command, commits, 0, graph, oneline);
     }
-    let window = end.checked_add(1).ok_or_else(|| invalid("log rendering overflow"))?;
-    options.extend([
-        "--graph".to_owned(),
-        TOPO_ORDER_OPTION.to_owned(),
-        format!("--max-count={window}"),
-    ]);
+    options.extend(["--graph".to_owned(), TOPO_ORDER_OPTION.to_owned()]);
     let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
     render_log_slice(command, commits, start, graph, oneline)
 }
@@ -1159,6 +1154,9 @@ fn well_formed_commits(commits: &[String]) -> bool {
 
 impl PagePlan {
     fn for_position(walk: &LogWalk<'_>, position: &StreamedLogPosition) -> Result<Self, Error> {
+        if walk.filter.until.is_some() {
+            return Ok(Self::Replay);
+        }
         match (position.index, &position.walk, walk.graph) {
             (0, _, false) => {
                 let mut unique = HashSet::new();
@@ -1329,6 +1327,12 @@ impl<'a> DatedScan<'a> {
 
     fn visit(&mut self, oid: Oid, time: i64, parents: Vec<Oid>) -> Result<Scan, Error> {
         if self.seen.contains_key(&oid) {
+            self.queue.remove(&oid);
+            for parent in &parents {
+                if self.known.insert(*parent) {
+                    self.queue.push(*parent);
+                }
+            }
             return Ok(Scan::Continue);
         }
         if !self.queue.remove(&oid) {

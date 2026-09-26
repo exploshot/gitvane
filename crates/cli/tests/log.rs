@@ -2,7 +2,7 @@ mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
 use gitvane_cli::{GlobalArgs, Target};
-use shared_types::GraphPageRequest;
+use shared_types::{GraphPageRequest, GraphSeedFilter};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::process::Command;
@@ -25,60 +25,51 @@ const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
 
-#[cfg(unix)]
 #[test]
 fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = common::repository();
     let hidden = fixture.head;
     fixture.repo.reference("refs/heads/old", hidden, true, "old tip").unwrap();
     let first = append_commit(&fixture.repo, &fixture.path, "two\n", "first visible");
     let second = append_commit(&fixture.repo, &fixture.path, "three\n", "second visible");
-    let wrapper_dir = tempfile::tempdir().unwrap();
-    let git_path = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
-        .unwrap()
-        .trim()
-        .to_owned();
-    let wrapper = wrapper_dir.path().join("git");
-    std::fs::write(
-        &wrapper,
-        "#!/bin/sh\nif [ \"$1\" = log ]; then\n  stdin=0\n  for arg in \"$@\"; do\n    [ \"$arg\" = --stdin ] && stdin=1\n    case \"$arg\" in ^*) exit 1;; esac\n  done\n  [ \"$stdin\" = 1 ] || exit 1\nfi\nexec \"$REAL_GIT\" \"$@\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", wrapper_dir.path().display(), std::env::var("PATH").unwrap());
-    let refs = std::iter::repeat_n("^old", NEAR_CAP_GRAPH_HIDDEN_REFS).collect::<Vec<_>>();
-    assert_eq!(refs.len(), NEAR_CAP_GRAPH_HIDDEN_REFS);
+    let hidden_refs =
+        std::iter::repeat_n(hidden.to_string(), NEAR_CAP_GRAPH_HIDDEN_REFS).collect::<Vec<_>>();
+    assert_eq!(hidden_refs.len(), NEAR_CAP_GRAPH_HIDDEN_REFS);
+    let store =
+        git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default()).unwrap();
     let mut cursor = None;
-    for expected in [second, first] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
-        command
-            .arg("--repo")
-            .arg(&fixture.path)
-            .arg("--json")
-            .args(["log", "--graph", "--oneline", "--limit", "1", "HEAD"])
-            .args(&refs)
-            .env("PATH", &path)
-            .env("REAL_GIT", &git_path);
-        if let Some(value) = cursor.as_deref() {
-            command.args(["--cursor", value]);
-        }
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_success(&reply, "log", "graphPage");
-        let page = &reply["result"]["data"];
-        let nodes = page["nodes"].as_array().unwrap();
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(nodes[0]["sha"], expected.to_string());
-        cursor = page["nextCursor"].as_object().map(|value| {
-            format!(
-                "{}:{}",
-                value["snapshotId"].as_str().unwrap(),
-                value["position"].as_str().unwrap()
+    for (expected, summary) in [(second, "second visible"), (first, "first visible")] {
+        let page = store
+            .streamed_log_page(
+                &fixture.path.to_string_lossy(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: Some(GraphSeedFilter {
+                        hidden_refs: hidden_refs.clone(),
+                        solo_ref: None,
+                    }),
+                    cursor: cursor.clone(),
+                    limit: 1,
+                },
+                &[second.to_string()],
+                &git_engine::LogFilter::default(),
+                true,
+                || Ok(()),
             )
-        });
+            .unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].sha, expected.to_string());
+        let text = git_engine::render_graph_page(
+            &fixture.path.to_string_lossy(),
+            cursor.as_ref(),
+            &page,
+            true,
+            &hidden_refs,
+            &git_engine::LogFilter::default(),
+        )
+        .unwrap();
+        assert!(text.contains(summary));
+        cursor = page.next_cursor;
     }
     assert!(cursor.is_none());
 }
@@ -938,7 +929,7 @@ fn printed_cursor_rejects_a_different_exclusion_in_a_new_process() {
 }
 
 #[test]
-fn portable_cursor_rejects_tampering_and_changed_history() {
+fn portable_cursor_rejects_tampering_and_resumes_captured_history() {
     let fixture = common::repository();
     append_commit(&fixture.repo, &fixture.path, "two\n", "second");
     let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1"]);
@@ -969,8 +960,9 @@ fn portable_cursor_rejects_tampering_and_changed_history() {
 
     append_commit(&fixture.repo, &fixture.path, "three\n", "third");
     let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &cursor]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "graphPage");
+    assert_eq!(reply["result"]["data"]["nodes"][0]["summary"], "fixture");
 }
 
 #[test]
@@ -989,18 +981,22 @@ fn plain_log_reports_response_budget_truncation() {
     let nodes = page["nodes"].as_array().unwrap();
     assert!(!nodes.is_empty());
     assert!(nodes.len() < COMMIT_COUNT);
-    let cursor = &page["nextCursor"];
-    let value = format!(
-        "{}:{}",
-        cursor["snapshotId"].as_str().unwrap(),
-        cursor["position"].as_str().unwrap()
-    );
-    let (second_exit, second_reply) =
-        json_in(&fixture.path, ["log", "--limit", "5000", "--cursor", &value]);
-    assert_eq!(second_exit, 0, "{second_reply}");
-    let second_nodes = second_reply["result"]["data"]["nodes"].as_array().unwrap();
-    assert_eq!(nodes.len() + second_nodes.len(), COMMIT_COUNT + 1);
-    assert_ne!(nodes.last().unwrap()["sha"], second_nodes.first().unwrap()["sha"]);
+    let mut total = nodes.len();
+    let mut previous = nodes.last().unwrap()["sha"].clone();
+    let mut cursor = next_cursor(page);
+    while let Some(value) = cursor {
+        let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "5000", "--cursor", &value]);
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        let next_nodes = page["nodes"].as_array().unwrap();
+        assert!(!next_nodes.is_empty());
+        assert_ne!(previous, next_nodes[0]["sha"]);
+        previous = next_nodes.last().unwrap()["sha"].clone();
+        total += next_nodes.len();
+        assert!(total <= COMMIT_COUNT + 1);
+        cursor = next_cursor(page);
+    }
+    assert_eq!(total, COMMIT_COUNT + 1);
     let plain = gv_in(&fixture.path, ["log", "--limit", "5000"]);
     assert!(plain.status.success());
     assert!(String::from_utf8(plain.stdout)

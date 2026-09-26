@@ -21,7 +21,7 @@ const LANE_COMMITS: usize = 8;
 const MIN_LANE_PAGES: usize = 3;
 const LANE_FEATURE: &str = "feature";
 const LANE_HIDDEN: &str = "^old";
-const LANE_UNTIL: &str = "--until=2031-01-01";
+const LANE_UNTIL: &str = "--until=2028-01-05";
 
 #[test]
 fn log_does_not_clone_the_branch_collection_for_decorations() {
@@ -1174,16 +1174,45 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
 }
 
 #[test]
-fn graph_log_with_until_refuses_to_resume_its_cursor() {
+fn graph_log_with_until_resumes_and_matches_git() {
     let fixture = common::repository();
     let lanes = lanes(&fixture);
     let args = ["log", "--graph", LANE_UNTIL, "--limit", "1", lanes.branch.as_str()];
-    let (exit, reply) = json_in(&fixture.path, args);
-    assert_eq!(exit, 0, "{reply}");
-    let cursor = next_cursor(&reply["result"]["data"]).unwrap();
-    let mut resumed = args.to_vec();
-    resumed.extend(["--cursor", cursor.as_str()]);
-    let (exit, reply) = json_in(&fixture.path, &resumed);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
+    let expected =
+        git_log_shas(&fixture.path, &["--topo-order", LANE_UNTIL, lanes.branch.as_str()]);
+    assert!(expected.len() > 1);
+    let mut actual = Vec::new();
+    let mut cursor = None;
+    loop {
+        let mut page_args = args.to_vec();
+        if let Some(value) = cursor.as_deref() {
+            page_args.extend(["--cursor", value]);
+        }
+        let (exit, reply) = json_in(&fixture.path, &page_args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        let skip = format!("--skip={}", actual.len());
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "--no-decorate", "--graph", LANE_UNTIL, "--max-count=1"])
+            .arg(&skip)
+            .arg(lanes.branch.as_str())
+            .output()
+            .unwrap();
+        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+        let rendered = gv_in(&fixture.path, &page_args);
+        assert!(rendered.status.success(), "{}", String::from_utf8_lossy(&rendered.stderr));
+        assert!(rendered.stdout.starts_with(&stock.stdout));
+        actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+        assert_eq!(actual, expected[..actual.len()]);
+        cursor = next_cursor(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(actual, expected);
 }

@@ -26,7 +26,8 @@ const ALICE: &str = "Alice";
 const BOB: &str = "Bob";
 const DEEP_PAGE_LIMIT: u32 = 2;
 const MIN_DEEP_PAGES: usize = 3;
-const FRONTIER_OVERFLOW_DETAIL: &str = "log walk frontier exceeds the cursor budget";
+const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
+const MAX_TEST_SEEN: usize = 256;
 
 struct Fixture {
     directory: TempDir,
@@ -1316,6 +1317,42 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     assert_eq!(page_shas(&second), expected[1..2]);
 }
 
+#[test]
+fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
+    const TIP_COUNT: usize = 1_026;
+    let fixture = Fixture::new();
+    let positive = (0..TIP_COUNT)
+        .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), TIP_COUNT);
+    let case = LogCase {
+        positive,
+        hidden: Vec::new(),
+        filter: LogFilter::default(),
+        commits: TIP_COUNT,
+    };
+    let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(expected.len(), TIP_COUNT);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        true,
+        first.next_cursor,
+        256,
+    ));
+    assert_eq!(actual, expected);
+}
+
 fn collect_streamed(
     store: &GraphPageStore,
     fixture: &Fixture,
@@ -1879,6 +1916,9 @@ fn counted_dated_page_worker() {
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     let cursor = first.next_cursor.unwrap();
+    let state = cursor_state(&cursor);
+    assert!(state["walk"].get("dated").is_some());
+    assert!(state["walk"]["dated"]["seen"].as_array().unwrap().len() <= MAX_TEST_SEEN);
     let frontier = frontier_queue(&cursor).len();
     assert_eq!(frontier, 1);
     let directory = tempfile::tempdir().unwrap();
@@ -2033,6 +2073,9 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     assert!(first.next_cursor.is_some());
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -2046,7 +2089,7 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
 }
 
 #[test]
-fn frontier_over_the_cursor_budget_is_a_typed_error() {
+fn frontier_over_the_cursor_budget_replays_to_completion() {
     let fixture = Fixture::new();
     let left = fixture.commit(0, &[], "left");
     let right = fixture.commit(0, &[], "right");
@@ -2058,9 +2101,22 @@ fn frontier_over_the_cursor_budget_is_a_typed_error() {
     assert_eq!(positive.len(), GRAPH_SEED_TIP_BUDGET);
     let case = LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: 0 };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let result = case_page(&store, &fixture, &case, false, None, 1);
-    assert!(matches!(
-        result,
-        Err(Error::GraphCursorRejected { detail, .. }) if detail == FRONTIER_OVERFLOW_DETAIL
+    let expected: Vec<String> =
+        git_log_output(&fixture, &["--format=%H"], &case).lines().map(str::to_owned).collect();
+    assert_eq!(expected.len(), GRAPH_SEED_TIP_BUDGET + 2);
+    let case = LogCase { commits: expected.len(), ..case };
+    let first = case_page(&store, &fixture, &case, false, None, 1).unwrap();
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        false,
+        first.next_cursor,
+        2_048,
     ));
+    assert_eq!(actual, expected);
 }

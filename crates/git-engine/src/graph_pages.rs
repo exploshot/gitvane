@@ -47,7 +47,8 @@ const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v9";
-const MAX_FRONTIER_COMMITS: usize = MAX_SEED_TIPS;
+const MAX_FRONTIER_COMMITS: usize = 1_024;
+const MAX_DATED_SEEN_COMMITS: usize = 256;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
@@ -69,7 +70,6 @@ const WALK_RECORD_SEPARATOR: char = ' ';
 const MERGE_BASE_COMMAND: &str = "merge-base";
 const INDEPENDENT_OPTION: &str = "--independent";
 const UNKNOWN_WALK_RECORD: &str = "log walk left the resumable frontier";
-const FRONTIER_OVERFLOW: &str = "log walk frontier exceeds the cursor budget";
 const PHASE_OVERLAP: &str = "topological walk crosses an excluded history";
 const WALK_INCOMPLETE: &str = "log walk ended before the page boundary";
 const MISSING_WALK_STATE: &str = "log cursor carries no walk state";
@@ -98,6 +98,7 @@ struct StreamedLogPosition {
 enum ResumeWalk {
     Dated(DatedWalk),
     Topo(TopoWalk),
+    Replay,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -496,7 +497,22 @@ fn log_commit_order_window(
     graph: bool,
     count: usize,
 ) -> Result<Vec<Oid>, Error> {
+    log_commit_order_window_at(repo, positive_refs, hidden_refs, filter, graph, 0, count)
+}
+
+fn log_commit_order_window_at(
+    repo: &Repository,
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+    graph: bool,
+    skip: usize,
+    count: usize,
+) -> Result<Vec<Oid>, Error> {
     let mut options = vec!["--format=%H".to_owned(), format!("--max-count={count}")];
+    if skip > 0 {
+        options.push(format!("--skip={skip}"));
+    }
     if graph {
         options.push(TOPO_ORDER_OPTION.to_owned());
     }
@@ -779,6 +795,7 @@ enum TopoPhase {
 enum PagePlan {
     Dated(DatedWalk),
     Topo { stack: Vec<String>, root: bool },
+    Replay,
 }
 
 #[derive(Default)]
@@ -811,9 +828,11 @@ impl ResumeWalk {
         match self {
             Self::Dated(dated) => {
                 well_formed_commits(&dated.queue)
+                    && dated.seen.len() <= MAX_DATED_SEEN_COMMITS
                     && dated.seen.iter().all(|(oid, _)| crate::validation::is_canonical_oid(oid))
             }
             Self::Topo(topo) => well_formed_commits(&topo.stack),
+            Self::Replay => true,
         }
     }
 }
@@ -842,6 +861,7 @@ impl PagePlan {
             (_, Some(ResumeWalk::Topo(topo)), true) => {
                 Ok(Self::Topo { stack: topo.stack.clone(), root: false })
             }
+            (_, Some(ResumeWalk::Replay), _) => Ok(Self::Replay),
             _ => Err(unresumable(walk.snapshot_id, MISSING_WALK_STATE)),
         }
     }
@@ -1013,19 +1033,19 @@ impl<'a> DatedScan<'a> {
         Ok(Scan::Stop)
     }
 
-    fn resume(self) -> Result<Option<DatedWalk>, Error> {
+    fn resume(self) -> Result<Option<ResumeWalk>, Error> {
         let queue = self.boundary.ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
         if !self.has_more {
             return Ok(None);
         }
-        if queue.len() > MAX_FRONTIER_COMMITS {
-            return Err(unresumable(self.snapshot_id, FRONTIER_OVERFLOW));
-        }
         let seen = self.seen.into_iter().chain(self.popped).collect::<Vec<_>>();
-        Ok(Some(DatedWalk {
+        if queue.len() > MAX_FRONTIER_COMMITS || seen.len() > MAX_DATED_SEEN_COMMITS {
+            return Ok(Some(ResumeWalk::Replay));
+        }
+        Ok(Some(ResumeWalk::Dated(DatedWalk {
             queue,
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
-        }))
+        })))
     }
 }
 
@@ -1035,7 +1055,7 @@ fn advance_dated<F>(
     last: Oid,
     has_more: bool,
     checkpoint: &mut F,
-) -> Result<Option<DatedWalk>, Error>
+) -> Result<Option<ResumeWalk>, Error>
 where
     F: FnMut() -> Result<(), Error>,
 {
@@ -1057,7 +1077,7 @@ fn advance_dated_records(
     records: &[(Oid, i64, Vec<Oid>)],
     last: Oid,
     has_more: bool,
-) -> Result<Option<DatedWalk>, Error> {
+) -> Result<Option<ResumeWalk>, Error> {
     let mut scan = DatedScan::new(snapshot_id, state, last, has_more)?;
     for (oid, time, parents) in records {
         if let Scan::Stop = scan.visit(*oid, *time, parents.clone())? {
@@ -1206,9 +1226,6 @@ fn next_topo_stack(
     if next.is_empty() {
         return Err(unresumable(walk.snapshot_id, WALK_INCOMPLETE));
     }
-    if next.len() > MAX_FRONTIER_COMMITS {
-        return Err(unresumable(walk.snapshot_id, FRONTIER_OVERFLOW));
-    }
     Ok(TopoWalk { stack: next })
 }
 
@@ -1219,7 +1236,7 @@ fn advance_topo<F>(
     last: Oid,
     has_more: bool,
     checkpoint: &mut F,
-) -> Result<Option<TopoWalk>, Error>
+) -> Result<Option<ResumeWalk>, Error>
 where
     F: FnMut() -> Result<(), Error>,
 {
@@ -1234,7 +1251,12 @@ where
     if !has_more {
         return Ok(None);
     }
-    next_topo_stack(walk, stack, *boundary_phase, &records).map(Some)
+    let next = next_topo_stack(walk, stack, *boundary_phase, &records)?;
+    if next.stack.len() > MAX_FRONTIER_COMMITS {
+        Ok(Some(ResumeWalk::Replay))
+    } else {
+        Ok(Some(ResumeWalk::Topo(next)))
+    }
 }
 
 fn parse_walk_record(buffer: &[u8]) -> Result<(Oid, i64, Vec<Oid>), Error> {
@@ -1464,6 +1486,15 @@ impl GraphPageStore {
                 }
                 oids
             }
+            PagePlan::Replay => log_commit_order_window_at(
+                walk.repo,
+                walk.starts,
+                walk.hidden,
+                walk.filter,
+                walk.graph,
+                position.index,
+                count,
+            )?,
         };
         if position.index > 0 && oids.is_empty() {
             return Err(invalid("log cursor exceeds the revision walk"));
@@ -1559,7 +1590,7 @@ impl GraphPageStore {
                 } else {
                     advance_dated(walk, dated, last, has_more, checkpoint)?
                 };
-                next.map(ResumeWalk::Dated)
+                next
             }
             (Some((row, last)), PagePlan::Topo { stack, .. }) if has_more || resumed => {
                 let phase = phase_rows
@@ -1570,8 +1601,8 @@ impl GraphPageStore {
                     .get(..=phase)
                     .ok_or_else(|| invalid("log page phase is out of range"))?;
                 advance_topo(walk, stack, touched, last, has_more, checkpoint)?
-                    .map(ResumeWalk::Topo)
             }
+            (Some(_), PagePlan::Replay) if has_more => Some(ResumeWalk::Replay),
             _ => None,
         };
         Ok(StreamedPageBody {

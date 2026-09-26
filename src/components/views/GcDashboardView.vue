@@ -11,13 +11,14 @@ import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryStore } from '@/stores/repository'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_COPY } from '@/constants/copy'
-import { AFTERNOON_END_HOUR, CLOCK_REFRESH_MS, DATE_FORMAT, HOUR_FORMAT, HOUR_LOCALE, MORNING_END_HOUR } from '@/constants/shell'
+import { UI_LOCALE } from '@/constants/locale'
+import { AFTERNOON_END_HOUR, CLOCK_REFRESH_MS, DATE_FORMAT, HOUR_FORMAT, MORNING_END_HOUR } from '@/constants/shell'
 
 const { openRepository, opening, error } = useOpenRepository()
 const repository = useRepositoryStore()
 const now = ref(new Date())
-const dateFormatter = new Intl.DateTimeFormat(undefined, DATE_FORMAT)
-const hourFormatter = new Intl.DateTimeFormat(HOUR_LOCALE, HOUR_FORMAT)
+const dateFormatter = new Intl.DateTimeFormat(UI_LOCALE, DATE_FORMAT)
+const hourFormatter = new Intl.DateTimeFormat(UI_LOCALE, HOUR_FORMAT)
 const date = computed(() => dateFormatter.format(now.value))
 const greeting = computed(() => {
   const hour = Number(hourFormatter.format(now.value))

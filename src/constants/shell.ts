@@ -10,7 +10,6 @@ export const AFTERNOON_END_HOUR = 18
 export const CLOCK_REFRESH_MS = 60_000
 export const DATE_FORMAT = { weekday: 'long', day: 'numeric', month: 'long' } as const
 export const OPENED_DATE_FORMAT = { day: 'numeric', month: 'short' } as const
-export const HOUR_LOCALE = 'en'
 export const HOUR_FORMAT = { hour: 'numeric', hourCycle: 'h23' } as const
 
 export interface RailDestination {

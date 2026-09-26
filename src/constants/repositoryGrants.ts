@@ -1,7 +1,9 @@
+import { UI_LOCALE } from '@/constants/locale'
+
 export const GRANT_DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
 export function formatGrantedAt(unixSeconds: number): string {
-  return new Intl.DateTimeFormat(undefined, GRANT_DATE_FORMAT).format(new Date(unixSeconds * 1000))
+  return new Intl.DateTimeFormat(UI_LOCALE, GRANT_DATE_FORMAT).format(new Date(unixSeconds * 1000))
 }
 
 export const REPOSITORY_GRANTS_COPY = {

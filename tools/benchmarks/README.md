@@ -1,5 +1,19 @@
 # Phase 2 native benchmarks (NGG-37)
 
+## Remote Tailscale latency (NGG-264)
+
+On a Linux client joined to the tailnet, configure the live SSH fixture variables
+listed in `crates/providers/remote/tests/live_remote.rs`. Point
+`GITVANE_LIVE_SSH_HOST` at the Tailscale peer and use a release daemon bundle.
+Build the ignored `live_remote` test binary through the remote Dagger engine with
+`make remote-live-testbin REMOTE_LIVE_TEST=live_remote`, then run
+`tools/benchmarks/remote-tailscale-latency <exported-test-binary>`.
+The runner checks `tailscale ping`, takes 100 commit graph and 100 status RPC
+samples on an authenticated session, and requires each operation to measure
+p50 below 50 ms and p99 below 200 ms. Record the peer, client, commit, daemon
+build, and complete command output when claiming acceptance. Loopback VM
+figures do not establish the Tailscale budget.
+
 Generate disposable fixtures outside the checkout; the destination must not exist:
 
 ```sh

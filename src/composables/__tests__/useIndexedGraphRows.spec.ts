@@ -14,31 +14,31 @@ const backendLayout = [
 const indexedLayout = new Map(backendLayout.map((row, index) => [index, row]))
 
 describe('WIP lanes in both graph renderers', () => {
-  it('gives each worktree its own dashed lane branching from the shared HEAD', () => {
+  it('places each WIP directly above its HEAD in the same lane', () => {
     const commits = [childCommit, rootCommit]
     const groups: WorktreeRowGroup[] = [{ commitPosition: 0, worktrees: trees }]
     const mapping = buildIndexedRowMapping(groups)
     const variants = [graphDisplayRows(commits, new Map(), trees, backendLayout).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, indexedLayout)]
-    expect(variants).toHaveLength(2)
+    let renderedRows = 0
     for (const rows of variants) {
+      renderedRows += rows.length
       expect(rows).toHaveLength(commits.length + trees.length)
       const head = rows.find(row => row.sha === childCommit.sha)!
       const wips = rows.filter(row => row.worktree)
       expect(wips).toHaveLength(trees.length)
-      expect(new Set([...wips.map(row => row.lane), head.lane]).size).toBe(3)
+      expect(wips.every(row => row.lane === head.lane && row.row < head.row)).toBe(true)
       for (const wip of wips) expect(wip.edges).toEqual([{ parentSha: head.sha, parentRow: head.row, parentLane: head.lane }])
     }
+    expect(renderedRows).toBeGreaterThan(0)
   })
 
-  it('renders a sparse resolved HEAD outside the loaded window at its own row without inventing an edge', () => {
+  it('waits for the HEAD lane before drawing a sparse WIP node', () => {
     const groups: WorktreeRowGroup[] = [{ commitPosition: 50, worktrees: trees }]
     const mapping = buildIndexedRowMapping(groups)
     const rows = indexedGraphRows([[700, rootCommit]], mapping, new Map([[700, backendLayout[1]!]]))
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(1)
     const wips = rows.filter(row => row.worktree)
-    expect(wips).toHaveLength(2)
-    expect(wips.every(row => row.edges.length === 0)).toBe(true)
-    expect(wips.map(row => row.row).sort()).toEqual([50, 51])
+    expect(wips).toHaveLength(0)
     expect(rows.find(row => row.sha === rootCommit.sha)?.row).toBe(702)
   })
 
@@ -57,12 +57,14 @@ it('does not push the primary commit lane into overflow when many worktrees exis
   const groups: WorktreeRowGroup[] = [{ commitPosition: 0, worktrees }]
   const mapping = buildIndexedRowMapping(groups)
   const variants = [graphDisplayRows(commits, new Map(), worktrees, backendLayout).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, indexedLayout)]
-  expect(variants).toHaveLength(2)
+  let renderedRows = 0
   for (const rows of variants) {
+    renderedRows += rows.length
     expect(rows.filter(row => row.worktree)).toHaveLength(worktrees.length)
     expect(rows.find(row => row.sha === childCommit.sha)?.lane).toBe(0)
     expect(rows.find(row => row.sha === rootCommit.sha)?.lane).toBe(0)
   }
+  expect(renderedRows).toBeGreaterThan(0)
 })
 
 it('keeps an edge to a parent in the adjacent unloaded range', () => {
@@ -77,7 +79,7 @@ it('keeps an edge to a parent in the adjacent unloaded range', () => {
   expect(countCommitGraphLanes([{ ...first[0]!, edges: [{ parentSha: rootCommit.sha, parentLane: 1, parentRow: 1 }] }])).toBe(2)
 })
 
-it('reuses WIP lanes across disjoint groups regardless of worktree array order', () => {
+it('uses each HEAD lane across disjoint worktree groups', () => {
   const headA = { path: '/a', headOid: childCommit.sha, branchName: null, changeCount: 1, isCurrent: false }
   const headB = { path: '/b', headOid: childCommit.sha, branchName: null, changeCount: 1, isCurrent: false }
   const headC = { path: '/c', headOid: rootCommit.sha, branchName: null, changeCount: 1, isCurrent: false }
@@ -90,6 +92,7 @@ it('reuses WIP lanes across disjoint groups regardless of worktree array order',
   const wips = rows.filter(row => row.worktree)
   expect(wips).toHaveLength(3)
   const laneByPath = new Map(wips.map(row => [row.sha.slice('worktree:'.length), row.lane]))
-  expect(laneByPath.get('/a')).not.toBe(laneByPath.get('/b'))
-  expect(laneByPath.get('/c')).toBe(Math.min(laneByPath.get('/a')!, laneByPath.get('/b')!))
+  expect(laneByPath.get('/a')).toBe(rows.find(row => row.sha === childCommit.sha)?.lane)
+  expect(laneByPath.get('/b')).toBe(rows.find(row => row.sha === childCommit.sha)?.lane)
+  expect(laneByPath.get('/c')).toBe(rows.find(row => row.sha === rootCommit.sha)?.lane)
 })

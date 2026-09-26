@@ -1,0 +1,138 @@
+use crate::repository_scope::RepositoryAdmission;
+use rustix::fs::{flock, open, openat, FlockOperation, Mode, OFlags};
+use rustix::io::Errno;
+use shared_errors::{Error, Result};
+use shared_types::agent_lease::{
+    decode_agent_lease_advisory, AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES,
+};
+use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
+use std::fs::File;
+use std::io::{Read, Write};
+
+const ADVISORY: &str = "gitvane-lease.json";
+const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
+const STOP_REQUEST: &str = "gitvane-lease-stop";
+const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
+const STOP_REQUEST_BYTES: usize = 32;
+
+pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
+    let directory = directory(admission)?;
+    let owner = match openat(
+        &directory,
+        OWNER_LOCK,
+        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => File::from(descriptor),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(unavailable()),
+    };
+    if !owner.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    match flock(&owner, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => return Ok(None),
+        Err(Errno::WOULDBLOCK) => {}
+        Err(_) => return Err(unavailable()),
+    }
+    let descriptor = match openat(
+        &directory,
+        ADVISORY,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => descriptor,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(unavailable()),
+    };
+    let file = File::from(descriptor);
+    if !file.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_AGENT_LEASE_ADVISORY_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    let advisory = decode_agent_lease_advisory(&bytes).map_err(|_| unavailable())?;
+    if advisory.worktree_path() != admission.canonical().to_str().ok_or_else(unavailable)? {
+        return Err(unavailable());
+    }
+    let status = match advisory.status() {
+        AgentLeaseAdvisoryStatus::Active => AgentLeaseStatus::Active,
+        AgentLeaseAdvisoryStatus::Expired => AgentLeaseStatus::Expired,
+        AgentLeaseAdvisoryStatus::Broken => AgentLeaseStatus::Broken,
+        AgentLeaseAdvisoryStatus::OwnerClosed => AgentLeaseStatus::OwnerClosed,
+        AgentLeaseAdvisoryStatus::Draining => AgentLeaseStatus::Draining,
+    };
+    Ok(Some(AgentWorktreeLease {
+        lease_id: advisory.lease_id().to_owned(),
+        worktree_path: advisory.worktree_path().to_owned(),
+        owner: advisory.owner().to_owned(),
+        task_id: advisory.task_id().to_owned(),
+        remaining_ms: 0,
+        status,
+    }))
+}
+
+pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
+    let directory = directory(admission)?;
+    let descriptor = openat(
+        &directory,
+        STOP_REQUEST,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| unavailable())?;
+    let mut file = File::from(descriptor);
+    if !file.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| unavailable())?;
+    file.set_len(0).map_err(|_| unavailable())?;
+    file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
+    file.sync_all().map_err(|_| unavailable())
+}
+
+pub fn worker_stop_requested(admission: &RepositoryAdmission, lease_id: &str) -> Result<bool> {
+    let directory = directory(admission)?;
+    let descriptor = match openat(
+        &directory,
+        STOP_REQUEST,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => descriptor,
+        Err(Errno::NOENT) => return Ok(false),
+        Err(_) => return Err(unavailable()),
+    };
+    let file = File::from(descriptor);
+    if !file.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => return Ok(false),
+        Err(_) => return Err(unavailable()),
+    }
+    let mut bytes = Vec::new();
+    file.take((STOP_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    Ok(bytes == lease_id.as_bytes())
+}
+
+fn directory(admission: &RepositoryAdmission) -> Result<File> {
+    let path = admission.canonical().to_str().ok_or_else(unavailable)?;
+    let directory = git_engine::worktree_metadata_directory(path)?;
+    let descriptor = open(
+        &directory,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| unavailable())?;
+    Ok(File::from(descriptor))
+}
+
+fn unavailable() -> Error {
+    Error::Validation { reason: STATE_UNAVAILABLE.to_owned() }
+}

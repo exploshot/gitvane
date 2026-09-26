@@ -23,6 +23,7 @@ export function useRepositoryCommands() {
   const pending = ref(false)
   const error = ref<string | null>(null)
   const notice = ref<string | null>(null)
+  const commitOutput = ref<string[]>([])
   const remotes = ref<RemoteEntry[]>([])
   const remotesLoading = ref(false)
   const pullOutcome = ref<PullOutcome | null>(null)
@@ -38,12 +39,12 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
-  async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean): Promise<boolean> {
+  async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false
     const scope = repository.activeTabId
     const original = repository.resolveTab(scope)
@@ -73,6 +74,7 @@ export function useRepositoryCommands() {
         if (epoch === requestEpoch) error.value = copy.invalid
         return false
       }
+      if (epoch === requestEpoch) onValid?.(result.data)
       const refreshed = await repository.refreshRepository(scope)
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed) { error.value = copy.refreshFailed; return true }
@@ -111,13 +113,17 @@ export function useRepositoryCommands() {
   // originating tab is gone; execute keeps its own epoch guards for the view.
   function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
     if (!message.trim() || !name.trim() || !email.trim() || stagedCount.value === 0 || amend && !repository.status?.headSha) return invalid()
+    commitOutput.value = []
     const date = new Date()
     const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }
     return execute(async path => {
       const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
       if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)
       return result
-    }, data => record(data) && validOid(data.commitOid))
+    }, data => record(data) && validOid(data.commitOid), data => {
+      if (!record(data)) return
+      commitOutput.value = [data.stdout, data.stderr].filter((value): value is string => typeof value === 'string' && value.length > 0)
+    })
   }
   function createBranch(branchName: string, startPoint: string): Promise<boolean> {
     if (!branchName.trim() || !startPoint.trim()) return invalid()
@@ -184,5 +190,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

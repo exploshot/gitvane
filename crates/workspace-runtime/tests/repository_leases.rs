@@ -462,6 +462,45 @@ fn revoked_release_reports_failure_closes_record_and_advances_fence() {
     assert_eq!(successor.grant().record().status(), agents::RepositoryLeaseStatus::Active);
 }
 
+#[cfg(feature = "lease-test-support")]
+struct RejectReleaseFrame;
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for RejectReleaseFrame {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn release_failure(
+        &self,
+        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    ) -> Option<LeaseError> {
+        (phase
+            == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+            .then_some(LeaseError::StateUnavailable)
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn revoked_release_reports_validation_when_record_write_needs_reconciliation() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope.clone(), &path).with_test_hook(Arc::new(RejectReleaseFrame));
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let first_fence = permit.grant().record().fence().get();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.remove_repository_grant(identity.as_str()).unwrap();
+
+    assert!(matches!(permit.release(), Err(LeaseError::AuthorityRefused)));
+
+    let successor_scope = Arc::new(RepositoryScope::default());
+    successor_scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let successor_backend = lease_backend(successor_scope, &path);
+    let record = successor_backend.current_record().unwrap().unwrap();
+    assert_eq!(record.status(), agents::RepositoryLeaseStatus::Released);
+    assert_eq!(record.fence().get(), first_fence);
+    let successor = successor_backend.try_acquire(request(&path)).unwrap();
+    assert!(successor.grant().record().fence().get() > first_fence);
+}
+
 #[test]
 fn substituted_admission_refuses_before_creating_lease_files() {
     let (_root, scope, path) = setup();

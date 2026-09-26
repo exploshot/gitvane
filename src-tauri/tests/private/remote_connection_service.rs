@@ -1,5 +1,5 @@
 use super::*;
-use crate::remote_connections::tests::{service_connector, service_window};
+use crate::remote_connections::tests::{service_connector, service_window, window};
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::RpcResponse;
 use std::time::Duration;
@@ -45,6 +45,86 @@ async fn read(service: &RemoteConnectionService, window: &RegisteredRemoteWindow
     };
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0].target_sha, "a".repeat(40));
+}
+
+async fn wait_for_event(
+    events: &crate::remote_connections::tests::Collected,
+    kind: &str,
+) -> serde_json::Value {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(event) =
+                events.lock().unwrap().iter().find(|event| event["event"]["type"] == kind).cloned()
+            {
+                break event;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
+    let registry = Arc::new(RemoteConnections::default());
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (connector, fixtures) =
+        service_connector(Arc::clone(&registry), 2, Arc::clone(&entered), Arc::clone(&release), 0)
+            .await;
+    assert_eq!(fixtures.len(), 2);
+    let service = RemoteConnectionService::with_connector(Handle::current(), registry, connector);
+    let (owner, events) = window();
+    let registered = service.insert(service.scope("main".into(), owner)).await.unwrap();
+    release.notify_one();
+    let first = service.connect(&registered, intent()).await.unwrap();
+    tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
+    let old_endpoint = first.repositories()[0].endpoint().to_owned();
+    read(&service, &registered, &old_endpoint).await;
+    let pid = std::fs::read_to_string(fixtures[0].root.path().join("launcher-pid")).unwrap();
+    let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
+    assert!(killed.success());
+    let reconnecting = wait_for_event(&events, "reconnecting").await;
+    assert_eq!(reconnecting["endpoint"].as_str(), Some(old_endpoint.as_str()));
+    tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
+    release.notify_one();
+    let reconnected = wait_for_event(&events, "reconnected").await;
+    let new_endpoint =
+        reconnected["event"]["catalog"]["repositories"][0]["endpoint"].as_str().unwrap();
+    assert_ne!(new_endpoint, old_endpoint);
+    assert!(service
+        .request(&registered, &old_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    read(&service, &registered, new_endpoint).await;
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
+}
+
+#[test]
+fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
+    let exit = RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport {
+        reason: super::super::REMOTE_LAUNCHER_EXITED,
+    });
+    assert!(observed_launcher_exit(&exit));
+    let failed_exit = RemoteConnectError::CleanupFailed {
+        primary: Box::new(exit),
+        cleanup: Box::new(RemoteConnectError::Exited {
+            phase: shared_errors::RemoteConnectPhase::Launch,
+            code: Some(125),
+        }),
+    };
+    assert!(observed_launcher_exit(&failed_exit));
+    let incomplete = RemoteConnectError::CleanupFailed {
+        primary: Box::new(failed_exit),
+        cleanup: Box::new(RemoteConnectError::Timeout {
+            phase: shared_errors::RemoteConnectPhase::Shutdown,
+        }),
+    };
+    assert!(!observed_launcher_exit(&incomplete));
 }
 
 #[tokio::test]
@@ -273,4 +353,25 @@ async fn close_registered_window_keeps_the_label_on_failure_and_removes_it_on_su
     assert!(service.0.windows.lock().unwrap().is_empty());
     service.shutdown().await.unwrap();
     foreign.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reload_release_retires_only_the_previous_window_identity() {
+    let service = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::new(RemoteConnections::default()),
+        refusing_connector(),
+    );
+    let registry = crate::remote_connections::RemoteWindowRegistry::default();
+    let old = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    registry.insert("main".to_owned(), old.clone()).unwrap();
+    assert!(registry.insert("main".to_owned(), old.clone()).is_err());
+    let released = registry.take_for_release("main").unwrap().unwrap();
+    assert!(released.0.stop.requested());
+    let current = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    registry.insert("main".to_owned(), current.clone()).unwrap();
+    service.close_window(&released).await.unwrap();
+    assert!(!current.0.stop.requested());
+    assert!(registry.get("main").is_ok());
+    service.shutdown().await.unwrap();
 }

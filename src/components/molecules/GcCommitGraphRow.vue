@@ -54,6 +54,19 @@ const author = computed(() => signatureLabel(props.commit.author))
 const when = computed(() => relativeShort(props.commit.author.timestamp, props.now))
 const shortSha = computed(() => props.commit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
 const labels = computed(() => props.refs.map(refLabel).join(', '))
+const previewRefs = computed(() => {
+  const names = new Set(props.worktreeBranches.filter(tree => props.worktreePaths.includes(tree.path)).map(tree => tree.branchName))
+  const linked = props.refs.find(branch => branch.kind === 'localBranch' && names.has(branch.name))
+  return linked === undefined ? props.refs : [linked, ...props.refs.filter(branch => branch !== linked)]
+})
+const visibleRefs = computed(() => previewRefs.value.slice(0, GRAPH_REF_PREVIEW_LIMIT))
+const worktreePathsByBranch = computed(() => new Map<string, string[]>(props.refs.map(branch => [branch.fullName,
+  props.worktreeBranches.filter(tree => props.worktreePaths.includes(tree.path) && branch.kind === 'localBranch' && tree.branchName === branch.name).map(tree => tree.path),
+] as const)))
+const unlinkedWorktreePaths = computed(() => {
+  const linked = new Set(visibleRefs.value.flatMap(branch => worktreePathsByBranch.value.get(branch.fullName) ?? []))
+  return props.worktreePaths.filter(path => !linked.has(path))
+})
 const entries = computed(() => graphRefEntries(props.refs, props.commit.sha, props.worktreeBranches, props.repositoryKey))
 const identity = computed(() => JSON.stringify([props.contextKey, graphRefIdentity(props.repositoryKey, props.commit.sha, props.refs), props.worktreeBranches.map(tree => [tree.path, tree.branchName])]))
 
@@ -260,13 +273,13 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
     <span data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
-      <span v-if="worktreePaths.length > 0" :title="worktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
+      <span v-if="unlinkedWorktreePaths.length > 0" :title="unlinkedWorktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
         :tabindex="triggerTabindex()" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" /></span>
+        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>

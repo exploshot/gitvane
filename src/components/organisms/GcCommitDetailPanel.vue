@@ -21,13 +21,16 @@ import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { DIFF_COPY } from '@/constants/diff'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 
 const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
 
 const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }>()
 
 const store = useRepositoryStore()
+const historyPurge = useHistoryPurgeStore()
 const {
   selectedCommit, selectedPath, selectedDiffFile,
   commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
@@ -77,6 +80,8 @@ const selectedFilePath = computed(() => {
   const file = selectedDiffFile.value
   return file === undefined ? null : diffFilePath(file)
 })
+const selectedCommitTarget = computed(() => selectedCommit.value === undefined
+  ? undefined : commitDiffTarget(selectedCommit.value))
 
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 
@@ -86,6 +91,7 @@ function fileActions(path: string): ContextMenuAction[] {
   return [
     menuItem('inspect', labels.openDiff),
     menuItem('copy-path', labels.copyFilePath),
+    menuItem('purge-history', HISTORY_PURGE_COPY.action, true),
     menuItem('default-program', labels.openInDefaultProgram),
     menuItem('finder', labels.showInFinder),
     menuSeparator('separator'),
@@ -103,6 +109,7 @@ async function selectFile(path: string): Promise<void> {
 async function chooseFileAction(action: string, path: string): Promise<void> {
   if (action === 'inspect') await selectFile(path)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'purge-history' && store.repoPath !== null) historyPurge.open(store.repoPath, [path])
   else if (action === 'default-program' && store.repoPath !== null) await openWorkdirFile(store.repoPath, path)
   else if (action === 'finder' && store.repoPath !== null) await revealWorkdirFile(store.repoPath, path)
 }
@@ -264,6 +271,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           :file="selectedDiffFile"
           :repo-path="store.repoPath"
           :path="selectedFilePath"
+          :target="selectedCommitTarget"
         />
         <GcEmptyState
           v-else-if="inlineDiff"

@@ -1,3 +1,4 @@
+use crate::advisory::AdvisoryPublication;
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorkerLease, WorktreeHandle};
 use shared_errors::{WorkerError, WorkerResult};
 use std::sync::{
@@ -110,18 +111,23 @@ where
     let session = service.open_session(owner)?;
     let lease = Arc::new(service.acquire(&session, &worktree, task, timing.ttl)?);
     let id = lease.id();
+    let advisory = match worktree.advisory_directory() {
+        Some(directory) => Some(AdvisoryPublication::new(directory, &service, id)?),
+        None => None,
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, receiver) = oneshot::channel();
     thread::Builder::new()
         .name(SUPERVISOR_NAME.to_owned())
         .spawn(move || {
-            let result = supervise(lease, worker_cancel, timing, move |context| {
-                thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
-                    context.checkpoint()?;
-                    job(context)
-                })
-            });
+            let result =
+                supervise(lease, &service, advisory, worker_cancel, timing, move |context| {
+                    thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
+                        context.checkpoint()?;
+                        job(context)
+                    })
+                });
             drop(session);
             released();
             let _observed = sender.send(result);
@@ -132,6 +138,8 @@ where
 
 fn supervise<F>(
     lease: Arc<WorkerLease>,
+    service: &LeaseService,
+    mut advisory: Option<AdvisoryPublication>,
     cancel: Arc<AtomicBool>,
     timing: WorkerTiming,
     job: F,
@@ -139,53 +147,81 @@ fn supervise<F>(
 where
     F: FnOnce(WorkerContext) -> std::io::Result<thread::JoinHandle<WorkerResult<()>>>,
 {
-    let context = WorkerContext { lease: Arc::clone(&lease), cancel: Arc::clone(&cancel) };
-    context.checkpoint()?;
-    let worker = job(context).map_err(WorkerError::Spawn)?;
-    let mut retained = RetainedJob {
-        worker: Some(worker),
-        cancel: Arc::clone(&cancel),
-        _lease: Arc::clone(&lease),
-    };
-    let mut stopping = None;
-    let mut renewed = Instant::now();
-    loop {
-        if stopping.is_none() {
-            let state = if cancel.load(Ordering::Acquire) {
-                Err(WorkerError::Cancelled)
-            } else if renewed.elapsed() >= timing.heartbeat_interval {
-                renewed = Instant::now();
-                lease.heartbeat(timing.ttl).map_err(WorkerError::Lease)
-            } else {
-                lease.checkpoint().map_err(WorkerError::Lease)
-            };
-            if let Err(error) = state {
-                cancel.store(true, Ordering::Release);
-                stopping = Some(error);
+    let result = (|| -> WorkerResult<()> {
+        let context = WorkerContext { lease: Arc::clone(&lease), cancel: Arc::clone(&cancel) };
+        context.checkpoint()?;
+        let worker = job(context).map_err(WorkerError::Spawn)?;
+        let mut retained = RetainedJob {
+            worker: Some(worker),
+            cancel: Arc::clone(&cancel),
+            _lease: Arc::clone(&lease),
+        };
+        let mut stopping = None;
+        let mut renewed = Instant::now();
+        let mut refresh_failure_reported = false;
+        loop {
+            if stopping.is_none() {
+                let state = if cancel.load(Ordering::Acquire) {
+                    Err(WorkerError::Cancelled)
+                } else if renewed.elapsed() >= timing.heartbeat_interval {
+                    renewed = Instant::now();
+                    match lease.heartbeat(timing.ttl) {
+                        Ok(()) => {
+                            if let Some(publication) = advisory.as_mut() {
+                                if let Err(error) = publication.refresh(service) {
+                                    if !refresh_failure_reported {
+                                        eprintln!("gitvane-worker-advisory refresh: {error}");
+                                        refresh_failure_reported = true;
+                                    }
+                                }
+                            }
+                            Ok(())
+                        }
+                        Err(error) => Err(WorkerError::Lease(error)),
+                    }
+                } else {
+                    lease.checkpoint().map_err(WorkerError::Lease)
+                };
+                if let Err(error) = state {
+                    cancel.store(true, Ordering::Release);
+                    stopping = Some(error);
+                }
             }
+            if retained.is_finished()? {
+                break;
+            }
+            thread::sleep(POLL_INTERVAL.min(timing.heartbeat_interval));
         }
-        if retained.is_finished()? {
-            break;
+        let completion = retained.join();
+        match (stopping, completion) {
+            (Some(cause), Err(completion))
+                if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
+            {
+                Err(cause)
+            }
+            (Some(cause), Err(completion)) => Err(WorkerError::StoppingFailed {
+                cause: Box::new(cause),
+                completion: Box::new(completion),
+            }),
+            (Some(cause), Ok(())) => Err(cause),
+            (None, completion) => completion,
         }
-        thread::sleep(POLL_INTERVAL.min(timing.heartbeat_interval));
-    }
-    let completion = retained.join();
-    match (stopping, completion) {
-        (Some(cause), Err(completion))
-            if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
-        {
-            Err(cause)
+    })();
+    let release = match advisory.as_mut() {
+        Some(publication) => publication.release(),
+        None => Ok(()),
+    };
+    match (result, release) {
+        (Err(cause), Err(release)) => {
+            Err(WorkerError::ReleaseFailed { cause: Box::new(cause), release: Box::new(release) })
         }
-        (Some(cause), Err(completion)) => Err(WorkerError::StoppingFailed {
-            cause: Box::new(cause),
-            completion: Box::new(completion),
-        }),
-        (Some(cause), Ok(())) => Err(cause),
-        (None, completion) => completion,
+        (Err(cause), Ok(())) => Err(cause),
+        (Ok(()), Err(release)) => Err(release),
+        (Ok(()), Ok(())) => Ok(()),
     }
 }
 
-fn cancellation_refusal(error: &WorkerError) -> bool {
+pub fn cancellation_refusal(error: &WorkerError) -> bool {
     matches!(
         error,
         WorkerError::Cancelled

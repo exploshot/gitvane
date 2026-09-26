@@ -142,3 +142,25 @@ fn commit_prints_human_readable_text() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("Created commit "), "{stdout}");
 }
+
+#[test]
+fn commit_prints_successful_hook_output_on_both_streams() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const HOOK_STDOUT: &str = "hook stdout marker";
+    const HOOK_STDERR: &str = "hook stderr marker";
+    const HOOK_SCRIPT: &str =
+        "#!/bin/sh\nprintf 'hook stdout marker\\n'\nprintf 'hook stderr marker\\n' >&2\n";
+
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let hook = fixture.repo.path().join("hooks/pre-commit");
+    fs::write(&hook, HOOK_SCRIPT).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = gv_in(&fixture.path, ["commit", "-m", MESSAGE]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains(HOOK_STDOUT));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(HOOK_STDERR));
+}

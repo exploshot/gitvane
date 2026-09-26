@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
-import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
@@ -20,6 +20,8 @@ const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.titl
 const cleanupText = computed(() => request.value === null
   ? ''
   : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
+const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
+const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
 
 watch(() => props.open, async (isOpen) => {
   digestFeedback.value = {}
@@ -44,8 +46,16 @@ function onDecline(): void {
 }
 
 async function onApprove(): Promise<void> {
-  if (props.target === null) return
-  const granted = await grant(props.target)
+  if (request.value === null) return
+  const target: RemoteDeploymentTarget & { proxyCommand?: string | null; proxyJump?: string | null } = {
+    schemaVersion: request.value.schemaVersion,
+    host: request.value.host,
+    user: request.value.user,
+    port: request.value.port,
+    ...(proxyCommand.value === null ? {} : { proxyCommand: proxyCommand.value }),
+    ...(proxyJump.value === null ? {} : { proxyJump: proxyJump.value }),
+  }
+  const granted = await grant(target)
   if (granted === null) return
   emit('approve')
 }
@@ -59,7 +69,7 @@ async function onApprove(): Promise<void> {
       <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
 
       <div v-else-if="prepareError !== null" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
-        <p>{{ copy.prepareFailedPrefix }}{{ prepareError.message }}</p>
+        <p>{{ copy.prepareFailedPrefix }}{{ remoteConsentPrepareErrorMessage(prepareError) }}</p>
         <GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton>
       </div>
 
@@ -70,6 +80,8 @@ async function onApprove(): Promise<void> {
             <dt class="text-tx3">{{ copy.host }}</dt><dd data-ui="remote-consent.host" class="text-tx">{{ request.host }}</dd>
             <dt class="text-tx3">{{ copy.user }}</dt><dd data-ui="remote-consent.user" class="text-tx">{{ request.user ?? copy.defaultUser }}</dd>
             <dt class="text-tx3">{{ copy.port }}</dt><dd data-ui="remote-consent.port" class="text-tx">{{ request.port === SSH_CONFIG_PORT ? copy.configuredPort : request.port }}</dd>
+            <template v-if="proxyCommand"><dt class="text-tx3">{{ copy.proxyCommand }}</dt><dd data-ui="remote-consent.proxy-command" class="break-all font-mono text-tx">{{ proxyCommand }}</dd></template>
+            <template v-if="proxyJump"><dt class="text-tx3">{{ copy.proxyJump }}</dt><dd data-ui="remote-consent.proxy-jump" class="break-all font-mono text-tx">{{ proxyJump }}</dd></template>
           </dl>
         </section>
 

@@ -96,6 +96,39 @@ describe('GcCommitGraphHeader', () => {
 })
 
 describe('GcCommitGraphRow', () => {
+  it('keeps a detached worktree marker separate from unrelated refs', () => {
+    const unrelated = makeBranch('v1', childCommit.sha, 'tag')
+    const wrapper = mountCommitRow({ refs: [unrelated], worktreePaths: ['/detached'],
+      worktreeBranches: [{ path: '/detached', branchName: null }] })
+    const chips = wrapper.findAllComponents(GcRefChip)
+    expect(chips).toHaveLength(1)
+    expect(chips[0]?.find('[data-worktree-marker]').exists()).toBe(false)
+    expect(wrapper.get('[data-ref-column] > [data-worktree-marker]').attributes('title')).toBe('/detached')
+  })
+
+  it('puts a linked worktree marker on its branch pill', () => {
+    const unrelated = makeBranch('other', childCommit.sha)
+    const linked = makeBranch('topic', childCommit.sha)
+    const wrapper = mountCommitRow({ refs: [unrelated, linked], worktreePaths: ['/topic'],
+      worktreeBranches: [{ path: '/topic', branchName: 'topic' }] })
+    const chips = wrapper.findAllComponents(GcRefChip)
+    expect(chips).toHaveLength(1)
+    expect(chips[0]?.props('label')).toBe('topic')
+    expect(chips[0]?.get('[data-worktree-marker]').attributes('title')).toBe('/topic')
+    expect(wrapper.find('[data-ref-column] > [data-worktree-marker]').exists()).toBe(false)
+  })
+
+  it('keeps detached and hidden branch worktree markers separate', () => {
+    const main = makeBranch('main', childCommit.sha)
+    const topic = makeBranch('topic', childCommit.sha)
+    const wrapper = mountCommitRow({ refs: [main, topic], worktreePaths: ['/main', '/topic', '/detached'],
+      worktreeBranches: [{ path: '/main', branchName: 'main' }, { path: '/topic', branchName: 'topic' }] })
+    const chips = wrapper.findAllComponents(GcRefChip)
+    expect(chips).toHaveLength(1)
+    expect(chips[0]?.get('[data-worktree-marker]').attributes('title')).toBe('/main')
+    expect(wrapper.get('[data-ref-column] > [data-worktree-marker]').attributes('title')).toBe('/topic, /detached')
+  })
+
   it('renders the summary, author, relative time and short sha', () => {
     const wrapper = mountRow()
     expect(wrapper.attributes('data-selected')).toBe('false')

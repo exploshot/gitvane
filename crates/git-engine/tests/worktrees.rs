@@ -8,6 +8,17 @@ use shared_errors::Error;
 use shared_types::WorktreeLockRequest;
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
+
+#[test]
+fn metadata_directory_resolves_the_linked_worktree_inside_its_common_git_directory() {
+    let fixture = build_bare_fixture("metadata-directory");
+    let linked =
+        git_engine::worktree_metadata_directory(fixture.linked_path.to_str().unwrap()).unwrap();
+    assert_eq!(linked, fixture.bare_path.join("worktrees").join(FEATURE_WORKTREE_NAME));
+    let common =
+        git_engine::worktree_metadata_directory(fixture.bare_path.to_str().unwrap()).unwrap();
+    assert_eq!(common, fixture.bare_path);
+}
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
 const EXPECTED_PRUNED_WORKTREE_COUNT: usize = 1;
 const FEATURE_BRANCH: &str = "feature";

@@ -70,7 +70,7 @@ impl TryFrom<WireConnectIntent> for RemoteConnectIntent {
         if wire.schema_version != REMOTE_CONNECT_SCHEMA_VERSION {
             return Err(invalid("schemaVersion"));
         }
-        if !ssh_label(&wire.host, HOST_BYTES) {
+        if !valid_ssh_host(&wire.host) {
             return Err(invalid("host"));
         }
         if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
@@ -92,6 +92,22 @@ impl TryFrom<WireConnectIntent> for RemoteConnectIntent {
     }
 }
 impl RemoteConnectIntent {
+    pub fn with_destination(&self, host: String, user: String, port: u16) -> Result<Self> {
+        if !valid_ssh_host(&host) {
+            return Err(invalid("host"));
+        }
+        if !ssh_label(&user, USER_BYTES) {
+            return Err(invalid("user"));
+        }
+        if port == SSH_CONFIG_PORT {
+            return Err(invalid("port"));
+        }
+        let mut resolved = self.clone();
+        resolved.host = host;
+        resolved.user = Some(user);
+        resolved.port = port;
+        Ok(resolved)
+    }
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -251,6 +267,10 @@ pub enum RemoteDisconnectReason {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RemoteRepositoryEventKind {
+    Reconnecting,
+    Reconnected {
+        catalog: RemoteConnectionCatalog,
+    },
     Invalidated {
         #[specta(type = String)]
         epoch: RequestId,
@@ -282,12 +302,30 @@ impl RemoteRepositoryEvent {
     pub fn event(&self) -> &RemoteRepositoryEventKind {
         &self.event
     }
+    pub fn session_id(&self) -> &RemoteSessionId {
+        &self.session_id
+    }
+    pub fn incarnation(&self) -> &RemoteIncarnationId {
+        &self.incarnation
+    }
+    pub fn reconnecting(mut self) -> Self {
+        self.event = RemoteRepositoryEventKind::Reconnecting;
+        self
+    }
+    pub fn reconnected(mut self, catalog: RemoteConnectionCatalog) -> Self {
+        self.event = RemoteRepositoryEventKind::Reconnected { catalog };
+        self
+    }
 }
 pub fn ssh_label(value: &str, maximum: usize) -> bool {
     !value.is_empty()
         && value.len() <= maximum
         && !value.starts_with('-')
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+pub fn valid_ssh_host(value: &str) -> bool {
+    ssh_label(value, HOST_BYTES)
+        || (value.len() <= HOST_BYTES && value.parse::<std::net::Ipv6Addr>().is_ok())
 }
 fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }
@@ -349,6 +387,7 @@ pub struct RemoteConnectFailure {
     schema_version: u16,
     code: RemoteConnectFailureCode,
     phase: Option<RemoteConnectFailurePhase>,
+    exit_code: Option<i32>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -381,13 +420,20 @@ impl RemoteConnectFailure {
             Error::SupervisorStopped => (Code::SupervisorStopped, None),
             Error::CleanupFailed { .. } => (Code::CleanupFailed, Some(Phase::Shutdown)),
         };
-        Self { schema_version: REMOTE_CONNECT_SCHEMA_VERSION, code, phase }
+        let exit_code = match error {
+            Error::Exited { code, .. } => *code,
+            _ => None,
+        };
+        Self { schema_version: REMOTE_CONNECT_SCHEMA_VERSION, code, phase, exit_code }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
         self.code
     }
     pub fn phase(&self) -> Option<RemoteConnectFailurePhase> {
         self.phase
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
     }
 }
 
@@ -409,7 +455,7 @@ impl SshConfigHost {
         !alias.is_empty()
             && alias.len() <= HOST_BYTES
             && alias.bytes().all(|byte| !byte.is_ascii_control())
-            && hostname.is_none_or(|value| ssh_label(value, HOST_BYTES))
+            && hostname.is_none_or(valid_ssh_host)
             && user.is_none_or(|value| ssh_label(value, USER_BYTES))
             && port != Some(0)
     }

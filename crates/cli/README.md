@@ -77,10 +77,10 @@ without `--json` use conventional Clap diagnostics on stderr; help/version use
 plain text on stdout. Output-channel failures are propagated as typed errors on
 stderr because stdout cannot be relied on.
 
-This is the initial read-only Tier-B slice, not completion of NGG-476. Tier-A
-stack/review/inbox commands, detailed refusal taxonomy, command schemas,
-remote-daemon parity, shared grants/durable state, and mutations remain open.
-NGG-472–475 are prerequisites for those shared-state/domain operations.
+Beyond these reads, `gv` provides stack, review, PR, schema and MCP commands,
+and Git mutations (stage, commit, reset, revert, branch, tag, remote, stash,
+checkout, merge, rebase, fetch, pull, push, lease) through `workspace-runtime`.
+Run `gv --help` for the current command surface.
 
 Orchestrator validation on the sanctioned remote gate:
 

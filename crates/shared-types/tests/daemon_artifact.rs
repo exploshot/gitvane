@@ -27,13 +27,14 @@ fn decode(
 }
 
 #[test]
-fn artifact_manifest_validates_both_targets_and_exposes_exact_immutable_contract() {
+fn artifact_manifest_validates_every_target_and_exposes_exact_immutable_contract() {
     let targets = [
-        (DaemonArtifactTarget::Aarch64UnknownLinuxMusl, "aarch64"),
-        (DaemonArtifactTarget::X86_64UnknownLinuxMusl, "x86_64"),
+        (DaemonArtifactTarget::Aarch64UnknownLinuxMusl, "linux", "aarch64"),
+        (DaemonArtifactTarget::X86_64UnknownLinuxMusl, "linux", "x86_64"),
+        (DaemonArtifactTarget::Aarch64AppleDarwin, "macos", "aarch64"),
     ];
-    assert_eq!(targets.len(), 2);
-    for (target, arch) in targets {
+    let mut validated = 0;
+    for (target, os, arch) in targets {
         let mut value = fixture();
         value["target"] = json!(target.as_str());
         let manifest = decode(&value).unwrap();
@@ -42,13 +43,15 @@ fn artifact_manifest_validates_both_targets_and_exposes_exact_immutable_contract
         assert_eq!(manifest.binary_version(), VERSION);
         assert_eq!(manifest.protocol_version(), REMOTE_PROTOCOL_VERSION);
         assert_eq!(manifest.target(), target);
-        assert_eq!(manifest.target().os(), "linux");
+        assert_eq!(manifest.target().os(), os);
         assert_eq!(manifest.target().arch(), arch);
         assert_eq!(DaemonArtifactTarget::parse(target.as_str()).unwrap(), target);
         assert_eq!(manifest.byte_length(), 12345);
         assert_eq!(manifest.sha256(), "0123456789abcdef".repeat(4));
         assert_eq!(serde_json::to_value(manifest).unwrap(), value);
+        validated += 1;
     }
+    assert!(validated >= 2);
     assert_eq!(DAEMON_ARTIFACT_FILENAME, "gitvane-daemon");
 }
 
@@ -160,7 +163,7 @@ fn artifact_manifest_requires_expected_version_exact_schema_product_and_protocol
 
 #[test]
 fn artifact_manifest_rejects_unsupported_targets_and_invalid_lengths_and_digests() {
-    let targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "linux", "", "../daemon"];
+    let targets = ["x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "linux", "", "../daemon"];
     let results: Vec<_> = targets
         .into_iter()
         .map(|target| {
@@ -169,11 +172,13 @@ fn artifact_manifest_rejects_unsupported_targets_and_invalid_lengths_and_digests
             (decode(&value), DaemonArtifactTarget::parse(target))
         })
         .collect();
-    assert_eq!(results.len(), 5);
+    let mut rejected = 0;
     for (manifest, target) in results {
         assert!(matches!(manifest, Err(DaemonArtifactError::InvalidManifest)));
         assert!(target.is_err());
+        rejected += 1;
     }
+    assert!(rejected >= 4);
     for length in [0, MAX_DAEMON_ARTIFACT_BYTES + 1, u64::MAX] {
         let mut value = fixture();
         value["byteLength"] = json!(length);

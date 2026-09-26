@@ -1,4 +1,5 @@
-import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
+import type { IpcError, RemoteDeploymentTarget } from '@/types/generated/bindings'
+import { remoteConnectFailureMessage } from '@/constants/remoteConnect'
 
 // see NGG-277: mirrors crates/shared-types/src/remote_consent.rs
 // REMOTE_CONSENT_SCHEMA_VERSION, a distinct wire schema from remote connect.
@@ -13,12 +14,13 @@ export function buildRemoteDeploymentTarget(destination: { host: string; user: s
   }
 }
 
-export function remoteDeploymentConsentKey(target: Pick<RemoteDeploymentTarget, 'host' | 'user' | 'port'>): string {
-  return `${target.host}|${target.user ?? ''}|${target.port}`
+export function remoteDeploymentConsentKey(target: Pick<RemoteDeploymentTarget, 'host' | 'user' | 'port'> & { proxyCommand?: string | null; proxyJump?: string | null }): string {
+  return JSON.stringify([target.host, target.user, target.port, target.proxyCommand ?? null, target.proxyJump ?? null])
 }
 
 const SHA256_DISPLAY_PREFIX_CHARS = 12
 const SHA256_DISPLAY_SUFFIX_CHARS = 8
+const STAGING_POLICY_REFUSAL_EXIT_CODE = 125
 
 // see NGG-277: the full digest is the thing being approved - this only
 // shortens what is SHOWN, the copy button and title attribute still carry
@@ -37,11 +39,16 @@ export const REMOTE_CONSENT_COPY = {
   reapprovalIntro: 'You previously approved a different GitVane daemon build for this host. That approval does not cover this build, so this is a new approval, not a repeat of your last one.',
   preparing: 'Preparing what this approval covers…',
   prepareFailedPrefix: 'Could not prepare the approval details: ',
+  sshDiscoveryFailed: 'SSH could not verify or reach this host, or authentication failed. Check the host and port, run ssh once to accept its host key, and check that your key is loaded in the SSH agent.',
+  stagingPolicyRefused: 'SSH connected, but this host did not pass GitVane’s deployment safety checks. Check that its OS and architecture are supported, a SHA-256 tool is available, and your home and temporary directories have safe permissions.',
+  unexpectedCapabilityOutput: 'The host returned unexpected capability output. Check shell startup (rc) files for extra stdout, and verify the reported OS, architecture, user ID, and runtime path.',
   retry: 'Retry',
   destinationHeading: 'Destination',
   host: 'Host',
   user: 'User',
   port: 'Port',
+  proxyCommand: 'SSH proxy command',
+  proxyJump: 'SSH jump host',
   configuredPort: 'From SSH configuration',
   defaultUser: '(your SSH login)',
   stagingHeading: 'What gets written to the host',
@@ -67,6 +74,22 @@ export const REMOTE_CONSENT_COPY = {
   grantFailedPrefix: 'Could not record your approval: ',
 } as const
 
+export function remoteConsentPrepareErrorMessage(error: IpcError): string {
+  const failure = error.remoteConnect
+  if (failure !== null && failure !== undefined) {
+    if (failure.phase === 'capability' && failure.code === 'processExited') {
+      return failure.exitCode === STAGING_POLICY_REFUSAL_EXIT_CODE
+        ? REMOTE_CONSENT_COPY.stagingPolicyRefused
+        : REMOTE_CONSENT_COPY.sshDiscoveryFailed
+    }
+    if (failure.phase === 'capability' && failure.code === 'unsupportedHost') {
+      return REMOTE_CONSENT_COPY.unexpectedCapabilityOutput
+    }
+    return remoteConnectFailureMessage(failure.code)
+  }
+  return error.message
+}
+
 // see NGG-277: the DTO carries stagingRemovedAfterLaunch AND
 // stagingMayRemainAfterInterruptedUpload as two independent facts - never
 // collapse this to "always removed". Every combination gets true wording.
@@ -85,6 +108,8 @@ export function remoteConsentCleanupCopy(removedAfterLaunch: boolean, mayRemainA
 
 export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
   configuredPort: 'SSH config',
+  proxyCommand: 'SSH proxy command',
+  proxyJump: 'SSH jump host',
   heading: 'Remote deployment approvals',
   description: 'Every host you have approved GitVane to deploy its remote daemon to. Revoke a host to require approval again before GitVane deploys to it.',
   loading: 'Loading remote deployment approvals…',

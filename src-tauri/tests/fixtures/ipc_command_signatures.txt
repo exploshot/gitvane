@@ -100,6 +100,7 @@ async createTag(repoPath: string, request: TagCreateRequest) : Promise<Result<Ta
 async listRemotes(repoPath: string) : Promise<Result<RemoteEntry[], IpcError>> {
 async fetchRemote(repoPath: string, request: FetchRequest) : Promise<Result<FetchOutcome, IpcError>> {
 async pushBranch(repoPath: string, request: PushRequest) : Promise<Result<PushOutcome, IpcError>> {
+async pushRefspec(repoPath: string, request: PushRefspecRequest) : Promise<Result<PushOutcome, IpcError>> {
 async deleteRemoteBranch(repoPath: string, request: DeleteRemoteBranchRequest) : Promise<Result<DeleteRemoteBranchOutcome, IpcError>> {
 async openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number) : Promise<Result<null, IpcError>> {
 async checkStartPullRequest(request: ResolveRemoteBranchReviewRequest) : Promise<Result<null, IpcError>> {
@@ -229,6 +230,10 @@ async reparentStackOntoMergedUpstream(repoPath: string, stackId: string, edge: S
 async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
 async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
+async purgeHistory(repoPath: string, request: PurgeRequest, job: JobId) : Promise<Result<PurgeReport, IpcError>> {
+async undoHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<PurgeReport, IpcError>> {
+async finalizeHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<null, IpcError>> {
+async listHistoryPurges(repoPath: string) : Promise<Result<PurgeManifest[], IpcError>> {
 async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Result<BranchIntegrationPreview, IpcError>> {
 async listBranchIntegrationSessions(repoPath: string) : Promise<Result<BranchIntegrationSession[], IpcError>> {
 async listBranchIntegrationMovedCommits(repoPath: string, sourceOid: string, targetOid: string, offset: number, limit: number) : Promise<Result<string[], IpcError>> {

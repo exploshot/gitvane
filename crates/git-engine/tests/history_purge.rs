@@ -1,0 +1,1071 @@
+use std::{fs, path::Path, process::Command};
+
+use git2::{ObjectType, Repository};
+
+use git_engine::history_purge::{
+    finalize_history_purge, purge_history, purge_history_with_checkpoint,
+    purge_history_with_visit_observer, undo_history_purge,
+};
+use shared_errors::Error;
+use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+const DEEP_LINEAR_HISTORY: usize = 8_192;
+const DEEP_PURGE_STACK_BYTES: &str = "262144";
+
+#[test]
+fn deep_linear_history_rewrites_without_recursive_parent_calls() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "deep_linear_history_worker", "--nocapture"])
+        .env("GV_DEEP_PURGE_WORKER", "1")
+        .env("RUST_MIN_STACK", DEEP_PURGE_STACK_BYTES)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn deep_linear_history_worker() {
+    if std::env::var("GV_DEEP_PURGE_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let tree = repo.treebuilder(None).unwrap().write().unwrap();
+    let odb = repo.odb().unwrap();
+    let mut parent = None;
+    for index in 0..DEEP_LINEAR_HISTORY {
+        let parent_line = parent.map_or(String::new(), |oid| format!("parent {oid}\n"));
+        let raw = format!(
+            "tree {tree}\n{parent_line}author Fixture <fixture@example.test> {index} +0000\ncommitter Fixture <fixture@example.test> {index} +0000\n\ncommit {index}\n"
+        );
+        parent = Some(odb.write(ObjectType::Commit, raw.as_bytes()).unwrap());
+    }
+    let tip = parent.unwrap();
+    repo.reference("refs/heads/main", tip, true, "fixture").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"absent".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(directory.path(), &request).unwrap();
+    assert_eq!(report.commits_scanned, DEEP_LINEAR_HISTORY);
+    assert_eq!(report.commits_rewritten, 0);
+}
+
+#[test]
+fn root_secret_is_removed_and_undo_restores_the_original_ref() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    fs::write(path.join("readme"), b"safe").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "safe"]);
+    let old_head = git(path, &["rev-parse", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.commits_scanned >= 2);
+    assert!(report.commits_rewritten >= 1);
+    assert_eq!(report.commits_dropped, 1);
+    let tree = git(path, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert_eq!(tree, "readme");
+    let backup = &report.refs_updated[0].backup_ref;
+    assert_eq!(git(path, &["rev-parse", backup]), old_head);
+    undo_history_purge(path, &report.purge_id).unwrap();
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
+}
+
+#[test]
+fn dry_run_and_cancel_leave_refs_unchanged_and_literal_redaction_removes_secret() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("kept.txt"), b"token=abc123").unwrap();
+    git(path, &["add", "kept.txt"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let old_head = git(path, &["rev-parse", "HEAD"]);
+    let mut request = PurgeRequest {
+        paths: Vec::new(),
+        refs: RefScope::All,
+        replace_text: vec![SecretPattern::Literal { bytes: b"abc123".to_vec() }],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let preview = purge_history(path, &request).unwrap();
+    assert_eq!(preview.commits_scanned, 1);
+    assert_eq!(preview.blobs_redacted, 1);
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
+    request.dry_run = false;
+    let cancelled = purge_history_with_checkpoint(path, &request, &|done, total| {
+        if done == total {
+            Err(Error::HistoryPurgeRefused { reason: "cancelled".to_owned() })
+        } else {
+            Ok(())
+        }
+    });
+    assert!(cancelled.is_err());
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.blobs_redacted, 1);
+    assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
+}
+
+#[test]
+fn saved_manifest_omits_literal_and_regex_secret_patterns() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("kept.txt"), b"token=abc123").unwrap();
+    git(path, &["add", "kept.txt"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: Vec::new(),
+        refs: RefScope::All,
+        replace_text: vec![
+            SecretPattern::Literal { bytes: b"abc123".to_vec() },
+            SecretPattern::Regex { pattern: b"abc[0-9]+".to_vec() },
+        ],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+
+    let report = purge_history(path, &request).unwrap();
+    let manifest_path = path.join(".git/gitvane/purges").join(format!("{}.json", report.purge_id));
+    let manifest: shared_types::history_purge::PurgeManifest =
+        serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();
+    assert!(manifest.request.replace_text.is_empty());
+    assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
+}
+
+#[test]
+fn untouched_branch_keeps_oid_and_undo_refuses_a_moved_ref() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe.txt"), b"safe").unwrap();
+    git(path, &["add", "safe.txt"]);
+    git(path, &["commit", "-qm", "safe"]);
+    git(path, &["branch", "safe"]);
+    let safe_oid = git(path, &["rev-parse", "refs/heads/safe"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(git(path, &["rev-parse", "refs/heads/safe"]), safe_oid);
+    assert_eq!(report.refs_updated.len(), 1);
+    fs::write(path.join("later.txt"), b"later").unwrap();
+    git(path, &["add", "later.txt"]);
+    git(path, &["commit", "-qm", "later"]);
+    let error = undo_history_purge(path, &report.purge_id).unwrap_err();
+    assert!(matches!(error, Error::HistoryPurgeRefMoved { .. }));
+    assert_eq!(git(path, &["rev-parse", "refs/heads/safe"]), safe_oid);
+}
+
+#[test]
+fn regex_and_glob_remove_matching_content_across_directories() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::create_dir_all(path.join("nested")).unwrap();
+    fs::write(path.join("nested/key.pem"), b"key").unwrap();
+    fs::write(path.join("nested/kept.txt"), b"token=abc123").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-qm", "contents"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Glob { pattern: b"*.pem".to_vec() }],
+        refs: RefScope::All,
+        replace_text: vec![SecretPattern::Regex { pattern: b"abc[0-9]+".to_vec() }],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.blobs_removed, 1);
+    assert_eq!(report.blobs_redacted, 1);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "nested/kept.txt");
+    assert_eq!(git(path, &["show", "HEAD:nested/kept.txt"]), "token=***REMOVED***");
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_path_is_removed_without_lossy_conversion() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    let raw_path = b"secret-\xff";
+    fs::write(path.join(OsStr::from_bytes(raw_path)), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: raw_path.to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.blobs_removed, 1);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
+}
+
+#[test]
+fn rewritten_trees_match_stock_filter_branch_for_linear_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"base").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    fs::write(path.join("safe"), b"changed").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "changed"]);
+    let affected = git(path, &["log", "--format=%H", "--", ".env"]);
+    assert!(!affected.is_empty());
+    let other = tempfile::tempdir().unwrap();
+    let oracle = other.path().join("oracle");
+    git(path, &["clone", "-q", "--no-hardlinks", path.to_str().unwrap(), oracle.to_str().unwrap()]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.commits_rewritten > 0);
+    git(
+        &oracle,
+        &[
+            "filter-branch",
+            "-f",
+            "--index-filter",
+            "git rm -r --cached --ignore-unmatch -- .env",
+            "--prune-empty",
+            "--tag-name-filter",
+            "cat",
+            "--",
+            "--all",
+        ],
+    );
+    assert_eq!(
+        git(path, &["log", "--format=%T", "HEAD"]),
+        git(&oracle, &["log", "--format=%T", "HEAD"])
+    );
+    assert!(git(path, &["log", "--format=%H", "HEAD", "--", ".env"]).is_empty());
+}
+
+#[test]
+fn dirty_worktree_is_refused_and_finalize_prunes_the_old_blob() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let blob = git(path, &["rev-parse", "HEAD:.env"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    fs::write(path.join("safe"), b"dirty").unwrap();
+    assert!(matches!(purge_history(path, &request), Err(Error::HistoryPurgeRefused { .. })));
+    fs::write(path.join("safe"), b"safe").unwrap();
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.blobs_removed, 1);
+    assert!(path.join(".env").exists());
+    finalize_history_purge(path, &report.purge_id).unwrap();
+    let output =
+        Command::new("git").arg("-C").arg(path).args(["cat-file", "-e", &blob]).output().unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn shallow_clone_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source");
+    fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    git(&source, &["config", "user.name", "Fixture"]);
+    git(&source, &["config", "user.email", "fixture@example.test"]);
+    fs::write(source.join("safe"), b"safe").unwrap();
+    git(&source, &["add", "safe"]);
+    git(&source, &["commit", "-qm", "base"]);
+    fs::write(source.join(".env"), b"secret").unwrap();
+    git(&source, &["add", ".env"]);
+    git(&source, &["commit", "-qm", "secret"]);
+    let shallow = directory.path().join("shallow");
+    let source_url = format!("file://{}", source.display());
+    git(directory.path(), &["clone", "-q", "--depth=1", &source_url, shallow.to_str().unwrap()]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    assert!(matches!(purge_history(&shallow, &request), Err(Error::HistoryPurgeRefused { .. })));
+}
+
+#[test]
+fn linked_worktree_operation_is_refused_then_its_index_follows_rewritten_head() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("primary");
+    fs::create_dir(&path).unwrap();
+    git(&path, &["init", "-q"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(&path, &["add", "--all"]);
+    git(&path, &["commit", "-qm", "root"]);
+    let linked = directory.path().join("linked");
+    git(&path, &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()]);
+    let second = directory.path().join("second");
+    git(&path, &["worktree", "add", "-q", "-b", "second", second.to_str().unwrap()]);
+    let linked_git_dir =
+        std::path::PathBuf::from(git(&linked, &["rev-parse", "--absolute-git-dir"]));
+    fs::create_dir(linked_git_dir.join("rebase-merge")).unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    assert!(matches!(purge_history(&path, &request), Err(Error::HistoryPurgeRefused { .. })));
+    fs::remove_dir(linked_git_dir.join("rebase-merge")).unwrap();
+    let report = purge_history(&path, &request).unwrap();
+    assert_eq!(report.refs_updated.len(), 3);
+    assert_eq!(git(&linked, &["ls-files"]), "safe");
+    assert!(linked.join(".env").exists());
+    assert_eq!(git(&linked, &["status", "--porcelain", "--untracked-files=no"]), "");
+    assert_eq!(git(&second, &["ls-files"]), "safe");
+    assert!(second.join(".env").exists());
+    assert_eq!(git(&second, &["status", "--porcelain", "--untracked-files=no"]), "");
+}
+
+#[test]
+fn annotated_and_lightweight_tags_follow_the_rewritten_commit() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join("safe"), b"changed").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "tagged"]);
+    git(path, &["tag", "light"]);
+    git(path, &["tag", "-a", "annotated", "-m", "release"]);
+    let repository = git2::Repository::open(path).unwrap();
+    let odb = repository.odb().unwrap();
+    let tag_ref = repository.find_reference("refs/tags/annotated").unwrap();
+    let mut tag_bytes = odb.read(tag_ref.target().unwrap()).unwrap().data().to_vec();
+    tag_bytes
+        .extend_from_slice(b"\n-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----\n");
+    let signed_oid = odb.write(git2::ObjectType::Tag, &tag_bytes).unwrap();
+    repository
+        .find_reference("refs/tags/annotated")
+        .unwrap()
+        .set_target(signed_oid, "signed fixture")
+        .unwrap();
+    let old_tag = git(path, &["rev-parse", "refs/tags/annotated"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.refs_updated.len(), 3);
+    assert_eq!(report.signatures_dropped, 1);
+    assert_eq!(git(path, &["rev-parse", "refs/tags/light"]), git(path, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        git(path, &["rev-parse", "refs/tags/annotated^{}"]),
+        git(path, &["rev-parse", "HEAD"])
+    );
+    assert_ne!(git(path, &["rev-parse", "refs/tags/annotated"]), old_tag);
+    assert_eq!(
+        git(path, &["for-each-ref", "--format=%(contents)", "refs/tags/annotated"]),
+        "release"
+    );
+    assert!(!git(path, &["cat-file", "tag", "annotated"]).contains("BEGIN PGP SIGNATURE"));
+}
+
+#[test]
+fn notes_follow_rewritten_commit_ids() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let old = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["notes", "add", "-m", "review note", "HEAD"]);
+    git(path, &["notes", "append", "-m", "followup", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.refs_updated.iter().any(|change| change.ref_name == "refs/notes/commits"));
+    assert_ne!(git(path, &["rev-parse", "HEAD"]), old);
+    assert!(git(path, &["notes", "show", "HEAD"]).contains("review note"));
+    assert!(git(path, &["notes", "show", "HEAD"]).contains("followup"));
+    let new = git(path, &["rev-parse", "HEAD"]);
+    let historical_note_keys = git(path, &["ls-tree", "-r", "--name-only", "refs/notes/commits^"]);
+    let historical_note_keys = historical_note_keys.replace('/', "");
+    assert!(historical_note_keys.contains(&new));
+    assert!(!historical_note_keys.contains(&old));
+}
+
+#[test]
+fn side_branch_secret_is_dropped_without_flattening_the_merge() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"base").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    let trunk = git(path, &["symbolic-ref", "--short", "HEAD"]);
+    git(path, &["checkout", "-qb", "side"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "side secret"]);
+    git(path, &["checkout", "-q", &trunk]);
+    fs::write(path.join("safe"), b"trunk").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "trunk"]);
+    git(path, &["merge", "--no-ff", "-qm", "merge", "side"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.commits_dropped >= 1);
+    let parents = git(path, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    let parts: Vec<_> = parents.split_whitespace().collect();
+    assert_eq!(parts.len(), 3);
+    assert_ne!(parts[1], parts[2]);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
+}
+
+#[test]
+fn glob_removes_original_and_renamed_secret_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    fs::create_dir(path.join("config")).unwrap();
+    git(path, &["mv", ".env", "config/.env"]);
+    git(path, &["commit", "-qm", "rename"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Glob { pattern: b"**/.env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.commits_dropped >= 1);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
+}
+
+#[test]
+fn stash_untracked_parent_is_rewritten() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["stash", "push", "-u", "-m", "secret stash"]);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "refs/stash^3"]), ".env");
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert!(report.refs_updated.iter().any(|change| change.ref_name == "refs/stash"));
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "refs/stash^3"]), "");
+}
+
+#[test]
+fn hundred_thousand_commits_visit_shared_tree_and_blob_once() {
+    use std::cell::Cell;
+
+    const HISTORY_COMMITS: usize = 100_000;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let repository = git2::Repository::open(path).unwrap();
+    let head = repository.head().unwrap();
+    let branch = head.name().unwrap().to_owned();
+    let mut parent = head.target().unwrap();
+    let tree = repository.find_commit(parent).unwrap().tree_id();
+    let odb = repository.odb().unwrap();
+    for index in 0..HISTORY_COMMITS {
+        let bytes = format!(
+            "tree {tree}\nparent {parent}\nauthor Fixture <fixture@example.test> 1 +0000\ncommitter Fixture <fixture@example.test> 1 +0000\n\nsame tree {index}\n"
+        );
+        parent = odb.write(git2::ObjectType::Commit, bytes.as_bytes()).unwrap();
+    }
+    repository.find_reference(&branch).unwrap().set_target(parent, "fixture tip").unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let trees = Cell::new(0);
+    let blobs = Cell::new(0);
+    let report = purge_history_with_visit_observer(path, &request, &|kind, _| match kind {
+        git2::ObjectType::Tree => trees.set(trees.get() + 1),
+        git2::ObjectType::Blob => blobs.set(blobs.get() + 1),
+        _ => {}
+    })
+    .unwrap();
+    assert_eq!(report.commits_scanned, HISTORY_COMMITS + 1);
+    assert_eq!(trees.get(), 1);
+    assert_eq!(blobs.get(), 1);
+}
+
+#[test]
+fn signed_commit_header_is_removed_and_counted() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let repository = git2::Repository::open(path).unwrap();
+    let mut branch = repository.head().unwrap();
+    let oid = branch.target().unwrap();
+    let odb = repository.odb().unwrap();
+    let raw = odb.read(oid).unwrap();
+    let split = raw.data().windows(2).position(|window| window == b"\n\n").unwrap();
+    let mut signed = raw.data()[..split].to_vec();
+    signed.extend_from_slice(b"\ngpgsig fake-signature\n continuation");
+    signed.extend_from_slice(&raw.data()[split..]);
+    let signed_oid = odb.write(git2::ObjectType::Commit, &signed).unwrap();
+    branch.set_target(signed_oid, "signed fixture").unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.signatures_dropped, 1);
+    assert!(!git(path, &["cat-file", "commit", "HEAD"]).contains("gpgsig"));
+}
+
+#[test]
+fn remote_ref_report_includes_literal_redaction_only_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("kept"), b"token=abc123").unwrap();
+    git(path, &["add", "kept"]);
+    git(path, &["commit", "-qm", "secret"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let remote_oid = git(path, &["rev-parse", "refs/remotes/origin/main"]);
+    let request = PurgeRequest {
+        paths: Vec::new(),
+        refs: RefScope::All,
+        replace_text: vec![SecretPattern::Literal { bytes: b"abc123".to_vec() }],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.remotes_containing.len(), 1);
+    let remote = &report.remotes_containing[0];
+    assert_eq!(remote.remote, "origin");
+    assert_eq!(remote.branch, "main");
+    assert_eq!(remote.old_remote_oid, remote_oid);
+    assert_eq!(git(path, &["show", "refs/remotes/origin/main:kept"]), "token=abc123");
+    assert_eq!(git(path, &["show", "HEAD:kept"]), "token=***REMOVED***");
+}
+
+#[test]
+fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("primary");
+    fs::create_dir(&path).unwrap();
+    git(&path, &["init", "-q"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(&path, &["add", "--all"]);
+    git(&path, &["commit", "-qm", "root"]);
+    let linked = directory.path().join("detached");
+    git(&path, &["worktree", "add", "--detach", "-q", linked.to_str().unwrap(), "HEAD"]);
+    let old = git(&linked, &["rev-parse", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(&path, &request).unwrap();
+    assert!(report
+        .refs_updated
+        .iter()
+        .any(|change| change.ref_name.starts_with("worktrees/")
+            && change.ref_name.ends_with("/HEAD")));
+    assert_ne!(git(&linked, &["rev-parse", "HEAD"]), old);
+    assert_eq!(git(&linked, &["ls-files"]), "safe");
+    assert!(linked.join(".env").exists());
+    undo_history_purge(&path, &report.purge_id).unwrap();
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), old);
+}
+
+#[test]
+fn bracket_pathspec_matches_classes_and_negated_classes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret-a.pem"), b"a").unwrap();
+    fs::write(path.join("secret-b.pem"), b"b").unwrap();
+    fs::write(path.join("secret-c.pem"), b"c").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+    let request = PurgeRequest {
+        paths: vec![
+            PathMatcher::Glob { pattern: b"secret-[ab].pem".to_vec() },
+            PathMatcher::Glob { pattern: b"secret-[!ab].pem".to_vec() },
+        ],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    assert_eq!(report.blobs_removed, 3);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
+}
+
+#[test]
+fn explicit_ref_does_not_rewrite_an_unrelated_detached_worktree() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("primary");
+    fs::create_dir(&path).unwrap();
+    git(&path, &["init", "-q"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(&path, &["add", "safe"]);
+    git(&path, &["commit", "-qm", "base"]);
+    let base = git(&path, &["rev-parse", "HEAD"]);
+    let linked = directory.path().join("detached");
+    git(&path, &["worktree", "add", "--detach", "-q", linked.to_str().unwrap(), &base]);
+    fs::write(path.join(".env"), b"selected secret").unwrap();
+    git(&path, &["add", ".env"]);
+    git(&path, &["commit", "-qm", "selected"]);
+    fs::write(linked.join(".env"), b"unrelated secret").unwrap();
+    git(&linked, &["add", ".env"]);
+    git(&linked, &["commit", "-qm", "detached"]);
+    let detached = git(&linked, &["rev-parse", "HEAD"]);
+    let selected = git(&path, &["symbolic-ref", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::Explicit { refs: vec![selected.clone()] },
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(&path, &request).unwrap();
+    assert_eq!(report.refs_updated.len(), 1);
+    assert_eq!(report.refs_updated[0].ref_name, selected);
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), detached);
+    assert_eq!(git(&linked, &["show", "HEAD:.env"]), "unrelated secret");
+}
+
+#[test]
+fn finalize_preserves_earlier_unaffected_stash_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"base").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join("safe"), b"older stash").unwrap();
+    git(path, &["stash", "push", "-m", "older"]);
+    let older = git(path, &["rev-parse", "refs/stash"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["stash", "push", "-u", "-m", "purged"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    finalize_history_purge(path, &report.purge_id).unwrap();
+    let entries = git(path, &["stash", "list", "--format=%H"]);
+    assert!(entries.lines().any(|entry| entry == older));
+    assert_eq!(git(path, &["show", "stash@{1}:safe"]), "older stash");
+}
+
+#[test]
+fn finalize_removes_every_repeated_rewritten_stash_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"base").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["stash", "push", "-u", "-m", "purged"]);
+    let old_stash = git(path, &["rev-parse", "refs/stash"]);
+    let old_blob = git(path, &["rev-parse", "refs/stash^3:.env"]);
+    let repo = git2::Repository::open(path).unwrap();
+    let mut reflog = repo.reflog("refs/stash").unwrap();
+    let oid = git2::Oid::from_str(&old_stash).unwrap();
+    let signature = repo.signature().unwrap();
+    reflog.append(oid, &signature, Some("repeated stash")).unwrap();
+    reflog.append(oid, &signature, Some("repeated stash")).unwrap();
+    reflog.write().unwrap();
+    assert_eq!(
+        git(path, &["stash", "list", "--format=%H"])
+            .lines()
+            .filter(|entry| *entry == old_stash)
+            .count(),
+        3
+    );
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    finalize_history_purge(path, &report.purge_id).unwrap();
+    assert!(!git(path, &["stash", "list", "--format=%H"]).lines().any(|entry| entry == old_stash));
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["cat-file", "-e", &old_blob])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn finalize_refuses_when_an_excluded_remote_ref_keeps_the_purged_blob() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "base"]);
+    let blob = git(path, &["rev-parse", "HEAD:.env"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    let error = finalize_history_purge(path, &report.purge_id).unwrap_err();
+    assert!(
+        matches!(error, Error::HistoryPurgeRefused { reason } if reason.contains("refs/remotes/origin/main"))
+    );
+    assert_eq!(
+        git(path, &["rev-parse", &report.refs_updated[0].backup_ref]),
+        report.refs_updated[0].old_oid
+    );
+    assert_eq!(git(path, &["cat-file", "-t", &blob]), "blob");
+}
+
+#[test]
+fn finalize_expires_an_excluded_remote_refs_old_reflog_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let old_commit = git(path, &["rev-parse", "HEAD"]);
+    let old_blob = git(path, &["rev-parse", "HEAD:.env"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", &old_commit]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    let new_commit = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", &new_commit, &old_commit]);
+    assert!(git(path, &["reflog", "show", "--format=%H", "refs/remotes/origin/main"])
+        .lines()
+        .any(|entry| entry == old_commit));
+    finalize_history_purge(path, &report.purge_id).unwrap();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["cat-file", "-e", &old_blob])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn finalize_refuses_a_tag_that_points_to_a_purged_blob() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let blob = git(path, &["rev-parse", "HEAD:.env"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    git(path, &["tag", "-a", "old-blob", "-m", "old blob", &blob]);
+    let error = finalize_history_purge(path, &report.purge_id).unwrap_err();
+    assert!(
+        matches!(error, Error::HistoryPurgeRefused { reason } if reason.contains("refs/tags/old-blob"))
+    );
+    assert_eq!(git(path, &["cat-file", "-t", &blob]), "blob");
+}
+
+#[test]
+fn appended_ignore_rule_preserves_a_trailing_space_in_the_filename() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret "), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret ".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+    purge_history(path, &request).unwrap();
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \n");
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["check-ignore", "-q", "secret "])
+        .status()
+        .unwrap();
+    assert!(ignored.success());
+}
+
+#[test]
+fn appended_ignore_rule_preserves_two_trailing_spaces_in_the_filename() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret  "), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret  ".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+    purge_history(path, &request).unwrap();
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \\ \n");
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["check-ignore", "-q", "secret  "])
+        .status()
+        .unwrap();
+    assert!(ignored.success());
+}
+
+#[test]
+fn appended_ignore_rule_starts_on_a_new_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".gitignore"), b"other").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "base"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+    purge_history(path, &request).unwrap();
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"other\n/.env\n");
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["check-ignore", "-q", ".env"])
+        .status()
+        .unwrap();
+    assert!(ignored.success());
+}

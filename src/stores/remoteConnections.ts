@@ -7,6 +7,8 @@ import {
   REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
@@ -24,6 +26,7 @@ export interface RemoteConnectDraft {
 export type RemoteConnectionHealth =
   | { status: 'connected' }
   | { status: 'invalidated'; kind: InvalidationKind }
+  | { status: 'reconnecting' }
   | { status: 'disconnected'; reason: RemoteDisconnectReason }
 
 export interface RemoteConnectionRecord {
@@ -89,6 +92,8 @@ function payloadTooLarge(intent: RemoteConnectIntent): boolean {
 // see NGG-244: a Promise never belongs in reactive Pinia state (mirrors the
 // repositoryRefreshes WeakMap in stores/repository.ts) - keep it out-of-band.
 const windowRegistrations = new WeakMap<object, Promise<boolean>>()
+const earlyEvents = new WeakMap<object, RemoteRepositoryEvent[]>()
+const MAX_EARLY_EVENTS = 16
 
 interface RemoteConnectionsState {
   connections: Record<string, RemoteConnectionRecord>
@@ -192,12 +197,25 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             health: { status: 'connected' },
           }
         }
-        return result.data
+        let catalog = result.data
+        const pending = earlyEvents.get(this) ?? []
+        earlyEvents.delete(this)
+        for (const event of pending) {
+          this.applyEvent(event)
+          if (event.event.type === 'reconnected') {
+            const binding = event.event.catalog.repositories[0]
+            if (binding !== undefined && this.connections[binding.endpoint] !== undefined) {
+              catalog = event.event.catalog
+            }
+          }
+        }
+        return catalog
       } catch (reason: unknown) {
         this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
         return null
       } finally {
         this.connecting = false
+        earlyEvents.delete(this)
       }
     },
     // see NGG-264: there is no session-resume IPC - this always opens a brand
@@ -209,10 +227,50 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     },
     applyEvent(event: RemoteRepositoryEvent): void {
       const record = this.connections[event.endpoint]
-      if (record === undefined || record.health.status === 'disconnected') return
-      record.health = event.event.type === 'disconnected'
-        ? { status: 'disconnected', reason: event.event.reason }
-        : { status: 'invalidated', kind: event.event.kind }
+      if (record === undefined) {
+        if (this.connecting && event.event.type !== 'invalidated') {
+          const pending = earlyEvents.get(this) ?? []
+          if (pending.length < MAX_EARLY_EVENTS) earlyEvents.set(this, [...pending, event])
+        }
+        return
+      }
+      if (record.health.status === 'disconnected'
+        || record.sessionId !== event.sessionId || record.incarnation !== event.incarnation) return
+      if (event.event.type === 'reconnecting') {
+        record.health = { status: 'reconnecting' }
+        return
+      }
+      if (event.event.type === 'reconnected') {
+        const binding = event.event.catalog.repositories[0]
+        if (event.event.catalog.repositories.length !== 1 || binding === undefined
+          || binding.label !== record.label || this.connections[binding.endpoint] !== undefined) {
+          record.health = { status: 'disconnected', reason: 'transportLost' }
+          return
+        }
+        const workspace = useWorkspaceStore()
+        if (workspace.repositoryTabFor(event.endpoint) !== null
+          && workspace.repositoryTabFor(binding.endpoint) !== null) {
+          record.health = { status: 'disconnected', reason: 'transportLost' }
+          return
+        }
+        const tabs = workspace.rebindRemoteEndpoint(event.endpoint, binding.endpoint)
+        delete this.connections[event.endpoint]
+        this.connections[binding.endpoint] = {
+          ...record, endpoint: binding.endpoint, sessionId: event.event.catalog.sessionId,
+          incarnation: event.event.catalog.incarnation, daemonVersion: event.event.catalog.daemonVersion,
+          health: { status: 'connected' },
+        }
+        const repository = useRepositoryStore()
+        for (const tab of tabs) {
+          void repository.loadRepository(binding.endpoint, tab)
+        }
+        return
+      }
+      if (event.event.type === 'disconnected') {
+        record.health = { status: 'disconnected', reason: event.event.reason }
+      } else if (record.health.status !== 'reconnecting') {
+        record.health = { status: 'invalidated', kind: event.event.kind }
+      }
     },
     // see NGG-244: called by useRepositoryAutoRefresh once the refresh an
     // invalidation triggered has settled. Only clears 'invalidated' - a
@@ -255,7 +313,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     // and incarnation scope of the parent repository endpoint.
     resolveSessionCatalog(parentEndpoint: string, target: string): string | null {
       const parent = this.connections[parentEndpoint]
-      if (parent === undefined || parent.endpoint !== parentEndpoint || parent.health.status === 'disconnected') {
+      if (parent === undefined || parent.endpoint !== parentEndpoint
+        || (parent.health.status !== 'connected' && parent.health.status !== 'invalidated')) {
         return null
       }
       if (isRemoteRepository(target)) {
@@ -265,7 +324,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           record.endpoint === target &&
           record.sessionId === parent.sessionId &&
           record.incarnation === parent.incarnation &&
-          record.health.status !== 'disconnected'
+          (record.health.status === 'connected' || record.health.status === 'invalidated')
         ) {
           return record.endpoint
         }
@@ -276,7 +335,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           candidate.path === target &&
           candidate.sessionId === parent.sessionId &&
           candidate.incarnation === parent.incarnation &&
-          candidate.health.status !== 'disconnected' &&
+          (candidate.health.status === 'connected' || candidate.health.status === 'invalidated') &&
           this.connections[candidate.endpoint] === candidate,
       )
       return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null

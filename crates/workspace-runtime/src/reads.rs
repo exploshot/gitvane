@@ -1,3 +1,4 @@
+use shared_types::history_purge::PurgeManifest;
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
@@ -88,6 +89,7 @@ pub enum ReadOperation {
     },
     Subtrees {},
     Stashes {},
+    HistoryPurges {},
     StashShowConfig {},
     StashShowPatch {
         old_sha: Option<String>,
@@ -185,6 +187,7 @@ pub enum ReadResult {
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
     Stashes(StashListing),
+    HistoryPurges(Vec<PurgeManifest>),
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
 
@@ -240,6 +243,7 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => "inspect_submodule",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
+            Self::HistoryPurges { .. } => "list_history_purges",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
@@ -289,6 +293,7 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
             Self::Stashes { .. } => GitOperationKind::Read,
+            Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
@@ -336,6 +341,7 @@ impl ReadResult {
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
+        into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
@@ -381,6 +387,7 @@ impl ReadResult {
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
@@ -663,6 +670,10 @@ fn dispatch_read(
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
         ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::HistoryPurges {} => {
+            git_engine::history_purge::list_history_purges(Path::new(path))
+                .map(ReadResult::HistoryPurges)
+        }
         ReadOperation::StashShowConfig {} => {
             git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)
         }

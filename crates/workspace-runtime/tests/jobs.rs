@@ -26,10 +26,90 @@ const EVICTION_QUERY: &str = "gitvane:eviction-trigger";
 const EVICTION_CAPACITY: usize = 1;
 const EVICTION_RESULT_BYTES: usize = 1024;
 const SEQUENCE_MARK_CAPACITY: usize = 256;
+const PREVIOUS_LEDGER_MARK_CAPACITY: usize = 65_536;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 
 #[tokio::test]
-async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
+async fn mutation_marks_remain_memory_bounded_without_replay() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let population = SEQUENCE_MARK_CAPACITY * 2 + 1;
+    assert!(population > SEQUENCE_MARK_CAPACITY);
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Mutation, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    for index in 1..population {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Mutation, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert!(scheduler.retained_sequence_count().unwrap() <= SEQUENCE_MARK_CAPACITY);
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Mutation, None, Some(first), |_| Ok(())).await,
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[tokio::test]
+async fn fresh_query_key_runs_after_previous_ledger_mark_capacity() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    for index in 0..PREVIOUS_LEDGER_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+
+    let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Read, None, Some(next.clone()), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&next), Ok(progress) if progress.phase == JobPhase::Succeeded));
+    assert!(matches!(
+        scheduler
+            .run(
+                GitOperationKind::Read,
+                None,
+                Some(JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}0"), sequence: 1 }),
+                |_| Ok(())
+            )
+            .await,
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[tokio::test]
+async fn evicted_single_sequence_read_cannot_run_again() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    for index in 1..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert!(matches!(scheduler.poll(&first), Err(Error::JobNotFound { .. })));
+    let called = Arc::new(AtomicBool::new(false));
+    let replay_called = Arc::clone(&called);
+    let replay = scheduler
+        .run(GitOperationKind::Read, None, Some(first), move |_| {
+            replay_called.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(!called.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
@@ -55,16 +135,10 @@ async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
     assert!(matches!(replay, Err(Error::Validation { .. })));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
-    let overflow = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
-    let rejected =
-        scheduler.run(GitOperationKind::Read, None, Some(overflow.clone()), |_| Ok(())).await;
-    assert!(matches!(
-        rejected,
-        Err(Error::SchedulerSaturated { queued, capacity })
-            if queued as usize == SEQUENCE_MARK_CAPACITY
-                && capacity as usize == SEQUENCE_MARK_CAPACITY
-    ));
-    assert!(matches!(scheduler.poll(&overflow), Err(Error::JobNotFound { .. })));
+    let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Read, None, Some(next.clone()), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&next), Ok(progress) if progress.phase == JobPhase::Succeeded));
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY);
 
     let called = Arc::clone(&executions);
     let replay = scheduler
@@ -90,6 +164,79 @@ async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
         .await
         .unwrap();
     assert_eq!(executions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn oldest_mutation_mark_survives_record_and_mark_pressure() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let first = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}0"), sequence: 1 };
+    let executions = Arc::new(AtomicUsize::new(0));
+    let called = Arc::clone(&executions);
+    scheduler
+        .run(GitOperationKind::Mutation, None, Some(first.clone()), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for index in 1..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Mutation, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY);
+
+    let called = Arc::clone(&executions);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+
+    let latest = JobId {
+        query_key: format!("{DISTINCT_QUERY_PREFIX}{SEQUENCE_MARK_CAPACITY}"),
+        sequence: 1,
+    };
+    let replay = scheduler.run(GitOperationKind::Mutation, None, Some(latest), |_| Ok(())).await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn fresh_query_keys_remain_available_after_mutation_mark_capacity() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Mutation, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    for index in 1..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Mutation, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    for index in 0..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{EVICTION_QUERY}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY);
+    let called = Arc::new(AtomicBool::new(false));
+    let replay_called = Arc::clone(&called);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first), move |_| {
+            replay_called.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(!called.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -415,6 +562,39 @@ fn hold_read_as(
             .await
     });
     (handle, started, release)
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn failed_ledger_write_does_not_cancel_incumbent_read() {
+    let scheduler = GitScheduler::default();
+    let first = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let (observed, cancellation) = mpsc::channel();
+    let incumbent = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .run(GitOperationKind::Read, None, Some(first), move |context| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    observed.send(context.cancellation_requested()?).unwrap();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    scheduler.fail_next_sequence_write().unwrap();
+    let newer = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(newer), |_| Ok(())).await,
+        Err(Error::Store { .. })
+    ));
+    release.send(()).unwrap();
+    assert!(!cancellation.recv_timeout(DEADLINE).unwrap());
+    incumbent.await.unwrap().unwrap();
 }
 
 async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
@@ -824,6 +1004,87 @@ async fn a_safe_point_cancellation_is_the_terminal_phase_of_a_resumable_mutation
             point: JobCancellationPoint::SafePoint,
         }
     ));
+}
+
+#[tokio::test]
+async fn history_purge_progress_checkpoint_marks_cancellation() {
+    let scheduler = GitScheduler::default();
+    let id = job("history-purge-progress");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("history-purge")),
+            Some(worker_id),
+            move |context| -> Result<(), Error> {
+                context.report(1, Some(2))?;
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                context.checkpoint_mutation_safe_point()
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let before = scheduler.poll(&id).unwrap();
+    assert_eq!(before.completed_units, 1);
+    assert_eq!(before.total_units, Some(2));
+    scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    let stopped = running.await.unwrap().unwrap_err();
+    assert!(matches!(stopped, Error::JobCancelled { .. }));
+    let after = scheduler.poll(&id).unwrap();
+    assert_eq!(after.completed_units, 1);
+    assert!(matches!(
+        after.phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::RequestedByUser,
+            point: JobCancellationPoint::SafePoint,
+        }
+    ));
+}
+
+#[tokio::test]
+async fn history_purge_publication_barrier_refuses_late_cancellation() {
+    let scheduler = GitScheduler::default();
+    let id = job("history-purge-publication");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("history-purge-publication")),
+            Some(worker_id),
+            move |context| -> Result<(), Error> {
+                context.begin_mutation_publication()?;
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let error = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+    release.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded));
 }
 
 #[tokio::test]

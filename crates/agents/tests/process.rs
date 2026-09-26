@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(20);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_millis(5);
+const ADVISORY_HEARTBEAT: Duration = Duration::from_secs(10);
 const RUNTIME: Duration = Duration::from_secs(60);
 const SHORT_RUNTIME: Duration = Duration::from_millis(200);
 const GRACE: Duration = Duration::from_millis(400);
@@ -33,17 +34,21 @@ const MISSING_EXECUTABLE: &str = "/nonexistent/gitvane-worker-fixture";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
 const INPUT: &str = "fixture task input\n";
 const RELEASE_FILE: &str = "release";
+const ADVISORY_FILE: &str = "gitvane-lease.json";
 const STDERR_TEXT: &str = "diagnostic";
 const LAUNCH_MARKER: &str = "launched";
 const REGISTER_AND_ACQUIRE_VALIDATIONS: usize = 2;
 
-struct Authority(PathBuf);
+struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {
         &self.0
     }
     fn common_repository_path(&self) -> &Path {
         &self.0
+    }
+    fn advisory_directory(&self) -> Option<&Path> {
+        self.1.as_deref()
     }
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
@@ -58,7 +63,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let authority = Arc::new(Authority(root.path().canonicalize().unwrap()));
+        let authority = Arc::new(Authority(root.path().canonicalize().unwrap(), None));
         let clock = Arc::new(SystemLeaseClock::default());
         let service = Arc::new(LeaseService::new(1, clock).unwrap());
         Self { root, authority, service }
@@ -286,7 +291,9 @@ async fn broken_lease_stays_fenced_while_term_ignoring_group_drains() {
     assert!(test_kill_process_group(Pid::from_raw(ids[0]).unwrap()).is_ok());
     assert!(fixture.occupied());
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
-    assert!(matches!(result, Err(WorkerError::Lease(LeaseError::Fenced))));
+    assert!(
+        matches!(result, Err(error) if matches!(error.error, WorkerError::Lease(LeaseError::Fenced)))
+    );
     assert!(broken.elapsed() >= TERM_IGNORED_GRACE);
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), WorkerOutcome::Fenced {});
     assert!(group_gone(ids[0]));
@@ -302,7 +309,7 @@ async fn cancel_terminates_group_then_releases() {
     assert_eq!(ids.len(), 1);
     process.cancel();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
-    assert!(matches!(result, Err(WorkerError::Cancelled)));
+    assert!(matches!(result, Err(error) if matches!(error.error, WorkerError::Cancelled)));
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));
     assert!(fixture.released());
@@ -331,10 +338,13 @@ async fn dropped_receiver_stops_group_with_typed_transport_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(WorkerError::Operation(Error::Agent {
-            operation: WORKER_PROCESS_OUTPUT_OPERATION,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::Agent {
+                operation: WORKER_PROCESS_OUTPUT_OPERATION,
+                ..
+            }),
             ..
-        }))
+        })
     ));
     assert!(group_gone(ids[0]));
     assert!(fixture.released());
@@ -350,10 +360,13 @@ async fn runtime_limit_stops_group_with_typed_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(WorkerError::Operation(Error::Agent {
-            operation: WORKER_PROCESS_RUNTIME_OPERATION,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::Agent {
+                operation: WORKER_PROCESS_RUNTIME_OPERATION,
+                ..
+            }),
             ..
-        }))
+        })
     ));
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));
@@ -373,6 +386,48 @@ async fn nonzero_exit_is_reported_with_its_code() {
 }
 
 #[tokio::test]
+async fn advisory_release_failure_keeps_process_exit_and_output() {
+    let fixture = Fixture::new();
+    let advisory = fixture.root.path().join("advisory");
+    std::fs::create_dir(&advisory).unwrap();
+    let worktree = fixture
+        .service
+        .register_worktree(Arc::new(Authority(fixture.authority.0.clone(), Some(advisory.clone()))))
+        .unwrap();
+    let (process, mut output) = start_owned_process(
+        fixture.service.clone(),
+        worktree,
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: ADVISORY_HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(
+                "while [ ! -e {RELEASE_FILE} ]; do sleep 0.01; done; printf {STDERR_TEXT}; exit {NONZERO_EXIT}"
+            ))),
+            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    let target = advisory.join(ADVISORY_FILE);
+    assert!(target.is_file());
+    std::fs::write(&target, b"{malformed").unwrap();
+    std::fs::write(fixture.root.path().join(RELEASE_FILE), b"").unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    let expected = WorkerOutcome::Exited { code: NONZERO_EXIT };
+    assert_eq!(error.outcome, Some(expected));
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::Repo { operation: "agent_lease_advisory", .. })
+    ));
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(terminal(&updates), expected);
+    assert_eq!(text(&updates, WorkerStream::Stdout), STDERR_TEXT);
+    assert!(!target.exists());
+    assert!(fixture.released());
+}
+
+#[tokio::test]
 async fn spawn_failure_reports_launch_failed_and_releases() {
     let fixture = Fixture::new();
     let profile =
@@ -381,7 +436,7 @@ async fn spawn_failure_reports_launch_failed_and_releases() {
     let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(WorkerError::Spawn(ref source)) if source.kind() == std::io::ErrorKind::NotFound)
+        matches!(result, Err(shared_errors::WorkerProcessWaitError { error: WorkerError::Spawn(ref source), .. }) if source.kind() == std::io::ErrorKind::NotFound)
     );
     let updates = collect(&fixture.service, &mut output).await;
     assert_eq!(updates.len(), 1);
@@ -424,9 +479,9 @@ async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
         }
         let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
         if refusing {
-            assert!(matches!(error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+            assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
         } else {
-            assert!(cancelled(&error));
+            assert!(cancelled(&error.error));
         }
         let updates = collect(&service, &mut output).await;
         assert_eq!(updates.len(), 1);
@@ -469,7 +524,7 @@ async fn delayed_drain_keeps_ownership_until_group_dies_then_finishes_once() {
     }
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
     assert!(matches!(
-        error,
+        error.error,
         WorkerError::StoppingFailed { ref cause, ref completion }
             if matches!(**cause, WorkerError::Cancelled)
                 && matches!(**completion, WorkerError::Operation(Error::Agent {

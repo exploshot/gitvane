@@ -14,6 +14,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 export interface GlobalSearchResult {
   id: string
@@ -71,8 +72,8 @@ export function useGlobalSearch() {
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
     .map((entry) => ({
       id: `repository:${entry.path}`,
-      label: repositoryPathSegment(entry.path) ?? entry.path,
-      detail: entry.path,
+      label: visibleRepositoryText(repositoryPathSegment(entry.path) ?? entry.path),
+      detail: visibleRepositoryText(entry.path),
       activate: () => { void navigation.openPath(entry.path) },
     })))
 

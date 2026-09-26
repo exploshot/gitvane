@@ -3,12 +3,7 @@ import { computed } from 'vue'
 
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-
-const BIDI_CONTROL_PATTERN = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-
-function visibleRepositoryText(value: string): string {
-  return value.replace(BIDI_CONTROL_PATTERN, character => `\\u${character.charCodeAt(0).toString(16).toUpperCase()}`)
-}
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const props = withDefaults(defineProps<{
   path: string

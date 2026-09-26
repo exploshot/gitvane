@@ -39,6 +39,42 @@ async function search(value: string) {
 }
 
 describe('GcRepositorySwitchers', () => {
+  it('escapes bidi controls in recent and active repository labels while opening the original path', async () => {
+    const { wrapper, store, workspace } = mountSwitchers()
+    const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
+    const path = `/qa/${controls.join('')}evil`
+    const escaped = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
+    useRecentRepositories().recordRepository(path)
+    store.repoPath = path
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.switch"]').text()).toContain(`${escaped}evil`)
+    wrapper.get('[data-ui="repo.switch"]').element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    const triggerTooltip = wrapper.get('[data-ui="repo.switch"]').attributes('aria-describedby')
+    expect(document.getElementById(triggerTooltip ?? '')?.textContent).toContain(`/qa/${escaped}evil`)
+
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    const option = [...popup().querySelectorAll<HTMLButtonElement>('[data-repository-path]')]
+      .find(button => button.dataset.repositoryPath === path)
+    if (option === undefined) throw new Error('Expected bidi repository option')
+    expect(option.querySelector('b')?.textContent).toBe(`${escaped}evil`)
+    expect(option.querySelector('small')?.textContent).toBe(`/qa/${escaped}evil`)
+    option.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    const tooltip = document.getElementById(option.getAttribute('aria-describedby') ?? '')
+    expect(tooltip?.textContent).toBe(`/qa/${escaped}evil`)
+    for (const control of controls) {
+      expect(option.textContent).not.toContain(control)
+      expect(tooltip?.textContent).not.toContain(control)
+    }
+
+    store.repoPath = '/repos/current'
+    vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    option.click()
+    await flushPromises()
+    expect(workspace.repositoryTabFor(path)).not.toBeNull()
+  })
+
   it('searches recent repositories by full path and opens the exact selected path', async () => {
     const { wrapper, store, workspace } = mountSwitchers()
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()

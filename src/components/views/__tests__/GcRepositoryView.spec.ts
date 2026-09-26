@@ -603,7 +603,7 @@ const retainedFile = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.t
 const tabViewStubs = {
   GcWorkspaceSidebar: { props: ['query', 'collapsed'], emits: ['update:query', 'toggleCollapsed', 'inspectWorktree'], template: '<aside />' },
   GcCommitGraphPanel: { props: ['query', 'revealTarget', 'selectedWorktree'], template: '<div data-ui="history-scroll" />' },
-  GcRepositoryDiffPanel: { props: ['file', 'path', 'focused'], emits: ['close', 'focus'], template: '<section data-ui="repo.diff"><div class="diff-viewport" /></section>' },
+  GcRepositoryDiffPanel: { props: ['file', 'path', 'focused', 'error'], emits: ['close', 'focus'], template: '<section data-ui="repo.diff"><div class="diff-viewport" /></section>' },
   GcCommitDetailPanel: true,
 }
 
@@ -748,6 +748,39 @@ describe('repository view tab round trips', () => {
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('saved query')
     expect(wrapper.text()).not.toContain(VIEW_STATE_COPY.missing)
     expect(store.worktreeRows[0].state).not.toBeNull()
+  })
+
+  it.each([
+    { code: 'repository_path_unavailable', dropsSelection: true },
+    { code: 'git', dropsSelection: false },
+    { code: 'ipc', dropsSelection: false },
+  ])('restores a worktree inspection after a $code error', async ({ code, dropsSelection }) => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const toasts = useToastStore(pinia)
+    workspace.openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'lost.ts' },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code, message: 'inspection failed' } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(toasts.items.some(item => item.message === VIEW_STATE_COPY.missing)).toBe(dropsSelection)
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
+    if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+    else {
+      expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('lost.ts')
+      expect(wrapper.getComponent(GcRepositoryDiffPanel).props('error')).toEqual({ code, message: 'inspection failed' })
+    }
   })
 })
 

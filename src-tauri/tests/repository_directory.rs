@@ -30,7 +30,8 @@ async fn a_missing_directory_is_refused_by_the_dispatch_path() {
 
     let error = list_branches(path).await.expect_err("missing directory must fail");
 
-    assert_eq!(error, opaque_refusal());
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert!(error.message.contains(&missing.display().to_string()));
 }
 
 #[tokio::test]

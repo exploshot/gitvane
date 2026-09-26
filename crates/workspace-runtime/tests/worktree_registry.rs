@@ -66,10 +66,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     .into_add_worktree()
     .unwrap();
     assert_eq!(created.worktree.branch_name.as_deref(), Some("topic"));
-    assert!(matches!(
-        scope.admit(std::path::Path::new(&created.worktree.path)),
-        Err(Error::RepositoryNotInSession { .. })
-    ));
+    assert!(std::path::Path::new(&created.worktree.path).join(".git").is_file());
+    scope.admit(std::path::Path::new(&created.worktree.path)).unwrap();
     let listed = read!(ReadOperation::Worktrees {}).unwrap().into_list_worktrees().unwrap();
     assert_eq!(listed.len(), 2);
     let state =
@@ -201,6 +199,38 @@ async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
         repository_identity_from_directory(std::path::Path::new(&created.worktree.path)).unwrap();
     let entry = scope.lookup(&linked_identity).unwrap().unwrap();
     assert_eq!(entry.canonical, std::path::Path::new(&state.worktree.path));
+}
+
+#[tokio::test]
+async fn linked_checkout_worktree_state_read_grants_the_registered_main_checkout() {
+    let (_root, main, scope, scheduler) = fixture();
+    let linked = main.parent().unwrap().join("linked");
+    let repository = git2::Repository::open(&main).unwrap();
+    repository.worktree("linked", &linked, None).unwrap();
+    assert!(main.join(".git").is_dir());
+    assert!(linked.join(".git").is_file());
+    let main_identity = repository_identity_from_directory(&main).unwrap();
+    assert!(scope.remove(&main_identity).unwrap().is_some());
+    let linked_identity = repository_identity_from_directory(&linked).unwrap();
+    scope.grant_repository_identity(linked_identity, &linked, GrantSource::UserDialog).unwrap();
+
+    let state = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        linked.clone(),
+        ReadOperation::WorktreeState { worktree_path: main.to_str().unwrap().to_owned() },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_get_worktree_state()
+    .unwrap();
+    assert_eq!(std::path::Path::new(&state.worktree.path), main);
+    let entry = scope.lookup(&main_identity).unwrap().expect("main checkout grant");
+    assert_eq!(entry.granted, GrantSource::LinkedWorktree);
+    let admission = scope.admit(&main).unwrap();
+    scope.validate_repository_admission(&admission).unwrap();
 }
 
 #[tokio::test]

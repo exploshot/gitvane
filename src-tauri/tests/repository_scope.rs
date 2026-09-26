@@ -110,7 +110,7 @@ fn text(path: &Path) -> String {
 }
 
 #[tokio::test]
-async fn an_unenrolled_repository_and_an_absent_path_are_refused_identically() {
+async fn an_unenrolled_repository_is_refused_and_an_absent_path_is_identified() {
     let root = tempfile::tempdir().unwrap();
     let present = repository(root.path(), "present");
     let absent = root.path().join("absent");
@@ -120,9 +120,9 @@ async fn an_unenrolled_repository_and_an_absent_path_are_refused_identically() {
     let refused_repository = list_branches(text(&present)).await.unwrap_err();
     let refused_absent = list_branches(text(&absent)).await.unwrap_err();
 
-    assert_eq!(refused_repository, refused_absent);
     assert_eq!(refused_repository, opaque_refusal());
-    assert_eq!(refused_repository.message, refused_absent.message);
+    assert_eq!(refused_absent.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert!(refused_absent.message.contains(&absent.display().to_string()));
 }
 
 #[tokio::test]
@@ -534,7 +534,12 @@ async fn a_dangling_symlink_is_refused_rather_than_resolved_to_an_ancestor() {
     assert!(dangling.symlink_metadata().is_ok(), "the fixture must be a live symlink");
     assert!(!dangling.exists(), "the fixture symlink must dangle");
 
-    assert_refused(&text(&dangling), "a dangling symlink").await;
+    let calls = scoped_calls();
+    assert!(!calls.is_empty());
+    for (name, call) in calls {
+        let error = call(text(&dangling)).await.expect("dangling path must fail");
+        assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable, "{name}");
+    }
 }
 
 #[tokio::test]

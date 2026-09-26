@@ -355,6 +355,48 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
 })
 
 describe('useReviewDraftsStore save reconciliation (NGG-341-gated)', () => {
+  it('preserves a comment edited while its save is in flight and sends the edit on the next save', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment({ body: 'original text' })] }) })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const firstSave = store.saveDraftNow(TAB_ID)
+    store.updateCommentBody(TAB_ID, 'comment-1', 'newer text')
+    resolveSave({ status: 'ok', data: draft({ comments: [comment({ body: 'original text' })] }) })
+    await firstSave
+
+    expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments[0].body).toBe('original text')
+    expect(store.records[TAB_ID]?.draft?.comments[0]?.body).toBe('newer text')
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'ok', data: draft({ comments: [comment({ body: 'newer text' })] }) })
+    await store.saveDraftNow(TAB_ID)
+
+    expect(commands.saveReviewDraft.mock.calls[1]?.[0].comments[0].body).toBe('newer text')
+    expect(store.records[TAB_ID]?.draft?.comments[0]?.body).toBe('newer text')
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
+  })
+
+  it('preserves draft body and verdict changed while a save is in flight', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ body: 'original summary' }) })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const savePromise = store.saveDraftNow(TAB_ID)
+    const current = store.records[TAB_ID]?.draft
+    if (current === null || current === undefined) throw new Error('missing draft')
+    current.body = 'newer summary'
+    current.verdict = 'approved'
+    resolveSave({ status: 'ok', data: draft({ body: 'original summary' }) })
+    await savePromise
+
+    expect(store.records[TAB_ID]?.draft?.body).toBe('newer summary')
+    expect(store.records[TAB_ID]?.draft?.verdict).toBe('approved')
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+  })
+
   it('does not resurrect a comment deleted locally while its save was in flight (NGG-232 M3)', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })

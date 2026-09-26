@@ -123,18 +123,39 @@ function toSaveRequest(draft: ReviewDraftDto): SaveReviewDraftRequest {
     verdict: draft.verdict,
     body: draft.body,
     updatedAt: draft.updatedAt,
-    comments: draft.comments,
+    comments: draft.comments.map((comment) => ({ ...comment })),
   }
 }
 
-// see NGG-232 M3: keep comments the user added since the last save and drop
-// comments they deleted meanwhile, instead of overwriting local with server.
-function reconcileDraft(local: ReviewDraftDto, server: ReviewDraftDto): ReviewDraftDto {
+function reconcileDraft(local: ReviewDraftDto, submitted: SaveReviewDraftRequest, server: ReviewDraftDto): { draft: ReviewDraftDto, hasLocalEdits: boolean } {
   const localIds = new Set(local.comments.map((comment) => comment.id))
+  const localComments = new Map(local.comments.map((comment) => [comment.id, comment]))
   const serverIds = new Set(server.comments.map((comment) => comment.id))
-  const kept = server.comments.filter((comment) => localIds.has(comment.id))
+  const submittedComments = new Map(submitted.comments.map((comment) => [comment.id, comment]))
+  const hasLocalEdits = local.body !== submitted.body || local.verdict !== submitted.verdict
+    || local.comments.some((comment) => {
+      const sent = submittedComments.get(comment.id)
+      return sent === undefined || comment.body !== sent.body || comment.updatedAt !== sent.updatedAt
+    })
+    || submitted.comments.some((comment) => !localIds.has(comment.id))
+  const kept = server.comments.filter((comment) => localIds.has(comment.id)).map((comment) => {
+    const current = localComments.get(comment.id)
+    const sent = submittedComments.get(comment.id)
+    if (current === undefined) return comment
+    if (sent === undefined) return current
+    if (current.body === sent.body && current.updatedAt === sent.updatedAt) return comment
+    return { ...comment, body: current.body, updatedAt: current.updatedAt }
+  })
   const added = local.comments.filter((comment) => !serverIds.has(comment.id))
-  return { ...server, comments: [...kept, ...added] }
+  return {
+    draft: {
+      ...server,
+      body: local.body !== submitted.body ? local.body : server.body,
+      verdict: local.verdict !== submitted.verdict ? local.verdict : server.verdict,
+      comments: [...kept, ...added],
+    },
+    hasLocalEdits,
+  }
 }
 
 export const useReviewDraftsStore = defineStore('reviewDrafts', {
@@ -381,13 +402,15 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (record.localRepositoryId === null) { record.syncState = 'unavailable'; record.error = REVIEW_DRAFT_COPY.unavailable; return false }
       record.syncState = 'saving'
       const generation = ++record.saveGeneration
+      const request = toSaveRequest(draft)
       try {
-        const result = await commands.saveReviewDraft(toSaveRequest(draft))
+        const result = await commands.saveReviewDraft(request)
         if (record.saveGeneration !== generation) return true
         if (result.status === 'error') { record.syncState = 'error'; record.error = result.error.message; return false }
-        record.draft = reconcileDraft(draft, result.data)
+        const reconciled = reconcileDraft(draft, request, result.data)
+        record.draft = reconciled.draft
         for (const comment of result.data.comments) record.persistedCommentIds[comment.id] = true
-        record.syncState = 'saved'
+        record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
         record.error = null
         return true
       } catch (error) {

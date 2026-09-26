@@ -20,6 +20,7 @@ export function isGraphPage(value: unknown): value is GraphPage {
   if (value.truncation !== null && value.truncation !== 'nodeBudgetExhausted' && value.truncation !== 'responseSizeBudgetExhausted') return false
   if (value.hasMore !== (value.nextCursor !== null)) return false
   if (value.nextCursor !== null && (!object(value.nextCursor) || value.nextCursor.snapshotId !== value.snapshotId || !token(value.nextCursor.position))) return false
+  if (!Array.isArray(value.openingRails) || value.openingRails.some(rail => rail !== null && (!Number.isSafeInteger(rail) || rail < 0))) return false
   return isGraphLayout(value.layout, value.nodes) && value.nodes.every(node => object(node) && oid(node.sha) && Array.isArray(node.parents) && node.parents.every(oid)
     && signature(node.author) && signature(node.committer) && typeof node.summary === 'string' && (node.body === null || typeof node.body === 'string'))
 }

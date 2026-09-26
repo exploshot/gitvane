@@ -583,10 +583,24 @@ impl GraphPageStore {
         } else {
             session.truncation
         };
+        let mut opening_rails = Vec::<Option<usize>>::new();
+        for edge in session.layout[..start].iter().flat_map(|row| &row.edges) {
+            if edge.parent_row < start {
+                continue;
+            }
+            if opening_rails.len() <= edge.parent_lane {
+                opening_rails.resize(edge.parent_lane + 1, None);
+            }
+            let end = &mut opening_rails[edge.parent_lane];
+            if end.is_none_or(|known| edge.parent_row > known) {
+                *end = Some(edge.parent_row);
+            }
+        }
         let page = GraphPage {
             snapshot_id: id.to_string(),
             nodes: session.nodes[start..end].to_vec(),
             layout: session.layout[start..end].to_vec(),
+            opening_rails,
             next_cursor,
             has_more,
             truncation,

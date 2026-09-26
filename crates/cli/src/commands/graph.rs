@@ -2,11 +2,14 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use serde::Serialize;
-use shared_types::{CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest};
+use shared_types::{
+    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphTruncation,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "graph";
 const NEXT_PREFIX: &str = "next ";
+const TRUNCATED_PREFIX: &str = "truncated: ";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,10 +26,10 @@ struct GraphNode<'a> {
 #[serde(rename_all = "camelCase")]
 struct GraphResult<'a> {
     nodes: Vec<GraphNode<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    has_more: Option<bool>,
+    has_more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
+    truncation: Option<GraphTruncation>,
 }
 
 pub async fn run(
@@ -34,50 +37,46 @@ pub async fn run(
     limit: Option<u32>,
     cursor: Option<GraphCursor>,
 ) -> Result<Output, Failure> {
-    let (commits, layout, has_more, next_cursor) = if limit.is_some() || cursor.is_some() {
-        let request = GraphPageRequest {
-            seed_filter: None,
-            pinned_sha: None,
-            cursor,
-            limit: match limit {
-                Some(value) => value,
-                None => super::log::DEFAULT_LIMIT,
-            },
-        };
-        let result = target.read(ReadOperation::GraphPage { request }).await?;
-        let ReadResult::GraphPage(page) = result else {
-            return Err(result_mismatch(COMMAND));
-        };
-        (
-            page.nodes,
-            page.layout,
-            Some(page.has_more),
-            page.next_cursor.as_ref().map(super::log::cursor_hint),
-        )
-    } else {
-        let result = target.read(ReadOperation::CommitGraph { seed_filter: None }).await?;
-        let ReadResult::CommitGraph(commits) = result else {
-            return Err(result_mismatch(COMMAND));
-        };
-        let graph = workspace_runtime::graph_layout::commit_graph(commits, None);
-        (graph.nodes, graph.layout, None, None)
+    let request = GraphPageRequest {
+        seed_filter: None,
+        pinned_sha: None,
+        cursor,
+        limit: match limit {
+            Some(value) => value,
+            None => super::log::DEFAULT_LIMIT,
+        },
     };
+    let result = target.read(ReadOperation::GraphPage { request }).await?;
+    let ReadResult::GraphPage(page) = result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let next_cursor = page.next_cursor.as_ref().map(super::log::cursor_hint);
     let refs = target.read(ReadOperation::Branches {}).await?;
     let ReadResult::Branches(branches) = &refs else {
         return Err(result_mismatch(COMMAND));
     };
-    let nodes = commits
+    let nodes = page
+        .nodes
         .iter()
-        .zip(&layout)
+        .zip(&page.layout)
         .map(|(commit, row)| graph_node(commit, row, branches))
         .collect();
-    let mut text = views::graph(&commits, &layout, branches);
+    let mut text = views::graph(&page.nodes, &page.layout, branches, &page.opening_rails);
     if let Some(cursor) = next_cursor.as_deref() {
         text.push_str(NEXT_PREFIX);
         text.push_str(&views::sanitize(cursor));
         text.push('\n');
     }
-    let json = GraphResult { nodes, has_more, next_cursor };
+    if let Some(reason) = page.truncation {
+        text.push_str(TRUNCATED_PREFIX);
+        text.push_str(match reason {
+            GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
+            GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
+        });
+        text.push('\n');
+    }
+    let json =
+        GraphResult { nodes, has_more: page.has_more, next_cursor, truncation: page.truncation };
     Output::new(COMMAND, &json, text)
 }
 

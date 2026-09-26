@@ -51,7 +51,7 @@ fn graph_closing_rows_keep_every_open_lane_to_the_left() {
         GraphLayoutRow { sha: "base".into(), row: 4, lane: 0, edges: vec![] },
     ];
 
-    let output = gitvane_cli::views::graph(&commits, &layout, &[]);
+    let output = gitvane_cli::views::graph(&commits, &layout, &[], &[]);
     let connectors: Vec<_> = output.lines().skip(1).step_by(2).collect();
     assert_eq!(connectors.len(), 4);
     assert_eq!(&connectors[1..], &["| | |/", "| |/", "|/"]);
@@ -203,4 +203,44 @@ fn graph_single_row_page_renders_parent_lanes_beyond_the_page() {
     assert!(text.contains("merge"), "{text}");
     assert_eq!(text.lines().filter(|line| line.contains('*')).count(), 1);
     assert!(text.lines().any(|line| line.starts_with("next ")), "{text}");
+
+    let cursor = text.lines().find_map(|line| line.strip_prefix("next ")).unwrap();
+    let second = gv_in(&fixture.path, ["graph", "--limit", "1", "--cursor", cursor]);
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    let second_text = String::from_utf8(second.stdout).unwrap();
+    let commit_line = second_text.lines().find(|line| line.contains('*')).unwrap();
+    assert!(commit_line.contains('|'), "{second_text}");
+}
+
+#[test]
+fn graph_default_window_reports_the_next_page() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    let total = usize::try_from(gitvane_cli::commands::log::DEFAULT_LIMIT).unwrap() + 1;
+    assert!(total > 1);
+    for index in 1..total {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+    let (exit, reply) = json_in(&fixture.path, ["graph"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["nodes"].as_array().unwrap().len(), total - 1);
+    assert_eq!(reply["result"]["hasMore"], true);
+    let cursor = reply["result"]["nextCursor"].as_str().unwrap();
+    let (next_exit, next) = json_in(&fixture.path, ["graph", "--cursor", cursor]);
+    assert_eq!(next_exit, 0, "{next}");
+    assert_eq!(next["result"]["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(next["result"]["hasMore"], false);
 }

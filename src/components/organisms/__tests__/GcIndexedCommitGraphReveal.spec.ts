@@ -92,6 +92,7 @@ it('does not repeat a clean worktree reveal after a status refresh', async () =>
   await wrapper.setProps({ revealTarget: { ...revealTarget } })
   await vi.advanceTimersByTimeAsync(160)
   expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
+  expect(logicalScroll(surface.element.scrollTop, TOTAL, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(OLD_POSITION - 1)
 })
 
 it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated commits', async () => {

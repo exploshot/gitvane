@@ -608,6 +608,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
       if (worktreeLoadState !== 'ready' || candidate?.error !== null) missing = true
+      if (inspectionError.value !== null) missing = true
       if (inspectionError.value?.code === 'repository_path_unavailable') {
         inspection.close()
         missing = true

@@ -819,6 +819,29 @@ describe('repository view tab round trips', () => {
     expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(true)
   })
 
+  it('warns when inspection fails for a listed worktree', async () => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready',
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'worktree', message: 'Inspection failed' } })
+    mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(true)
+  })
+
   it('uses the same worktree listing through an asynchronous inspection restore', async () => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
@@ -986,7 +1009,7 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.some(item => item.message === VIEW_STATE_COPY.missing)).toBe(dropsSelection)
+    expect(toasts.items.some(item => item.message === VIEW_STATE_COPY.missing)).toBe(true)
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
     if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
     else {

@@ -101,6 +101,19 @@ describe('branch checkout store action', () => {
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
   })
 
+  it('reloads the changed checkout after a post-checkout hook failure', async () => {
+    const store = ready()
+    const hookError = { code: 'worktree', message: 'post-checkout hook failed' }
+    commands.checkoutBranch.mockResolvedValue({ status: 'error', error: hookError })
+
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null)
+    expect(store.currentBranch?.name).toBe('topic')
+    expect(store.status?.headSha).toBe(childCommit.sha)
+    expect(store.branchCheckoutError).toEqual(hookError)
+    expect(store.branchCheckoutPending).toBe(false)
+  })
+
   it('rejects duplicate pending requests without dispatching another checkout', async () => {
     const store = ready()
     const request = deferred<unknown>()

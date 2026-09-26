@@ -8,6 +8,7 @@ import type { RebaseExecution } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   applyHistoryEdit: vi.fn(),
+  checkoutCommit: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -45,5 +46,19 @@ describe('useCommitActions dropCommit', () => {
 
     expect(actions.notice.value).toBe(HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid('conflictedcommit')))
     expect(actions.notice.value).not.toBe(HISTORY_ACTION_COPY.outcomes.dropped)
+  })
+})
+
+describe('useCommitActions checkoutCommit', () => {
+  it('refreshes after a post-checkout hook failure and reports the hook error', async () => {
+    const hookError = { code: 'worktree', message: 'post-checkout hook failed' }
+    commands.checkoutCommit.mockResolvedValue({ status: 'error', error: hookError })
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const actions = useCommitActions(ref(path), refresh)
+
+    expect(await actions.checkoutCommit('checked-out-sha')).toBe(false)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(actions.error.value).toBe(hookError.message)
+    expect(actions.notice.value).toBeNull()
   })
 })

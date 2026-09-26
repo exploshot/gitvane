@@ -25,7 +25,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     notice.value = null
   }
 
-  async function run<T>(operation: (repo: string) => Promise<Result<T, IpcError>>, succeeded: (value: T) => string): Promise<boolean> {
+  async function run<T>(operation: (repo: string) => Promise<Result<T, IpcError>>, succeeded: (value: T) => string, refreshAfterError = false): Promise<boolean> {
     const repo = repoPath.value
     if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
     if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
@@ -36,13 +36,17 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     try {
       const result = await operation(repo)
       if (attempt !== epoch) return false
-      if (result.status === 'error') { error.value = result.error.message; return false }
+      if (result.status === 'error') {
+        error.value = result.error.message
+        if (refreshAfterError && result.error.code === 'worktree') await refresh()
+        return false
+      }
       notice.value = succeeded(result.data)
       await refresh()
       return true
     } catch (reason: unknown) {
       if (attempt !== epoch) return false
-      error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
+      if (error.value === null) error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
       return false
     } finally {
       if (attempt === epoch) pending.value = false
@@ -77,7 +81,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   }
 
   async function checkoutCommit(commitOid: string): Promise<boolean> {
-    return run(repo => commands.checkoutCommit(repo, commitOid), () => COMMIT_ACTION_COPY.outcomes.detachedCheckout)
+    return run(repo => commands.checkoutCommit(repo, commitOid), () => COMMIT_ACTION_COPY.outcomes.detachedCheckout, true)
   }
 
   async function createWorktreeAt(name: string, path: string, commitOid: string): Promise<boolean> {

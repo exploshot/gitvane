@@ -572,7 +572,20 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await commands.checkoutBranch(repoPath, { target: request })
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
-        if (result.status === 'error') { live.state.branchCheckoutError = result.error; return false }
+        if (result.status === 'error') {
+          if (result.error.code === 'worktree') {
+            const reloadGeneration = live.handles.loadGeneration + 1
+            await this.loadRepository(repoPath, scope)
+            const reloaded = this.resolveTab(scope)
+            if (reloaded !== null && repoPath === reloaded.state.repoPath
+              && reloaded.handles.loadGeneration === reloadGeneration) {
+              reloaded.state.branchCheckoutError = result.error
+            }
+          } else {
+            live.state.branchCheckoutError = result.error
+          }
+          return false
+        }
         if (result.data.refusalReason === 'dirtyWorktree') {
           live.state.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.dirty }
           return false

@@ -296,6 +296,25 @@ describe('automatic repository refresh', () => {
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })
+  it('retries a blocked local native invalidation as soon as staging clears', async () => {
+    const { store, refresh, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
+    await flushPromises()
+    const initialChecks = getToken.mock.calls.length
+    const initialRefreshes = refresh.mock.calls.length
+    store.stagingPending['file'] = true
+    refresh.mockResolvedValueOnce(false)
+
+    watchFor(tabId).invalidate()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 1)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+
+    delete store.stagingPending['file']
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 2)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+  })
   it('retries when staging clears before an in-flight refresh reports it was blocked', async () => {
     const { store, refresh } = setup()
     await flushPromises()

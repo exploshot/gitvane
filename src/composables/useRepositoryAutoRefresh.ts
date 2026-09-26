@@ -102,7 +102,7 @@ function createTabController(
           accepted = null
           if (!remote) void nativeWatch.rebuild()
         }
-        if (remote && !refreshed && alive && current === generation && path === repoPath.value) {
+        if (!refreshed && alive && current === generation && path === repoPath.value) {
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }

@@ -15,6 +15,7 @@ const OVERSIZED_BYTES: u64 = ssh_capture::MAX_KNOWN_HOSTS_BYTES + 1;
 const CAPTURE_OUTPUT: &str = "abcdef";
 const CAPTURE_LIMIT: usize = 3;
 const CAPTURE_CHUNK_SIZE: usize = 2;
+const EXACT_OUTPUT: &str = "abc";
 
 #[test]
 fn trust_anchor_checks_paths_types_and_size() {
@@ -206,5 +207,40 @@ async fn capture_child_retains_bounded_output_after_exit() {
     assert_eq!(captured.stdout.as_slice(), &CAPTURE_OUTPUT.as_bytes()[..CAPTURE_LIMIT]);
     assert_eq!(captured.stderr.as_slice(), &CAPTURE_OUTPUT.as_bytes()[..CAPTURE_LIMIT]);
     assert!(captured.stdout_truncated);
+    assert!(captured.stderr_truncated);
+}
+
+#[tokio::test]
+async fn capture_child_marks_only_bytes_beyond_the_limit_as_truncated() {
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", "printf abc; printf abcd >&2"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("child");
+    let stdout = child.stdout.take().expect("stdout pipe");
+    let stderr = child.stderr.take().expect("stderr pipe");
+    let captured = match ssh_capture::capture_child(
+        &mut child,
+        stdout,
+        stderr,
+        CAPTURE_LIMIT,
+        CAPTURE_LIMIT,
+        CAPTURE_CHUNK_SIZE,
+        Duration::from_secs(ssh_capture::CONNECT_TIMEOUT_SECONDS),
+    )
+    .await
+    {
+        Ok(captured) => captured,
+        Err(ssh_capture::CaptureFailure::Wait(error))
+        | Err(ssh_capture::CaptureFailure::Stdout(error))
+        | Err(ssh_capture::CaptureFailure::Stderr(error)) => panic!("capture failed: {error}"),
+        Err(ssh_capture::CaptureFailure::Timeout) => panic!("capture timed out"),
+        Err(ssh_capture::CaptureFailure::Incomplete) => panic!("capture incomplete"),
+    };
+    assert!(captured.status.success());
+    assert_eq!(captured.stdout.as_slice(), EXACT_OUTPUT.as_bytes());
+    assert_eq!(captured.stderr.as_slice(), EXACT_OUTPUT.as_bytes());
+    assert!(!captured.stdout_truncated);
     assert!(captured.stderr_truncated);
 }

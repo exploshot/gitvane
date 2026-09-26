@@ -42,3 +42,25 @@ app or execute UI assertions; those drivers are separate NGG-280 subtasks.
 On a Linux host with a local Incus socket, run `python3 tools/e2e/drivers.py incus --public-key /path/to/key.pub` for the same VM lifecycle without Dagger. To run the Docker CLI driver locally, build `docker build -t gitvane-e2e-ssh:ubuntu24.04 tools/e2e` and then run `python3 tools/e2e/drivers.py docker --public-key /path/to/key.pub`. Keep the matching private key at `/path/to/key`; the Docker probe pins the container host key and verifies an authenticated SSH login and `git --version`.
 
 NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecycle probes do not generate or mutate Git repositories. The NGG-280 suites can run the NGG-281 fixture tool after each driver starts its guest.
+
+## Guarded forge runs
+
+Run forge E2E commands through `make run-forge-e2e`, which invokes
+`tools/e2e/run-forge`. Pass the temporary scratch root, the clone, the
+development checkout, and the built `gv` binary before the command:
+
+```sh
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json'
+```
+
+Change the clone's origin through the same entry point:
+
+```sh
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
+```
+
+The guard requires the selected checkout to be a clone inside the temporary
+scratch root with a `gv-e2e-*` origin. It checks the development checkout's
+GitHub/GitLab fetch and push destinations as resolved by Git, including URL
+rewrite rules, before either operation. The command receives an explicit
+`--repo` and runs with that clone as its working directory.

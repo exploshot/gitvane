@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+
+EXPECTED_DEVELOPMENT_REMOTES = {
+    'origin': {
+        'https://github.com/exploshot/next-git-gui.git',
+        'git@github.com:exploshot/next-git-gui.git',
+    },
+    'gitlab': {
+        'https://gitlab.com/exploshot/next-git-gui.git',
+        'git@gitlab.com:exploshot/next-git-gui.git',
+    },
+}
+REPOSITORY_ENVIRONMENT = (
+    'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
+    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE',
+    'GIT_PREFIX',
+)
+SCRATCH_REMOTE_PREFIX = 'gv-e2e-'
+PREFLIGHT_REMOTE_PREFIX = 'gv-e2e-preflight-'
+SINGLE_URL_COUNT = 1
+MISSING_CONFIG_EXIT = 1
+REFUSAL_EXIT = 2
+
+
+class Refusal(Exception):
+    pass
+
+
+def git_environment():
+    environment = dict(os.environ)
+    for name in REPOSITORY_ENVIRONMENT:
+        environment.pop(name, None)
+    return environment
+
+
+def git(repository, *arguments):
+    result = subprocess.run(
+        ['git', '-C', str(repository), *arguments],
+        env=git_environment(), capture_output=True, text=True, check=False,
+    )
+    if result.returncode:
+        raise Refusal(f'{repository}: git {" ".join(arguments)} failed: {result.stderr.strip()}')
+    return result.stdout.strip()
+
+
+def local_urls(repository, name, kind):
+    result = subprocess.run(
+        ['git', '-C', str(repository), 'config', '--local', '--get-all',
+         f'remote.{name}.{kind}'],
+        env=git_environment(), capture_output=True, text=True, check=False,
+    )
+    if result.returncode == MISSING_CONFIG_EXIT:
+        return []
+    if result.returncode:
+        raise Refusal(f'{repository}: cannot read remote.{name}.{kind}: {result.stderr.strip()}')
+    return result.stdout.splitlines()
+
+
+def resolved_urls(repository, name):
+    push = git(repository, 'remote', 'get-url', '--push', '--all', name).splitlines()
+    if not push:
+        raise Refusal(f'{repository}: {name} has no resolved push destination')
+    return [
+        git(repository, 'ls-remote', '--get-url', name),
+        *push,
+    ]
+
+
+def scratch_project(url):
+    name = url.rstrip('/').rsplit('/', 1)[-1].removesuffix('.git')
+    return name.startswith(SCRATCH_REMOTE_PREFIX) and len(name) > len(SCRATCH_REMOTE_PREFIX)
+
+
+def require_checkout(path):
+    resolved = path.resolve(strict=True)
+    toplevel = Path(git(resolved, 'rev-parse', '--show-toplevel')).resolve(strict=True)
+    if resolved != toplevel:
+        raise Refusal(f'{path}: target must be the root of a checkout')
+    return resolved
+
+
+def check_development_checkout(path):
+    checkout = require_checkout(path)
+    names = git(checkout, 'remote').splitlines()
+    if not names or any(name not in EXPECTED_DEVELOPMENT_REMOTES for name in names):
+        raise Refusal(f'{checkout}: development remotes must be GitHub/GitLab')
+    checked = 0
+    for name, allowed in EXPECTED_DEVELOPMENT_REMOTES.items():
+        fetch = local_urls(checkout, name, 'url')
+        push = local_urls(checkout, name, 'pushurl')
+        if name == 'origin' and len(fetch) != SINGLE_URL_COUNT:
+            raise Refusal(f'{checkout}: origin must have exactly one fetch URL')
+        if not fetch and push:
+            raise Refusal(f'{checkout}: {name} has a push URL without a fetch URL')
+        if fetch and len(fetch) != SINGLE_URL_COUNT:
+            raise Refusal(f'{checkout}: {name} must have exactly one fetch URL')
+        if not fetch:
+            continue
+        for url in [*fetch, *push, *resolved_urls(checkout, name)]:
+            checked += 1
+            if url not in allowed:
+                raise Refusal(f'{checkout}: remote.{name} URL differs from GitHub/GitLab')
+    if checked < SINGLE_URL_COUNT:
+        raise Refusal(f'{checkout}: no development remote URL was checked')
+    return checkout
+
+
+def check_scratch_clone(path, scratch_root, development_checkout):
+    root = scratch_root.resolve(strict=True)
+    temporary = Path(tempfile.gettempdir()).resolve(strict=True)
+    system_temporary = Path('/tmp').resolve(strict=True)
+    if not (root.is_relative_to(temporary) or root.is_relative_to(system_temporary)):
+        raise Refusal(f'{root}: scratch root must be under a temporary directory')
+    checkout = require_checkout(path)
+    if checkout == root or not checkout.is_relative_to(root):
+        raise Refusal(f'{checkout}: target must be inside the scratch root')
+    if development_checkout == checkout or development_checkout.is_relative_to(root):
+        raise Refusal(f'{checkout}: development checkout overlaps the scratch root')
+    if not (checkout / '.git').is_dir():
+        raise Refusal(f'{checkout}: target must be a clone with its own Git directory')
+    urls = local_urls(checkout, 'origin', 'url')
+    if len(urls) != SINGLE_URL_COUNT:
+        raise Refusal(f'{checkout}: scratch clone must have one origin fetch URL')
+    if not all(scratch_project(url) for url in [*urls, *resolved_urls(checkout, 'origin')]):
+        raise Refusal(f'{checkout}: origin must be a gv-e2e-* project')
+    remote_refs = git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin')
+    if not remote_refs:
+        raise Refusal(f'{checkout}: origin must have fetched refs in the scratch clone')
+    return checkout
+
+
+def main(arguments):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--scratch-root', type=Path, required=True)
+    parser.add_argument('--repo', type=Path, required=True)
+    parser.add_argument('--development-checkout', type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--gv', type=Path)
+    action.add_argument('--git-remote-set-url', metavar='URL')
+    parser.add_argument('command', nargs=argparse.REMAINDER)
+    options = parser.parse_args(arguments)
+    command = options.command
+    if command[:1] == ['--']:
+        command = command[1:]
+    if options.gv is not None:
+        if not command or any(arg == '--repo' or arg.startswith('--repo=') for arg in command):
+            raise Refusal('provide a gv command without a repository override')
+    elif command:
+        raise Refusal('remote URL changes do not accept a gv command')
+    development = check_development_checkout(options.development_checkout)
+    checkout = check_scratch_clone(options.repo, options.scratch_root, development)
+    if options.git_remote_set_url is not None:
+        url = options.git_remote_set_url
+        resolved = git(checkout, 'ls-remote', '--get-url', url)
+        preflight = f'{PREFLIGHT_REMOTE_PREFIX}{uuid.uuid4().hex}'
+        push = git(checkout, '-c', f'remote.{preflight}.url={url}',
+                   'remote', 'get-url', '--push', '--all', preflight).splitlines()
+        if (not scratch_project(url) or not scratch_project(resolved)
+                or not push or not all(scratch_project(destination) for destination in push)):
+            raise Refusal(f'{checkout}: new origin must be a gv-e2e-* project')
+        result = subprocess.run(
+            ['git', '-C', str(checkout), 'remote', 'set-url', 'origin', url],
+            cwd=checkout, env=git_environment(), check=False,
+        )
+        if result.returncode:
+            return result.returncode
+        check_scratch_clone(checkout, options.scratch_root, development)
+        return result.returncode
+    return subprocess.run(
+        [str(options.gv), '--repo', str(checkout), *command],
+        cwd=checkout, env=git_environment(), check=False,
+    ).returncode
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, Refusal) as error:
+        print(f'e2e refusal: {error}', file=sys.stderr)
+        sys.exit(REFUSAL_EXIT)

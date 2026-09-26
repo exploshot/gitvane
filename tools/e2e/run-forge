@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+import os
+import shlex
+import sys
+from pathlib import Path
+
+
+try:
+    arguments = shlex.split(os.environ.get('FORGE_E2E_ARGS', ''))
+except ValueError as error:
+    print(f'e2e refusal: invalid FORGE_E2E_ARGS: {error}', file=sys.stderr)
+    sys.exit(2)
+
+os.execv(sys.executable, [sys.executable, str(Path(__file__).with_name('run-gv')),
+                          *arguments, *sys.argv[1:]])

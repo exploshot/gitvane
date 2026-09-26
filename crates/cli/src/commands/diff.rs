@@ -7,7 +7,6 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
 use std::collections::HashSet;
-use std::path::Path;
 use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -61,7 +60,7 @@ pub async fn run(
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
     let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -91,7 +90,7 @@ pub async fn hunks(
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, true)?;
     let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
     let (files, filtered) = match (requested.next(), requested.next()) {
@@ -188,13 +187,18 @@ async fn selected_files(
     diff_target: DiffTarget,
     path: &str,
 ) -> Result<Vec<DiffFile>, Failure> {
-    let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
-    let ReadResult::Diff(files) = result else {
+    let result = target
+        .read(ReadOperation::DiffPath { target: diff_target.clone(), path: path.to_owned() })
+        .await?;
+    let ReadResult::DiffPath(files) = result else {
         return Err(result_mismatch(COMMAND));
     };
     let mut selected: Vec<_> =
         files.into_iter().filter(|file| diff_file_matches(file, path)).collect();
-    if selected.is_empty() || selected.iter().any(|file| diff_file_exactly_matches(file, path)) {
+    if selected.is_empty()
+        || (!path.ends_with('/')
+            && selected.iter().any(|file| diff_file_exactly_matches(file, path)))
+    {
         return Ok(selected);
     }
     let result =
@@ -282,9 +286,20 @@ fn diff_file_exactly_matches(file: &DiffFile, path: &str) -> bool {
 }
 
 fn path_matches(old: Option<&str>, new: Option<&str>, path: &str) -> bool {
-    let requested = Path::new(path);
-    old.is_some_and(|old| Path::new(old).starts_with(requested))
-        || new.is_some_and(|new| Path::new(new).starts_with(requested))
+    let requested = path.trim_end_matches('/');
+    let descendant = |candidate: &str| {
+        candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
+    };
+    old.is_some_and(|old| descendant(old) || (!path.ends_with('/') && old == requested))
+        || new.is_some_and(|new| descendant(new) || (!path.ends_with('/') && new == requested))
+}
+
+fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {
+    let mut relative = target.path_argument(path)?;
+    if path.ends_with('/') && !relative.is_empty() {
+        relative.push('/');
+    }
+    Ok(relative)
 }
 
 async fn stat_entries(

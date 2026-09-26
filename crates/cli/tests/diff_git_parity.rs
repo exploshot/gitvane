@@ -73,6 +73,88 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
 }
 
 #[test]
+fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
+    const COLLISION: &str = "collision";
+    const CHILD: &str = "collision/child.txt";
+    const DIRECTORY_PATH: &str = "collision/";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(COLLISION), "tracked file\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(COLLISION)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "collision", &tree, &[&parent])
+        .unwrap();
+    std::fs::remove_file(fixture.path.join(COLLISION)).unwrap();
+    std::fs::create_dir(fixture.path.join(COLLISION)).unwrap();
+    std::fs::write(fixture.path.join(CHILD), "untracked\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", DIRECTORY_PATH]);
+    assert_eq!(stock.status.code(), Some(0));
+    assert!(stock.stdout.is_empty());
+    for args in [vec!["diff", DIRECTORY_PATH], vec!["diff", "--hunks", DIRECTORY_PATH]] {
+        let human = gv_in(&fixture.path, args);
+        assert_eq!(human.status.code(), stock.status.code());
+        assert!(human.stdout.is_empty(), "{}", String::from_utf8_lossy(&human.stdout));
+    }
+    let (exit, reply) = json_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffHunks");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn exact_file_patch_and_hunks_do_not_read_an_unrelated_missing_blob() {
+    const SELECTED: &str = "selected.txt";
+    const UNRELATED: &str = "unrelated.txt";
+    const OBJECT_PREFIX_LENGTH: usize = 2;
+
+    let fixture = common::repository();
+    for (path, body) in [(SELECTED, "selected old\n"), (UNRELATED, "unrelated old\n")] {
+        std::fs::write(fixture.path.join(path), body).unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    for path in [SELECTED, UNRELATED] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "two files", &tree, &[&parent])
+        .unwrap();
+    let unrelated_oid = tree.get_path(Path::new(UNRELATED)).unwrap().id().to_string();
+    let (object_dir, object_file) = unrelated_oid.split_at(OBJECT_PREFIX_LENGTH);
+    let object = fixture.repo.path().join("objects").join(object_dir).join(object_file);
+    assert!(object.is_file());
+    std::fs::write(fixture.path.join(SELECTED), "selected new\n").unwrap();
+    std::fs::write(fixture.path.join(UNRELATED), "unrelated new\n").unwrap();
+    std::fs::remove_file(object).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", SELECTED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], SELECTED);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", SELECTED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffHunks");
+    let hunks = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), 1);
+    assert_eq!(hunks[0]["path"], SELECTED);
+}
+
+#[test]
 fn positional_hunk_range_matches_two_revisions_and_explicit_range() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();

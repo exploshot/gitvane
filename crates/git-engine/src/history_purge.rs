@@ -117,22 +117,7 @@ fn purge_history_inner(
         repo: &repo,
         request,
         visit,
-        regexes: request
-            .replace_text
-            .iter()
-            .filter_map(|pattern| {
-                if let SecretPattern::Regex { pattern } = pattern {
-                    Some(pattern)
-                } else {
-                    None
-                }
-            })
-            .map(|pattern| {
-                let text =
-                    std::str::from_utf8(pattern).map_err(|error| refused(error.to_string()))?;
-                Regex::new(&format!("(?-u){text}")).map_err(|error| refused(error.to_string()))
-            })
-            .collect::<Result<Vec<_>, Error>>()?,
+        regexes: compiled_regexes(request)?,
         objects: HashMap::new(),
         trees: HashMap::new(),
         blobs: HashMap::new(),
@@ -295,6 +280,7 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
             return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
         }
     }
+    ensure_no_remaining_purge_references(&repo, &manifest)?;
     let marker = finalizing_path(&repo, id)?;
     let resuming = match fs::read(&marker) {
         Ok(bytes) if bytes == id.as_bytes() => true,
@@ -344,10 +330,13 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
     }
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for change in &manifest.refs {
-        expire.push(&change.ref_name);
+        if change.ref_name != "refs/stash" {
+            expire.push(&change.ref_name);
+        }
     }
     expire.push("HEAD");
     run_git(&repo, &expire)?;
+    remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.ok_or_else(|| refused("non-UTF-8 worktree name"))?;
@@ -412,6 +401,117 @@ fn validate_request(request: &PurgeRequest) -> Result<(), Error> {
             SecretPattern::Regex { .. } => {}
             SecretPattern::Literal { .. } => {}
         }
+    }
+    Ok(())
+}
+
+fn compiled_regexes(request: &PurgeRequest) -> Result<Vec<Regex>, Error> {
+    request
+        .replace_text
+        .iter()
+        .filter_map(|pattern| {
+            if let SecretPattern::Regex { pattern } = pattern {
+                Some(pattern)
+            } else {
+                None
+            }
+        })
+        .map(|pattern| {
+            let text = std::str::from_utf8(pattern).map_err(|error| refused(error.to_string()))?;
+            Regex::new(&format!("(?-u){text}")).map_err(|error| refused(error.to_string()))
+        })
+        .collect()
+}
+
+fn ensure_no_remaining_purge_references(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+) -> Result<(), Error> {
+    let regexes = compiled_regexes(&manifest.request)?;
+    let own_backups = format!("{BACKUP_PREFIX}/{}/", manifest.purge_id);
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.starts_with(&own_backups) {
+            continue;
+        }
+        if let Some(oid) = reference.target() {
+            if history_contains_purge(repo, oid, &manifest.request, &regexes)? {
+                return Err(refused(format!("purged content remains reachable from {name}")));
+            }
+        }
+    }
+    let mut detached = Vec::new();
+    selected_detached_heads(repo, &mut detached)?;
+    for (name, oid) in detached {
+        if history_contains_purge(repo, oid, &manifest.request, &regexes)? {
+            return Err(refused(format!("purged content remains reachable from {name}")));
+        }
+    }
+    let stash_reflog = match repo.reflog("refs/stash") {
+        Ok(reflog) => Some(reflog),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    if let Some(reflog) = stash_reflog {
+        let rewritten = manifest.refs.iter().find(|change| change.ref_name == "refs/stash");
+        for entry in reflog.iter() {
+            let oid = entry.id_new();
+            if rewritten.is_some_and(|change| change.old_oid == oid.to_string()) {
+                continue;
+            }
+            if history_contains_purge(repo, oid, &manifest.request, &regexes)? {
+                return Err(refused("purged content remains reachable from refs/stash reflog"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn history_contains_purge(
+    repo: &Repository,
+    oid: Oid,
+    request: &PurgeRequest,
+    regexes: &[Regex],
+) -> Result<bool, Error> {
+    let Some(commit) = commit_target(repo, oid)? else {
+        return Ok(false);
+    };
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.push(commit).map_err(|error| git_err(OPERATION, error))?;
+    let mut tree_cache = HashMap::new();
+    let mut blob_cache = HashMap::new();
+    for item in walk {
+        let oid = item.map_err(|error| git_err(OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        if tree_contains(
+            repo,
+            commit.tree_id(),
+            b"",
+            request,
+            regexes,
+            &mut tree_cache,
+            &mut blob_cache,
+        )? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
+    let Some(change) = manifest.refs.iter().find(|change| change.ref_name == "refs/stash") else {
+        return Ok(());
+    };
+    let mut reflog = repo.reflog("refs/stash").map_err(|error| git_err(OPERATION, error))?;
+    let old_entry = reflog
+        .iter()
+        .enumerate()
+        .find(|(index, entry)| *index > EMPTY && change.old_oid == entry.id_new().to_string())
+        .map(|(index, _)| index);
+    if let Some(index) = old_entry {
+        reflog.remove(index, true).map_err(|error| git_err(OPERATION, error))?;
+        reflog.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(())
 }
@@ -488,7 +588,9 @@ fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid
             }
         }
     }
-    selected_detached_heads(repo, &mut selected)?;
+    if matches!(scope, RefScope::All) {
+        selected_detached_heads(repo, &mut selected)?;
+    }
     selected.sort_by(|left, right| left.0.cmp(&right.0));
     selected.dedup_by(|left, right| left.0 == right.0);
     Ok(selected)
@@ -1238,11 +1340,22 @@ fn preflight_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), 
 
 fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Error> {
     let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
+    let ignore_path = workdir.join(".gitignore");
+    let needs_separator = match fs::read(&ignore_path) {
+        Ok(bytes) => !bytes.is_empty() && bytes.last() != Some(&b'\n'),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(refused(error.to_string())),
+    };
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(workdir.join(".gitignore"))
+        .open(ignore_path)
         .map_err(|error| refused(error.to_string()))?;
+    if needs_separator
+        && request.paths.iter().any(|matcher| matches!(matcher, PathMatcher::Exact { .. }))
+    {
+        file.write_all(b"\n").map_err(|error| refused(error.to_string()))?;
+    }
     for matcher in &request.paths {
         if let PathMatcher::Exact { path } = matcher {
             let text = gitignore_pattern(path)?;

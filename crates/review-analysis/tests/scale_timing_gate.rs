@@ -23,14 +23,14 @@ struct TimingCalls {
 
 impl<'ast> Visit<'ast> for TimingCalls {
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        if call.method.to_string() == "elapsed" {
+        if call.method == "elapsed" {
             self.wall_clock = true;
         }
         syn::visit::visit_expr_method_call(self, call);
     }
 
     fn visit_expr_path(&mut self, path: &'ast ExprPath) {
-        if path.path.segments.iter().any(|segment| segment.ident.to_string() == "Instant") {
+        if path.path.segments.iter().any(|segment| segment.ident == "Instant") {
             self.wall_clock = true;
         }
         if let Some(segment) = path.path.segments.last() {

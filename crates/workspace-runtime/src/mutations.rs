@@ -512,10 +512,10 @@ pub trait MutationAdmission: Send + Sync {
         -> Result<Box<dyn MutationGuard>, Error>;
 }
 
-pub fn guarded_mutation_path<'a>(
-    path: &'a Path,
+pub fn guarded_mutation_path(
+    path: &Path,
     guard: Box<dyn MutationGuard>,
-) -> Result<(&'a str, Box<dyn MutationGuard>), Error> {
+) -> Result<(&str, Box<dyn MutationGuard>), Error> {
     match path.to_str() {
         Some(path) => Ok((path, guard)),
         None => {

@@ -148,14 +148,16 @@ fn unsupported_and_oversized_input_decline() {
             &unsupported,
             Path::new(HELPER),
             NORMAL_TIMEOUT
-        ),
-        Ok(StructuralResolution::Declined(StructuralAttemptDecline::Unsupported))
+        )
+        .unwrap(),
+        StructuralResolution::Declined(StructuralAttemptDecline::Unsupported)
     );
     let huge = vec![b'a'; MAX_BLOB_BYTES + 1];
     let oversized = StructuralBlobs { path: PATH, base: &huge, ours: OURS, theirs: THEIRS };
     assert_eq!(
-        resolve_structurally_with_program_for_tests(&oversized, Path::new(HELPER), NORMAL_TIMEOUT),
-        Ok(StructuralResolution::Declined(StructuralAttemptDecline::Budget))
+        resolve_structurally_with_program_for_tests(&oversized, Path::new(HELPER), NORMAL_TIMEOUT)
+            .unwrap(),
+        StructuralResolution::Declined(StructuralAttemptDecline::Budget)
     );
 }
 
@@ -189,8 +191,8 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
     assert_eq!(available, cases.len());
     for (program, timeout, expected) in cases {
         assert_eq!(
-            resolve_structurally_with_program_for_tests(&sources, &program, timeout),
-            Ok(StructuralResolution::Declined(expected)),
+            resolve_structurally_with_program_for_tests(&sources, &program, timeout).unwrap(),
+            StructuralResolution::Declined(expected),
             "{}",
             program.display()
         );

@@ -17,7 +17,7 @@ struct Constants {
 
 impl<'ast> Visit<'ast> for Constants {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        if item.sig.ident.to_string() == "canonical_oid" {
+        if item.sig.ident == "canonical_oid" {
             self.canonical_oid_functions += 1;
         }
         syn::visit::visit_item_fn(self, item);

@@ -1183,7 +1183,7 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
         let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
         let first = streamed_page(&store, &fixture, &positive, &filter, graph, None, PAGE_LENGTH);
         assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
-        let cursor = first.next_cursor.unwrap();
+        let cursor = first.next_cursor.clone().unwrap();
         let last = commits
             .iter()
             .position(|oid| oid.to_string() == first.nodes.last().unwrap().sha)
@@ -1242,7 +1242,7 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
         page_shas(&first),
         [right_tip, left_tip, right[LANE_LENGTH - 1]].map(|oid| oid.to_string())
     );
-    let cursor = first.next_cursor.unwrap();
+    let cursor = first.next_cursor.clone().unwrap();
     let mut queue = frontier_queue(&cursor);
     queue.sort();
     let mut expected_queue =
@@ -1253,7 +1253,8 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
     let second =
         streamed_page(&store, &fixture, &positive, &filter, false, Some(cursor), PAGE_LENGTH);
     assert_eq!(page_shas(&second), expected[PAGE_LENGTH as usize..2 * PAGE_LENGTH as usize]);
-    let rest = collect_streamed(&store, &fixture, &positive, second.next_cursor, PAGE_LENGTH);
+    let rest =
+        collect_streamed(&store, &fixture, &positive, second.next_cursor.clone(), PAGE_LENGTH);
     let mut shas = page_shas(&first);
     shas.extend(page_shas(&second));
     shas.extend(rest);

@@ -18,6 +18,19 @@ fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 #[test]
+fn body_writer_can_remain_open_while_shim_executes() {
+    let (directory, executable) = program("printf 'ready\\n'");
+    let writer =
+        std::fs::OpenOptions::new().write(true).open(directory.path().join(BODY_FILE)).unwrap();
+
+    let output = Command::new(executable).output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ready\n");
+    drop(writer);
+}
+
+#[test]
 fn metadata_parser_preserves_signed_time_and_ordered_parents() {
     let (id, entry) = parse_topology(format!("-120 {ID} {PARENT}").as_bytes()).unwrap();
     assert_eq!(id, oid(ID).unwrap());

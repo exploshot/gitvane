@@ -27,6 +27,20 @@ fn program(directory: &Path, body: &str) -> PathBuf {
     path
 }
 
+#[test]
+fn body_writer_can_remain_open_while_shim_executes() {
+    let directory = tempfile::tempdir().unwrap();
+    let executable = program(directory.path(), "printf 'ready\\n'");
+    let writer =
+        std::fs::OpenOptions::new().write(true).open(directory.path().join(BODY_FILE)).unwrap();
+
+    let output = std::process::Command::new(executable).output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ready\n");
+    drop(writer);
+}
+
 fn server(
     response: Option<&'static [u8]>,
 ) -> (String, mpsc::Receiver<bool>, std::thread::JoinHandle<()>) {

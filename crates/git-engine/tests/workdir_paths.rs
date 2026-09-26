@@ -10,7 +10,7 @@ use shared_errors::Error;
 const TRACKED_FILE: &str = "tracked.txt";
 const TRACKED_CONTENT: &str = "hello\n";
 const EXECUTABLE_FILE: &str = "release-notes.command";
-const EXECUTABLE_CONTENT: &str = "#!/bin/sh\necho owned\n";
+const EXECUTABLE_CONTENT: &str = "release notes\n";
 const EXECUTABLE_MODE: u32 = 0o755;
 const REGULAR_MODE: u32 = 0o644;
 const EXECUTE_MASK: u32 = 0o111;

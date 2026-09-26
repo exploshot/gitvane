@@ -36,6 +36,10 @@ const DIRTY_CONTENT: &str = "dirty\n";
 const THREAD_ID: &str = "merge-thread";
 const COMMENT_ID: &str = "merge-comment";
 const COMMENT_BODY: &str = "preserve this review thread";
+const USER_NAME: &str = "Desktop User";
+const USER_EMAIL: &str = "desktop@example.test";
+const HOOK_FILE: &str = "prepare-commit-msg";
+const HOOK_SCRIPT: &str = "#!/bin/sh\nexit 1\n";
 
 struct Fixture {
     _directory: TempDir,
@@ -59,6 +63,7 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
+        configure_user(&repository);
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
         let content = |side: &str| {
             fs::read_to_string(source.join(format!("{side}.rs"))).expect("structural corpus")
@@ -102,6 +107,7 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
+        configure_user(&repository);
         let root = commit(&repository, Some(ROOT_REF), &[], ROOT_CONTENT, "root");
         let base = commit(&repository, Some(BASE_REF), &[root], BASE_CONTENT, "base");
         let head_parent = if conflicting { root } else { base };
@@ -180,6 +186,12 @@ fn signature() -> Signature<'static> {
     Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature")
 }
 
+fn configure_user(repository: &Repository) {
+    let mut config = repository.config().expect("config");
+    config.set_str("user.name", USER_NAME).expect("user name");
+    config.set_str("user.email", USER_EMAIL).expect("user email");
+}
+
 fn commit(
     repository: &Repository,
     reference: Option<&str>,
@@ -251,6 +263,55 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
     );
     assert!(matches!(reason, LocalMergeRefusal::Conflicts { .. }));
     assert_eq!(disabled.target_oid(), target);
+}
+
+#[test]
+fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
+    let fixture = Fixture::structural(true);
+    let mut config = fixture.repository.config().expect("config");
+    config.set_str("user.name", USER_NAME).expect("user name");
+    config.set_str("user.email", USER_EMAIL).expect("user email");
+    let oid = merged_oid(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+        )
+        .expect("structural desktop merge"),
+    );
+    let commit = fixture.repository.find_commit(oid).expect("merge commit");
+    assert_eq!(commit.author().name().expect("author name"), USER_NAME);
+    assert_eq!(commit.author().email().expect("author email"), USER_EMAIL);
+    assert_eq!(commit.committer().name().expect("committer name"), USER_NAME);
+    assert_eq!(commit.committer().email().expect("committer email"), USER_EMAIL);
+}
+
+#[cfg(unix)]
+#[test]
+fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::structural(true);
+    let hooks = fixture._directory.path().join("hooks");
+    fs::create_dir(&hooks).expect("hooks directory");
+    let hook = hooks.join(HOOK_FILE);
+    fs::write(&hook, HOOK_SCRIPT).expect("hook script");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("executable hook");
+    fixture
+        .repository
+        .config()
+        .expect("config")
+        .set_str("core.hooksPath", hooks.to_str().expect("hooks path"))
+        .expect("hooks configuration");
+    let target = fixture.target_oid();
+    let revision = fixture.revision_oid();
+    let result = merge_local_pull_request(
+        fixture.path(),
+        &fixture.request(LocalMergeStrategy::Merge),
+        &green_gate(),
+    );
+    assert!(result.is_err(), "rejecting hook must stop the merge: {result:?}");
+    assert_unchanged(&fixture, target, &revision);
 }
 
 #[test]

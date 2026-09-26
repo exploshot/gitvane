@@ -1,7 +1,11 @@
-use git2::{ErrorCode, IndexConflict, MergeOptions, Reference, StatusOptions};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
+use crate::git_environment::scrub_repository_location;
 use crate::local_pull_request::{
     local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
     MarkLocalPullRequestMergedOutcome,
@@ -24,6 +28,16 @@ pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
+const GIT: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = ":";
+const GIT_AUTHOR_NAME: &str = "GIT_AUTHOR_NAME";
+const GIT_AUTHOR_EMAIL: &str = "GIT_AUTHOR_EMAIL";
+const GIT_COMMITTER_NAME: &str = "GIT_COMMITTER_NAME";
+const GIT_COMMITTER_EMAIL: &str = "GIT_COMMITTER_EMAIL";
+const MAX_GIT_ERROR_CHARS: usize = 4096;
+const TEMPORARY_WORKTREE: &str = "checkout";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMergeStrategy {
@@ -159,17 +173,14 @@ pub fn merge_local_pull_request(
     let tree =
         repository.find_tree(tree_oid).map_err(|error| git_err("find_local_merge_tree", error))?;
     let message = merge_message(request, &pull_request.title)?;
-    let author = head.author();
-    let committer = head.committer();
-    let merge_oid = match request.strategy {
-        LocalMergeStrategy::Merge => {
-            repository.commit(None, &author, &committer, &message, &tree, &[&base, &head])
-        }
-        LocalMergeStrategy::Squash => {
-            repository.commit(None, &author, &committer, &message, &tree, &[&base])
-        }
-    }
-    .map_err(|error| git_err("write_local_merge_commit", error))?;
+    let merge_oid = commit_local_merge(
+        &repository,
+        expected_base,
+        expected_head,
+        tree.id(),
+        request.strategy,
+        &message,
+    )?;
     let update = repository.reference_matching(
         &request.target_branch,
         merge_oid,
@@ -220,6 +231,120 @@ pub fn merge_local_pull_request(
             }))
         }
     }
+}
+
+fn commit_local_merge(
+    repository: &git2::Repository,
+    base_oid: Oid,
+    head_oid: Oid,
+    tree_oid: Oid,
+    strategy: LocalMergeStrategy,
+    message: &str,
+) -> Result<Oid, Error> {
+    let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
+    let worktree_path = directory.path().join(TEMPORARY_WORKTREE);
+    git_success(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "--",
+            worktree_path
+                .to_str()
+                .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
+            &base_oid.to_string(),
+        ],
+    )?;
+    let result = commit_in_worktree(&worktree_path, head_oid, tree_oid, strategy, message);
+    let cleanup = git_success(
+        repository,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            "--",
+            worktree_path
+                .to_str()
+                .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
+        ],
+    );
+    match (result, cleanup) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(oid), Ok(())) => Ok(oid),
+    }
+}
+
+fn commit_in_worktree(
+    path: &Path,
+    head_oid: Oid,
+    tree_oid: Oid,
+    strategy: LocalMergeStrategy,
+    message: &str,
+) -> Result<Oid, Error> {
+    let worktree = git2::Repository::open(path)
+        .map_err(|error| git_err("open_local_merge_worktree", error))?;
+    let head = head_oid.to_string();
+    let initial = match strategy {
+        LocalMergeStrategy::Merge => {
+            git_output(&worktree, &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head])?
+        }
+        LocalMergeStrategy::Squash => {
+            git_output(&worktree, &["merge", "--squash", "--no-commit", "--", &head])?
+        }
+    };
+    if !initial.status.success()
+        && !worktree.index().map_err(|error| git_err("local_merge_index", error))?.has_conflicts()
+    {
+        return Err(git_output_error(&initial));
+    }
+    git_success(&worktree, &["read-tree", "--reset", "-u", &tree_oid.to_string()])?;
+    match strategy {
+        LocalMergeStrategy::Merge => git_success(&worktree, &["merge", "--continue"])?,
+        LocalMergeStrategy::Squash => {
+            git_success(&worktree, &["commit", "--allow-empty", "-m", message])?
+        }
+    }
+    worktree
+        .head()
+        .map_err(|error| git_err("local_merge_worktree_head", error))?
+        .peel_to_commit()
+        .map(|commit| commit.id())
+        .map_err(|error| git_err("local_merge_worktree_commit", error))
+}
+
+fn git_output(repository: &git2::Repository, args: &[&str]) -> Result<Output, Error> {
+    let workdir =
+        repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
+    let mut command = Command::new(GIT);
+    command.arg(GIT_DIRECTORY_FLAG).arg(workdir).args(args).stdin(Stdio::null());
+    scrub_repository_location(&mut command, repository)?;
+    command
+        .env(GIT_EDITOR, NONINTERACTIVE_EDITOR)
+        .env_remove(GIT_AUTHOR_NAME)
+        .env_remove(GIT_AUTHOR_EMAIL)
+        .env_remove(GIT_COMMITTER_NAME)
+        .env_remove(GIT_COMMITTER_EMAIL);
+    command.output().map_err(|error| git_process_error(error.to_string()))
+}
+
+fn git_success(repository: &git2::Repository, args: &[&str]) -> Result<(), Error> {
+    let output = git_output(repository, args)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(git_output_error(&output))
+    }
+}
+
+fn git_output_error(output: &Output) -> Error {
+    let detail = String::from_utf8_lossy(&output.stderr);
+    git_process_error(detail.chars().take(MAX_GIT_ERROR_CHARS).collect())
+}
+
+fn git_process_error(detail: String) -> Error {
+    Error::Git { operation: "commit_local_merge", detail }
 }
 
 fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Error> {

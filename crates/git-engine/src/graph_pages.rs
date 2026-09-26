@@ -1093,7 +1093,7 @@ fn first_matching_graph_parents(
             return Err(error);
         }
     };
-    let selected = read_matching_graph_parents(&mut matching, &mut ancestry, roots);
+    let selected = read_matching_graph_parents(repo, &mut matching, &mut ancestry, roots);
     match selected {
         Ok((selected, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
@@ -1113,16 +1113,16 @@ fn first_matching_graph_parents(
 }
 
 fn read_matching_graph_parents(
+    repo: &Repository,
     matching: &mut GitLogStream,
     ancestry: &mut GitLogStream,
     roots: &[Oid],
 ) -> Result<(HashMap<Oid, Option<Oid>>, bool, bool), Error> {
-    let mut selected = roots.iter().copied().map(|root| (root, None)).collect::<HashMap<_, _>>();
-    let mut pending = roots.iter().copied().collect::<HashSet<_>>();
-    let mut carriers = HashMap::<Oid, HashSet<Oid>>::new();
-    for root in &pending {
-        carriers.entry(*root).or_default().insert(*root);
-    }
+    let mut selected = HashMap::new();
+    let mut resolved = HashMap::new();
+    let mut candidates = HashMap::<Oid, Oid>::new();
+    let mut reachability = HashMap::new();
+    let mut records = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
     let mut next_match = if matching.read_line(&mut matching_line)? {
@@ -1131,42 +1131,113 @@ fn read_matching_graph_parents(
         None
     };
     let mut ancestry_done = false;
-    while !pending.is_empty() && next_match.is_some() {
-        if !ancestry.read_line(&mut ancestry_line)? {
-            ancestry_done = true;
-            break;
-        }
-        let (oid, _, parents) = parse_walk_record(&ancestry_line)?;
-        let mut reached = match carriers.remove(&oid) {
-            Some(reached) => reached,
-            None => HashSet::new(),
-        };
-        if pending.contains(&oid) {
-            reached.insert(oid);
-        }
-        if next_match == Some(oid) {
-            for root in &reached {
-                if pending.remove(root) {
-                    selected.insert(*root, Some(oid));
+    for root in roots {
+        let mut stack = vec![(*root, None)];
+        while let Some((oid, remaining)) = stack.pop() {
+            if resolved.contains_key(&oid) {
+                continue;
+            }
+            while !records.contains_key(&oid) && !ancestry_done && next_match.is_some() {
+                if !ancestry.read_line(&mut ancestry_line)? {
+                    ancestry_done = true;
+                    break;
+                }
+                let (record_oid, _, parents) = parse_walk_record(&ancestry_line)?;
+                let matched = next_match == Some(record_oid);
+                records.insert(record_oid, (parents, matched));
+                if matched {
+                    next_match = if matching.read_line(&mut matching_line)? {
+                        Some(parse_walk_record(&matching_line)?.0)
+                    } else {
+                        None
+                    };
                 }
             }
-            next_match = if matching.read_line(&mut matching_line)? {
-                Some(parse_walk_record(&matching_line)?.0)
-            } else {
-                None
+            let Some((parents, matched)) = records.get(&oid) else {
+                resolved.insert(oid, None);
+                continue;
             };
-        }
-        reached.retain(|root| pending.contains(root));
-        if !reached.is_empty() {
-            for parent in parents {
-                carriers.entry(parent).or_default().extend(&reached);
+            if *matched {
+                resolved.insert(oid, Some(oid));
+                continue;
+            }
+            let remaining = match remaining {
+                Some(remaining) => remaining,
+                None => parents.len(),
+            };
+            if remaining == 0 {
+                resolved.insert(oid, candidates.remove(&oid));
+                continue;
+            }
+            let parent = parents[remaining - 1];
+            match resolved.get(&parent) {
+                Some(Some(match_oid)) => {
+                    let current = candidates.get(&oid).copied();
+                    let replace = match current {
+                        Some(current) => {
+                            graph_reaches_ancestor(repo, parent, current, &mut reachability)?
+                        }
+                        None => true,
+                    };
+                    if replace {
+                        candidates.insert(oid, *match_oid);
+                    }
+                    stack.push((oid, Some(remaining - 1)));
+                }
+                Some(None) => stack.push((oid, Some(remaining - 1))),
+                None => {
+                    stack.push((oid, Some(remaining)));
+                    stack.push((parent, None));
+                }
             }
         }
+        selected.insert(*root, resolved.get(root).copied().flatten());
     }
     if ancestry_done && next_match.is_some() {
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     Ok((selected, next_match.is_none(), ancestry_done))
+}
+
+fn graph_reaches_ancestor(
+    repo: &Repository,
+    descendant: Oid,
+    ancestor: Oid,
+    cache: &mut HashMap<(Oid, Oid), bool>,
+) -> Result<bool, Error> {
+    let mut stack = vec![(descendant, false)];
+    let mut parents = HashMap::new();
+    while let Some((oid, expanded)) = stack.pop() {
+        if cache.contains_key(&(oid, ancestor)) {
+            continue;
+        }
+        if oid == ancestor {
+            cache.insert((oid, ancestor), true);
+            continue;
+        }
+        if expanded {
+            let found = parents
+                .get(&oid)
+                .ok_or_else(|| invalid("graph ancestry lost a commit"))?
+                .iter()
+                .any(|parent| cache.get(&(*parent, ancestor)) == Some(&true));
+            cache.insert((oid, ancestor), found);
+            continue;
+        }
+        let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let commit_parents = commit.parent_ids().collect::<Vec<_>>();
+        stack.push((oid, true));
+        for parent in &commit_parents {
+            if !cache.contains_key(&(*parent, ancestor)) {
+                stack.push((*parent, false));
+            }
+        }
+        parents.insert(oid, commit_parents);
+    }
+    cache
+        .get(&(descendant, ancestor))
+        .copied()
+        .ok_or_else(|| invalid("graph ancestry is unresolved"))
 }
 
 fn render_batched_log_bodies(

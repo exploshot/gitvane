@@ -86,8 +86,7 @@ where
             admission.checkpoint()?;
             git_engine::with_repository_binding(
                 admission.admission.canonical(),
-                admission.admission.gitdir(),
-                admission.admission.common(),
+                admission.admission.metadata(),
                 || operation(&admission, &context),
             )?;
             admission.checkpoint()?;

@@ -91,7 +91,9 @@ fn subprocess_binding_child() {
     let metadata = std::env::var_os(CHILD_METADATA).unwrap();
     let checkout = Path::new(&checkout);
     let metadata = Path::new(&metadata);
-    let result = git_engine::with_repository_binding(checkout, metadata, metadata, || {
+    let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
+    assert_eq!(admitted.gitdir(), metadata);
+    let result = git_engine::with_repository_binding(checkout, &admitted, || {
         git_engine::abort_merge(checkout.to_str().unwrap()).map(|_| ())
     });
     assert!(result.is_err());

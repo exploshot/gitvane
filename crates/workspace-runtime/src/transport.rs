@@ -157,8 +157,7 @@ where
                 };
                 result = Some(git_engine::with_repository_binding(
                     admission.canonical(),
-                    admission.gitdir(),
-                    admission.common(),
+                    admission.metadata(),
                     || {
                         dispatch_transport(
                             path,

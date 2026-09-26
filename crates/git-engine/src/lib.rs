@@ -158,7 +158,7 @@ pub use remotes::{
 };
 pub use repository::{
     configure_repository_selection, discover_repository_root, repository_identity,
-    repository_metadata, status_relative_paths, with_repository_binding,
+    repository_metadata, status_relative_paths, with_repository_binding, RepositoryMetadata,
 };
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{

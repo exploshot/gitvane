@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -49,6 +51,61 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
     .await;
     assert!(swapped.load(Ordering::SeqCst));
     assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&checkout).unwrap(),
+            &checkout,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&checkout).unwrap());
+    let gitdir = checkout.join(".git");
+    let admitted = std::fs::metadata(&gitdir).unwrap();
+    let swapped = Arc::new(AtomicBool::new(false));
+    let changed = Arc::clone(&swapped);
+    let checkpoint_gitdir = gitdir.clone();
+    let checkpoint_root = root.path().to_path_buf();
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope.clone(), admission.clone(), HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        ReadServices::default(),
+        ReadOperation::Status {},
+        None,
+        move || {
+            if !changed.swap(true, Ordering::SeqCst) {
+                std::fs::rename(&checkpoint_gitdir, checkpoint_root.join("old.git")).unwrap();
+                let replacement = checkpoint_root.join("replacement");
+                git2::Repository::init(&replacement).unwrap();
+                std::fs::rename(replacement.join(".git"), &checkpoint_gitdir).unwrap();
+            }
+            Ok(())
+        },
+    )
+    .await;
+    let replacement = std::fs::metadata(&gitdir).unwrap();
+    assert!(swapped.load(Ordering::SeqCst));
+    assert_ne!((admitted.dev(), admitted.ino()), (replacement.dev(), replacement.ino()));
+    assert_eq!(admission.gitdir(), gitdir.canonicalize().unwrap());
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        scope.validate_repository_admission(&admission),
+        Err(Error::Validation { .. })
+    ));
+    let checkout = checkout.to_str().unwrap();
+    let direct =
+        git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
+            git_engine::get_repository_status(checkout)
+        });
+    assert!(matches!(direct, Err(Error::Validation { .. })));
 }
 
 #[tokio::test]

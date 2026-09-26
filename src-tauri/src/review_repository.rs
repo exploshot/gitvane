@@ -294,8 +294,7 @@ impl ResolvedReviewRepository {
                     repository_scope().validate_repository_admission(admission)?;
                     return git_engine::with_repository_binding(
                         admission.canonical(),
-                        admission.gitdir(),
-                        admission.common(),
+                        admission.metadata(),
                         || operation(repository.path()),
                     );
                 }
@@ -308,8 +307,7 @@ impl ResolvedReviewRepository {
                 repository_scope().validate_repository_admission(admission)?;
                 git_engine::with_repository_binding(
                     admission.canonical(),
-                    admission.gitdir(),
-                    admission.common(),
+                    admission.metadata(),
                     || operation(repository.path()),
                 )
             }

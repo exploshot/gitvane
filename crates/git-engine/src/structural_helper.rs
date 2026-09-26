@@ -2,11 +2,15 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::structural_match::{match_structural_triplet, StructuralMatchOutcome};
 use crate::structural_merge::{merge_structural_triplet, StructuralMergeOutcome};
@@ -37,7 +41,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const HELPER_NAME: &str = "gitvane-structural-helper";
 const HELPER_CURRENT_DIRECTORY: &str = "/";
 const DEPENDENCY_DIRECTORY: &str = "deps";
-const SELF_HOSTING_BINARIES: [&str; 3] = ["GitVane", "gitvane", "ngg"];
+const HELPER_MISSING: &str = "missing";
+const HELPER_NOT_EXECUTABLE: &str = "not executable";
+const HELPER_EXECUTABLE_UNKNOWN: &str = "running executable is unavailable";
+const HELPER_ALREADY_CONFIGURED: &str = "running executable was already configured";
+#[cfg(unix)]
+const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
+static HELPER_EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
 pub const HELPER_ARGUMENT: &str = "--gitvane-structural-helper";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,11 +85,14 @@ struct Request {
 }
 
 pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralResolution> {
-    let (program, self_hosted) = match helper_path() {
-        Some(program) => program,
-        None => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
+    let program = match helper_path() {
+        Ok(program) => program,
+        Err(Error::StructuralHelperUnavailable { .. }) => {
+            return Ok(declined(StructuralAttemptDecline::HelperFailed));
+        }
+        Err(error) => return Err(error),
     };
-    Ok(resolve_with_program(blobs, &program, self_hosted, HELPER_TIMEOUT))
+    Ok(resolve_with_program(blobs, &program, HELPER_TIMEOUT))
 }
 
 #[doc(hidden)]
@@ -88,13 +101,12 @@ pub fn resolve_structurally_with_program_for_tests(
     program: &Path,
     timeout: Duration,
 ) -> StructuralResolution {
-    resolve_with_program(blobs, program, false, timeout)
+    resolve_with_program(blobs, program, timeout)
 }
 
 fn resolve_with_program(
     blobs: &StructuralBlobs<'_>,
     program: &Path,
-    self_hosted: bool,
     timeout: Duration,
 ) -> StructuralResolution {
     if !valid_path(blobs.path) {
@@ -111,9 +123,6 @@ fn resolve_with_program(
         None => return declined(StructuralAttemptDecline::HelperFailed),
     };
     let mut command = Command::new(program);
-    if self_hosted {
-        command.arg(HELPER_ARGUMENT);
-    }
     let mut child = match command
         .env_clear()
         .current_dir(Path::new(HELPER_CURRENT_DIRECTORY))
@@ -205,20 +214,57 @@ fn resolve_with_program(
     decode_response(&response, blobs)
 }
 
-fn helper_path() -> Option<(PathBuf, bool)> {
-    let current = std::env::current_exe().ok()?;
-    let parent = current.parent()?;
-    if cfg!(debug_assertions) && parent.file_name()?.to_str()? == DEPENDENCY_DIRECTORY {
-        let directory = parent.parent()?;
-        let program = directory.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
-        return program.is_file().then_some((program, false));
+pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {
+    HELPER_EXECUTABLE.set(executable).map_err(|path| Error::StructuralHelperUnavailable {
+        path,
+        reason: HELPER_ALREADY_CONFIGURED,
+    })
+}
+
+fn helper_path() -> Result<PathBuf> {
+    let executable = match HELPER_EXECUTABLE.get() {
+        Some(path) => path.clone(),
+        None => std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
+            path: PathBuf::from(HELPER_NAME),
+            reason: HELPER_EXECUTABLE_UNKNOWN,
+        })?,
+    };
+    resolve_helper_path_for_executable(&executable)
+}
+
+pub fn resolve_helper_path_for_executable(executable: &Path) -> Result<PathBuf> {
+    if !executable.is_absolute() {
+        return Err(Error::StructuralHelperUnavailable {
+            path: executable.to_path_buf(),
+            reason: HELPER_EXECUTABLE_UNKNOWN,
+        });
     }
-    let sibling = parent.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
-    if sibling.is_file() {
-        return Some((sibling, false));
+    let parent = executable.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: HELPER_EXECUTABLE_UNKNOWN,
+    })?;
+    let directory = if cfg!(debug_assertions)
+        && parent.file_name().is_some_and(|name| name == DEPENDENCY_DIRECTORY)
+    {
+        parent.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
+            path: executable.to_path_buf(),
+            reason: HELPER_EXECUTABLE_UNKNOWN,
+        })?
+    } else {
+        parent
+    };
+    let path = directory.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
+    let metadata = std::fs::symlink_metadata(&path).map_err(|_| {
+        Error::StructuralHelperUnavailable { path: path.clone(), reason: HELPER_MISSING }
+    })?;
+    if !metadata.is_file() {
+        return Err(Error::StructuralHelperUnavailable { path, reason: HELPER_MISSING });
     }
-    let host = current.file_stem()?.to_str()?;
-    SELF_HOSTING_BINARIES.contains(&host).then_some((current, true))
+    #[cfg(unix)]
+    if metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
+        return Err(Error::StructuralHelperUnavailable { path, reason: HELPER_NOT_EXECUTABLE });
+    }
+    Ok(path)
 }
 
 fn valid_path(path: &str) -> bool {

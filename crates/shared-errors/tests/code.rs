@@ -6,8 +6,9 @@ use shared_errors::{
     TransportCause, ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 110;
+const EXPECTED_ERROR_CODE_COUNT: usize = 111;
 const EXPECTED_CLASS_COUNT: usize = 8;
+const HELPER_MISSING: &str = "missing";
 
 #[test]
 fn error_codes_are_unique_and_cover_every_variant() {
@@ -74,6 +75,14 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+        (
+            Error::StructuralHelperUnavailable {
+                path: PathBuf::from("helper"),
+                reason: HELPER_MISSING,
+            },
+            "structural_helper_unavailable",
+            ErrorClass::Internal,
+        ),
         (
             Error::CheckoutRefused { target: "topic".into() },
             "checkout_refused",

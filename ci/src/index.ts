@@ -38,6 +38,8 @@ const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-
 const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable'
 const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
+const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
+const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
 const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
@@ -965,7 +967,10 @@ export class Ci {
     const profile = qaMcp ? 'debug' : 'release'
     const builder = this.linuxTauriBuilder(source, target, cargoJobs, profile, [], flags)
       .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
-    return dag.directory().withFile('ngg', builder.file('/tauri-output/ngg'))
+      .withExec(['install', '-D', '-m', '0755', `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`, `/tauri-output/${TAURI_STRUCTURAL_HELPER}`])
+    return dag.directory()
+      .withFile('ngg', builder.file('/tauri-output/ngg'))
+      .withFile(TAURI_STRUCTURAL_HELPER, builder.file(`/tauri-output/${TAURI_STRUCTURAL_HELPER}`))
   }
 
   @func()
@@ -1033,6 +1038,8 @@ export class Ci {
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
+      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
       .withExec(['rm', '-rf', `${CARGO_TARGET_PATH}/${target}/${profile}/bundle`])
       .withExec(args)
   }
@@ -1090,11 +1097,16 @@ export class Ci {
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-zigbuild.sh'])
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(qaMcp ? [] : ['--release'])])
+      .withExec(['sh', '-ec', `file target/${target}/${profile}/${TAURI_STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
+      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
       .withExec(args)
       .withExec(['sh', '-ec', `file target/${target}/${profile}/ngg | grep -E 'Mach-O 64-bit ${architecture} executable'`])
       .withExec(['install', '-D', `target/${target}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])
+      .withExec(['install', '-D', '-m', '0755', `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`, `/tauri-macos-experimental-output/${TAURI_STRUCTURAL_HELPER}`])
     return dag.directory()
       .withFile('ngg', builder.file(TAURI_MACOS_EXPERIMENTAL_OUTPUT))
+      .withFile(TAURI_STRUCTURAL_HELPER, builder.file(`/tauri-macos-experimental-output/${TAURI_STRUCTURAL_HELPER}`))
       .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
@@ -1109,6 +1121,7 @@ export class Ci {
     const assembler = dag.container()
       .from(YOUTRACK_IMAGE)
       .withFile('/app/ngg', executable.file('ngg'))
+      .withFile(`/app/${TAURI_STRUCTURAL_HELPER}`, executable.file(TAURI_STRUCTURAL_HELPER))
       .withFile('/app/tauri.conf.json', source.file(TAURI_CONFIG))
       .withDirectory('/app/icons', source.directory(TAURI_ICONS))
       .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
@@ -1116,6 +1129,7 @@ export class Ci {
         'python3', '/app/macos_app_bundle.py',
         '--config', '/app/tauri.conf.json',
         '--executable', '/app/ngg',
+        '--sidecar', `/app/${TAURI_STRUCTURAL_HELPER}`,
         '--icons', '/app/icons',
         '--minimum-system-version', MACOS_DEPLOYMENT_TARGET,
         '--output', TAURI_BUNDLE_OUTPUT,

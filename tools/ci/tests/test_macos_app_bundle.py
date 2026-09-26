@@ -19,13 +19,16 @@ class MacosAppBundleTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.executable = self.root / 'ngg'
         self.executable.write_bytes(b'mach-o fixture')
+        self.sidecar = self.root / 'gitvane-structural-helper'
+        self.sidecar.write_bytes(b'helper fixture')
         self.icons = self.root / 'icons'
         self.icons.mkdir()
         (self.icons / 'icon.icns').write_bytes(b'icns fixture')
         self.config = self.root / 'tauri.conf.json'
         self.write_config({
             'productName': 'Fixture', 'version': '1.2.3', 'identifier': 'dev.example.fixture',
-            'bundle': {'icon': ['icons/32x32.png', 'icons/icon.icns']},
+            'bundle': {'icon': ['icons/32x32.png', 'icons/icon.icns'],
+                       'externalBin': ['binaries/gitvane-structural-helper']},
             'plugins': {'deep-link': {'desktop': {'schemes': ['dev.example.fixture']}}},
         })
 
@@ -34,6 +37,7 @@ class MacosAppBundleTests(unittest.TestCase):
 
     def assemble(self, output='out'):
         return MODULE.main(['--config', str(self.config), '--executable', str(self.executable),
+                            '--sidecar', str(self.sidecar),
                             '--icons', str(self.icons), '--minimum-system-version', '11.0',
                             '--output', str(self.root / output)])
 
@@ -43,6 +47,9 @@ class MacosAppBundleTests(unittest.TestCase):
         binary = contents / 'MacOS/ngg'
         self.assertEqual(binary.read_bytes(), b'mach-o fixture')
         self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
+        helper = contents / 'MacOS/gitvane-structural-helper'
+        self.assertEqual(helper.read_bytes(), b'helper fixture')
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
         self.assertEqual((contents / 'Resources/icon.icns').read_bytes(), b'icns fixture')
         self.assertEqual((contents / 'PkgInfo').read_text(), 'APPL????')
         plist = plistlib.loads((contents / 'Info.plist').read_bytes())

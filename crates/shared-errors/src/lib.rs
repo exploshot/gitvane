@@ -146,6 +146,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("structural merge helper at {path:?} is unavailable: {reason}")]
+    StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
+
     #[error("diff parse failed: {detail}")]
     Diff { detail: String },
 

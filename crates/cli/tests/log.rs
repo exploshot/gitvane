@@ -14,6 +14,13 @@ const AMBIGUOUS_ABBREV: i32 = 4;
 const SIDE_DATE: &str = "1704067200 +0000";
 const MAIN_DATE: &str = "1711929600 +0000";
 
+#[test]
+fn log_does_not_clone_the_branch_collection_for_decorations() {
+    let source = include_str!("../src/commands/log.rs");
+    assert!(source.contains("async fn decorations("));
+    assert!(!source.contains("branches.clone()"));
+}
+
 fn append_commit(
     repo: &git2::Repository,
     directory: &Path,

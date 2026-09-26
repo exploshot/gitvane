@@ -75,7 +75,7 @@ pub async fn run(
         }
         text
     } else {
-        let (decorations, _) = decorations(target).await?;
+        let decorations = decorations(target).await?;
         views::log(page, &decorations, next_cursor.as_deref())
     };
     Output::new(COMMAND, &ReadResult::GraphPage(page.clone()), text)
@@ -107,9 +107,7 @@ async fn seed_filter(
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }
 
-async fn decorations(
-    target: &Target,
-) -> Result<(HashMap<String, Vec<String>>, Vec<BranchRef>), Failure> {
+async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {
     let result = target.read(ReadOperation::Branches {}).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(COMMAND));
@@ -122,7 +120,7 @@ async fn decorations(
     for branch in ordered {
         map.entry(branch.target_sha.clone()).or_default().push(label(branch));
     }
-    Ok((map, branches.clone()))
+    Ok(map)
 }
 
 fn kind_rank(kind: RefKind) -> u8 {

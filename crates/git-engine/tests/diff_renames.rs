@@ -126,7 +126,7 @@ fn range_rename_flows_through_full_list_and_stats() {
     assert_eq!(listed[0].status, DiffFileStatus::Renamed);
     assert_eq!(listed[0].old_path.as_deref(), Some(OLD_PATH));
     assert_eq!(listed[0].new_path.as_deref(), Some(NEW_PATH));
-    let stats = git_engine::get_diff_file_stats(path, &target, &[], true).unwrap();
+    let stats = git_engine::get_diff_file_stats(path, &target, &[]).unwrap();
     assert_eq!(stats.len(), EXPECTED_RENAME_FILES);
     assert!(matches!(
         stats[0],

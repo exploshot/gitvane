@@ -14,6 +14,19 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
 
+it('keeps a session admission refusal as the repository load error', async () => {
+  setActivePinia(createPinia())
+  const refused = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'error', error: refused })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: refused })
+  commands.listBranches.mockResolvedValue({ status: 'error', error: refused })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: refused })
+  const store = useRepositoryStore()
+  await store.loadRepository('/ungranted')
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual(refused)
+})
+
 it('publishes usable history while status is pending and keeps status errors separate', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)

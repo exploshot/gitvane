@@ -46,5 +46,5 @@ async fn checkout_rejects_a_file_without_discovering_its_parent_repository() {
     )
     .await
     .expect_err("repository path must identify a directory");
-    assert!(matches!(error.code, IpcErrorCode::Repo));
+    assert!(matches!(error.code, IpcErrorCode::RepositoryNotInSession));
 }

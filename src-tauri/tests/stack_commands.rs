@@ -525,7 +525,7 @@ async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access()
     )
     .await
     .unwrap_err();
-    assert!(matches!(not_granted.code, IpcErrorCode::Repo));
+    assert!(matches!(not_granted.code, IpcErrorCode::RepositoryNotInSession));
 }
 
 #[tokio::test]
@@ -1564,7 +1564,7 @@ async fn get_stack_navigation_view_derives_the_join_gate_from_the_repository() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(ungranted.code, IpcErrorCode::Repo));
+    assert!(matches!(ungranted.code, IpcErrorCode::RepositoryNotInSession));
 
     enroll(path);
 

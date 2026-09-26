@@ -240,5 +240,5 @@ async fn an_unadmitted_repository_is_refused_before_reading_its_anchor() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.code, IpcErrorCode::Repo);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }

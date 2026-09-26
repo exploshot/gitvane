@@ -124,3 +124,12 @@ fn dispatch_reports_the_source_code_and_class() {
     assert_eq!(wrapped.code(), source.code());
     assert_eq!(wrapped.class(), source.class());
 }
+
+#[test]
+fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
+    let error = Error::RepositoryNotInSession { path: None };
+    assert_eq!(error.code(), "repository_not_in_session");
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(error.to_string().contains("not open in this session"));
+    assert!(!error.to_string().contains("No such file or directory"));
+}

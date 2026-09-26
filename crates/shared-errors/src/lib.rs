@@ -99,13 +99,6 @@ impl std::fmt::Display for TransportCause {
     }
 }
 
-const REPOSITORY_ABSENT_OPERATION: &str = "validate_repository_directory";
-const REPOSITORY_ABSENT_OS_ERROR: i32 = 2;
-
-fn repository_absent_detail() -> String {
-    std::io::Error::from_raw_os_error(REPOSITORY_ABSENT_OS_ERROR).to_string()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchPhase {
     PreSend,
@@ -293,7 +286,7 @@ pub enum Error {
     #[error("repository endpoint scheme '{scheme}' is not supported")]
     RepositoryEndpointUnsupported { scheme: &'static str },
 
-    #[error("repository {} failed: {}", REPOSITORY_ABSENT_OPERATION, repository_absent_detail())]
+    #[error("repository is not open in this session; reopen it to grant access")]
     RepositoryNotInSession { path: Option<PathBuf> },
 
     #[error("repository path '{}' is no longer available", path.display())]

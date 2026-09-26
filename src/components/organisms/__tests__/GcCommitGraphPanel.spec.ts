@@ -287,12 +287,12 @@ describe('graph ref actions', () => {
     const { store, list, request, candidate } = await ready()
     store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     await nextTick()
-    navigation.openWorktree.mockResolvedValue({ code: 'repo', message: 'repository validate_repository_directory failed' })
+    navigation.openWorktree.mockResolvedValue({ code: 'repository_not_in_session', message: 'Repository is not open in this session.' })
     const occupied = { ...request, worktreePath: '/linked' }
     list.vm.$emit('openRefWorktree', occupied)
     await flushPromises()
     expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, '/linked')
-    expect(list.props('refActionError')).toBe('repository validate_repository_directory failed')
+    expect(list.props('refActionError')).toBe('Repository is not open in this session.')
   })
 
   it('rejects old generation, moved ref, mismatched worktree and busy requests', async () => {

@@ -42,6 +42,7 @@ import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { useSubmodules } from '@/composables/useSubmodules'
@@ -80,13 +81,15 @@ const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
+const picker = useOpenRepository()
+const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
 const integrationConflictPath = ref<string | null>(null)
 const integrationConflictSourcePath = ref<string | null>(null)
-watch(repoPath, (path) => {
+watch([repoPath, () => repository.loadState], ([path, loadState]) => {
   integrationConflictPath.value = null
   integrationConflictSourcePath.value = null
   branchIntegration.end()
-  void branchIntegration.recover(path)
+  void branchIntegration.recover(loadState === 'ready' ? path : null)
 }, { immediate: true })
 async function inspectRecoveredIntegration(index: number): Promise<void> {
   const session = branchIntegration.selectSession(index)
@@ -715,7 +718,12 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
+  <div v-if="sessionGrantRequired" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+    <p role="alert">{{ repository.error?.message }}</p>
+    <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
+    <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
+  </div>
+  <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />

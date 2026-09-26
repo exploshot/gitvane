@@ -106,7 +106,7 @@ async fn history_status_refuses_replaced_grant_before_running_operation() {
     })
     .await;
     remove_repository_grant(&identity).unwrap();
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::Repo);
+    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
     assert!(!called.load(Ordering::SeqCst));
 }
 
@@ -125,5 +125,5 @@ async fn history_status_refuses_success_after_grant_is_revoked_during_operation(
     })
     .await;
     assert!(called.load(Ordering::SeqCst));
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::Repo);
+    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
 }

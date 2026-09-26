@@ -85,7 +85,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       </div>
       <div class="gc-settings-row">
         <span class="gc-settings-label">{{ copy.path }}</span>
-        <span class="gc-settings-value">{{ repository.repoPath }}</span>
+        <span class="gc-settings-value">{{ repository.displayRepositoryPath }}</span>
       </div>
       <div class="gc-settings-row">
         <span class="gc-settings-label">{{ copy.branch }}</span>

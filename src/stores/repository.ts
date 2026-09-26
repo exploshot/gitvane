@@ -32,7 +32,7 @@ import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
-import { repositoryPathSegment } from '@/composables/useRepositoryPath'
+import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
 import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
@@ -431,7 +431,10 @@ export const useRepositoryStore = defineStore('repository', {
       }))]
     },
     repositoryName(state): string | null {
-      return state.repoPath === null ? null : repositoryPathSegment(state.repoPath)
+      return state.repoPath === null ? null : repositoryDisplay(state.repoPath).displayName
+    },
+    displayRepositoryPath(state): string | null {
+      return state.repoPath === null ? null : repositoryDisplay(state.repoPath).displayPath
     },
     selectedCommit(state): CommitNode | undefined {
       return selectedCommitOf(state)

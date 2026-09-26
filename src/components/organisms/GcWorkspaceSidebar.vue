@@ -107,7 +107,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, repositoryName, localBranches, remoteBranches, branchLoadError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, displayRepositoryPath, repositoryName, localBranches, remoteBranches, branchLoadError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const comparisonPath = ref<string | null>(null)
 const comparisonTarget = ref('')
 const comparisonFiles = ref<DiffFile[]>([])
@@ -358,7 +358,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         :class="collapsed ? '-rotate-90' : 'rotate-90'"
         @click="emit('toggleCollapsed')"
       />
-      <span v-if="!collapsed" class="min-w-0 truncate text-gc-12 font-semibold" :title="repoPath ?? undefined">
+      <span v-if="!collapsed" class="min-w-0 truncate text-gc-12 font-semibold" :title="displayRepositoryPath ?? undefined">
         {{ displayRepositoryName }}
       </span>
     </header>

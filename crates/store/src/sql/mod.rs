@@ -128,11 +128,13 @@ pub use stack::{
     WRITE_STACK_OPERATION,
 };
 pub use stack_operation::{
-    append_stack_operation_steps, begin_stack_operation, find_stack_operation,
-    list_incomplete_stack_operations, list_recoverable_stack_operations,
-    prune_stack_operation_retention, set_stack_operation_step_state, stack_operation_in_flight,
-    transition_stack_operation_state, APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION,
-    PRUNE_STACK_OPERATION_RETENTION, SET_STACK_OPERATION_STEP_STATE, TRANSITION_STACK_OPERATION,
+    append_stack_operation_steps, begin_stack_operation, complete_stack_restack,
+    find_stack_operation, list_incomplete_stack_operations, list_recoverable_stack_operations,
+    load_stack_operation_restore_edges, prune_stack_operation_retention,
+    set_stack_operation_step_state, stack_operation_in_flight, transition_stack_operation_state,
+    StackRestackCompletion, APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION,
+    COMPLETE_STACK_RESTACK, LOAD_STACK_OPERATION_RESTORE_EDGES, PRUNE_STACK_OPERATION_RETENTION,
+    SET_STACK_OPERATION_STEP_STATE, TRANSITION_STACK_OPERATION,
 };
 pub use stack_records::{
     StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
@@ -186,8 +188,8 @@ pub use tables::{
     REVIEW_DRAFT_TABLE, SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE,
     SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES,
     STACK_EDGE_TABLE, STACK_IMPORT_TABLE, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
-    STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
-    WORKTREE_TABLE,
+    STACK_OPERATION_RESTORE_EDGE_TABLE, STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE,
+    STACK_PROVIDER_BINDING_TABLE, STACK_TABLE, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,

@@ -134,6 +134,16 @@ impl StackRepository {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
     }
 
+    pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {
+        let one = canonical_oid(one_oid)?;
+        let two = canonical_oid(two_oid)?;
+        match self.repository.merge_base(one, two) {
+            Ok(base) => Ok(Some(base.to_string())),
+            Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+            Err(err) => Err(git_err(OPERATION, err)),
+        }
+    }
+
     pub fn observed_branch_tips(
         &self,
         validated: &ValidatedStack,

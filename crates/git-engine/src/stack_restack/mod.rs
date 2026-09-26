@@ -450,7 +450,7 @@ pub trait StackOperationsInFlight {
     fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error>;
 }
 
-pub(crate) fn require_consumable_restore_point(
+pub fn require_consumable_restore_point(
     validated: &ValidatedStack,
     operation: &StackOperation,
     in_flight: &dyn StackOperationsInFlight,

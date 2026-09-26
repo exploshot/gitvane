@@ -14,8 +14,8 @@ use crate::sql::schema::{
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_reviewer,
     pull_request_sync_state, repository, repository_provider_link, review_draft,
     saved_pr_inbox_filter, saved_pr_view, stack, stack_edge, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_step,
-    stack_provider_binding, worktree,
+    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
+    stack_operation_step, stack_provider_binding, worktree,
 };
 use crate::sql::stack_records::{
     deserialize_merge_base_collapses, deserialize_pauses, deserialize_step_action,
@@ -803,6 +803,50 @@ impl DbStackEdge {
             parent_branch: self.parent_branch,
             fork_oid: self.fork_oid,
             primary: self.is_primary,
+        }
+    }
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = stack_operation_restore_edge)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbStackOperationRestoreEdge {
+    pub(crate) child_branch: String,
+    pub(crate) parent_branch: String,
+    pub(crate) fork_oid: CommitOid,
+    pub(crate) is_primary: bool,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = stack_operation_restore_edge)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbNewStackOperationRestoreEdge {
+    pub(crate) operation_id: RecordId,
+    pub(crate) child_branch: String,
+    pub(crate) parent_branch: String,
+    pub(crate) fork_oid: CommitOid,
+    pub(crate) is_primary: bool,
+}
+
+impl DbStackOperationRestoreEdge {
+    pub(crate) fn into_record(self) -> StackEdgeRecord {
+        StackEdgeRecord {
+            child_branch: self.child_branch,
+            parent_branch: self.parent_branch,
+            fork_oid: self.fork_oid,
+            primary: self.is_primary,
+        }
+    }
+}
+
+impl DbNewStackOperationRestoreEdge {
+    pub(crate) fn from_edge(operation_id: &RecordId, edge: DbStackEdge) -> Self {
+        Self {
+            operation_id: operation_id.clone(),
+            child_branch: edge.child_branch,
+            parent_branch: edge.parent_branch,
+            fork_oid: edge.fork_oid,
+            is_primary: edge.is_primary,
         }
     }
 }

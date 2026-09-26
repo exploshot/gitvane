@@ -2,7 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    operation_state_to_columns, DbNewStackOperationStep, DbStackOperation, DbStackOperationStep,
+    operation_state_to_columns, DbNewStackOperationRestoreEdge, DbNewStackOperationStep,
+    DbStackEdge, DbStackOperation, DbStackOperationRestoreEdge, DbStackOperationStep,
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::{
@@ -10,10 +11,13 @@ use crate::sql::limits::{
     STACK_OPERATION_RETENTION_LIMIT,
 };
 use crate::sql::stack_records::{
-    validate_step_timestamp, validate_steps_from, StackOperationRecord, StackOperationStateRecord,
-    StackOperationStepRecord,
+    validate_step_timestamp, validate_steps_from, StackEdgeRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord,
 };
-use crate::sql::tables::{STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE};
+use crate::sql::tables::{
+    STACK_EDGE_TABLE, STACK_OPERATION_RESTORE_EDGE_TABLE, STACK_OPERATION_STEP_TABLE,
+    STACK_OPERATION_TABLE,
+};
 use crate::sql::types::{RecordId, StoredStackOperationStateTag};
 
 const INSERT_OPERATION: &str = "stack_operation_insert";
@@ -27,6 +31,8 @@ const APPEND_STEPS_OPERATION: &str = "stack_operation_append_steps";
 const PRUNE_OPERATION: &str = "stack_operation_prune_retention";
 const HAS_INCOMPLETE_OPERATION: &str = "stack_operation_has_incomplete_for_stack";
 const IN_FLIGHT_OPERATION: &str = "stack_operation_in_flight_for_stack";
+const SNAPSHOT_RESTORE_EDGES_OPERATION: &str = "stack_operation_snapshot_restore_edges";
+const LOAD_RESTORE_EDGES_OPERATION: &str = "stack_operation_load_restore_edges";
 const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
 const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
 const DISALLOWED_TRANSITION: &str = "stack operation transition is not allowed from its state";
@@ -460,5 +466,75 @@ impl StackOperationRepository {
         ))
         .get_result(conn)
         .map_err(|error| map_backend_error(HAS_INCOMPLETE_OPERATION, STACK_OPERATION_TABLE, error))
+    }
+
+    pub(crate) fn snapshot_restore_edges(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+        stack_id: &str,
+    ) -> Result<()> {
+        use crate::sql::schema::stack_edge::dsl as edge_dsl;
+        use crate::sql::schema::stack_operation_restore_edge::dsl as restore_dsl;
+
+        let edges: Vec<DbStackEdge> = edge_dsl::stack_edge
+            .filter(edge_dsl::stack_id.eq(stack_id))
+            .select(DbStackEdge::as_select())
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(SNAPSHOT_RESTORE_EDGES_OPERATION, STACK_EDGE_TABLE, error)
+            })?;
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<DbNewStackOperationRestoreEdge> = edges
+            .into_iter()
+            .map(|edge| DbNewStackOperationRestoreEdge::from_edge(operation_id, edge))
+            .collect();
+        diesel::insert_into(restore_dsl::stack_operation_restore_edge)
+            .values(rows)
+            .execute(conn)
+            .map_err(|error| {
+            map_backend_error(
+                SNAPSHOT_RESTORE_EDGES_OPERATION,
+                STACK_OPERATION_RESTORE_EDGE_TABLE,
+                error,
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn restore_edges(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+        repository_identity: &str,
+    ) -> Result<Vec<StackEdgeRecord>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+        use crate::sql::schema::stack_operation_restore_edge::dsl as restore_dsl;
+
+        let scoped: bool = diesel::select(diesel::dsl::exists(
+            operation_dsl::stack_operation
+                .find(operation_id)
+                .filter(operation_dsl::repository_identity.eq(repository_identity)),
+        ))
+        .get_result(conn)
+        .map_err(|error| {
+            map_backend_error(LOAD_RESTORE_EDGES_OPERATION, STACK_OPERATION_TABLE, error)
+        })?;
+        if !scoped {
+            return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
+        }
+        let rows: Vec<DbStackOperationRestoreEdge> = restore_dsl::stack_operation_restore_edge
+            .filter(restore_dsl::operation_id.eq(operation_id))
+            .select(DbStackOperationRestoreEdge::as_select())
+            .order((restore_dsl::child_branch.asc(), restore_dsl::parent_branch.asc()))
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(
+                    LOAD_RESTORE_EDGES_OPERATION,
+                    STACK_OPERATION_RESTORE_EDGE_TABLE,
+                    error,
+                )
+            })?;
+        Ok(rows.into_iter().map(DbStackOperationRestoreEdge::into_record).collect())
     }
 }

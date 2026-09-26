@@ -63,9 +63,10 @@ use crate::sql::repositories::review_analysis::{
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
 use crate::sql::stack_operation;
+use crate::sql::stack_operation::StackRestackCompletion;
 use crate::sql::stack_records::{
-    StackImportRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
-    StackRecord, StackWithImport,
+    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
+    StackOperationStepRecord, StackRecord, StackWithImport,
 };
 use crate::sql::stack_resolution;
 use crate::sql::store;
@@ -1451,6 +1452,31 @@ impl SqlStore {
     pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
         self.call(move |connection| stack_operation::begin_stack_operation(connection, &record))
             .await
+    }
+
+    pub async fn complete_stack_restack(
+        &self,
+        completion: StackRestackCompletion,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::complete_stack_restack(connection, &completion)
+        })
+        .await
+    }
+
+    pub async fn load_stack_operation_restore_edges(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+    ) -> Result<Vec<StackEdgeRecord>> {
+        self.call(move |connection| {
+            stack_operation::load_stack_operation_restore_edges(
+                connection,
+                &operation_id,
+                &repository_identity,
+            )
+        })
+        .await
     }
 
     pub async fn transition_stack_operation_state(

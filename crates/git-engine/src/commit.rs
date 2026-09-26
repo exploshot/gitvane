@@ -179,7 +179,11 @@ fn write_commit(
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
-    Ok(CommitOutcome { commit_oid: commit.id().to_string() })
+    Ok(CommitOutcome {
+        commit_oid: commit.id().to_string(),
+        stdout: Some(String::from_utf8_lossy(&output.stdout).into_owned()),
+        stderr: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
+    })
 }
 
 fn git_date(signature: &Signature) -> String {

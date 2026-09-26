@@ -74,8 +74,15 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) => outcome,
         _ => return Err(result_mismatch(COMMAND)),
     };
-    let text = views::commit(amend, outcome);
-    Output::new(COMMAND, &result, text)
+    let mut text = views::commit(amend, outcome);
+    if let Some(stdout) = &outcome.stdout {
+        text.push_str(stdout);
+    }
+    let mut output = Output::new(COMMAND, &result, text)?;
+    if let Some(stderr) = &outcome.stderr {
+        output = output.with_stderr(stderr.clone());
+    }
+    Ok(output)
 }
 
 fn date_override(name: &str) -> Result<Option<String>, Failure> {

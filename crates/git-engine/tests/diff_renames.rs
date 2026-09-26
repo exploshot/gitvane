@@ -241,3 +241,44 @@ fn path_selection_includes_file_and_new_descendant_in_a_range() {
         file.status == DiffFileStatus::Added && file.new_path.as_deref() == Some(CHILD)
     }));
 }
+
+#[test]
+fn cached_renames_keep_unrelated_missing_blob_out_of_selected_diff() {
+    const SELECTED: &str = "selected.txt";
+    const VANISHED: &str = "vanished.txt";
+    const RENAMED: &str = "renamed.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(VANISHED), ORIGINAL).unwrap();
+    stage(&repo, VANISHED);
+    let old = commit(&repo, None);
+    let blob = repo.index().unwrap().get_path(Path::new(VANISHED), 0).unwrap().id;
+    std::fs::rename(temp.path().join(VANISHED), temp.path().join(RENAMED)).unwrap();
+    std::fs::write(temp.path().join(RENAMED), EDITED).unwrap();
+    std::fs::write(temp.path().join(SELECTED), OTHER_ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(VANISHED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.add_path(Path::new(SELECTED)).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    let listed = git_engine::list_diff_files(repo_path, &target).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed.iter().filter(|file| file.status == DiffFileStatus::Renamed).count(), 1);
+    let seeded =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SELECTED, &|| Ok(()))
+            .unwrap();
+    assert_eq!(seeded.len(), 1);
+    let object =
+        repo.path().join("objects").join(&blob.to_string()[..2]).join(&blob.to_string()[2..]);
+    assert!(object.exists());
+    std::fs::remove_file(object).unwrap();
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SELECTED, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].new_path.as_deref(), Some(SELECTED));
+}

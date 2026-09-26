@@ -188,21 +188,21 @@ pub fn continue_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
     run(&repo, repo_path, CONTINUE_FLAG, false)?;
-    Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
 pub fn skip_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
     run(&repo, repo_path, SKIP_FLAG, false)?;
-    Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
 pub fn abort_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
     run(&repo, repo_path, ABORT_FLAG, false)?;
-    Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
 pub fn native_rebase_in_progress(repo_path: &str) -> Result<bool, Error> {

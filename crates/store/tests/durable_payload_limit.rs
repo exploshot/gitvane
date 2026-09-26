@@ -20,6 +20,7 @@ const DURABLE_TABLES: [(&str, bool); 10] = [
     ("durable_tracker_connections", false),
     ("durable_tracker_bindings", false),
 ];
+const MULTIBYTE_TEXT: &str = "🦀";
 
 #[test]
 fn restored_oversized_records_are_refused_on_single_and_list_reads() {
@@ -123,6 +124,50 @@ fn every_durable_table_rejects_oversized_inserts_and_updates() {
         let update = format!("UPDATE {table} SET payload = ?1 WHERE record_key = 'key'");
         assert!(connection.execute(&update, params![&oversized]).is_err());
         let preserved: Vec<u8> = connection
+            .query_row(
+                &format!("SELECT payload FROM {table} WHERE record_key = 'key'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(preserved, within_budget, "{table}");
+    }
+}
+
+#[test]
+fn every_durable_table_rejects_oversized_text_inserts_and_updates() {
+    let root = tempfile::tempdir().unwrap();
+    let path = sql_database_path(root.path());
+    let connection = open_migrated(&path).unwrap();
+    drop(connection);
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let within_budget = MULTIBYTE_TEXT.repeat(DURABLE_RECORD_BUDGET_BYTES / MULTIBYTE_TEXT.len());
+    let oversized = format!("{within_budget}{MULTIBYTE_TEXT}");
+    assert_eq!(within_budget.len(), DURABLE_RECORD_BUDGET_BYTES);
+    assert!(oversized.len() > DURABLE_RECORD_BUDGET_BYTES);
+    assert!(oversized.chars().count() < DURABLE_RECORD_BUDGET_BYTES);
+
+    for (table, secured) in DURABLE_TABLES {
+        let insert = if secured {
+            format!("INSERT INTO {table} (grantee, record_key, payload) VALUES ('gui', ?1, ?2)")
+        } else {
+            format!("INSERT INTO {table} (record_key, payload) VALUES (?1, ?2)")
+        };
+        assert!(connection.execute(&insert, params!["too-large", &oversized]).is_err(), "{table}");
+        connection.execute(&insert, params!["key", &within_budget]).unwrap();
+
+        let storage_type: String = connection
+            .query_row(
+                &format!("SELECT typeof(payload) FROM {table} WHERE record_key = 'key'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(storage_type, "text", "{table}");
+
+        let update = format!("UPDATE {table} SET payload = ?1 WHERE record_key = 'key'");
+        assert!(connection.execute(&update, params![&oversized]).is_err(), "{table}");
+        let preserved: String = connection
             .query_row(
                 &format!("SELECT payload FROM {table} WHERE record_key = 'key'"),
                 [],

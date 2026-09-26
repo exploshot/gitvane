@@ -5,17 +5,20 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'repo', 'repository_not_found', 'git', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase', 'conflict', 'worktree',
+  'repo', 'repository_not_found', 'git', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
+  'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_conflict', 'conflict', 'worktree',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'repository_lease_state_unavailable', 'repository_lease_closed', 'repository_lease_pending',
   'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_not_found',
+  'repository_lease_handoff_refused',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'revision_invalid', 'not_found', 'unknown',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
-  'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'lease_settlement',
+  'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement',
+  'submodule_url_unusable', 'submodule_removal_refused', 'subtree_trailer_malformed', 'subtree_mutation_refused', 'subtree_rollback_failed', 'git_ref_not_found', 'stash_mutation_refused',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'remote_request_capacity_busy', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',

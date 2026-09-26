@@ -257,7 +257,7 @@ fn stage_deleted_tracked_directory_removes_its_index_entries() {
     fs::remove_dir_all(directory).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", "gone"]);
     assert_eq!(exit, 0, "{reply}");
-    assert_stage_success(&reply, "stage", &["gone"]);
+    assert_stage_success(&reply, "stage", &["gone/a.txt", "gone/b.txt"]);
     let staged = indexed_paths(&fixture.repo);
     let expected_population = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap().len();
     assert!(expected_population > 0);
@@ -541,6 +541,35 @@ fn glob_pathspec_matching_nothing_fails_like_stock_git() {
     assert!(!git_output.status.success());
     let stderr = String::from_utf8(git_output.stderr).unwrap();
     assert!(stderr.contains("did not match any files"), "{stderr}");
+
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for other in [&gv_fixture, &git_fixture] {
+        fs::write(other.path.join("existing.log"), "existing\n").unwrap();
+        let mut index = other.repo.index().unwrap();
+        index.add_path(Path::new("existing.log")).unwrap();
+        index.write().unwrap();
+        let tree = other.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = other.repo.find_commit(other.head).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        other
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, "add existing.log", &tree, &[&parent])
+            .unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "*.log"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &[]);
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "*.log"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
 }
 
 #[test]
@@ -645,4 +674,36 @@ fn dot_slash_prefixed_pathspec_stages_the_file_like_stock_git() {
     let git_staged = indexed_paths(&git_fixture.repo);
     assert_eq!(gv_staged, git_staged);
     assert!(gv_staged.iter().any(|path| path == NEW_FILE));
+
+    let gv_glob_fixture = repository();
+    let git_glob_fixture = repository();
+    for fixture in [&gv_glob_fixture, &git_glob_fixture] {
+        fs::write(fixture.path.join("dotted.log"), "new\n").unwrap();
+    }
+    let dotted_glob = "./*.log";
+    let (glob_exit, glob_reply) = json_in(&gv_glob_fixture.path, ["stage", "--", dotted_glob]);
+    assert_eq!(glob_exit, 0, "{glob_reply}");
+    let git_glob_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_glob_fixture.path)
+        .args(["add", "--", dotted_glob])
+        .status()
+        .unwrap();
+    assert!(git_glob_status.success());
+    let gv_glob_staged = indexed_paths(&gv_glob_fixture.repo);
+    let git_glob_staged = indexed_paths(&git_glob_fixture.repo);
+    assert_eq!(gv_glob_staged, git_glob_staged);
+    assert!(gv_glob_staged.iter().any(|path| path == "dotted.log"));
+}
+
+#[test]
+fn pathspec_magic_is_matched_literally_and_fails_closed() {
+    let fixture = repository();
+    fs::write(fixture.path.join("keep.log"), "keep\n").unwrap();
+    for magic in [":(exclude)*.log", ":!keep.log"] {
+        let (exit, reply) = json_in(&fixture.path, ["stage", "--", magic]);
+        assert_ne!(exit, 0, "{reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"), "{reply}");
+    }
 }

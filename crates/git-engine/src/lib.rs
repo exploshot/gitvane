@@ -179,9 +179,7 @@ pub use stack_push::{
     SubmissionLeasePushOutcome,
 };
 pub use stack_submission::{plan_stack_submission, verify_submission_preview_is_current};
-pub use staging::{
-    discard_hunk, ignore_file, stage_file, stage_hunk, stage_pathspec, unstage_file, unstage_hunk,
-};
+pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use stash::{
     apply_stash, drop_stash, list_stashes, pop_stash, save_stash, stash_show_config,
     stash_show_patch, StashShowConfig,

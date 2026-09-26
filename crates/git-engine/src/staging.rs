@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode,
-    IndexAddOption, Oid, Patch, Repository,
+    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index,
+    IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository,
 };
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
@@ -41,6 +41,8 @@ const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
+const PATHSPEC_COMMENT_MARKER: char = '#';
+const PATHSPEC_ESCAPE: char = '\\';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -144,10 +146,6 @@ pub fn unstage_file_with_retry(
     })
 }
 
-pub fn stage_pathspec(repo_path: &str, pathspec: &str) -> Result<Vec<String>, Error> {
-    stage_pathspec_with_retry(repo_path, pathspec, &mut SystemIndexLockWait, || Ok(()))
-}
-
 pub fn stage_pathspec_with_retry(
     repo_path: &str,
     pathspec: &str,
@@ -156,6 +154,7 @@ pub fn stage_pathspec_with_retry(
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     let spec = validated_pathspec(pathspec)?;
+    let compiled = escaped_libgit2_pathspec(&spec);
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
@@ -166,19 +165,10 @@ pub fn stage_pathspec_with_retry(
                 0
             };
             index
-                .add_all([spec.as_str()], IndexAddOption::DEFAULT, Some(&mut record_touched))
+                .add_all([compiled.as_str()], IndexAddOption::DEFAULT, Some(&mut record_touched))
                 .map_err(|err| staging_err("index_add_all", err))?;
         }
-        {
-            let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-                touched.insert(path.to_string_lossy().into_owned());
-                0
-            };
-            index
-                .update_all([spec.as_str()], Some(&mut record_touched))
-                .map_err(|err| staging_err("index_update_all", err))?;
-        }
-        if touched.is_empty() && !spec.is_empty() && !pathspec_exists(&repo, &spec)? {
+        if touched.is_empty() && !spec.is_empty() && !pathspec_matches(&repo, &index, &compiled)? {
             return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {pathspec}") });
         }
         checkpoint()?;
@@ -190,15 +180,26 @@ pub fn stage_pathspec_with_retry(
     })
 }
 
-fn pathspec_exists(repo: &Repository, spec: &str) -> Result<bool, Error> {
-    let Some(workdir) = repo.workdir() else {
-        return Ok(false);
-    };
-    match std::fs::symlink_metadata(workdir.join(spec)) {
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(snapshot_io(err)),
+fn escaped_libgit2_pathspec(spec: &str) -> String {
+    if spec.starts_with(PATHSPEC_COMMENT_MARKER) {
+        format!("{PATHSPEC_ESCAPE}{spec}")
+    } else {
+        spec.to_owned()
     }
+}
+
+fn pathspec_matches(repo: &Repository, index: &Index, compiled: &str) -> Result<bool, Error> {
+    let pathspec = Pathspec::new([compiled]).map_err(|err| staging_err("pathspec_compile", err))?;
+    let index_matches = pathspec
+        .match_index(index, PathspecFlags::DEFAULT)
+        .map_err(|err| staging_err("pathspec_match_index", err))?;
+    if index_matches.entries().next().is_some() {
+        return Ok(true);
+    }
+    let workdir_matches = pathspec
+        .match_workdir(repo, PathspecFlags::DEFAULT)
+        .map_err(|err| staging_err("pathspec_match_workdir", err))?;
+    Ok(workdir_matches.entries().next().is_some())
 }
 
 fn gitignore_pattern(path: &str) -> String {

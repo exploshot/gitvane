@@ -76,6 +76,18 @@ const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
 const SLOW_GRAPH_PARENT_SECONDS: u64 = 10;
+const RANDOM_GRAPH_HISTORY_COUNT: usize = 366;
+const RANDOM_GRAPH_COMMITS: usize = 12;
+const RANDOM_GRAPH_FIRST_SEED: u64 = 1;
+const RANDOM_GRAPH_MULTIPLIER: u64 = 6_364_136_223_846_793_005;
+const RANDOM_GRAPH_INCREMENT: u64 = 1_442_695_040_888_963_407;
+const RANDOM_GRAPH_MERGE_STEP: usize = 4;
+const RANDOM_GRAPH_OCTOPUS_STEP: usize = 7;
+const RANDOM_GRAPH_DATE_OFFSET: i64 = 20;
+const RANDOM_GRAPH_MERGE_PARENTS: usize = 2;
+const RANDOM_GRAPH_OCTOPUS_PARENTS: usize = 3;
+const RANDOM_GRAPH_EXTRA_PARENT_MODULUS: u64 = 3;
+const RANDOM_GRAPH_DATE_SKEW_INTERVAL: usize = 3;
 
 struct Fixture {
     directory: TempDir,
@@ -119,6 +131,100 @@ impl Fixture {
     fn session(&self, limits: GraphPageLimits) -> GraphPageSession {
         GraphPageSession::capture(self.path(), limits, || Ok(())).unwrap()
     }
+}
+
+fn next_graph_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_mul(RANDOM_GRAPH_MULTIPLIER).wrapping_add(RANDOM_GRAPH_INCREMENT);
+    *state
+}
+
+#[test]
+fn random_graph_text_matches_stock_git() {
+    let mut histories = 0;
+    let mut merges = 0;
+    let mut octopus_merges = 0;
+    let mut multi_tip_histories = 0;
+    let mut skewed_dates = 0;
+    for seed in RANDOM_GRAPH_FIRST_SEED..RANDOM_GRAPH_FIRST_SEED + RANDOM_GRAPH_HISTORY_COUNT as u64
+    {
+        let fixture = Fixture::new();
+        let mut state = seed;
+        let mut commits = Vec::new();
+        for index in 0..RANDOM_GRAPH_COMMITS {
+            let mut parents = Vec::new();
+            if index == RANDOM_GRAPH_MERGE_STEP {
+                parents.extend([commits[index - 1], commits[0]]);
+            } else if index == RANDOM_GRAPH_OCTOPUS_STEP {
+                parents.extend([commits[index - 1], commits[index / 2], commits[0]]);
+            } else if !commits.is_empty() {
+                parents.push(commits[(next_graph_random(&mut state) as usize) % commits.len()]);
+                if next_graph_random(&mut state) % RANDOM_GRAPH_EXTRA_PARENT_MODULUS == 0 {
+                    let candidate =
+                        commits[(next_graph_random(&mut state) as usize) % commits.len()];
+                    if !parents.contains(&candidate) {
+                        parents.push(candidate);
+                    }
+                }
+            }
+            merges += usize::from(parents.len() >= RANDOM_GRAPH_MERGE_PARENTS);
+            octopus_merges += usize::from(parents.len() >= RANDOM_GRAPH_OCTOPUS_PARENTS);
+            let time = if index.is_multiple_of(RANDOM_GRAPH_DATE_SKEW_INTERVAL) {
+                skewed_dates += 1;
+                index as i64 - RANDOM_GRAPH_DATE_OFFSET
+            } else {
+                index as i64
+            };
+            commits.push(fixture.commit(time, &parents, &format!("random {seed} {index}")));
+        }
+        let main = commits[RANDOM_GRAPH_COMMITS - 1];
+        let side_parent =
+            commits[(next_graph_random(&mut state) as usize) % (RANDOM_GRAPH_COMMITS - 1)];
+        let side = fixture.commit(
+            RANDOM_GRAPH_COMMITS as i64 - RANDOM_GRAPH_DATE_OFFSET,
+            &[side_parent],
+            &format!("side {seed}"),
+        );
+        fixture.tip("refs/heads/main", main);
+        fixture.tip("refs/heads/side", side);
+        let case = LogCase::tips(&[main, side], &[], None, 0);
+        multi_tip_histories += 1;
+        let expected_commits =
+            git_log_output(&fixture, &["--format=%H", "--topo-order"], &case).lines().count();
+        assert!(expected_commits > 0);
+        let case = LogCase { commits: expected_commits, ..case };
+        for oneline in [false, true] {
+            let mut flags = vec!["--graph", "--no-decorate", "--topo-order"];
+            if oneline {
+                flags.push("--oneline");
+            }
+            let expected = git_log_output(&fixture, &flags, &case);
+            let (shas, actual) =
+                page_log(&fixture, &case, true, oneline, expected_commits as u32, true);
+            assert_eq!(shas.len(), expected_commits);
+            assert_eq!(actual, expected, "seed={seed} oneline={oneline}");
+        }
+        histories += 1;
+    }
+    assert_eq!(histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(octopus_merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert_eq!(multi_tip_histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(skewed_dates >= RANDOM_GRAPH_HISTORY_COUNT);
+}
+
+#[test]
+fn graph_root_on_left_collapses_the_right_lane_like_stock_git() {
+    const EXPECTED_COMMITS: usize = 3;
+    let fixture = Fixture::new();
+    let left_root = fixture.commit(4, &[], "left root");
+    let right_root = fixture.commit(2, &[], "right root");
+    let right_tip = fixture.commit(3, &[right_root], "right tip");
+    fixture.tip("refs/heads/left", left_root);
+    fixture.tip("refs/heads/right", right_tip);
+    assert_paged_log_matches_unpaged(
+        &fixture,
+        &LogCase::tips(&[left_root, right_tip], &[], None, EXPECTED_COMMITS),
+    );
 }
 
 fn collect_pages(

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use git2::{Repository, Signature};
 use shared_types::HunkSelection;
@@ -11,6 +12,8 @@ struct Fixture {
 }
 
 type Files = BTreeMap<String, Vec<u8>>;
+
+const STAGED_SENTINEL_AGE: Duration = Duration::from_secs(60);
 
 impl Fixture {
     fn new(selected: &str, old: &[u8], new: &[u8]) -> Self {
@@ -28,6 +31,7 @@ impl Fixture {
             fixture.repo.commit(Some("HEAD"), &author, &author, "base", &tree, &[]).unwrap();
         }
         fixture.write("unselected.txt", b"staged sentinel\xff\r\n");
+        fixture.backdate("unselected.txt");
         fixture.stage("unselected.txt");
         fixture.write("unselected.txt", b"unstaged sentinel\xfe");
         fixture.write("untracked.txt", b"untracked sentinel\xfd");
@@ -41,6 +45,15 @@ impl Fixture {
 
     fn write(&self, path: &str, bytes: &[u8]) {
         std::fs::write(self.directory.path().join(path), bytes).unwrap();
+    }
+
+    fn backdate(&self, path: &str) {
+        std::fs::File::options()
+            .write(true)
+            .open(self.directory.path().join(path))
+            .unwrap()
+            .set_modified(SystemTime::now() - STAGED_SENTINEL_AGE)
+            .unwrap();
     }
 
     fn stage(&self, path: &str) {
@@ -114,7 +127,7 @@ impl Fixture {
                         entry.ctime.nanoseconds(),
                         entry.mtime.seconds(),
                         entry.mtime.nanoseconds(),
-                        (entry.dev, entry.ino, entry.uid, entry.gid),
+                        (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
                     )
                 )
                 .into_bytes();

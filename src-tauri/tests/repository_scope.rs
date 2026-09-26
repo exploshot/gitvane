@@ -110,7 +110,7 @@ fn text(path: &Path) -> String {
 }
 
 #[tokio::test]
-async fn an_unenrolled_repository_is_refused_and_an_absent_path_is_identified() {
+async fn an_unenrolled_repository_and_an_absent_path_share_the_opaque_refusal() {
     let root = tempfile::tempdir().unwrap();
     let present = repository(root.path(), "present");
     let absent = root.path().join("absent");

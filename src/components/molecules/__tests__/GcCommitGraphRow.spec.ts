@@ -316,6 +316,18 @@ describe('GcCommitGraphRow context menu', () => {
     expect(actions.map((action) => action.id)).not.toContain('solo')
   })
 
+  it('offers commit checkout, detached worktree, and patch actions without a ref', () => {
+    const actions = commitMenuActions(mountCommitRow({ refs: [] }))
+    const enabled = commandIds(actions)
+    expect(enabled.length).toBeGreaterThan(0)
+    for (const id of [
+      COMMIT_ACTION_IDS.checkoutCommit,
+      COMMIT_ACTION_IDS.createWorktree,
+      COMMIT_ACTION_IDS.applyPatch,
+      COMMIT_ACTION_IDS.createPatch,
+    ]) expect(enabled).toContain(id)
+  })
+
   it('marks reset-hard, revert and drop destructive so the confirmation path is required', () => {
     const actions = commitMenuActions(mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] }))
     const destructive = actions

@@ -228,6 +228,13 @@ pub enum Error {
     #[error("worktree operation '{operation}' failed: {detail}")]
     Worktree { operation: &'static str, detail: String },
 
+    #[error("worktree creation failed ({original}); rollback also failed: {rollback_detail}")]
+    WorktreeRollbackFailed {
+        #[source]
+        original: Box<Error>,
+        rollback_detail: String,
+    },
+
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },
 

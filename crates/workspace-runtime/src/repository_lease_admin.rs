@@ -108,6 +108,15 @@ pub fn break_repository_lease(
     Ok(view(&broken))
 }
 
+pub fn retire_broken_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    lease_id: &str,
+) -> Result<(), Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    backend.retire_broken(lease_id).map_err(|error| map_lease_error(&admission, error))
+}
+
 fn view(record: &RepositoryLeaseControlRecord) -> RepositoryLeaseView {
     RepositoryLeaseView {
         lease_id: record.holder().lease_id().to_hex(),

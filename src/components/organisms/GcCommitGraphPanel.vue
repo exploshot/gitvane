@@ -233,6 +233,8 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
   if (repo === null) { commits.error.value = HISTORY_ACTION_COPY.refusals.noRepository; return }
   switch (request.action) {
     case COMMIT_ACTION_IDS.createBranch:
+    case COMMIT_ACTION_IDS.createWorktree:
+    case COMMIT_ACTION_IDS.applyPatch:
     case COMMIT_ACTION_IDS.tag:
     case COMMIT_ACTION_IDS.annotatedTag: return openPrompt(COMMIT_PROMPT_BY_ACTION[request.action], request.sha)
     case COMMIT_ACTION_IDS.editMessage:
@@ -247,6 +249,8 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
       return confirmation.request({ kind: 'revertCommit', commitOid: request.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX }, candidates)
     }
     case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
+    case COMMIT_ACTION_IDS.checkoutCommit: { await commits.checkoutCommit(request.sha); return }
+    case COMMIT_ACTION_IDS.createPatch: { await commits.copyPatch(request.sha); return }
     case COMMIT_ACTION_IDS.compare: return compareWithWorkingDirectory(request.sha)
     case COMMIT_ACTION_IDS.pin: {
       if (request.fullName === null) { commits.error.value = COMMIT_ACTION_COPY.refusals.pinWithoutRef; return }
@@ -293,6 +297,8 @@ async function submitPrompt(): Promise<void> {
   const succeeded = await (async () => {
     switch (opened.kind) {
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.createBranch]: return commits.createBranchAt(text, opened.sha)
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.createWorktree]: return commits.createWorktreeAt(text, annotation, opened.sha)
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.applyPatch]: return commits.applyPatch(opened.text)
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.editMessage]: return commits.rewordCommit(opened.sha, text)
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.tag]: return commits.createTagAt(text, opened.sha, null)
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.annotatedTag]:

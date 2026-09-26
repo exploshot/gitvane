@@ -17,6 +17,7 @@ mod result_accessors;
 pub mod stack_mutation;
 pub mod structural_helper;
 pub mod transport;
+pub mod worker_control;
 
 pub mod repository_operation;
 

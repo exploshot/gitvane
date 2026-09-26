@@ -8,7 +8,28 @@ struct RegisteredCommand {
     invoke: &'static str,
 }
 
+const EXPECTED_CONTEXT_COMMAND_COUNT: usize = 12;
+
 const CONTEXT_MENU_COMMANDS: &[RegisteredCommand] = &[
+    RegisteredCommand {
+        declaration: "async checkoutCommit(",
+        argument: "commitOid: string",
+        result: "Promise<Result<CheckoutOutcome, IpcError>>",
+        invoke: "TAURI_INVOKE(\"checkout_commit\", { repoPath, commitOid })",
+    },
+    RegisteredCommand {
+        declaration: "async addDetachedWorktree(",
+        argument: "commitOid: string",
+        result: "Promise<Result<WorktreeState, IpcError>>",
+        invoke:
+            "TAURI_INVOKE(\"add_detached_worktree\", { repoPath, name, worktreePath, commitOid })",
+    },
+    RegisteredCommand {
+        declaration: "async createPatchFromCommit(",
+        argument: "commitOid: string",
+        result: "Promise<Result<string, IpcError>>",
+        invoke: "TAURI_INVOKE(\"create_patch_from_commit\", { repoPath, commitOid })",
+    },
     RegisteredCommand {
         declaration: "async resetBranch(",
         argument: "request: ResetRequest",
@@ -195,6 +216,38 @@ mod ipc {
         run_repository_mutation(None, repo_path, operation, None).await.map(drop)
     }
 
+    pub async fn checkout_commit(repo_path: String, commit_oid: String) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::CheckoutCommit { commit_oid }).await
+    }
+
+    pub async fn add_detached_worktree(
+        repo_path: String,
+        name: String,
+        worktree_path: String,
+        commit_oid: String,
+    ) -> Result<(), IpcError> {
+        mutate(
+            repo_path,
+            MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid },
+        )
+        .await
+    }
+
+    pub async fn create_patch_from_commit(
+        repo_path: String,
+        commit_oid: String,
+    ) -> Result<(), IpcError> {
+        run_repository_read(
+            None,
+            repo_path,
+            ReadOperation::CommitPatch { commit_oid },
+            ReadServices::default(),
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
     pub async fn reset_branch(repo_path: String, request: ResetRequest) -> Result<(), IpcError> {
         mutate(repo_path, MutationOperation::ResetBranch { request }).await
     }
@@ -252,6 +305,25 @@ mod ipc {
 async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::IpcError)> {
     use shared_types::*;
     vec![
+        (
+            "checkout_commit",
+            ipc::checkout_commit(repo.to_owned(), String::new()).await.unwrap_err(),
+        ),
+        (
+            "add_detached_worktree",
+            ipc::add_detached_worktree(
+                repo.to_owned(),
+                String::from("detached"),
+                String::from("detached"),
+                String::new(),
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "create_patch_from_commit",
+            ipc::create_patch_from_commit(repo.to_owned(), String::new()).await.unwrap_err(),
+        ),
         (
             "reset_branch",
             ipc::reset_branch(
@@ -388,7 +460,7 @@ async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors(
     for target in [repo, absent.to_str().unwrap()] {
         let errors = context_menu_refusals(target).await;
         assert_eq!(errors.len(), CONTEXT_MENU_COMMANDS.len());
-        assert_eq!(errors.len(), 9);
+        assert_eq!(errors.len(), EXPECTED_CONTEXT_COMMAND_COUNT);
         for (name, error) in errors {
             assert_eq!(error, opaque, "{name} disclosed an ungranted path or reached the engine");
             assert_eq!(serde_json::to_value(error).unwrap()["code"], "repository_not_in_session");
@@ -398,6 +470,9 @@ async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors(
     let identity_text = identity.as_str().to_owned();
     grant_repository_to_scope(identity, &path, GrantSource::UserDialog).unwrap();
     let expected = [
+        "validation",
+        "validation",
+        "validation",
         "reset_refused",
         "validation",
         "validation",

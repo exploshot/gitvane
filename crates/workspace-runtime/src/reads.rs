@@ -98,6 +98,9 @@ pub enum ReadOperation {
     },
 
     CommitIdentity {},
+    CommitPatch {
+        commit_oid: String,
+    },
     DestructivePreview {
         operation: DestructiveOperation,
     },
@@ -189,6 +192,7 @@ pub enum ReadResult {
     StashShowPatch(String),
 
     CommitIdentity(Option<CommitIdentity>),
+    CommitPatch(String),
     DestructivePreview(OperationConsequence),
 
     CommitGraph(Arc<Vec<CommitNode>>),
@@ -243,6 +247,7 @@ impl ReadOperation {
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
+            Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
@@ -292,6 +297,7 @@ impl ReadOperation {
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
+            Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
@@ -339,6 +345,7 @@ impl ReadResult {
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
+        into_create_patch_from_commit => CommitPatch: String,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
@@ -384,6 +391,7 @@ impl ReadResult {
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
+                | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
@@ -681,6 +689,9 @@ fn dispatch_read(
 
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path).map(ReadResult::CommitIdentity)
+        }
+        ReadOperation::CommitPatch { commit_oid } => {
+            git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
         }
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)

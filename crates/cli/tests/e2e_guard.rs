@@ -84,7 +84,7 @@ fn guarded_e2e_remote_change_preserves_development_config_bytes() {
     assert_eq!(std::fs::read(&config).unwrap(), before);
     let clone = Repository::open(&fixture.clone).unwrap();
     let origin = clone.find_remote("origin").unwrap();
-    assert_eq!(origin.url(), Some(CHANGED_SCRATCH_ORIGIN));
+    assert_eq!(origin.url().unwrap(), CHANGED_SCRATCH_ORIGIN);
 }
 
 #[test]

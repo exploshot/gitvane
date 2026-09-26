@@ -456,6 +456,10 @@ build-e2e-fixtures: gate-lock-acquire
 	chmod +x "$$temporary"; \
 	mv "$$temporary" dist/e2e/e2e_fixtures
 
+.PHONY: run-forge-e2e
+run-forge-e2e:
+	@bash tools/e2e/run-forge $(FORGE_E2E_ARGS)
+
 .PHONY: remote-vm-up remote-vm-down remote-vm-status
 remote-vm-up:
 	tools/remote-vm/vm up

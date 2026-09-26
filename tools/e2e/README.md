@@ -45,22 +45,18 @@ NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecyc
 
 ## Guarded forge runs
 
-Use `tools/e2e/run-forge` for every `gv` command and origin URL change in a
-forge E2E run. Pass the
-temporary scratch root, the clone, the development checkout, and the built `gv`
-binary before the command:
+Run forge E2E commands through `make run-forge-e2e`, which invokes
+`tools/e2e/run-forge`. Pass the temporary scratch root, the clone, the
+development checkout, and the built `gv` binary before the command:
 
 ```sh
-bash tools/e2e/run-forge --scratch-root /tmp/gv-run --repo /tmp/gv-run/clone \
-  --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json'
 ```
 
 Change the clone's origin through the same entry point:
 
 ```sh
-bash tools/e2e/run-forge --scratch-root /tmp/gv-run --repo /tmp/gv-run/clone \
-  --development-checkout /path/to/next-git-gui \
-  --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
 ```
 
 The guard requires the selected checkout to be a clone inside the temporary

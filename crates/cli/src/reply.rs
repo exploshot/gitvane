@@ -46,7 +46,15 @@ pub enum Failure {
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self::Local(error)
+        match &error {
+            Error::GitExit { exit_code, stdout, stderr, .. } => Self::GitProcess {
+                exit_code: *exit_code,
+                stdout: stdout.clone(),
+                stderr: stderr.clone(),
+                error: Box::new(error),
+            },
+            _ => Self::Local(error),
+        }
     }
 }
 

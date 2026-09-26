@@ -8,6 +8,8 @@ use std::process::Command;
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 const TREE_REVISION: &str = "HEAD^{tree}";
 #[cfg(unix)]
+const GIT_TAG_HOOK_REFUSAL_EXIT_CODE: i32 = 128;
+#[cfg(unix)]
 const SIGNED_TAG: &str = "v-signed";
 #[cfg(unix)]
 const SIGNED_MESSAGE: &str = "signed release";
@@ -100,6 +102,7 @@ fn tag_delete_runs_reference_transaction_hook_like_git() {
     let stock_delete =
         Command::new("git").args(["tag", "-d", "v1"]).current_dir(&stock.path).output().unwrap();
     let gv_delete = common::gv_in(&gv.path, ["tag", "delete", "v1"]);
+    assert_eq!(stock_delete.status.code(), Some(GIT_TAG_HOOK_REFUSAL_EXIT_CODE));
     assert_eq!(gv_delete.status.code(), stock_delete.status.code());
     let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
     let gv_trace = std::fs::read(gv.repo.path().join("hooks/trace")).unwrap();

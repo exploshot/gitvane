@@ -94,6 +94,7 @@ define_error_codes! {
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::Git { .. } => "git", Internal,
+    Error::GitExit { .. } => "git_exit", Internal,
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,
     Error::Diff { .. } => "diff", Internal,
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,

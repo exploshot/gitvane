@@ -40,13 +40,6 @@ const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign va
 const MAX_ERROR_CHARS: usize = 4096;
 const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TagDeleteOutcome {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: u8,
-}
-
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     let output = git_command(repo_path, &repo)?
@@ -59,7 +52,7 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     Ok(names.lines().map(str::to_owned).collect())
 }
 
-pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<TagDeleteOutcome, Error> {
+pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
     let repo = open_repository(repo_path)?;
     let output = git_command(repo_path, &repo)?
@@ -72,11 +65,15 @@ pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<TagDeleteOutcome, E
     })?;
     let exit_code = u8::try_from(status)
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
-    Ok(TagDeleteOutcome {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        exit_code,
-    })
+    if !output.status.success() {
+        return Err(Error::GitExit {
+            operation: DELETE_TAG,
+            exit_code,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn git_command(repo_path: &str, repo: &Repository) -> Result<Command, Error> {

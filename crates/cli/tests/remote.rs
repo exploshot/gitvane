@@ -175,7 +175,7 @@ fn remote_add_existing_name_matches_git_failure_and_preserves_config() {
 
 #[cfg(unix)]
 #[test]
-fn remote_rename_honors_configured_reference_transaction_hook() {
+fn remote_rename_reference_transaction_hook_run_matches_git() {
     use std::os::unix::fs::PermissionsExt;
 
     const EVENT_HOOK: &str =
@@ -217,50 +217,21 @@ fn remote_rename_honors_configured_reference_transaction_hook() {
 
 #[cfg(unix)]
 #[test]
-fn remote_rename_succeeds_after_hook_emits_non_utf8_stderr() {
+fn tag_delete_runs_configured_reference_transaction_hook_with_non_utf8_stderr() {
     use std::os::unix::fs::PermissionsExt;
 
     const HOOK_OUTPUT: &[u8] = b"#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(git rev-parse --absolute-git-dir)/hook-events\"\nprintf '\\377' >&2\n";
-    const OLD_REMOTE: &str = "origin";
-    const NEW_REMOTE: &str = "upstream";
-    const URL: &str = "https://example.invalid/project.git";
     const TAG_NAME: &str = "v1";
 
     let actual = common::repository();
     let stock = common::repository();
     for fixture in [&actual, &stock] {
-        fixture.repo.remote(OLD_REMOTE, URL).unwrap();
-        fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
         let hooks = fixture.temp.path().join("hooks");
         std::fs::create_dir(&hooks).unwrap();
         let hook = hooks.join("reference-transaction");
         std::fs::write(&hook, HOOK_OUTPUT).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
-    }
-
-    let arguments = ["remote", "rename", OLD_REMOTE, NEW_REMOTE];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, String::from_utf8_lossy(&expected.stderr).as_bytes());
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
-    let actual_events = actual.repo.path().join("hook-events");
-    let stock_events = stock.repo.path().join("hook-events");
-    assert_eq!(actual_events.exists(), stock_events.exists());
-    if stock_events.exists() {
-        assert!(std::str::from_utf8(&expected.stderr).is_err());
-        let actual_trace = std::fs::read(&actual_events).unwrap();
-        let stock_trace = std::fs::read(&stock_events).unwrap();
-        assert!(!stock_trace.is_empty());
-        assert_eq!(actual_trace, stock_trace);
-        std::fs::remove_file(&actual_events).unwrap();
-        std::fs::remove_file(&stock_events).unwrap();
-    } else {
-        assert!(!actual_events.exists());
-        assert!(!stock_events.exists());
     }
 
     for fixture in [&actual, &stock] {
@@ -272,8 +243,8 @@ fn remote_rename_succeeds_after_hook_emits_non_utf8_stderr() {
     assert!(expected_delete.status.success());
     assert_eq!(observed_delete.status.code(), expected_delete.status.code());
     assert!(std::str::from_utf8(&expected_delete.stderr).is_err());
-    let stock_trace = std::fs::read(stock_events).unwrap();
-    let actual_trace = std::fs::read(actual_events).unwrap();
+    let stock_trace = std::fs::read(stock.repo.path().join("hook-events")).unwrap();
+    let actual_trace = std::fs::read(actual.repo.path().join("hook-events")).unwrap();
     assert!(!stock_trace.is_empty());
     assert_eq!(actual_trace, stock_trace);
 }

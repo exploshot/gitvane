@@ -3,7 +3,6 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_errors::Error;
 use shared_types::{TagAnnotation, TagCreateRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -13,7 +12,6 @@ const DELETE_ABOUT: &str = "Delete a tag";
 const CREATE_ABOUT: &str = "Create a tag";
 const LIST_COMMAND: &str = "tag.list";
 const DELETE_COMMAND: &str = "tag.delete";
-const DELETE_OPERATION: &str = "delete_tag";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
 
@@ -50,20 +48,9 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         }
         TagCommand::Delete { name } => {
             let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
-            let MutationResult::DeleteTag(outcome) = &result else {
+            let MutationResult::DeleteTag(()) = &result else {
                 return Err(result_mismatch(DELETE_COMMAND));
             };
-            if outcome.exit_code != crate::reply::EXIT_SUCCESS {
-                return Err(Failure::GitProcess {
-                    error: Box::new(Error::Git {
-                        operation: DELETE_OPERATION,
-                        detail: outcome.stderr.trim().to_owned(),
-                    }),
-                    exit_code: outcome.exit_code,
-                    stdout: outcome.stdout.clone(),
-                    stderr: outcome.stderr.clone(),
-                });
-            }
             Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))
         }
         TagCommand::Create { name, target: revision, message, sign } => {

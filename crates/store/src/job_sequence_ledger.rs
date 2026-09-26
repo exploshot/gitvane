@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use shared_errors::Error;
@@ -31,6 +31,7 @@ pub struct JobSequenceLedger {
     capacity: i64,
     marks: i64,
     evicted: HashMap<String, u32>,
+    evicted_order: VecDeque<String>,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
     _directory: TempDir,
@@ -73,6 +74,7 @@ impl JobSequenceLedger {
             capacity,
             marks: 0,
             evicted: HashMap::new(),
+            evicted_order: VecDeque::new(),
             #[cfg(feature = "test-support")]
             fail_next_write: false,
             _directory: directory,
@@ -132,10 +134,23 @@ impl JobSequenceLedger {
         transaction.commit().map_err(|error| failure(WRITE, error))?;
         if let Some((key, sequence)) = removed_mark {
             let sequence = u32::try_from(sequence).map_err(|error| failure(WRITE, error))?;
-            self.evicted
-                .entry(key)
-                .and_modify(|mark| *mark = (*mark).max(sequence))
-                .or_insert(sequence);
+            if let Some(mark) = self.evicted.get_mut(&key) {
+                *mark = (*mark).max(sequence);
+            } else {
+                if self.evicted.len()
+                    >= usize::try_from(self.capacity).map_err(|error| failure(WRITE, error))?
+                {
+                    let oldest =
+                        self.evicted_order.pop_front().ok_or_else(|| Error::Validation {
+                            reason: "job sequence eviction order is inconsistent".to_owned(),
+                        })?;
+                    self.evicted.remove(&oldest).ok_or_else(|| Error::Validation {
+                        reason: "job sequence eviction history is inconsistent".to_owned(),
+                    })?;
+                }
+                self.evicted_order.push_back(key.clone());
+                self.evicted.insert(key, sequence);
+            }
         }
         if new_mark && !evict {
             self.marks += 1;
@@ -153,6 +168,11 @@ impl JobSequenceLedger {
         let file = self._directory.path().join(DATABASE_FILE);
         let metadata = file.metadata().map_err(|error| failure(READ, error))?;
         Ok(metadata.len())
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn evicted_mark_count(&self) -> usize {
+        self.evicted.len()
     }
 }
 

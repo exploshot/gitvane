@@ -84,3 +84,24 @@ fn repeated_distinct_keys_keep_temporary_database_bounded() {
     let newest = format!("{:0>width$}", STRESS_KEY_COUNT - 1, width = STRESS_KEY_BYTES);
     assert_eq!(ledger.get(&newest).unwrap(), Some(1));
 }
+
+#[test]
+fn evicted_history_stays_within_capacity_for_distinct_keys() {
+    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
+    let key_count = STRESS_KEY_COUNT;
+    assert!(key_count > TEST_MARK_CAPACITY * 2);
+
+    for index in 0..key_count {
+        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
+    }
+
+    assert_eq!(ledger.evicted_mark_count(), TEST_MARK_CAPACITY);
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), None);
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}1")).unwrap(), None);
+    assert_eq!(
+        ledger
+            .get(&format!("{DISTINCT_KEY_PREFIX}{}", key_count - TEST_MARK_CAPACITY - 1))
+            .unwrap(),
+        Some(1)
+    );
+}

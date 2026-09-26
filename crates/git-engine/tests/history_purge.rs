@@ -86,6 +86,36 @@ fn dry_run_and_cancel_leave_refs_unchanged_and_literal_redaction_removes_secret(
 }
 
 #[test]
+fn saved_manifest_omits_literal_and_regex_secret_patterns() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("kept.txt"), b"token=abc123").unwrap();
+    git(path, &["add", "kept.txt"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: Vec::new(),
+        refs: RefScope::All,
+        replace_text: vec![
+            SecretPattern::Literal { bytes: b"abc123".to_vec() },
+            SecretPattern::Regex { pattern: b"abc[0-9]+".to_vec() },
+        ],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+
+    let report = purge_history(path, &request).unwrap();
+    let manifest_path = path.join(".git/gitvane/purges").join(format!("{}.json", report.purge_id));
+    let manifest: shared_types::history_purge::PurgeManifest =
+        serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();
+    assert!(manifest.request.replace_text.is_empty());
+    assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
+}
+
+#[test]
 fn untouched_branch_keeps_oid_and_undo_refuses_a_moved_ref() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

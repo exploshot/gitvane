@@ -41,6 +41,18 @@ function mountWizard() {
 }
 
 describe('GcHistoryPurgeWizard', () => {
+  it('enables preview for a secret without a removal path', async () => {
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.paths"]').setValue('')
+    await wrapper.get('[data-ui="history-purge.secrets"]').setValue('abc123')
+
+    expect(wrapper.get('[data-ui="history-purge.preview"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    expect(store.step).toBe('preview')
+    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({ paths: [] }), expect.anything())
+  })
+
   it('shows the rotation notice at every step and requires a preview', async () => {
     const { wrapper, store } = mountWizard()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)

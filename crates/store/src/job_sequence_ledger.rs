@@ -1,5 +1,6 @@
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use tempfile::TempDir;
 
@@ -10,8 +11,6 @@ const READ: &str = "read";
 const WRITE: &str = "write";
 const DATABASE_FILE: &str = "sequences.sqlite";
 const MARK_CAPACITY: usize = 131_072;
-const EVICTED_MARK_SLOTS: usize = 8_388_608;
-const EVICTED_MARK_HASHES: usize = 4;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
 const MAX_DATABASE_PAGES: i64 = 32_768;
 const PAGE_SIZE_PRAGMA: &str = "page_size";
@@ -31,7 +30,7 @@ pub struct JobSequenceLedger {
     connection: Connection,
     capacity: i64,
     marks: i64,
-    evicted: Box<[u32]>,
+    evicted: HashMap<String, u32>,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
     _directory: TempDir,
@@ -73,7 +72,7 @@ impl JobSequenceLedger {
             connection,
             capacity,
             marks: 0,
-            evicted: vec![0; EVICTED_MARK_SLOTS].into_boxed_slice(),
+            evicted: HashMap::new(),
             #[cfg(feature = "test-support")]
             fail_next_write: false,
             _directory: directory,
@@ -90,7 +89,7 @@ impl JobSequenceLedger {
             Some(sequence) => {
                 u32::try_from(sequence).map(Some).map_err(|error| failure(READ, error))
             }
-            None => Ok(self.evicted_sequence(query_key)),
+            None => Ok(self.evicted.get(query_key).copied()),
         }
     }
 
@@ -132,10 +131,11 @@ impl JobSequenceLedger {
             .map_err(|error| failure(WRITE, error))?;
         transaction.commit().map_err(|error| failure(WRITE, error))?;
         if let Some((key, sequence)) = removed_mark {
-            self.remember_evicted(
-                &key,
-                u32::try_from(sequence).map_err(|error| failure(WRITE, error))?,
-            );
+            let sequence = u32::try_from(sequence).map_err(|error| failure(WRITE, error))?;
+            self.evicted
+                .entry(key)
+                .and_modify(|mark| *mark = (*mark).max(sequence))
+                .or_insert(sequence);
         }
         if new_mark && !evict {
             self.marks += 1;
@@ -148,36 +148,12 @@ impl JobSequenceLedger {
         self.fail_next_write = true;
     }
 
-    fn evicted_sequence(&self, query_key: &str) -> Option<u32> {
-        let sequence = mark_slots(query_key)
-            .into_iter()
-            .fold(u32::MAX, |lowest, slot| lowest.min(self.evicted[slot]));
-        (sequence != 0).then_some(sequence)
-    }
-
-    fn remember_evicted(&mut self, query_key: &str, sequence: u32) {
-        for slot in mark_slots(query_key) {
-            self.evicted[slot] = self.evicted[slot].max(sequence);
-        }
-    }
-
     #[cfg(feature = "test-fixtures")]
     pub fn allocated_bytes(&self) -> Result<u64, Error> {
         let file = self._directory.path().join(DATABASE_FILE);
         let metadata = file.metadata().map_err(|error| failure(READ, error))?;
         Ok(metadata.len())
     }
-}
-
-fn mark_slots(query_key: &str) -> [usize; EVICTED_MARK_HASHES] {
-    let digest = Sha256::digest(query_key.as_bytes());
-    let mut slots = [0; EVICTED_MARK_HASHES];
-    for (index, chunk) in digest.chunks_exact(8).enumerate() {
-        let mut bytes = [0; 8];
-        bytes.copy_from_slice(chunk);
-        slots[index] = (u64::from_le_bytes(bytes) as usize) % EVICTED_MARK_SLOTS;
-    }
-    slots
 }
 
 fn failure(operation: &'static str, error: impl std::fmt::Display) -> Error {

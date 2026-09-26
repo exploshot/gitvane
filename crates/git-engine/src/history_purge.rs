@@ -201,10 +201,12 @@ fn purge_history_inner(
         .as_secs();
     let timestamp_unix_seconds =
         i64::try_from(timestamp).map_err(|error| refused(error.to_string()))?;
+    let mut recorded_request = request.clone();
+    recorded_request.replace_text.clear();
     let manifest = PurgeManifest {
         purge_id: id,
         refs: refs_updated.clone(),
-        request: request.clone(),
+        request: recorded_request,
         timestamp_unix_seconds,
         signed_commit_count: rewrite.unsigned,
     };

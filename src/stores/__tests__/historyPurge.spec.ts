@@ -25,6 +25,19 @@ beforeEach(() => {
 })
 
 describe('history purge wizard state', () => {
+  it('previews a secret replacement across all paths without removing a path', async () => {
+    commands.purgeHistory.mockResolvedValue({ status: 'ok', data: PREVIEW })
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.secretsText = 'abc123'
+
+    expect(store.validInput).toBe(true)
+    expect(await store.preview()).toBe(true)
+    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({
+      paths: [], replaceText: [{ kind: 'literal', bytes: Array.from(new TextEncoder().encode('abc123')) }],
+    }), expect.anything())
+  })
+
   it('encodes exact paths, directories, globs and literal secret bytes', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO, ['.env', 'config/', '**/.env'])

@@ -55,6 +55,24 @@ fn evicted_sequence_rejects_replay_and_allows_higher_sequence() {
 }
 
 #[test]
+fn unrelated_evicted_keys_do_not_assign_a_sequence_to_a_fresh_key() {
+    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
+    for key in [
+        "collision-1396102",
+        "collision-4408243",
+        "collision-9076326",
+        "collision-14201281",
+        "last-retained",
+    ] {
+        ledger.put(key, 1).unwrap();
+    }
+
+    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
+    ledger.put("fresh-unsubmitted", 1).unwrap();
+    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), Some(1));
+}
+
+#[test]
 fn repeated_distinct_keys_keep_temporary_database_bounded() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     for index in 0..STRESS_KEY_COUNT {

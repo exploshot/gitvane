@@ -9,8 +9,8 @@ use store::sql_schema::{
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
     local_check_definitions, local_check_runs, local_pull_request_projection,
     pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_review_comparison,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
@@ -874,6 +874,17 @@ fn every_declared_column_survives_the_applied_migrations() {
             Option<i64>,
         )>(&mut connection)
         .expect("dropped entity projection");
+    covered += 1;
+
+    let cache_revision_rows = pull_request_cache_revision::table
+        .select((
+            pull_request_cache_revision::provider_repository_id,
+            pull_request_cache_revision::revision,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("pull request cache revision projection");
+    assert!(cache_revision_rows.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

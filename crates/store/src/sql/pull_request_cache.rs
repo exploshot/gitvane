@@ -1,6 +1,5 @@
 // see NGG-226
 use diesel::prelude::*;
-use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
@@ -33,7 +32,6 @@ const CURSOR_SCOPE_MISMATCH: &str = "pull request cache cursor scope mismatch";
 const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision changed";
 const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
-const SORT_KEY_DIGEST_BYTES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCacheRegistration {
@@ -99,7 +97,7 @@ pub struct PullRequestCacheCursor {
     scope: PullRequestSyncScope,
     observed_generation: Option<i64>,
     observed_revision: Option<i64>,
-    observed_sort_keys: Option<[u8; SORT_KEY_DIGEST_BYTES]>,
+    observed_sort_revision: Option<i64>,
     last_provider_updated_at: Option<i64>,
     last_id: RecordId,
 }
@@ -108,7 +106,7 @@ impl PullRequestCacheCursor {
     pub(crate) fn new(
         scope: PullRequestSyncScope,
         observed: Option<(i64, i64)>,
-        observed_sort_keys: Option<[u8; SORT_KEY_DIGEST_BYTES]>,
+        observed_sort_revision: Option<i64>,
         last_provider_updated_at: Option<i64>,
         last_id: RecordId,
     ) -> Self {
@@ -116,7 +114,7 @@ impl PullRequestCacheCursor {
             scope,
             observed_generation: observed.map(|(generation, _)| generation),
             observed_revision: observed.map(|(_, revision)| revision),
-            observed_sort_keys,
+            observed_sort_revision,
             last_provider_updated_at,
             last_id,
         }
@@ -387,8 +385,8 @@ pub fn read_pull_request_cache(
 
             let current_observed =
                 sync_state.as_ref().map(|state| (state.generation, state.revision));
-            let current_sort_keys = if sync_state.is_none() {
-                Some(sort_key_digest(conn, &scope.provider_repository_id)?)
+            let current_sort_revision = if sync_state.is_none() {
+                Some(sort_key_revision(conn, &scope.provider_repository_id)?)
             } else {
                 None
             };
@@ -412,7 +410,7 @@ pub fn read_pull_request_cache(
                     }
                 };
                 if cursor_observed != current_observed
-                    || cursor.observed_sort_keys != current_sort_keys
+                    || cursor.observed_sort_revision != current_sort_revision
                 {
                     return Err(SqlTransactionError::Domain(Error::Validation {
                         reason: format!(
@@ -470,7 +468,7 @@ pub fn read_pull_request_cache(
                 Some(PullRequestCacheCursor::new(
                     scope.clone(),
                     current_observed,
-                    current_sort_keys,
+                    current_sort_revision,
                     last.provider_updated_at,
                     last.id.clone(),
                 ))
@@ -494,26 +492,17 @@ pub fn read_pull_request_cache(
     )
 }
 
-fn sort_key_digest(
+fn sort_key_revision(
     conn: &mut SqliteConnection,
     provider_repository_id: &RecordId,
-) -> std::result::Result<[u8; SORT_KEY_DIGEST_BYTES], SqlTransactionError> {
-    use crate::sql::schema::pull_request::dsl as pr_dsl;
+) -> std::result::Result<i64, SqlTransactionError> {
+    use crate::sql::schema::pull_request_cache_revision::dsl as revision_dsl;
 
-    let keys: Vec<(RecordId, Option<i64>)> = pr_dsl::pull_request
-        .filter(pr_dsl::provider_repository_id.eq(provider_repository_id))
-        .order(pr_dsl::id.asc())
-        .select((pr_dsl::id, pr_dsl::provider_updated_at))
-        .load(conn)?;
-    let mut digest = Sha256::new();
-    for (id, updated_at) in keys {
-        digest.update(id.as_str().as_bytes());
-        digest.update([u8::from(updated_at.is_some())]);
-        if let Some(value) = updated_at {
-            digest.update(value.to_le_bytes());
-        }
-    }
-    Ok(digest.finalize().into())
+    let revision: i64 = revision_dsl::pull_request_cache_revision
+        .find(provider_repository_id)
+        .select(revision_dsl::revision)
+        .first(conn)?;
+    Ok(revision)
 }
 
 pub fn list_pull_request_cache_targets(

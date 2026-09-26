@@ -3395,6 +3395,41 @@ fn hidden_ref_graph_page_batches_git_processes() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn hidden_ref_and_author_graph_page_batches_ancestry_queries() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .env("GV_GRAPH_HIDDEN_WORKER", "1")
+        .env("GV_GRAPH_AUTHOR_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_parent_author_graph_page_batches_ancestry_queries() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .env("GV_GRAPH_MERGE_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn filtered_graph_render_stops_at_the_first_visible_ancestor() {
     let fixture = Fixture::new();
@@ -3499,10 +3534,22 @@ fn counted_filtered_graph_page_worker() {
     }
     let fixture = Fixture::new();
     let mut commits = Vec::new();
-    for index in 0..BATCHED_GRAPH_CHAIN_LENGTH {
-        let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
-        let author = if index.is_multiple_of(2) { ALICE } else { BOB };
-        commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+    let merge_worker = std::env::var("GV_GRAPH_MERGE_WORKER").as_deref() == Ok("1");
+    if merge_worker {
+        let root = fixture.commit_as(0, &[], "root", ALICE);
+        commits.push(root);
+        for index in 1..BATCHED_GRAPH_CHAIN_LENGTH {
+            let side = fixture.commit_as(index as i64, &[root], "side", BOB);
+            let merge =
+                fixture.commit_as(index as i64, &[*commits.last().unwrap(), side], "merge", BOB);
+            commits.push(fixture.commit_as(index as i64, &[merge], "commit", ALICE));
+        }
+    } else {
+        for index in 0..BATCHED_GRAPH_CHAIN_LENGTH {
+            let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+            let author = if index.is_multiple_of(2) { ALICE } else { BOB };
+            commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+        }
     }
     assert_eq!(commits.len(), BATCHED_GRAPH_CHAIN_LENGTH);
     let tip = *commits.last().unwrap();
@@ -3535,7 +3582,8 @@ fn counted_filtered_graph_page_worker() {
     std::env::set_var("GV_REAL_GIT", git);
     std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
     std::env::set_var("PATH", search_path);
-    let filter = if hidden_worker {
+    let author_worker = std::env::var("GV_GRAPH_AUTHOR_WORKER").as_deref() == Ok("1");
+    let filter = if hidden_worker && !author_worker {
         LogFilter::default()
     } else {
         LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() }
@@ -3567,7 +3615,7 @@ fn counted_filtered_graph_page_worker() {
         git_engine::render_graph_page(fixture.path(), None, &page, false, &hidden_refs, &filter)
             .unwrap();
     assert!(!text.is_empty());
-    if hidden_worker {
+    if hidden_worker && !author_worker {
         let unfiltered = git_engine::render_graph_page(
             fixture.path(),
             None,

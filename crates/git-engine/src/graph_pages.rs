@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Commit, Oid, Repository};
+use git2::{Commit, Oid, Repository, Sort};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -77,7 +77,6 @@ const MEDIUM_COMMIT_PREFIX: &str = "commit ";
 const GRAPH_BODY_INDENT: &str = "    ";
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
-const FIRST_FILTERED_PARENT_COUNT: usize = 1;
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
 const REV_LIST_COMMAND: &str = "rev-list";
@@ -984,14 +983,12 @@ fn visible_graph_parents_batch(
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let window = parents.len();
     let command = git_rev_list_command(
         repo,
         &[
             WALK_RECORD_FORMAT.to_owned(),
             NO_COMMIT_HEADER_OPTION.to_owned(),
             TOPO_ORDER_OPTION.to_owned(),
-            format!("--max-count={window}"),
         ],
         &parents,
         hidden_refs,
@@ -1008,7 +1005,9 @@ fn visible_graph_parents_batch(
         let mut visible = Vec::new();
         for parent in row {
             let root = crate::validation::validated_oid(parent)?;
-            let selected = if hidden_refs.is_empty() {
+            let selected = if let Some(selected) = cache.get(&root) {
+                *selected
+            } else {
                 let mut path = Vec::new();
                 let mut current = root;
                 let selected = loop {
@@ -1017,9 +1016,6 @@ fn visible_graph_parents_batch(
                     }
                     if matches.contains(&current) {
                         break Some(current);
-                    }
-                    if path.len() >= window {
-                        break first_filtered_parent(repo, parent, hidden_refs, filter)?;
                     }
                     let commit = repo
                         .find_commit(current)
@@ -1032,21 +1028,12 @@ fn visible_graph_parents_batch(
                                 .parent_id(0)
                                 .map_err(|error| git_err(PAGE_OPERATION, error))?;
                         }
-                        _ => break first_filtered_parent(repo, parent, hidden_refs, filter)?,
+                        _ => break first_matching_graph_parent(repo, root, &matches)?,
                     }
                 };
                 for oid in path {
                     cache.insert(oid, selected);
                 }
-                cache.insert(root, selected);
-                selected
-            } else if let Some(selected) = cache.get(&root) {
-                *selected
-            } else if matches.contains(&root) {
-                cache.insert(root, Some(root));
-                Some(root)
-            } else {
-                let selected = first_filtered_parent(repo, parent, hidden_refs, filter)?;
                 cache.insert(root, selected);
                 selected
             };
@@ -1062,21 +1049,22 @@ fn visible_graph_parents_batch(
     Ok(result)
 }
 
-fn first_filtered_parent(
+fn first_matching_graph_parent(
     repo: &Repository,
-    parent: &str,
-    hidden_refs: &[String],
-    filter: &LogFilter,
+    root: Oid,
+    matches: &HashSet<Oid>,
 ) -> Result<Option<Oid>, Error> {
-    let selected = log_commit_order_window(
-        repo,
-        &[parent.to_owned()],
-        hidden_refs,
-        filter,
-        true,
-        FIRST_FILTERED_PARENT_COUNT,
-    )?;
-    Ok(selected.first().copied())
+    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.push(root).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for oid in walk {
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if matches.contains(&oid) {
+            return Ok(Some(oid));
+        }
+    }
+    Ok(None)
 }
 
 fn render_batched_log_bodies(

@@ -305,56 +305,54 @@ fn stored_created_at(
     Ok(existing.created_at_unix_ms)
 }
 
+fn complete_restack(
+    services: &StackServices,
+    store: &store::SqlStore,
+    workspace: &RestackWorkspace,
+    stack: &Stack,
+    operation_id: &StackOperationId,
+    updated_at_unix_ms: i64,
+) -> shared_errors::Result<()> {
+    let operation = load_stack_operation(
+        services,
+        store,
+        &workspace.repository_identity,
+        operation_id.as_str(),
+        COMPLETE_STACK_RESTACK_COMMAND,
+    )?;
+    let restacked = restacked_stack(workspace, stack, &operation)?;
+    let created_at =
+        stored_created_at(store, workspace, &restacked, COMPLETE_STACK_RESTACK_COMMAND)?;
+    let record = stack_to_stored(services, &restacked, created_at, updated_at_unix_ms)?;
+    block_on(store.complete_stack_restack(store::StackRestackCompletion {
+        operation_id: store::RecordId::parse(operation_id.as_str())?,
+        repository_identity: workspace.repository_identity.clone(),
+        updated_at_unix_ms,
+        stack: record,
+        import: stack_import_record_for(services, &restacked),
+    }))?;
+    Ok(())
+}
+
+type RestackCompletion<'s> = &'s dyn Fn(&StackOperationId, i64) -> shared_errors::Result<()>;
+
 // see NGG-593: Completed commits together with the restacked stack, so a
 // crash leaves the operation incomplete and recover_completion converges.
 struct CompletingRestackJournal<'s> {
     inner: Box<dyn git_engine::StackOperationJournal>,
-    services: &'s StackServices,
-    store: &'s store::SqlStore,
-    workspace: &'s RestackWorkspace,
-    stack: &'s Stack,
+    complete: RestackCompletion<'s>,
 }
 
 impl<'s> CompletingRestackJournal<'s> {
     fn new(
-        services: &'s StackServices,
-        store: &'s Arc<store::SqlStore>,
-        workspace: &'s RestackWorkspace,
-        stack: &'s Stack,
+        services: &StackServices,
+        store: &Arc<store::SqlStore>,
+        workspace: &RestackWorkspace,
+        complete: RestackCompletion<'s>,
     ) -> Self {
         let inner =
             (services.new_journal)(Arc::clone(store), workspace.repository_identity.clone());
-        Self { inner, services, store: store.as_ref(), workspace, stack }
-    }
-
-    fn complete(
-        &self,
-        operation_id: &StackOperationId,
-        updated_at_unix_ms: i64,
-    ) -> shared_errors::Result<()> {
-        let operation = load_stack_operation(
-            self.services,
-            self.store,
-            &self.workspace.repository_identity,
-            operation_id.as_str(),
-            COMPLETE_STACK_RESTACK_COMMAND,
-        )?;
-        let restacked = restacked_stack(self.workspace, self.stack, &operation)?;
-        let created_at = stored_created_at(
-            self.store,
-            self.workspace,
-            &restacked,
-            COMPLETE_STACK_RESTACK_COMMAND,
-        )?;
-        let record = stack_to_stored(self.services, &restacked, created_at, updated_at_unix_ms)?;
-        block_on(self.store.complete_stack_restack(store::StackRestackCompletion {
-            operation_id: store::RecordId::parse(operation_id.as_str())?,
-            repository_identity: self.workspace.repository_identity.clone(),
-            updated_at_unix_ms,
-            stack: record,
-            import: stack_import_record_for(self.services, &restacked),
-        }))?;
-        Ok(())
+        Self { inner, complete }
     }
 }
 
@@ -404,7 +402,7 @@ impl git_engine::StackOperationJournal for CompletingRestackJournal<'_> {
         updated_at_unix_ms: i64,
     ) -> shared_errors::Result<()> {
         match state {
-            StackOperationState::Completed => self.complete(operation_id, updated_at_unix_ms),
+            StackOperationState::Completed => (self.complete)(operation_id, updated_at_unix_ms),
             _ => self.inner.transition(operation_id, state, updated_at_unix_ms),
         }
     }
@@ -614,7 +612,10 @@ pub fn apply_stack_restack_impl(
         now_unix_ms: timestamp,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
     };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &stack);
+    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
+        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+    };
+    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     let boundary = NodeBoundaryCancellation { job_context, source: cancellation };
     match git_engine::apply_restack(
         context,
@@ -675,7 +676,10 @@ pub fn continue_stack_restack_impl(
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
     };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &stack);
+    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
+        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+    };
+    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     let outcome =
         git_engine::continue_restack(context, &validated, &operation, &branch_name, &mut journal)?;
     let stale_restore_points =
@@ -718,7 +722,10 @@ pub fn skip_stack_restack_node_impl(
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
     };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &stack);
+    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
+        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+    };
+    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     let outcome =
         git_engine::skip_restack_node(context, &validated, &operation, &branch_name, &mut journal)?;
     let stale_restore_points =
@@ -761,7 +768,10 @@ pub fn abort_stack_restack_impl(
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
     };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &stack);
+    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
+        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+    };
+    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     git_engine::abort_restack(context, &validated, &operation, &mut journal)
 }
 

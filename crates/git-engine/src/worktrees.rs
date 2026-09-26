@@ -566,7 +566,7 @@ fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
         .peel_to_commit()
         .map_err(|err| git_err(ADD_OPERATION, err))?
         .id();
-    let old_oid = Oid::zero().to_string();
+    let old_oid = Oid::ZERO_SHA1.to_string();
     let new_oid = oid.to_string();
     let mut command = Command::new(&hook);
     command

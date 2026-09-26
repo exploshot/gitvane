@@ -130,15 +130,13 @@ fn dropped_from_resolution(
     let started = Instant::now();
     let mut inspected_files = 0usize;
     let mut inspected_bytes = 0usize;
-    let mut inspected_deltas = 0usize;
-    for change in upstream_changes.deltas() {
+    for (inspected_deltas, change) in upstream_changes.deltas().enumerate() {
         if inspected_deltas >= MAX_DROP_INSPECTION_DELTAS
             || started.elapsed() >= MAX_DROP_INSPECTION_DURATION
         {
             dropped.push(inspection_budget_marker());
             break;
         }
-        inspected_deltas += 1;
         let Some(path) = change.new_file().path() else {
             continue;
         };

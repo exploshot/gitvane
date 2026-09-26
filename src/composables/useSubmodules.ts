@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { isRecord as record } from '@/composables/validation'
+import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository'
 import {
   SUBMODULE_COPY,
@@ -205,6 +206,9 @@ export function submoduleCheckoutDetail(checkout: SubmoduleCheckout): SubmoduleC
 
 export function submoduleError(reason: unknown): IpcError {
   if (record(reason) && typeof reason.message === 'string' && reason.message.length > 0) {
+    if (typeof reason.code === 'string' && isIpcErrorCode(reason.code)) {
+      return { code: reason.code, message: reason.message }
+    }
     return { code: 'ipc', message: reason.message }
   }
   return { code: 'ipc', message: SUBMODULE_COPY.failed }

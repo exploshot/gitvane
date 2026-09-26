@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
-import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { control, internals } from '../../../qa/ipc-mock'
 
@@ -245,6 +245,23 @@ describe('automatic repository refresh', () => {
     expect(refresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('preserves the message of a rejected token check with an unfamiliar code', async () => {
+    const failure = { code: 'future_error_code', message: 'Authentication expired' }
+    getToken.mockRejectedValueOnce(failure)
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError).toEqual({ code: 'ipc', message: failure.message })
+    expect(refresh).not.toHaveBeenCalled()
+  })
+  it('uses the refresh fallback for a rejected token check with an empty message', async () => {
+    getToken.mockRejectedValueOnce({ code: 'future_error_code', message: '' })
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError).toEqual({ code: 'ipc', message: REFRESH_COPY.failed })
+    expect(refresh).not.toHaveBeenCalled()
   })
   it('keeps a refresh error when staging blocks a token-triggered retry', async () => {
     const { store, refresh } = setup()

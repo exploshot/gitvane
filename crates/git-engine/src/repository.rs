@@ -133,12 +133,17 @@ pub fn discover_repository_root(
     start: &Path,
     honor_repository_environment: bool,
 ) -> Result<PathBuf, Error> {
-    let repository =
-        discover_repository(start, honor_repository_environment).map_err(|error| Error::Repo {
-            operation: DISCOVER_OPERATION,
-            path: Some(start.to_path_buf()),
-            detail: error.message().to_string(),
-        })?;
+    let repository = discover_repository(start, honor_repository_environment).map_err(|error| {
+        if error.code() == ErrorCode::NotFound {
+            Error::RepositoryNotFound { path: start.to_path_buf() }
+        } else {
+            Error::Repo {
+                operation: DISCOVER_OPERATION,
+                path: Some(start.to_path_buf()),
+                detail: error.message().to_string(),
+            }
+        }
+    })?;
     let root = match repository.workdir() {
         Some(workdir) => workdir,
         None if repository.is_bare() => repository.path(),

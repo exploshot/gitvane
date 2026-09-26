@@ -13,6 +13,7 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
     Repo,
+    RepositoryNotFound,
     Git,
     StructuralHelperUnavailable,
     Diff,
@@ -56,6 +57,7 @@ pub enum IpcErrorCode {
     WorkingFile,
     ResetRefused,
     BranchRenameRefused,
+    BranchMutationRefused,
     BranchUpstreamRefused,
     TagExists,
     TagTargetInvalid,
@@ -130,6 +132,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,
     shared_errors::Error::Repo { .. } => Repo,
+    shared_errors::Error::RepositoryNotFound { .. } => RepositoryNotFound,
     shared_errors::Error::Git { .. } => Git,
     shared_errors::Error::StructuralHelperUnavailable { .. } => StructuralHelperUnavailable,
     shared_errors::Error::Diff { .. } => Diff,
@@ -181,6 +184,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ResetRefused { .. } => ResetRefused,
     shared_errors::Error::BranchUpstreamRefused { .. } => BranchUpstreamRefused,
     shared_errors::Error::BranchRenameRefused { .. } => BranchRenameRefused,
+    shared_errors::Error::BranchMutationRefused { .. } => BranchMutationRefused,
     shared_errors::Error::TagExists { .. } => TagExists,
     shared_errors::Error::TagTargetInvalid { .. } => TagTargetInvalid,
     shared_errors::Error::PatchRejected { .. } => PatchRejected,

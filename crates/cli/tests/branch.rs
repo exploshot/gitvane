@@ -88,6 +88,30 @@ fn branch_create_without_start_uses_head() {
 }
 
 #[test]
+fn duplicate_branch_creation_is_refused_and_preserves_the_ref_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch("occupied", &commit, false).unwrap();
+    }
+    let stock_result =
+        Command::new("git").args(["branch", "occupied"]).current_dir(&stock.path).output().unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "create", "occupied"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(String::from_utf8_lossy(&stock_result.stderr).contains("already exists"));
+    assert!(reply["message"].as_str().unwrap().contains("already exists"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
 fn branch_create_with_start_resolves_an_existing_branch_name() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -135,15 +159,29 @@ fn branch_delete_removes_a_merged_non_current_branch() {
 }
 
 #[test]
-fn branch_delete_refuses_the_checked_out_branch_as_a_generic_git_error() {
-    let fixture = common::repository();
-    let current = fixture.repo.head().unwrap().shorthand().unwrap().to_string();
-    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", &current]);
-    assert_eq!(exit, 1);
-    assert_failure(&reply, "git", "internal");
-    assert!(reply["message"].as_str().unwrap().contains("delete"));
-    let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert!(repo.find_branch(&current, BranchType::Local).is_ok());
+fn branch_delete_refuses_the_checked_out_branch_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    let current = gv.repo.head().unwrap().shorthand().unwrap().to_string();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", &current])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", &current]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(String::from_utf8_lossy(&stock_result.stderr)
+        .to_lowercase()
+        .contains("cannot delete branch"));
+    assert!(reply["message"].as_str().unwrap().contains("cannot delete"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch(&current, BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
 }
 
 #[test]

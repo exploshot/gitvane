@@ -44,6 +44,26 @@ fn stash_count(fixture: &common::Fixture) -> usize {
     count
 }
 
+#[test]
+fn invalid_stash_drop_index_is_refused_without_internal_operation_name() {
+    let stock = configured();
+    let gv = configured();
+    let stock_result = Command::new("git")
+        .args(["stash", "drop", "stash@{99}"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["stash", "drop", "99"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "stash_mutation_refused", "refused");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("out of range"));
+    assert!(!message.contains("stash_drop"));
+    assert_eq!(stash_count(&stock), 0);
+    assert_eq!(stash_count(&gv), 0);
+}
+
 fn racily_clean_fixture() -> common::Fixture {
     let fixture = configured();
     let mut config = fixture.repo.config().unwrap();

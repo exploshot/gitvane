@@ -125,6 +125,23 @@ describe('NGG-80 staging', () => {
     expect(commands.unstageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
+  it('preserves status and diff when unstage hunk IPC fails', async () => {
+    const store = readyStore()
+    store.diffTarget = { kind: 'indexToHead' }
+    const error = { code: 'staging', message: 'Index locked' }
+    commands.unstageHunk.mockResolvedValue({ status: 'error', error })
+    await store.mutateHunk('opaque-selection', 'unstage')
+    expect(commands.unstageHunk).toHaveBeenCalledWith('/repo', {
+      id: 'opaque-selection', lines: { kind: 'wholeHunk' },
+    })
+    expect(store.stagingError).toEqual(error)
+    expect(store.status).toEqual(status)
+    expect(store.diffFiles).toEqual([diffFile])
+    expect(store.diffLoadState).toBe('ready')
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
+  })
+
   it('discard sends the explicit whole-hunk scope after confirmation', async () => {
     const store = readyStore()
     store.requestDiscard('opaque-selection')

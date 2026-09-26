@@ -7,12 +7,18 @@ import { join } from 'node:path'
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
 if (!repo) throw new Error('GITVANE_E2E_REPOSITORY_PATH is required')
+const clone = process.env.GITVANE_E2E_CLONE_PATH
+if (!clone) throw new Error('GITVANE_E2E_CLONE_PATH is required')
 const remote = process.env.GITVANE_E2E_REMOTE_PATH
 if (!remote) throw new Error('GITVANE_E2E_REMOTE_PATH is required')
 const peer = process.env.GITVANE_E2E_PEER_PATH
 if (!peer) throw new Error('GITVANE_E2E_PEER_PATH is required')
 const MIN_INITIAL_COMMITS = 1
 const MIN_DISTINCT_HUNKS = 2
+const WORKTREE_NAME = 'e2e-worktree'
+const WORKTREE_BRANCH = 'e2e-worktree-branch'
+const WORKTREE_PATH = join(repo, WORKTREE_NAME)
+const CLONE_CONSENT_TITLE = 'Confirm local clone'
 const MAIN_REF = 'refs/heads/main'
 const TOP_STASH = 'refs/stash'
 const TOPIC_BRANCH = 'e2e-topic'
@@ -41,18 +47,79 @@ async function choosePullPolicy(policy) {
   await panel.$('[data-ui="repo.pull.submit"]').click()
 }
 
+async function worktreePaths() {
+  const listing = await git('worktree', 'list', '--porcelain')
+  return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length))
+}
+
+async function acceptCloneConsent() {
+  if (process.platform === 'darwin') {
+    await browser.waitUntil(async () => {
+      try {
+        await exec('osascript', ['-e',
+          'tell application "System Events" to tell process "ngg" to click button "Yes" of sheet 1 of window 1'])
+        return true
+      } catch (error) {
+        if (error.code !== 1) throw error
+        return false
+      }
+    })
+    return
+  }
+
+  if (process.platform !== 'linux') throw new Error(`Unsupported native dialog platform: ${process.platform}`)
+  let dialogWindow
+  await browser.waitUntil(async () => {
+    try {
+      const { stdout } = await exec('xdotool', ['search', '--onlyvisible', '--name', `^${CLONE_CONSENT_TITLE}$`])
+      const windows = stdout.trim().split('\n')
+      assert.equal(windows.length, 1, 'expected one local clone consent dialog')
+      dialogWindow = windows[0]
+      return true
+    } catch (error) {
+      if (error.code !== 1) throw error
+      return false
+    }
+  })
+  await exec('xdotool', ['windowfocus', '--sync', dialogWindow, 'key', '--clearmodifiers', 'alt+y'])
+}
+
 describe('real binary repository workflow', () => {
-  it('opens a repository, stages one hunk, and commits through real IPC', async () => {
+  it('opens a repository, stages and unstages one hunk through real IPC', async () => {
     const commits = Number((await git('rev-list', '--count', 'HEAD')).trim())
     assert.ok(commits >= MIN_INITIAL_COMMITS, 'fixture repository must contain a commit')
     const patch = await git('diff', '--unified=0', '--', 'story.txt')
     const hunks = patch.match(/^@@/gm) ?? []
     assert.ok(hunks.length >= MIN_DISTINCT_HUNKS, 'fixture must contain distinct unstaged hunks')
-    const originalHead = (await git('rev-parse', 'HEAD')).trim()
+    assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
 
     await browser.$('[data-ui="dashboard.openRepository"]').click()
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
     await browser.$('[data-ui="repo.changes"]').click()
+    const file = await browser.$('[data-comparison="workdirToIndex"] [data-commit-file-path="story.txt"]')
+    await file.waitForDisplayed()
+    await file.click()
+    const stage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="stage"]')
+    await stage.waitForDisplayed()
+    await stage.click()
+    await browser.waitUntil(async () => (await git('diff', '--cached', '--unified=0')).includes('first hunk'))
+    assert.ok(!(await git('diff', '--cached', '--unified=0')).includes('second hunk'))
+
+    const stagedFile = await browser.$('[data-comparison="indexToHead"] [data-commit-file-path="story.txt"]')
+    await stagedFile.waitForDisplayed()
+    await stagedFile.click()
+    const unstage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="unstage"]')
+    await unstage.waitForDisplayed()
+    await unstage.click()
+    await browser.waitUntil(async () => await git('diff', '--cached', '--', 'story.txt') === '')
+    const unstaged = await git('diff', '--', 'story.txt')
+    assert.ok(unstaged.includes('first hunk'))
+    assert.ok(unstaged.includes('second hunk'))
+  })
+
+  it('stages one hunk and commits through real IPC', async () => {
+    assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
+    const originalHead = (await git('rev-parse', 'HEAD')).trim()
     const file = await browser.$('[data-comparison="workdirToIndex"] [data-commit-file-path="story.txt"]')
     await file.waitForDisplayed()
     await file.click()
@@ -204,5 +271,55 @@ describe('real binary repository workflow', () => {
     assert.equal(await oid(repo, MAIN_REF), remotePull)
     assert.equal(await git('status', '--porcelain'), '')
     assert.ok((await readFile(join(repo, 'peer.txt'), 'utf8')).includes('remote pull'))
+  })
+
+  it('adds and removes a registered worktree through real IPC', async () => {
+    assert.deepEqual(await worktreePaths(), [repo])
+    await browser.$('[data-ui="explorer-manage-worktrees"]').click()
+    const manager = await browser.$('[data-ui="worktree-manager"]')
+    await manager.waitForDisplayed()
+    await manager.$('input[name="worktreeName"]').setValue(WORKTREE_NAME)
+    await manager.$('input[name="worktreePath"]').setValue(WORKTREE_NAME)
+    await manager.$('input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
+    await manager.$('button[type="submit"]').click()
+    await browser.waitUntil(async () => (await worktreePaths()).includes(WORKTREE_PATH))
+    assert.deepEqual(await worktreePaths(), [repo, WORKTREE_PATH])
+    assert.equal((await gitAt(WORKTREE_PATH, 'symbolic-ref', '--short', 'HEAD')).trim(), WORKTREE_BRANCH)
+    const row = await manager.$(`[data-worktree-path="${WORKTREE_PATH}"]`)
+    await row.waitForDisplayed()
+    await row.$('[data-worktree-remove]').click()
+    const confirmation = await browser.$('[role="alertdialog"]')
+    await confirmation.waitForDisplayed()
+    await confirmation.$('button*=Confirm').click()
+    await browser.waitUntil(async () => !(await worktreePaths()).includes(WORKTREE_PATH))
+    assert.deepEqual(await worktreePaths(), [repo])
+    assert.ok((await git('branch', '--list', WORKTREE_BRANCH)).includes(WORKTREE_BRANCH))
+  })
+
+  it('clones a local source and opens the result as a repository', async () => {
+    const sourceHead = (await git('rev-parse', 'HEAD')).trim()
+    await browser.$('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]').click()
+    await browser.$('[data-ui="repo-source.clone"]').click()
+    const modal = await browser.$('[data-ui="clone-modal.body"]')
+    await modal.waitForDisplayed()
+    await modal.$('[data-ui="clone-modal.local-url"]').setValue(repo)
+    await modal.$('[data-ui="clone-modal.local-destination"]').setValue(clone)
+    await modal.$('[data-ui="clone-modal.local-start"]').click()
+    await acceptCloneConsent()
+    const open = await modal.$('[data-ui="clone-modal.local-open"]')
+    await open.waitForDisplayed()
+    assert.equal((await gitAt(clone, 'rev-parse', 'HEAD')).trim(), sourceHead)
+    assert.equal((await gitAt(clone, 'rev-parse', '--show-toplevel')).trim(), clone)
+    assert.equal((await gitAt(clone, 'status', '--porcelain')).trim(), '')
+    await open.click()
+    await browser.waitUntil(async () => await browser.$('[data-ui="clone-modal.body"]').isExisting() === false)
+    const activeRepository = await browser.$('[data-ui="repo.switch"]')
+    await activeRepository.waitForDisplayed()
+    assert.ok((await activeRepository.getText()).includes('clone'))
+    await activeRepository.click()
+    const currentClone = await browser.$(`[data-repository-path="${clone}"]`)
+    await currentClone.waitForDisplayed()
+    assert.ok((await currentClone.getText()).includes('Current'))
+    assert.equal((await gitAt(clone, 'rev-parse', 'HEAD')).trim(), sourceHead)
   })
 })

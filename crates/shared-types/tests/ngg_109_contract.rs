@@ -693,18 +693,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         TagCreateRequest {
             tag_name: "v1.0.0".into(),
             target_oid: "e".repeat(40),
-            annotation: Some(TagAnnotation { message: "Release 1.0".into() })
+            annotation: Some(TagAnnotation { message: "Release 1.0".into() }),
+            sign: true
         },
-        ["annotation", "tagName", "targetOid"]
+        ["annotation", "sign", "tagName", "targetOid"]
     );
     check!(
         TagCreateRequest,
         TagCreateRequest {
             tag_name: "v1.0.0".into(),
             target_oid: "e".repeat(40),
-            annotation: None
+            annotation: None,
+            sign: false
         },
-        ["annotation", "tagName", "targetOid"]
+        ["annotation", "sign", "tagName", "targetOid"]
     );
     check!(
         TagCreateOutcome,
@@ -1002,7 +1004,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         TagCreateRequest {
             tag_name: "v1.0.0".into(),
             target_oid: "e".repeat(40),
-            annotation: None
+            annotation: None,
+            sign: false
         }
     );
     check_input!(

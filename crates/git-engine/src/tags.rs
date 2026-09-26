@@ -21,13 +21,27 @@ const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_TAG: &str = "tag";
 const GIT_DELETE: &str = "-d";
+const GIT_CONFIG: &str = "config";
+const GIT_GET: &str = "--get";
+const GIT_BOOL: &str = "--bool";
+const GIT_SIGN: &str = "-s";
+const GIT_MESSAGE: &str = "-m";
+const GIT_END_OPTIONS: &str = "--";
 const LIST_TAGS: &str = "list_tags";
 const DELETE_TAG: &str = "delete_tag";
+const CREATE_TAG: &str = "create_tag";
+const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
+const SIGNED_TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
+const TAG_GPG_SIGN: &str = "tag.gpgSign";
+const GIT_CONFIG_MISSING_EXIT_CODE: i32 = 1;
+const GIT_CONFIG_TRUE: &[u8] = b"true\n";
+const GIT_CONFIG_FALSE: &[u8] = b"false\n";
+const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
-    open_repository(repo_path)?;
-    let output = git_command(repo_path)
+    let repo = open_repository(repo_path)?;
+    let output = git_command(repo_path, &repo)?
         .arg(GIT_TAG)
         .output()
         .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
@@ -39,20 +53,20 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
 
 pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
-    open_repository(repo_path)?;
-    let output = git_command(repo_path)
+    let repo = open_repository(repo_path)?;
+    let output = git_command(repo_path, &repo)?
         .args([GIT_TAG, GIT_DELETE, tag_name])
         .output()
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
     successful_output(&output, DELETE_TAG)
 }
 
-fn git_command(repo_path: &str) -> Command {
+fn git_command(repo_path: &str, repo: &Repository) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    scrub_repository_location(&mut command);
+    scrub_repository_location(&mut command, repo)?;
     command.stdin(Stdio::null());
-    command
+    Ok(command)
 }
 
 fn successful_output(output: &Output, operation: &'static str) -> Result<(), Error> {
@@ -66,6 +80,9 @@ fn successful_output(output: &Output, operation: &'static str) -> Result<(), Err
 
 pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;
+    if request.sign && request.annotation.is_none() {
+        return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
+    }
     let repo = open_repository(repo_path)?;
     let target_oid = validated_oid(&request.target_oid)?;
     let target_commit =
@@ -73,6 +90,15 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
 
     match &request.annotation {
         None => {
+            if configured_tag_signing(repo_path, &repo)? {
+                return create_signed_tag(
+                    repo_path,
+                    &repo,
+                    &request.tag_name,
+                    &target_commit,
+                    None,
+                );
+            }
             let oid = repo
                 .tag_lightweight(&request.tag_name, target_commit.as_object(), false)
                 .map_err(|err| tag_create_error(&request.tag_name, err))?;
@@ -85,6 +111,15 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
         }
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
+            if request.sign || configured_tag_signing(repo_path, &repo)? {
+                return create_signed_tag(
+                    repo_path,
+                    &repo,
+                    &request.tag_name,
+                    &target_commit,
+                    Some(message),
+                );
+            }
             let tagger = repository_tag_signature(&repo)?;
             let oid = repo
                 .tag(&request.tag_name, target_commit.as_object(), &tagger, message, false)
@@ -96,6 +131,73 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
                 annotated: true,
             })
         }
+    }
+}
+
+fn configured_tag_signing(repo_path: &str, repo: &Repository) -> Result<bool, Error> {
+    let output = git_command(repo_path, repo)?
+        .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
+        .output()
+        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+    if output.status.code() == Some(GIT_CONFIG_MISSING_EXIT_CODE)
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+    {
+        return Ok(false);
+    }
+    successful_output(&output, CREATE_TAG)?;
+    match output.stdout.as_slice() {
+        GIT_CONFIG_TRUE => Ok(true),
+        GIT_CONFIG_FALSE => Ok(false),
+        _ => Err(Error::Git {
+            operation: CREATE_TAG,
+            detail: INVALID_TAG_SIGNING_CONFIG.to_string(),
+        }),
+    }
+}
+
+fn create_signed_tag(
+    repo_path: &str,
+    repo: &Repository,
+    tag_name: &str,
+    target_commit: &Commit<'_>,
+    message: Option<&str>,
+) -> Result<TagCreateOutcome, Error> {
+    ensure_tag_absent(repo, tag_name)?;
+    let mut command = git_command(repo_path, repo)?;
+    command.arg(GIT_TAG);
+    if let Some(message) = message {
+        command.args([GIT_SIGN, GIT_MESSAGE, message]);
+    }
+    let output = command
+        .args([GIT_END_OPTIONS, tag_name])
+        .arg(target_commit.id().to_string())
+        .output()
+        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+    if !output.status.success() {
+        ensure_tag_absent(repo, tag_name)?;
+    }
+    successful_output(&output, CREATE_TAG)?;
+    let reference = repo
+        .find_reference(&format!("refs/tags/{tag_name}"))
+        .map_err(|err| git_err(CREATE_TAG, err))?;
+    let oid = reference.target().ok_or_else(|| Error::Git {
+        operation: CREATE_TAG,
+        detail: SIGNED_TAG_REFERENCE_MISSING.to_string(),
+    })?;
+    Ok(TagCreateOutcome {
+        tag_name: tag_name.to_string(),
+        tag_oid: oid.to_string(),
+        target_oid: target_commit.id().to_string(),
+        annotated: true,
+    })
+}
+
+fn ensure_tag_absent(repo: &Repository, tag_name: &str) -> Result<(), Error> {
+    match repo.find_reference(&format!("refs/tags/{tag_name}")) {
+        Ok(_) => Err(Error::TagExists { tag_name: tag_name.to_string() }),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(CREATE_TAG, err)),
     }
 }
 

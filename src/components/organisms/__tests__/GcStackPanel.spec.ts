@@ -12,6 +12,7 @@ import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ANCHOR_VERDICT_LABELS,
   STACK_COPY,
+  STACK_LIST_LABEL,
   STACK_JOIN_GATE_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
@@ -328,6 +329,13 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('labels the stack list for assistive technology', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(STACK_LIST_LABEL).toBe('Stacks')
+    expect(wrapper.get('[data-ui="stacks.list"]').attributes('aria-label')).toBe(STACK_LIST_LABEL)
+  })
   it('explains how to find a stack when no import offer is available', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
 

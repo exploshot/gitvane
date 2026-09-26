@@ -701,6 +701,32 @@ fn remote_ref_report_includes_literal_redaction_only_history() {
 }
 
 #[test]
+fn malformed_remote_ref_refuses_purge_instead_of_disappearing_from_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret"), b"secret").unwrap();
+    git(path, &["add", "secret"]);
+    git(path, &["commit", "-qm", "secret"]);
+    git(path, &["update-ref", "refs/remotes/bad", "HEAD"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let error = purge_history(path, &request).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::HistoryPurgeRefused { reason } if reason.contains("refs/remotes/bad")
+    ));
+}
+
+#[test]
 fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("primary");

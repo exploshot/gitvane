@@ -1627,15 +1627,17 @@ fn remote_refs_containing(
     {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        let Some(remainder) = name.strip_prefix("refs/remotes/") else {
-            continue;
-        };
-        let Some((remote, branch)) = remainder.split_once('/') else {
-            continue;
-        };
-        let Some(oid) = reference.target() else {
-            continue;
-        };
+        let remainder = name
+            .strip_prefix("refs/remotes/")
+            .ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
+        let (remote, branch) = remainder
+            .split_once('/')
+            .ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
+        if remote.is_empty() || branch.is_empty() {
+            return Err(refused(format!("invalid remote ref {name}")));
+        }
+        let oid =
+            reference.target().ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
         let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
         walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
         let mut affected = false;

@@ -2,7 +2,6 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use git_engine::{
@@ -17,53 +16,67 @@ const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
 const HELPER_START_HANG_GUARD: Duration = Duration::from_secs(15);
 const HELPER_CANCEL_HANG_GUARD: Duration = Duration::from_secs(10);
 const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
-const TEST_ENV_KEYS: [&str; 8] = [
-    "PATH",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_CONFIG_NOSYSTEM",
-    "HOME",
-    "GIT_TERMINAL_PROMPT",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-];
-static TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
+const ISOLATED_TEST_PROCESS: &str = "GV_CREDENTIAL_ISOLATED_TEST";
+const NULL_GIT_CONFIG: &str = "/dev/null";
 
-struct TestEnvironment {
-    _lock: MutexGuard<'static, ()>,
-    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
-}
-
-impl TestEnvironment {
-    fn new(directory: &Path) -> Self {
-        let lock = TEST_ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let previous = TEST_ENV_KEYS.iter().map(|key| (*key, std::env::var_os(key))).collect();
-        let home = directory.join("home");
-        std::fs::create_dir(&home).unwrap();
-        let global = directory.join("global.gitconfig");
-        let system = directory.join("system.gitconfig");
-        std::fs::write(&global, "").unwrap();
-        std::fs::write(&system, "").unwrap();
-        std::env::set_var("GIT_CONFIG_GLOBAL", global);
-        std::env::set_var("GIT_CONFIG_SYSTEM", system);
-        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-        std::env::set_var("HOME", home);
-        std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-        std::env::remove_var("GIT_ASKPASS");
-        std::env::remove_var("SSH_ASKPASS");
-        Self { _lock: lock, previous }
+fn isolated_test(directory: &Path) -> bool {
+    let name = std::thread::current().name().unwrap().to_owned();
+    if std::env::var(ISOLATED_TEST_PROCESS).as_deref() == Ok(name.as_str()) {
+        return true;
     }
+    let home = directory.join("home");
+    std::fs::create_dir(&home).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture"])
+        .env(ISOLATED_TEST_PROCESS, &name)
+        .env("GIT_CONFIG_GLOBAL", NULL_GIT_CONFIG)
+        .env("GIT_CONFIG_SYSTEM", NULL_GIT_CONFIG)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("HOME", home)
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
 }
 
-impl Drop for TestEnvironment {
-    fn drop(&mut self) {
-        for (key, value) in &self.previous {
-            match value {
-                Some(value) => std::env::set_var(*key, value),
-                None => std::env::remove_var(*key),
-            }
+macro_rules! isolated_environment {
+    ($directory:expr) => {
+        if !isolated_test($directory) {
+            return;
         }
+    };
+}
+
+#[test]
+fn credential_fixture_leaves_parent_environment_untouched() {
+    const KEYS: [&str; 7] = [
+        "PATH",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
+        "HOME",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+    ];
+    let test_name = std::thread::current().name().unwrap().to_owned();
+    if std::env::var(ISOLATED_TEST_PROCESS).as_deref() == Ok(test_name.as_str()) {
+        assert_eq!(std::env::var("GIT_CONFIG_GLOBAL").unwrap(), NULL_GIT_CONFIG);
+        assert_eq!(std::env::var("GIT_CONFIG_NOSYSTEM").unwrap(), "1");
+        return;
     }
+    let before: Vec<_> = KEYS.iter().map(|key| std::env::var_os(key)).collect();
+    let temp = tempfile::tempdir().unwrap();
+    assert!(!isolated_test(temp.path()));
+    let after: Vec<_> = KEYS.iter().map(|key| std::env::var_os(key)).collect();
+    assert_eq!(before, after);
 }
 
 fn request() -> CredentialRequest {
@@ -99,7 +112,7 @@ fn helper_script(directory: &Path, body: &str) -> std::path::PathBuf {
 #[test]
 fn configured_helper_fills_and_receives_approve_and_reject() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let log = temp.path().join("helper-actions");
     let script = helper_script(
@@ -132,7 +145,7 @@ fn configured_helper_fills_and_receives_approve_and_reject() {
 #[test]
 fn helper_with_mismatched_host_is_refused_without_disclosing_secret() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -155,7 +168,7 @@ fn helper_with_mismatched_host_is_refused_without_disclosing_secret() {
 #[test]
 fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(temp.path(), "#!/bin/sh\nexit 0\n");
     configure_helper(&repository, &script);
@@ -174,7 +187,7 @@ fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
 #[test]
 fn incomplete_fill_is_a_missing_credential() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(temp.path(), "#!/bin/sh\nprintf 'username=fixture-user\\n'\n");
     configure_helper(&repository, &script);
@@ -192,7 +205,7 @@ fn incomplete_fill_is_a_missing_credential() {
 #[test]
 fn noninteractive_fill_honors_askpass_with_terminal_prompts_disabled() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -212,7 +225,7 @@ fn noninteractive_fill_honors_askpass_with_terminal_prompts_disabled() {
 #[test]
 fn cancelled_operation_terminates_noninteractive_fill() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let entered = temp.path().join("helper-entered");
     let script = helper_script(
@@ -248,7 +261,7 @@ fn cancelled_operation_terminates_noninteractive_fill() {
 #[test]
 fn helper_attributes_and_long_password_are_returned_to_store() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let stored = temp.path().join("stored");
     let password = "p".repeat(4096);
@@ -294,7 +307,7 @@ fn installed_git_version() -> (u32, u32) {
 #[test]
 fn two_connection_push_reuses_one_fill_and_approves_once() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let log = temp.path().join("actions");
     let script = helper_script(
@@ -340,7 +353,7 @@ fn two_connection_push_reuses_one_fill_and_approves_once() {
 #[test]
 fn two_connection_rejection_erases_once_without_refill() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let log = temp.path().join("actions");
     let script = helper_script(
@@ -366,7 +379,7 @@ fn two_connection_rejection_erases_once_without_refill() {
 #[test]
 fn repeated_callback_rejects_cached_credential() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let log = temp.path().join("actions");
     let script = helper_script(
@@ -396,7 +409,7 @@ fn repeated_callback_rejects_cached_credential() {
 #[test]
 fn store_failure_is_a_warning_after_authentication() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -420,7 +433,7 @@ fn store_failure_is_a_warning_after_authentication() {
 #[test]
 fn interactive_store_waits_for_helper_completion() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let stored = temp.path().join("stored");
     let script = helper_script(
@@ -447,7 +460,7 @@ fn interactive_store_waits_for_helper_completion() {
 #[test]
 fn helper_username_must_match_url_username() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -476,7 +489,7 @@ fn helper_username_must_match_url_username() {
 #[test]
 fn helper_non_default_port_must_match_authority() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -506,7 +519,7 @@ fn helper_non_default_port_must_match_authority() {
 #[test]
 fn helper_output_cap_terminates_an_oversized_fill() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let long_password = "p".repeat(70_000);
     let script = helper_script(
@@ -528,7 +541,7 @@ fn helper_output_cap_terminates_an_oversized_fill() {
 #[test]
 fn fill_can_exceed_the_store_timeout() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(
         temp.path(),
@@ -548,7 +561,7 @@ fn fill_can_exceed_the_store_timeout() {
 #[test]
 fn ssh_callback_supplies_agent_for_libgit2_paths() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
     let request = CredentialRequest::for_remote_url(
         "ssh://git@example.test/repository.git",
@@ -586,7 +599,7 @@ fn ssh_request_without_user(agent: bool) -> CredentialRequest {
 #[test]
 fn ssh_url_without_user_uses_the_ssh_config_user() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let ssh = bin.join("ssh");
@@ -611,7 +624,7 @@ fn ssh_url_without_user_uses_the_ssh_config_user() {
 #[test]
 fn ssh_url_without_user_falls_back_to_the_local_account_without_ssh() {
     let temp = tempfile::tempdir().unwrap();
-    let _environment = TestEnvironment::new(temp.path());
+    isolated_environment!(temp.path());
     let account = std::process::Command::new("id").arg("-un").output().unwrap();
     assert!(account.status.success());
     let expected = String::from_utf8(account.stdout).unwrap().trim().to_owned();

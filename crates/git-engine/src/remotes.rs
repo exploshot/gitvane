@@ -70,6 +70,12 @@ const MALFORMED_REVIEW_SOURCE_REF: &str =
 const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
 const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
+const FETCH_CHECKED_OUT_BRANCH_REFUSED: &str =
+    "fetch refspec would overwrite the checked-out branch";
+const REFSPEC_DESTINATION_SEPARATOR: char = ':';
+const REFSPEC_FORCE_PREFIX: char = '+';
+const REFSPEC_NEGATIVE_PREFIX: char = '^';
+const REFSPEC_WILDCARD: char = '*';
 const NON_UTF8_REMOTE_NAME: &str = "remote name is not UTF-8";
 const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
 const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
@@ -596,6 +602,7 @@ fn fetch_remote_inner(
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
+    refuse_checked_out_fetch_destination(&repo, &refspecs)?;
     if cancelled() {
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
@@ -1356,4 +1363,40 @@ fn validated_fetch_refspecs(refspecs: &[String]) -> Result<Vec<String>, Error> {
         validated.push(validated_fetch_refspec(refspec)?);
     }
     Ok(validated)
+}
+
+fn refuse_checked_out_fetch_destination(
+    repo: &Repository,
+    refspecs: &[String],
+) -> Result<(), Error> {
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+            return Ok(());
+        }
+        Err(error) => return Err(git_err(OP_FETCH, error)),
+    };
+    if !head.is_branch() {
+        return Ok(());
+    }
+    let name = head.name().map_err(|error| git_err(OP_FETCH, error))?;
+    for refspec in refspecs {
+        if refspec.starts_with(REFSPEC_NEGATIVE_PREFIX) {
+            continue;
+        }
+        let body = refspec.trim_start_matches(REFSPEC_FORCE_PREFIX);
+        let Some((_, destination)) = body.split_once(REFSPEC_DESTINATION_SEPARATOR) else {
+            continue;
+        };
+        let hits_head = match destination.split_once(REFSPEC_WILDCARD) {
+            Some((prefix, suffix)) => name.starts_with(prefix) && name.ends_with(suffix),
+            None => destination == name,
+        };
+        if hits_head {
+            return Err(Error::Validation {
+                reason: format!("{FETCH_CHECKED_OUT_BRANCH_REFUSED}: {refspec}"),
+            });
+        }
+    }
+    Ok(())
 }

@@ -7,6 +7,7 @@ use shared_types::{
 
 use crate::{
     credentials::CredentialSource,
+    merge::{abort_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -38,14 +39,14 @@ pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Err
         let key = format!("branch.{branch}{BRANCH_REBASE_CONFIG_SUFFIX}");
         match config.get_bool(&key) {
             Ok(true) => return Ok(Some(PullPolicy::Rebase)),
-            Ok(false) => return Ok(None),
+            Ok(false) => return Ok(Some(PullPolicy::Merge)),
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(PULL, error)),
         }
     }
     match config.get_bool(PULL_REBASE_CONFIG) {
         Ok(true) => Ok(Some(PullPolicy::Rebase)),
-        Ok(false) => Ok(None),
+        Ok(false) => Ok(Some(PullPolicy::Merge)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(git_err(PULL, error)),
     }
@@ -162,7 +163,7 @@ fn pull_branch_with_conflict_policy(
         remote_name,
         refspecs: vec![format!("+{merge_ref}:{tracking}")],
         prune: false,
-        download_tags: false,
+        download_tags: true,
     };
     if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled)? {
         outcome.status = PullStatus::Cancelled;
@@ -217,6 +218,28 @@ fn pull_branch_with_conflict_policy(
     }
     if cancelled() {
         outcome.status = PullStatus::Cancelled;
+        return Ok(outcome);
+    }
+    if request.policy == PullPolicy::Merge {
+        let merged = start_merge(repo_path, &tracking, false, None)?;
+        if abort_conflicts
+            && matches!(
+                merged.status,
+                shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted
+            )
+        {
+            abort_merge(repo_path)?;
+            return Err(Error::MergeConflict { head_oid: previous.to_string() });
+        }
+        outcome.head_oid = Some(merged.head_oid);
+        outcome.status = match merged.status {
+            shared_types::MergeStatus::Merged => PullStatus::Merged,
+            shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted => {
+                PullStatus::Paused
+            }
+            shared_types::MergeStatus::UpToDate => PullStatus::UpToDate,
+            shared_types::MergeStatus::Aborted => return Err(validation(INVALID_UPSTREAM)),
+        };
         return Ok(outcome);
     }
     let execution =

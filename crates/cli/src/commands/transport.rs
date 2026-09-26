@@ -75,6 +75,7 @@ impl TokenArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum PullPolicyArg {
     FastForwardOnly,
+    Merge,
     Rebase,
 }
 
@@ -82,6 +83,7 @@ impl From<PullPolicyArg> for PullPolicy {
     fn from(value: PullPolicyArg) -> Self {
         match value {
             PullPolicyArg::FastForwardOnly => PullPolicy::FastForwardOnly,
+            PullPolicyArg::Merge => PullPolicy::Merge,
             PullPolicyArg::Rebase => PullPolicy::Rebase,
         }
     }
@@ -137,7 +139,10 @@ pub async fn pull(
     let output =
         Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
     match outcome.status {
-        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Rebased => Ok(output),
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Merged
+        | PullStatus::Rebased => Ok(output),
         PullStatus::Refused | PullStatus::Cancelled => {
             Ok(output.with_exit_class(ErrorClass::Refused))
         }

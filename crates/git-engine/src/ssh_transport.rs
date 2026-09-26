@@ -339,7 +339,7 @@ pub(super) fn fetch(
 
 struct StagedMapping {
     prefix: String,
-    destination: String,
+    destination: Option<String>,
     fetch_refspec: String,
     forced: bool,
     wildcard: bool,
@@ -355,9 +355,10 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
                 Some(body) => (true, body),
                 None => (false, refspec.as_str()),
             };
-            let (source, destination) = body
-                .split_once(REFSPEC_SEPARATOR)
-                .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
+            let (source, destination) = match body.split_once(REFSPEC_SEPARATOR) {
+                Some((source, destination)) => (source, Some(destination.to_owned())),
+                None => (body, None),
+            };
             let wildcard = source.ends_with(GLOB);
             let prefix = format!("{stage}{PATH_SEPARATOR}{index}{PATH_SEPARATOR}");
             let staged = if wildcard {
@@ -367,7 +368,7 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
             };
             Ok(StagedMapping {
                 prefix,
-                destination: destination.to_owned(),
+                destination,
                 fetch_refspec: format!("{FORCE_PREFIX}{source}{REFSPEC_SEPARATOR}{staged}"),
                 forced,
                 wildcard,
@@ -452,11 +453,12 @@ fn publish_staging(
     let mut prune_prefixes = Vec::new();
     let mut prune_exact = Vec::new();
     for mapping in mappings {
-        let destination_prefix = mapping.destination.trim_end_matches(GLOB);
+        let Some(destination) = &mapping.destination else { continue };
+        let destination_prefix = destination.trim_end_matches(GLOB);
         if mapping.wildcard && prune {
             prune_prefixes.push(destination_prefix.to_owned());
         } else if prune && !staged.contains_key(&format!("{}{STAGING_VALUE}", mapping.prefix)) {
-            prune_exact.push(mapping.destination.clone());
+            prune_exact.push(destination.clone());
         }
         for (name, oid) in &staged {
             let Some(suffix) = name.strip_prefix(&mapping.prefix) else { continue };
@@ -466,7 +468,7 @@ fn publish_staging(
             let target = if mapping.wildcard {
                 format!("{destination_prefix}{suffix}")
             } else {
-                mapping.destination.clone()
+                destination.clone()
             };
             if let Some(old_oid) = before.get(&target) {
                 if *old_oid != *oid && !mapping.forced && !is_fast_forward(repo, *oid, *old_oid)? {

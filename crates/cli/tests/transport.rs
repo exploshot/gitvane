@@ -461,6 +461,39 @@ fn fetch_respects_configured_refspec_and_tag_policy_like_git() {
     }
 }
 
+#[test]
+fn fetch_configured_notes_refspec_matches_git() {
+    const NOTES: &str = "refs/notes/commits";
+    const NOTES_REFSPEC: &str = "+refs/notes/*:refs/notes/*";
+    const FETCH_REFSPEC_KEY: &str = "remote.origin.fetch";
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "notes-refspec.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    bare.reference(NOTES, gv.head, true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-notes");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_multivar(FETCH_REFSPEC_KEY, "^$", NOTES_REFSPEC).unwrap();
+    }
+    let stock_output = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["fetch", "origin"])
+        .output()
+        .unwrap();
+    let gv_output = common::gv_in(&gv.path, ["fetch", "origin"]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    assert_eq!(stock.refname_to_id(NOTES).unwrap(), gv.head);
+    assert_eq!(gv.repo.refname_to_id(NOTES).unwrap(), stock.refname_to_id(NOTES).unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn fetch_with_negative_refspec_matches_git() {
@@ -591,6 +624,39 @@ fn pull_fast_forwards_the_current_branch() {
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert_eq!(repo.head().unwrap().target(), Some(advanced));
+}
+
+#[test]
+fn pull_without_policy_uses_explicit_merge_config_like_git() {
+    for branch_override in [false, true] {
+        let gv = common::repository();
+        let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(gv.temp.path(), "pull-merge-config.git");
+        add_remote(&gv.repo, "origin", &bare_path);
+        let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        let stock_path = gv.temp.path().join("stock-merge-config");
+        let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+        for repository in [&gv.repo, &stock] {
+            let mut config = repository.config().unwrap();
+            if branch_override {
+                config.set_bool("pull.rebase", true).unwrap();
+                config.set_bool(&format!("branch.{branch}.rebase"), false).unwrap();
+            } else {
+                config.set_bool("pull.rebase", false).unwrap();
+            }
+        }
+        let advanced = commit_in_bare(&bare, &branch, gv.head);
+        let stock_output =
+            ProcessCommand::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+        let gv_output = common::gv_in(&gv.path, ["pull"]);
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+        assert_eq!(stock.head().unwrap().target(), Some(advanced));
+        assert_eq!(gv.repo.head().unwrap().target(), stock.head().unwrap().target());
+    }
 }
 
 #[test]

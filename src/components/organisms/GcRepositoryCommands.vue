@@ -97,6 +97,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
         <label>{{ copy.pullPolicy }}<select v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
           <option value="" disabled>{{ copy.choosePullPolicy }}</option>
           <option value="fastForwardOnly">{{ copy.fastForwardOnly }}</option>
+          <option value="merge">{{ copy.merge }}</option>
           <option value="rebase">{{ copy.rebase }}</option>
         </select></label>
         <p v-if="pullPolicy === 'rebase'">{{ copy.rebaseHint }}</p>

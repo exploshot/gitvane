@@ -38,10 +38,7 @@ const ENDPOINT_MISMATCH_REASON: &str =
     "remote redirected authentication to an endpoint the credential is not scoped to";
 const KIND_NOT_ADVERTISED_REASON: &str =
     "credential kind was not advertised by the remote for this connection";
-const FETCH_DESTINATION_REASON: &str =
-    "a fetch refspec must write into refs/remotes/ or refs/tags/";
-const TAG_DESTINATION_REASON: &str =
-    "a fetch refspec writing refs/tags/ must be unforced and read refs/tags/";
+const FETCH_DESTINATION_REASON: &str = "a fetch refspec destination must be under refs/";
 const CERTIFICATE_REFUSAL_MESSAGE: &str = "remote certificate host is not the pinned endpoint";
 const LOCAL_CERTIFICATE_REASON: &str = "a filesystem remote must not present a network certificate";
 const INVALID_REFSPEC_REASON: &str = "refspec is not a well-formed git refspec";
@@ -401,44 +398,37 @@ fn https_failures_keep_distinct_safe_causes() {
 }
 
 #[test]
-fn a_fetch_refspec_may_only_write_tracking_refs_or_unforced_tags() {
+fn a_fetch_refspec_accepts_git_destinations_and_rejects_invalid_syntax() {
     let accepted = vec![
         "+refs/heads/*:refs/remotes/origin/*",
         "refs/heads/main:refs/remotes/origin/main",
         "refs/tags/*:refs/tags/*",
+        "+refs/notes/*:refs/notes/*",
+        "+refs/tags/*:refs/tags/*",
+        "refs/heads/other:refs/heads/other",
+        "refs/heads/main",
         "^refs/heads/private/*",
     ];
-    let refused_destination = vec![
-        "+refs/heads/*:refs/heads/*",
-        "refs/heads/main:refs/heads/main",
-        "refs/heads/main",
-        "+refs/heads/*:refs/notes/commits",
-        "^refs/heads/private/*:refs/remotes/origin/private/*",
-        "^+refs/heads/private/*",
-    ];
-    let refused_tag_write = vec![
-        "+refs/tags/*:refs/tags/*",
-        "+refs/heads/*:refs/tags/*",
-        "refs/heads/main:refs/tags/v1.0.0",
-    ];
+    let refused_destination = ["refs/heads/main:main"];
+    let refused_syntax =
+        ["^refs/heads/private/*:refs/remotes/origin/private/*", "^+refs/heads/private/*"];
     assert!(!accepted.is_empty());
     assert!(!refused_destination.is_empty());
-    assert!(!refused_tag_write.is_empty());
+    assert!(!refused_syntax.is_empty());
     for refspec in &accepted {
         assert_eq!(validated_fetch_refspec(refspec).expect("tracking destination"), *refspec);
     }
     for refspec in &refused_destination {
-        let reason = validation_reason(
-            validated_fetch_refspec(refspec).expect_err("destination outside refs/remotes/"),
-        );
+        let reason =
+            validation_reason(validated_fetch_refspec(refspec).expect_err("invalid fetch refspec"));
         assert!(reason.starts_with(FETCH_DESTINATION_REASON), "unexpected reason: {reason}");
         assert!(reason.contains(*refspec), "reason must name the refspec: {reason}");
     }
-    for refspec in &refused_tag_write {
+    for refspec in &refused_syntax {
         let reason = validation_reason(
-            validated_fetch_refspec(refspec).expect_err("forced or remapped tag write"),
+            validated_fetch_refspec(refspec).expect_err("invalid fetch refspec syntax"),
         );
-        assert!(reason.starts_with(TAG_DESTINATION_REASON), "unexpected reason: {reason}");
+        assert!(reason.starts_with(INVALID_REFSPEC_REASON), "unexpected reason: {reason}");
         assert!(reason.contains(*refspec), "reason must name the refspec: {reason}");
     }
 }

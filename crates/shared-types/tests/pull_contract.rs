@@ -6,13 +6,20 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
     assert!(serde_json::from_value::<PullRequest>(json!({})).is_err());
     assert!(serde_json::from_value::<PullRequest>(json!({"policy":"reset"})).is_err());
     assert!(serde_json::from_value::<PullRequest>(json!({"policy":"rebase","force":true})).is_err());
-    let policies = [PullPolicy::FastForwardOnly, PullPolicy::Rebase];
+    let policies = [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
     let serialized: Vec<Value> = policies
         .iter()
         .map(|policy| serde_json::to_value(PullRequest { policy: *policy }).unwrap())
         .collect();
-    assert_eq!(serialized.len(), 2);
-    assert_eq!(serialized, vec![json!({"policy":"fastForwardOnly"}), json!({"policy":"rebase"})]);
+    assert_eq!(serialized.len(), 3);
+    assert_eq!(
+        serialized,
+        vec![
+            json!({"policy":"fastForwardOnly"}),
+            json!({"policy":"merge"}),
+            json!({"policy":"rebase"})
+        ]
+    );
     let outcome = PullOutcome {
         branch_name: None,
         remote_name: None,

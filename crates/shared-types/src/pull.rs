@@ -4,6 +4,7 @@ use crate::RebaseExecution;
 #[serde(rename_all = "camelCase")]
 pub enum PullPolicy {
     FastForwardOnly,
+    Merge,
     Rebase,
 }
 
@@ -18,6 +19,7 @@ pub struct PullRequest {
 pub enum PullStatus {
     UpToDate,
     FastForwarded,
+    Merged,
     Rebased,
     Paused,
     Refused,

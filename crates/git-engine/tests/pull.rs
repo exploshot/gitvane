@@ -9,6 +9,7 @@ use shared_errors::{Error, Result};
 use shared_types::{PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 use std::{
     path::Path,
+    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -49,12 +50,97 @@ fn branch_rebase_setting_overrides_pull_rebase_setting() {
     let mut config = fixture.local.config().unwrap();
     config.set_bool("pull.rebase", true).unwrap();
     config.set_bool("branch.main.rebase", false).unwrap();
-    assert_eq!(git_engine::configured_pull_policy(path(&fixture)).unwrap(), None);
+    assert_eq!(
+        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        Some(PullPolicy::Merge)
+    );
     config.set_bool("pull.rebase", false).unwrap();
     config.set_bool("branch.main.rebase", true).unwrap();
     assert_eq!(
         git_engine::configured_pull_policy(path(&fixture)).unwrap(),
         Some(PullPolicy::Rebase)
+    );
+}
+
+#[test]
+fn pull_rebase_false_selects_merge_even_without_a_global_pull_policy() {
+    let fixture = BareRemoteFixture::new("pull-merge-policy");
+    let mut config = fixture.local.config().unwrap();
+    config.set_bool("pull.rebase", false).unwrap();
+    assert_eq!(
+        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        Some(PullPolicy::Merge)
+    );
+}
+
+#[test]
+fn pull_follows_annotated_tags_according_to_remote_tag_option_like_git() {
+    const TAG_REF: &str = "refs/tags/pull-release";
+    const TAG_NAME: &str = "pull-release";
+    const TAG_MESSAGE: &str = "release";
+    const TAG_OPT: &str = "remote.origin.tagOpt";
+    for (option, expected_tag) in [(None, true), (Some("--no-tags"), false), (Some("--tags"), true)]
+    {
+        let fixture = BareRemoteFixture::new("pull-tag-policy");
+        let stock_path = fixture.root().join("stock-pull-tags");
+        let stock =
+            git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+        let advanced = fixture.advance_remote();
+        let object = fixture.remote.find_object(advanced, None).unwrap();
+        let signature = git2::Signature::now(COMMITTER_NAME, COMMITTER_EMAIL).unwrap();
+        fixture.remote.tag(TAG_NAME, &object, &signature, TAG_MESSAGE, false).unwrap();
+        for repository in [&fixture.local, &stock] {
+            let mut config = repository.config().unwrap();
+            config.set_bool("pull.rebase", false).unwrap();
+            if let Some(option) = option {
+                config.set_str(TAG_OPT, option).unwrap();
+            }
+        }
+        let stock_output =
+            Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+        assert_eq!(fixture.local.refname_to_id(TAG_REF).is_ok(), expected_tag);
+        assert_eq!(
+            fixture.local.refname_to_id(TAG_REF).is_ok(),
+            stock.refname_to_id(TAG_REF).is_ok()
+        );
+        assert_eq!(fixture.local.head().unwrap().target(), stock.head().unwrap().target());
+    }
+}
+
+#[test]
+fn configured_merge_policy_merges_diverged_branches_like_git() {
+    const LOCAL_FILE: &str = "local-only.txt";
+    const LOCAL_CONTENT: &str = "local change\n";
+    const LOCAL_MESSAGE: &str = "local change";
+    let fixture = BareRemoteFixture::new("pull-configured-merge");
+    let stock_path = fixture.root().join("stock-pull-merge");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&fixture.local, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_bool("pull.rebase", false).unwrap();
+        configure_committer(repository);
+        let parent = repository.head().unwrap().target().unwrap();
+        write_file(repository.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(LOCAL_FILE)).unwrap();
+        index.write().unwrap();
+        commit_all(repository, LOCAL_MESSAGE, Some(parent));
+    }
+    let advanced = fixture.advance_remote();
+    let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let outcome = pull(&fixture, policy);
+    assert_eq!(outcome.status, PullStatus::Merged);
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(1).unwrap(), advanced);
+    assert_eq!(
+        head.tree().unwrap().id(),
+        stock.head().unwrap().peel_to_commit().unwrap().tree().unwrap().id()
     );
 }
 

@@ -51,6 +51,7 @@ fn status_word(status: PullStatus) -> &'static str {
     match status {
         PullStatus::UpToDate => "up_to_date",
         PullStatus::FastForwarded => "fast_forwarded",
+        PullStatus::Merged => "merged",
         PullStatus::Rebased => "rebased",
         PullStatus::Paused => "paused",
         PullStatus::Refused => "refused",

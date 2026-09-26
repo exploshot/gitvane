@@ -2236,7 +2236,9 @@ const JOB_CONTROL_STAGE: &str = "GITVANE_TEST_JOB_CONTROL_STAGE";
 const JOB_CONTROL_ROOT: &str = "GITVANE_TEST_JOB_CONTROL_ROOT";
 const JOB_CONTROL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const JOB_CONTROL_SSH_SLEEP_SECONDS: u64 = 3;
+const JOB_CONTROL_SSH_POLLS: u32 = 200;
+const JOB_CONTROL_SSH_POLL_SECONDS: &str = "0.05";
+const JOB_CONTROL_SSH_RELEASE: &str = "ssh-release";
 const JOB_CONTROL_SHELL_FOREGROUND: &str = "shell-foreground";
 const JOB_CONTROL_DISPATCHED: &str = "ssh-dispatched";
 
@@ -2303,8 +2305,9 @@ fn job_control_worker(root: &Path, background_prompt: bool) {
         format!("#!/bin/sh\nprintf ready > '{}'\nprintf 'Passphrase: ' > /dev/tty\nread answer < /dev/tty\n[ \"$answer\" = fixture-passphrase ] || exit 2\nexit 1\n", ready.display())
     } else {
         format!(
-            "#!/bin/sh\nprintf ready > '{}'\nsleep {JOB_CONTROL_SSH_SLEEP_SECONDS}\nexit 1\n",
-            ready.display()
+            "#!/bin/sh\nprintf ready > '{}'\ni=0\nwhile [ ! -e '{}' ]; do\n  i=$((i + 1))\n  [ \"$i\" -le {JOB_CONTROL_SSH_POLLS} ] || exit 3\n  sleep {JOB_CONTROL_SSH_POLL_SECONDS}\ndone\nexit 1\n",
+            ready.display(),
+            root.join(JOB_CONTROL_SSH_RELEASE).display()
         )
     };
     let ssh = script(&root.join("job-control-ssh"), &body);
@@ -2367,6 +2370,7 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
         assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+        std::fs::write(root.join(JOB_CONTROL_SSH_RELEASE), "ready").unwrap();
         assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
     }
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;

@@ -1,9 +1,13 @@
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use git_engine::{layout_commits, IncrementalGraphLayout};
 use shared_types::{CommitNode, Signature};
 
 const INDEX_CHUNK: usize = 8;
+const SMALL_FANOUT: usize = 512;
+const LARGE_FANOUT: usize = 8192;
+const MAX_FANOUT_TIME_SCALE: u32 = 48;
 
 fn node(sha: usize, parents: &[usize]) -> CommitNode {
     let signature = Signature {
@@ -20,6 +24,30 @@ fn node(sha: usize, parents: &[usize]) -> CommitNode {
         summary: format!("commit {sha}"),
         body: None,
     }
+}
+
+fn measure_fanout_layout(parent_count: usize) -> Duration {
+    assert!(parent_count > 0);
+    let parents = (0..parent_count).map(|index| format!("{index:040x}")).collect::<Vec<_>>();
+    let mut nodes = Vec::with_capacity(parent_count + 1);
+    nodes.push((format!("{:040x}", parent_count), parents.clone()));
+    nodes.extend(parents.into_iter().map(|sha| (sha, Vec::new())));
+    let mut layout = IncrementalGraphLayout::default();
+    let start = Instant::now();
+    let (rows, edges) =
+        layout.push_compact_batch(0, &nodes, &|_| Ok(true)).expect("wide history layout");
+    let elapsed = start.elapsed();
+    assert_eq!(rows.len(), parent_count + 1);
+    assert_eq!(edges.len(), parent_count);
+    assert!(rows.iter().skip(1).enumerate().all(|(index, row)| row.lane == index));
+    elapsed
+}
+
+#[test]
+fn wide_history_layout_scales_without_lane_scans() {
+    let small = measure_fanout_layout(SMALL_FANOUT);
+    let large = measure_fanout_layout(LARGE_FANOUT);
+    assert!(large < small * MAX_FANOUT_TIME_SCALE, "small: {small:?}, large: {large:?}");
 }
 
 fn persist(db: &store::StoreHandle, nodes: &[CommitNode], pin: Option<&str>) -> Option<Vec<usize>> {

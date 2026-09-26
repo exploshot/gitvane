@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use shared_errors::{Error, Result};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow};
@@ -7,7 +7,9 @@ type LayoutBatch = (Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>);
 
 #[derive(Default)]
 pub struct IncrementalGraphLayout {
-    lanes: Vec<Option<String>>,
+    occupied: HashMap<String, BTreeSet<usize>>,
+    free: BTreeSet<usize>,
+    lane_count: usize,
     pending: HashMap<String, Vec<usize>>,
     next_row: usize,
 }
@@ -39,14 +41,28 @@ impl LayoutInput for (String, Vec<String>) {
 
 impl IncrementalGraphLayout {
     pub fn with_pin(pin: Option<&str>) -> Self {
-        Self {
-            lanes: match pin {
-                Some(sha) => vec![Some(sha.to_owned())],
-                None => Vec::new(),
-            },
-            pending: HashMap::new(),
-            next_row: 0,
+        let mut layout = Self::default();
+        if let Some(sha) = pin {
+            layout.lane_count = 1;
+            layout.occupy(0, sha);
         }
+        layout
+    }
+
+    fn take_free_lane(&mut self) -> usize {
+        match self.free.pop_first() {
+            Some(lane) => lane,
+            None => {
+                let lane = self.lane_count;
+                self.lane_count += 1;
+                lane
+            }
+        }
+    }
+
+    fn occupy(&mut self, lane: usize, sha: &str) {
+        self.free.remove(&lane);
+        self.occupied.entry(sha.to_owned()).or_default().insert(lane);
     }
 
     pub fn push_batch(
@@ -82,23 +98,14 @@ impl IncrementalGraphLayout {
         for node in nodes {
             let sha = node.sha();
             let row = self.next_row;
-            let available = self
-                .lanes
-                .iter()
-                .position(|occupant| occupant.as_deref() == Some(sha))
-                .or_else(|| self.lanes.iter().position(Option::is_none));
-            let lane = match available {
+            let lane = match self.occupied.get(sha).and_then(|lanes| lanes.first().copied()) {
                 Some(lane) => lane,
-                None => {
-                    self.lanes.push(None);
-                    self.lanes.len() - 1
-                }
+                None => self.take_free_lane(),
             };
-            for occupant in &mut self.lanes {
-                if occupant.as_deref() == Some(sha) {
-                    *occupant = None;
-                }
+            if let Some(lanes) = self.occupied.remove(sha) {
+                self.free.extend(lanes);
             }
+            self.free.insert(lane);
             if let Some(children) = self.pending.remove(sha) {
                 for child in children {
                     resolved.push((
@@ -117,13 +124,10 @@ impl IncrementalGraphLayout {
                 }
                 self.pending.entry(parent.clone()).or_default().push(row);
                 if index == 0 {
-                    self.lanes[lane] = Some(parent.clone());
-                } else if !self.lanes.iter().any(|occupant| occupant.as_ref() == Some(parent)) {
-                    if let Some(free) = self.lanes.iter().position(Option::is_none) {
-                        self.lanes[free] = Some(parent.clone());
-                    } else {
-                        self.lanes.push(Some(parent.clone()));
-                    }
+                    self.occupy(lane, parent);
+                } else if !self.occupied.contains_key(parent) {
+                    let free = self.take_free_lane();
+                    self.occupy(free, parent);
                 }
             }
             rows.push(GraphLayoutRow { sha: sha.to_owned(), row, lane, edges: Vec::new() });

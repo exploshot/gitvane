@@ -1,4 +1,3 @@
-//! Authenticated repository catalog. Labels are display data, never path authority.
 use crate::remote_protocol::{
     JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     REMOTE_PROTOCOL_VERSION,
@@ -8,6 +7,7 @@ use shared_errors::{Error, Result};
 use std::collections::BTreeSet;
 
 pub const MAX_GRANTED_REPOSITORIES: usize = 64;
+pub const MAX_WATCH_SUBSCRIPTIONS: usize = 16;
 pub const MAX_GRANT_CATALOG_BYTES: usize = 32 * 1024;
 const INVALID_CATALOG: &str = "remote repository catalog is invalid";
 

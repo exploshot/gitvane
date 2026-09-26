@@ -1,4 +1,5 @@
 use crate::daemon_artifact::{decode_daemon_artifact_manifest, DaemonArtifactManifest};
+use crate::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 use crate::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
 use crate::remote_protocol::ProtocolText;
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,6 @@ pub const MAX_BOOTSTRAP_RECEIPT_BYTES: usize = 4096;
 pub const BOOTSTRAP_TOKEN_BYTES: usize = 32;
 pub const MAX_BOOTSTRAP_FRAME_BYTES: usize =
     4 + MAX_BOOTSTRAP_REQUEST_BYTES + BOOTSTRAP_TOKEN_BYTES;
-const MAX_REPOSITORIES: usize = 64;
 const MAX_CONFIG_BYTES: usize = 32 * 1024;
 const MAX_SOCKET_BYTES: usize = 103;
 const SESSION_HEX_BYTES: usize = 32;
@@ -129,7 +129,7 @@ pub fn decode_bootstrap_request(
     {
         return Err(DaemonBootstrapError::InvalidPath);
     }
-    if wire.repositories.is_empty() || wire.repositories.len() > MAX_REPOSITORIES {
+    if wire.repositories.is_empty() || wire.repositories.len() > MAX_WATCH_SUBSCRIPTIONS {
         return Err(DaemonBootstrapError::InvalidRepositories);
     }
     let mut unique = BTreeSet::new();

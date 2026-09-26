@@ -59,7 +59,7 @@ use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadServices};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
-const MAX_SESSIONS: usize = 32;
+const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
 const MAX_GRANTS_PER_SESSION: usize = 64;
 const MAX_JOBS_PER_SESSION: usize = 32;
 const RANDOM_BYTES: usize = 16;

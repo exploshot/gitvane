@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
 pub const SOCKET_NAME: &str = "gitvane.sock";
 pub(crate) const CONFIG_NAME: &str = "config.json";
@@ -15,7 +16,6 @@ const OWNER_DIRECTORY_MODE: u32 = 0o700;
 const OWNER_FILE_MODE: u32 = 0o600;
 const MODE_MASK: u32 = 0o7777;
 const TOKEN_BYTES: usize = 32;
-const MAX_REPOSITORIES: usize = 64;
 const INVALID: &str = "daemon configuration or private runtime directory is invalid";
 
 #[derive(Deserialize)]
@@ -52,7 +52,7 @@ pub fn load(path: &Path) -> Result<PrivateConfig> {
     let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if config.version != CONFIG_VERSION
         || config.repositories.is_empty()
-        || config.repositories.len() > MAX_REPOSITORIES
+        || config.repositories.len() > MAX_SUBSCRIPTIONS
     {
         return Err(invalid());
     }

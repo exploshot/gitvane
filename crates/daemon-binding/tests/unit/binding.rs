@@ -16,6 +16,16 @@ use workspace_runtime::repository_scope::{repository_identity_from_directory, Gr
 const DEADLINE: Duration = Duration::from_secs(10);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
+#[tokio::test]
+async fn declared_session_limit_matches_native_watch_capacity() {
+    assert_eq!(MAX_SESSIONS, MAX_SUBSCRIPTIONS);
+    let (_, _, _, binding) = fixture();
+    for index in 0..MAX_SESSIONS {
+        binding.session_opened(&welcome(&format!("session-capacity-{index:08}"))).unwrap();
+    }
+    assert!(binding.session_opened(&welcome("session-capacity-overflow")).is_err());
+}
+
 fn welcome(id: &str) -> ServerWelcome {
     ServerWelcome {
         protocol_version: REMOTE_PROTOCOL_VERSION,

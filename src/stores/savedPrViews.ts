@@ -42,6 +42,8 @@ export interface SavedPrViewsState {
   mutationPending: boolean
   mutationError: string | null
   generation: number
+  loadGeneration: number
+  countGeneration: number
 }
 
 function failureMessage(reason: unknown): string {
@@ -64,6 +66,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     mutationPending: false,
     mutationError: null,
     generation: 0,
+    loadGeneration: 0,
+    countGeneration: 0,
   }),
   getters: {
     entries(state): SavedPrViewEntry[] {
@@ -77,8 +81,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (id === null) return null
       return this.entries.find(entry => entry.id === id) ?? null
     },
-    // A truncated page cannot name every owned id, and the backend refuses a
-    // partial order with OrderIncomplete - see NGG-324.
+    // see NGG-324
     reorderable(state): boolean {
       return state.providerAccountId !== null && !state.truncated && this.entries.length > 1
     },
@@ -110,6 +113,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       this.matchCounts = {}
       this.loadError = null
       this.mutationError = null
+      this.mutationPending = false
       this.loadState = 'idle'
       if (providerAccountId !== null) void this.load()
     },
@@ -117,19 +121,21 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const accountId = this.providerAccountId
       if (accountId === null) return
       const generation = this.generation
+      const loadGeneration = ++this.loadGeneration
       this.loadState = 'loading'
       this.loadError = null
       try {
         const page = await listSavedPrViews(accountId)
-        if (generation !== this.generation) return
+        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return
         this.views = page.views
         this.rejected = page.rejected
         this.limit = page.limit
         this.truncated = page.truncated
+        this.matchCounts = {}
         this.loadState = 'ready'
         if (this.selectedViewId !== null && this.selectedEntry === null) this.selectedViewId = null
       } catch (reason: unknown) {
-        if (generation !== this.generation) return
+        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return
         this.loadState = 'error'
         this.loadError = failureMessage(reason)
         return
@@ -138,12 +144,15 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     },
     async refreshMatchCounts(): Promise<void> {
       const generation = this.generation
+      const loadGeneration = this.loadGeneration
+      const countGeneration = ++this.countGeneration
       const counted: Record<string, SavedPrViewMatchPreview> = {}
       for (const view of this.views.slice(0, SAVED_PR_VIEW_COUNT_BUDGET)) {
         const preview = await this.previewMatches(view.filter)
-        if (generation !== this.generation) return
+        if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
         if (preview !== null) counted[view.id] = preview
       }
+      if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
       this.matchCounts = counted
     },
     async previewMatches(filter: PrQuery): Promise<SavedPrViewMatchPreview | null> {
@@ -163,21 +172,24 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const projection = projectSavedPrViewToList(entry.view.filter)
       if (projection.pill !== null) usePullRequestDashboardStore().setFilter(projection.pill)
     },
-    async runMutation(operation: (accountId: string) => Promise<void>): Promise<boolean> {
+    async runMutation<T>(operation: (accountId: string) => Promise<T>, apply?: (result: T) => void): Promise<boolean> {
       const accountId = this.providerAccountId
       if (accountId === null || this.mutationPending) return false
       const generation = this.generation
+      const loadGeneration = this.loadGeneration
       this.mutationPending = true
       this.mutationError = null
+      let result: T
       try {
-        await operation(accountId)
+        result = await operation(accountId)
       } catch (reason: unknown) {
-        if (generation === this.generation) this.mutationError = failureMessage(reason)
+        if (generation === this.generation && loadGeneration === this.loadGeneration) this.mutationError = failureMessage(reason)
         return false
       } finally {
         if (generation === this.generation) this.mutationPending = false
       }
-      if (generation !== this.generation) return false
+      if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
+      apply?.(result)
       await this.load()
       return true
     },
@@ -188,14 +200,12 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       return this.runMutation(accountId => reorderSavedPrViews(accountId, ordered))
     },
     async save(view: SavedPrViewInput): Promise<boolean> {
-      return this.runMutation(async (accountId) => {
-        const saved = await upsertSavedPrView(accountId, view)
+      return this.runMutation(accountId => upsertSavedPrView(accountId, view), saved => {
         this.selectedViewId = saved.id
       })
     },
     async remove(id: string): Promise<boolean> {
-      return this.runMutation(async (accountId) => {
-        await deleteSavedPrView(accountId, id)
+      return this.runMutation(accountId => deleteSavedPrView(accountId, id), () => {
         if (this.selectedViewId === id) this.selectedViewId = null
       })
     },

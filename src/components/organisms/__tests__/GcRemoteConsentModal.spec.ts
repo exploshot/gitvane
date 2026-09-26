@@ -185,6 +185,48 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
 
+  it('discards a late prepare for a closed target before approving the newly opened target', async () => {
+    const targetB: RemoteDeploymentTarget = { ...TARGET, host: 'box-backup' }
+    const requestB: RemoteDeploymentConsentRequest = { ...REQUEST, host: targetB.host }
+    let resolveA!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    let resolveB!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    commands.prepareRemoteDeploymentConsent
+      .mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve }))
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...requestB, grantedAtUnixSeconds: 1_700_000_000 },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await nextTick()
+    await wrapper.setProps({ open: false, target: null })
+    await wrapper.setProps({ open: true, target: targetB })
+    resolveB({ status: 'ok', data: requestB })
+    await flushPromises()
+    resolveA({ status: 'ok', data: REQUEST })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(targetB.host)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(targetB)
+    expect(wrapper.emitted('approve')).toHaveLength(1)
+  })
+
+  it('keeps the latest prepare when the same target closes and reopens', async () => {
+    const latestRequest: RemoteDeploymentConsentRequest = { ...REQUEST, remoteStagingPath: '~/.gitvane-stage-new' }
+    let resolveFirst!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    commands.prepareRemoteDeploymentConsent
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: latestRequest })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await nextTick()
+    await wrapper.setProps({ open: false, target: null })
+    await wrapper.setProps({ open: true, target: TARGET })
+    await flushPromises()
+    resolveFirst({ status: 'ok', data: REQUEST })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(latestRequest.remoteStagingPath)
+  })
+
   it('shows and grants the resolved SSH proxy route', async () => {
     const proxyCommand = 'ssh -W %h:%p gateway-a'
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({

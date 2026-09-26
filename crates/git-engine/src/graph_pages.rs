@@ -538,9 +538,10 @@ fn git_log_command(
     filter: &LogFilter,
 ) -> Result<Command, Error> {
     validate_log_filter(filter)?;
+    let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
-    command.arg("log").arg("--no-color").args(options).stdin(Stdio::null());
+    command.arg("log").arg("--no-color").args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }
@@ -550,8 +551,7 @@ fn git_log_command(
     if let Some(until) = &filter.until {
         command.arg(format!("--until={until}"));
     }
-    command.args(positive_refs);
-    command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
+    command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
     Ok(command)
 }
 
@@ -572,17 +572,7 @@ fn git_rev_list_command(
     filter: &LogFilter,
 ) -> Result<Command, Error> {
     validate_log_filter(filter)?;
-    let mut input = tempfile::tempfile().map_err(git_log_failure)?;
-    if positive_refs.is_empty() && hidden_refs.is_empty() {
-        writeln!(input, "{DEFAULT_LOG_REVISION}").map_err(git_log_failure)?;
-    }
-    for reference in positive_refs {
-        writeln!(input, "{reference}").map_err(git_log_failure)?;
-    }
-    for reference in hidden_refs {
-        writeln!(input, "^{reference}").map_err(git_log_failure)?;
-    }
-    input.rewind().map_err(git_log_failure)?;
+    let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
     command.arg(REV_LIST_COMMAND).args(options);
@@ -597,6 +587,21 @@ fn git_rev_list_command(
     }
     command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
     Ok(command)
+}
+
+fn git_revision_input(positive_refs: &[String], hidden_refs: &[String]) -> Result<File, Error> {
+    let mut input = tempfile::tempfile().map_err(git_log_failure)?;
+    if positive_refs.is_empty() && hidden_refs.is_empty() {
+        writeln!(input, "{DEFAULT_LOG_REVISION}").map_err(git_log_failure)?;
+    }
+    for reference in positive_refs {
+        writeln!(input, "{reference}").map_err(git_log_failure)?;
+    }
+    for reference in hidden_refs {
+        writeln!(input, "^{reference}").map_err(git_log_failure)?;
+    }
+    input.rewind().map_err(git_log_failure)?;
+    Ok(input)
 }
 
 fn git_log_failure(error: impl std::fmt::Display) -> Error {

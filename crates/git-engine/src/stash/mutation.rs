@@ -1,12 +1,12 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use git2::build::CheckoutBuilder;
 use git2::{
     CheckoutNotificationType, Delta, ErrorCode, Oid, Repository, StashApplyOptions, StashFlags,
-    Status, StatusOptions, Tree,
+    Status, StatusOptions,
 };
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
@@ -108,12 +108,10 @@ fn apply_without_conflict(
         Ok(()) => {}
         Err(err) if err.code() == ErrorCode::Conflict => {
             let checkout_conflicts = conflicts.borrow().clone();
-            if !checkout_conflicts.is_empty() {
+            if !checkout_conflicts.is_empty() || !reinstate_index {
                 return Err(conflict_refusal(operation, checkout_conflicts));
             }
-            // see NGG-638: reinstate_index=true can hit GIT_ECONFLICT while
-            // merging the stashed index before checkout ever runs, so the
-            // checkout notify callback above never fires.
+            // see NGG-638
             let paths = reinstate_index_conflict_paths(operation, repository, stash_oid)?;
             if paths.is_empty() {
                 return Err(Error::Git {
@@ -206,11 +204,7 @@ fn paths_rewritten_by_stash(
     Ok(rewritten)
 }
 
-// see NGG-638: with reinstate_index=true, libgit2 merges the stashed index
-// tree against the current index before checkout and fails with
-// GIT_ECONFLICT when they diverge, so no checkout notification ever names
-// the conflicting paths. Recompute them from the same three trees libgit2
-// merged: the stash base, the stash's own index tree, and current HEAD.
+// see NGG-638
 fn reinstate_index_conflict_paths(
     operation: &'static str,
     repository: &Repository,
@@ -231,47 +225,18 @@ fn reinstate_index_conflict_paths(
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(operation, err))?;
 
-    let ours = tree_diff_paths(operation, repository, &base_tree, &head_tree)?;
-    let theirs = tree_diff_paths(operation, repository, &base_tree, &stashed_index_tree)?;
-
-    let mut conflicts = BTreeSet::new();
-    for (path, theirs_blob) in &theirs {
-        let differs = ours.get(path).is_some_and(|ours_blob| ours_blob != theirs_blob);
-        if !differs {
-            continue;
-        }
-        let path = path.to_str().ok_or_else(|| Error::Validation {
-            reason: format!("{INVALID_CONFLICT_PATH}: {}", path.display()),
-        })?;
-        conflicts.insert(path.to_owned());
-    }
-    Ok(conflicts)
-}
-
-fn tree_diff_paths(
-    operation: &'static str,
-    repository: &Repository,
-    base: &Tree,
-    target: &Tree,
-) -> Result<BTreeMap<PathBuf, Option<Oid>>, Error> {
-    let diff = repository
-        .diff_tree_to_tree(Some(base), Some(target), None)
+    let merged = repository
+        .merge_trees(&base_tree, &head_tree, &stashed_index_tree, None)
         .map_err(|err| git_err(operation, err))?;
-    let mut changed = BTreeMap::new();
-    for delta in diff.deltas() {
-        let path = delta
-            .new_file()
-            .path()
-            .or_else(|| delta.old_file().path())
-            .ok_or_else(|| Error::Git { operation, detail: MISSING_DELTA_PATH.to_owned() })?
-            .to_path_buf();
-        let blob = match delta.status() {
-            Delta::Deleted => None,
-            _ => Some(delta.new_file().id()),
-        };
-        changed.insert(path, blob);
+    if !merged.has_conflicts() {
+        return Ok(BTreeSet::new());
     }
-    Ok(changed)
+    conflicted_index_paths(&merged, operation).map_err(|error| match error {
+        ConflictPathsError::NonUtf8(error) => {
+            Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
+        }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
+    })
 }
 
 fn conflicts_from_index(

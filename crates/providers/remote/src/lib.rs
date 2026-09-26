@@ -43,7 +43,11 @@ pub use ssh_staging::{
 };
 
 mod ssh_bootstrap;
+#[cfg(feature = "bootstrap-write-test-support")]
+pub use ssh_bootstrap::prepare_and_launch_with_write_gate;
 pub use ssh_bootstrap::{deliver_owned, prepare_and_launch, OwnedRemoteDaemon};
+#[cfg(feature = "bootstrap-write-test-support")]
+pub use ssh_staging::BootstrapWriteGate;
 
 mod remote_consent;
 pub use remote_consent::{

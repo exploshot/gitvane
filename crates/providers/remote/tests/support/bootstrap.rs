@@ -132,12 +132,21 @@ impl Drop for Fixture {
     }
 }
 pub fn helper() {
+    if std::env::var("GITVANE_FIXTURE_MODE").as_deref() == Ok("early-receipt") {
+        early_receipt();
+        return;
+    }
     let root = PathBuf::from(std::env::var("FIXTURE_ROOT").unwrap());
     let action = std::env::var("FIXTURE_ACTION").unwrap();
     if action == "--serve-owned" {
         let runtime = PathBuf::from(std::env::var("FIXTURE_RUNTIME").unwrap());
         assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
         fs::write(root.join("serving"), b"started").unwrap();
+        fs::write(
+            root.join(format!("serving-{}", runtime.file_name().unwrap().to_str().unwrap())),
+            b"started",
+        )
+        .unwrap();
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());
@@ -204,4 +213,28 @@ pub fn helper() {
     if mode == "nonzero" {
         std::process::exit(42);
     }
+}
+
+fn early_receipt() {
+    use shared_types::daemon_bootstrap::{BOOTSTRAP_TOKEN_BYTES, MAX_BOOTSTRAP_REQUEST_BYTES};
+    let root = PathBuf::from(std::env::var("GITVANE_FIXTURE_ROOT").unwrap());
+    let mut stdin = std::io::stdin();
+    let mut header = [0; 4];
+    stdin.read_exact(&mut header).unwrap();
+    let length = u32::from_be_bytes(header) as usize;
+    assert!(length <= MAX_BOOTSTRAP_REQUEST_BYTES);
+    let mut frame = header.to_vec();
+    frame.resize(4 + length, 0);
+    stdin.read_exact(&mut frame[4..]).unwrap();
+    frame.extend_from_slice(&[0; BOOTSTRAP_TOKEN_BYTES]);
+    let (request, _) =
+        decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
+    let receipt =
+        DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
+    let bytes = encode_bootstrap_receipt(&receipt).unwrap();
+    let mut output = unsafe { fs::File::from_raw_fd(3) };
+    output.write_all(&bytes).unwrap();
+    output.flush().unwrap();
+    fs::remove_file(root.join("shim-helper")).unwrap();
+    fs::write(root.join("early-receipt"), b"sent").unwrap();
 }

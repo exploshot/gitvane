@@ -134,10 +134,19 @@ impl TrackerClient {
         let client = transport_builder()
             .build()
             .map_err(|_| failure("could not initialize issue tracker transport"))?;
-        Self::with_transport(connection, token, client)
+        Self::from_transport(connection, token, client)
     }
 
+    #[cfg(feature = "issue-tracker-test-support")]
     pub fn with_transport(
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+        client: Client,
+    ) -> Result<Self> {
+        Self::from_transport(connection, token, client)
+    }
+
+    fn from_transport(
         connection: ValidatedTrackerConnection,
         token: ApiToken,
         client: Client,

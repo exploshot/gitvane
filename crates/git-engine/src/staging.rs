@@ -973,6 +973,20 @@ fn find_selection(
 }
 
 pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
+    snapshot_with_mode(repo, SnapshotMode::Content)
+}
+
+pub(crate) fn rename_snapshot(repo: &Repository) -> Result<Oid, Error> {
+    snapshot_with_mode(repo, SnapshotMode::Metadata)
+}
+
+#[derive(Clone, Copy)]
+enum SnapshotMode {
+    Content,
+    Metadata,
+}
+
+fn snapshot_with_mode(repo: &Repository, mode: SnapshotMode) -> Result<Oid, Error> {
     let mut bytes = Vec::new();
     let root = repo.workdir().ok_or_else(unsupported_partial)?;
     append_digest(&mut bytes, root.as_os_str().as_encoded_bytes())?;
@@ -1001,7 +1015,7 @@ pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
         }
         None => bytes.push(0),
     }
-    snapshot_directory(repo, root, root, Some(&tracked), false, &mut bytes)?;
+    snapshot_directory(repo, root, root, Some(&tracked), false, mode, &mut bytes)?;
     Oid::hash_object(git2::ObjectType::Blob, &bytes).map_err(|err| staging_err(SNAPSHOT_IO, err))
 }
 
@@ -1057,13 +1071,15 @@ fn snapshot_directory(
     directory: &Path,
     tracked: Option<&SnapshotPaths>,
     ignored: bool,
+    mode: SnapshotMode,
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
     let nested_owns_paths = match tracked {
         Some(paths) => paths.children.is_empty(),
         None => true,
     };
-    if directory != root && nested_owns_paths && snapshot_nested_repository(directory, bytes)? {
+    if directory != root && nested_owns_paths && snapshot_nested_repository(directory, mode, bytes)?
+    {
         return Ok(());
     }
     let mut names = std::collections::BTreeSet::new();
@@ -1098,18 +1114,23 @@ fn snapshot_directory(
             Err(err) => return Err(snapshot_io(err)),
         };
         append_permissions(bytes, &metadata);
+        if matches!(mode, SnapshotMode::Metadata) {
+            append_metadata_identity(bytes, &metadata)?;
+        }
         if metadata.is_symlink() {
             bytes.push(b'l');
             let target = std::fs::read_link(&path).map_err(snapshot_io)?;
             append_digest(bytes, target.as_os_str().as_encoded_bytes())?;
         } else if metadata.is_dir() {
             bytes.push(b'd');
-            snapshot_directory(repo, root, &path, tracked_child, ignored_child, bytes)?;
+            snapshot_directory(repo, root, &path, tracked_child, ignored_child, mode, bytes)?;
         } else if metadata.is_file() {
             bytes.push(b'f');
-            let oid = Oid::hash_file(git2::ObjectType::Blob, &path)
-                .map_err(|err| staging_err(SNAPSHOT_IO, err))?;
-            bytes.extend_from_slice(oid.as_bytes());
+            if matches!(mode, SnapshotMode::Content) {
+                let oid = Oid::hash_file(git2::ObjectType::Blob, &path)
+                    .map_err(|err| staging_err(SNAPSHOT_IO, err))?;
+                bytes.extend_from_slice(oid.as_bytes());
+            }
         } else {
             return Err(unsupported_partial());
         }
@@ -1117,7 +1138,11 @@ fn snapshot_directory(
     Ok(())
 }
 
-fn snapshot_nested_repository(directory: &Path, bytes: &mut Vec<u8>) -> Result<bool, Error> {
+fn snapshot_nested_repository(
+    directory: &Path,
+    mode: SnapshotMode,
+    bytes: &mut Vec<u8>,
+) -> Result<bool, Error> {
     let metadata = match std::fs::symlink_metadata(directory.join(".git")) {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -1135,8 +1160,48 @@ fn snapshot_nested_repository(directory: &Path, bytes: &mut Vec<u8>) -> Result<b
         return Err(unsupported_partial());
     }
     bytes.push(b'g');
-    bytes.extend_from_slice(snapshot(&nested)?.as_bytes());
+    bytes.extend_from_slice(snapshot_with_mode(&nested, mode)?.as_bytes());
     Ok(true)
+}
+
+#[cfg(unix)]
+fn append_metadata_identity(
+    bytes: &mut Vec<u8>,
+    metadata: &std::fs::Metadata,
+) -> Result<(), Error> {
+    use std::os::unix::fs::MetadataExt;
+
+    bytes.extend_from_slice(&metadata.dev().to_le_bytes());
+    bytes.extend_from_slice(&metadata.ino().to_le_bytes());
+    bytes.extend_from_slice(&metadata.mode().to_le_bytes());
+    bytes.extend_from_slice(&metadata.len().to_le_bytes());
+    bytes.extend_from_slice(&metadata.mtime().to_le_bytes());
+    bytes.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
+    bytes.extend_from_slice(&metadata.ctime().to_le_bytes());
+    bytes.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn append_metadata_identity(
+    bytes: &mut Vec<u8>,
+    metadata: &std::fs::Metadata,
+) -> Result<(), Error> {
+    bytes.extend_from_slice(&metadata.len().to_le_bytes());
+    for stamp in [metadata.modified(), metadata.created()] {
+        let stamp = stamp.map_err(snapshot_io)?;
+        match stamp.duration_since(std::time::UNIX_EPOCH) {
+            Ok(duration) => {
+                bytes.push(1);
+                bytes.extend_from_slice(&duration.as_nanos().to_le_bytes());
+            }
+            Err(error) => {
+                bytes.push(0);
+                bytes.extend_from_slice(&error.duration().as_nanos().to_le_bytes());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn append_digest(bytes: &mut Vec<u8>, content: &[u8]) -> Result<(), Error> {

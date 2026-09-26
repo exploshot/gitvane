@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository};
@@ -617,10 +618,11 @@ fn worktree_gitlink_matches(
         path: Some(gitlink_path.to_path_buf()),
         detail: error.to_string(),
     })?;
-    let contents = String::from_utf8_lossy(&contents);
-    let Some(target) =
-        contents.trim_end_matches('\n').trim_end_matches('\r').strip_prefix(WORKTREE_GITDIR_PREFIX)
-    else {
+    let mut end = contents.len();
+    while end > 0 && (contents[end - 1] == b'\n' || contents[end - 1] == b'\r') {
+        end -= 1;
+    }
+    let Some(target) = contents[..end].strip_prefix(WORKTREE_GITDIR_PREFIX.as_bytes()) else {
         return Ok(false);
     };
     if target.is_empty() {
@@ -636,7 +638,7 @@ fn worktree_gitlink_matches(
             path: Some(gitlink_path.to_path_buf()),
             detail: error.to_string(),
         })?;
-    let target = Path::new(target);
+    let target = Path::new(std::ffi::OsStr::from_bytes(target));
     let target = if target.is_absolute() {
         target.to_path_buf()
     } else {

@@ -126,3 +126,100 @@ fn remote_index_lock_rename_preserves_subscription_and_later_edits_arrive() {
     assert!(later.sequence > first.sequence);
     service.shutdown().unwrap();
 }
+
+fn create_linked_worktree(path: &Path, destination: &Path) {
+    let commit = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ])
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{}", String::from_utf8_lossy(&commit.stderr));
+    let worktree = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["worktree", "add", "--detach"])
+        .arg(destination)
+        .output()
+        .unwrap();
+    assert!(worktree.status.success(), "{}", String::from_utf8_lossy(&worktree.stderr));
+}
+
+#[test]
+fn remote_ref_classifier_distinguishes_ref_locks_and_full_scan_paths() {
+    let cases = [
+        ("packed-refs", None, true),
+        ("packed-refs.lock", Some(Vec::new()), true),
+        ("refs/heads/topic", Some(vec!["refs/heads/topic".to_owned()]), true),
+        ("refs/heads/topic.lock", Some(Vec::new()), true),
+        ("HEAD.lock", Some(Vec::new()), true),
+        ("index", Some(Vec::new()), true),
+        ("index.lock", Some(Vec::new()), true),
+        ("ORIG_HEAD", Some(Vec::new()), true),
+        ("logs", Some(Vec::new()), true),
+        ("worktrees/x/index.lock", Some(Vec::new()), true),
+        ("worktrees/x/HEAD", Some(Vec::new()), true),
+        ("worktrees/", None, true),
+        ("worktrees/x", None, true),
+        ("unrecognized", None, true),
+        ("source.txt", Some(Vec::new()), false),
+    ];
+    let mut observed = Vec::new();
+    for (relative, expected, within_common) in &cases {
+        let directory = fixture();
+        let _linked_directory = if relative.starts_with("worktrees/x/") {
+            let linked_directory = tempfile::tempdir().unwrap();
+            create_linked_worktree(directory.path(), &linked_directory.path().join("x"));
+            Some(linked_directory)
+        } else {
+            None
+        };
+        if *relative == "worktrees/x" {
+            std::fs::create_dir(directory.path().join(".git/worktrees")).unwrap();
+        }
+        let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
+        let path = if *within_common {
+            directory.path().join(".git").join(relative.trim_end_matches('/'))
+        } else {
+            directory.path().join(*relative)
+        };
+        if *relative == "logs" {
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            std::fs::write(&path, "fixture change").unwrap();
+        }
+        let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(event.error.is_none(), "{relative}: {:?}", event.error);
+        assert_eq!(event.ref_changes.as_ref(), expected.as_ref(), "{relative}");
+        observed.push(*relative);
+        service.shutdown().unwrap();
+    }
+    assert!(!observed.is_empty());
+    assert_eq!(observed.len(), cases.len());
+}
+
+#[test]
+fn worktree_classifier_has_no_result_fallback() {
+    let source = include_str!("../src/repository_watch.rs");
+    assert!(!source.contains("Err(_) => relative"));
+}
+
+#[test]
+fn local_watch_does_not_collect_ref_changes() {
+    let directory = fixture();
+    let (service, receiver) = subscribe(directory.path(), WatchProfile::Local);
+    std::fs::write(directory.path().join(".git").join("index"), "fixture change").unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(event.error.is_none());
+    assert!(event.ref_changes.is_none());
+    service.shutdown().unwrap();
+}

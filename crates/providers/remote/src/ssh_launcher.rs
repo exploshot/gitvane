@@ -1,8 +1,8 @@
-use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_pinned_host, add_port, HARDENED_SSH_ARGUMENTS};
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
-use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{ssh_label, valid_ssh_host, HOST_BYTES, USER_BYTES};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,9 @@ pub struct SshLauncherConfig {
     pub host: String,
     pub user: Option<String>,
     pub port: u16,
+    pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
     pub graceful_timeout: Duration,
 }
 pub struct SshLauncherOutput {
@@ -260,6 +263,14 @@ fn append(failure: &mut Option<Error>, next: Error) {
 fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Result<Command> {
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
+    if let Some(host) = &config.pinned_host {
+        add_pinned_host(
+            &mut command,
+            host,
+            config.pinned_proxy_command.as_deref(),
+            config.pinned_proxy_jump.as_deref(),
+        );
+    }
     add_port(&mut command, config.port);
     if let Some(user) = &config.user {
         command.arg("-l").arg(user);
@@ -279,6 +290,9 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
     Ok(command)
 }
 fn validate(config: &SshLauncherConfig) -> Result<()> {
+    if config.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
     if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }

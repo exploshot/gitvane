@@ -413,8 +413,9 @@ fn a_fetch_refspec_accepts_git_destinations_and_rejects_invalid_syntax() {
     let refused_syntax =
         ["^refs/heads/private/*:refs/remotes/origin/private/*", "^+refs/heads/private/*"];
     assert!(!accepted.is_empty());
-    assert!(!refused_destination.is_empty());
-    assert!(!refused_syntax.is_empty());
+    assert!(accepted
+        .iter()
+        .any(|refspec| refspec.contains(ref_prefixes::REMOTE_BRANCH_REF_PREFIX)));
     for refspec in &accepted {
         assert_eq!(validated_fetch_refspec(refspec).expect("tracking destination"), *refspec);
     }

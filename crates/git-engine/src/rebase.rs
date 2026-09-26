@@ -1855,7 +1855,7 @@ fn recover_rewritten_mappings(
         cursor = cursor.parent(0).map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
     }
     chain.reverse();
-    let mut group = 0;
+    let mut group: usize = 0;
     let mut mappings = Vec::new();
     for step in session.plan.steps.iter().take(session.next_step_index) {
         match step.action {

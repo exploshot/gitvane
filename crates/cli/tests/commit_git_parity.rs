@@ -11,6 +11,10 @@ const SECOND_FILE: &str = "second.txt";
 const SECOND_CONTENT: &str = "second commit\n";
 const SECOND_MESSAGE: &str = "second commit";
 const ENV_MESSAGE: &str = "identity override";
+#[cfg(unix)]
+const HOOK_STDOUT: &str = "pre-commit stdout warning";
+#[cfg(unix)]
+const HOOK_STDERR: &str = "pre-commit stderr warning";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
@@ -76,6 +80,39 @@ fn default_author_offset_matches_git_in_local_timezone() {
     let gv_author = gv.repo.head().unwrap().peel_to_commit().unwrap().author().when();
     assert_eq!(stock_author.offset_minutes(), LOCAL_OFFSET_MINUTES);
     assert_eq!(gv_author.offset_minutes(), stock_author.offset_minutes());
+}
+
+#[test]
+#[cfg(unix)]
+fn successful_commit_hook_output_reaches_cli_like_git() {
+    let stock = repository();
+    let gv = repository();
+    for fixture in [&stock, &gv] {
+        configure_identity(&fixture.repo);
+        std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
+        assert!(git(&fixture.path, &["add", SECOND_FILE]).status.success());
+        let hooks = fixture.temp.path().join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let hook = hooks.join("pre-commit");
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' '{HOOK_STDOUT}'\nprintf '%s\\n' '{HOOK_STDERR}' >&2\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    }
+
+    let stock_output = git(&stock.path, &["commit", "-m", SECOND_MESSAGE]);
+    let gv_output = gv_in(&gv.path, ["commit", "-m", SECOND_MESSAGE]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    assert!(String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
+    assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDERR));
+    assert!(String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
+    assert!(String::from_utf8_lossy(&gv_output.stderr).contains(HOOK_STDERR), "{gv_output:?}");
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {

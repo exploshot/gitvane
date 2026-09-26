@@ -44,9 +44,9 @@ fn tls() -> &'static Tls {
     static TLS: OnceLock<Tls> = OnceLock::new();
     TLS.get_or_init(|| {
         std::env::set_var("NO_PROXY", "localhost,127.0.0.1");
-        let (acceptor, certificate) = certificate();
+        let (acceptor, certificate_bytes) = certificate();
         let (untrusted_acceptor, _) = certificate();
-        Tls { acceptor, untrusted_acceptor, certificate }
+        Tls { acceptor, untrusted_acceptor, certificate: certificate_bytes }
     })
 }
 fn certificate() -> (Arc<SslAcceptor>, Vec<u8>) {

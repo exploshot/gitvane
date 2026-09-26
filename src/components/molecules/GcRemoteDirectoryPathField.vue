@@ -82,6 +82,7 @@ watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates
 
 async function openBrowse(): Promise<void> {
   if (!browsable.value) return
+  debouncedFetch.cancel()
   emit('update:modelValue', REMOTE_DIRECTORY_HOME)
   panelOpen.value = true
   await runList(REMOTE_DIRECTORY_HOME)

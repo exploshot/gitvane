@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -526,6 +526,28 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     expect(commands.connect).toHaveBeenCalledTimes(2)
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
+  })
+
+  it('grants the resolved SSH destination shown in the approval dialog', async () => {
+    const resolved = { ...CONSENT_REQUEST, host: 'server-a.example.test', user: 'operator', port: 2222 }
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: resolved })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: {
+        schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
+        artifacts: resolved.artifacts, grantedAtUnixSeconds: 1_700_000_000,
+      },
+    })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({
+      schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
+    })
   })
 
   it('declining calls no grant, connects nothing further and returns to the dialog', async () => {

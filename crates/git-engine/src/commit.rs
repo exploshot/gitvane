@@ -17,6 +17,7 @@ const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
 const GIT: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const COMMIT: &str = "commit";
+const QUIET: &str = "--quiet";
 const AMEND: &str = "--amend";
 const NO_VERIFY: &str = "--no-verify";
 const MESSAGE_FLAG: &str = "-m";
@@ -50,10 +51,8 @@ pub fn author_signature_at(
     email: String,
     timestamp: i64,
 ) -> Result<Signature, Error> {
-    let epoch = libc::time_t::try_from(timestamp)
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
-    let result = unsafe { libc::localtime_r(&epoch, local.as_mut_ptr()) };
+    let result = unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) };
     if result.is_null() {
         return Err(Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() });
     }
@@ -138,14 +137,11 @@ fn write_commit(
     let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
     let date = git_date(&request.author);
     let mut command = Command::new(GIT);
-    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT);
+    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
     scrub_repository_location(&mut command, &repo)?;
     command.stdin(Stdio::null());
-    match request.committer_date.as_deref() {
-        Some(committer_date) => {
-            command.env(COMMITTER_DATE_ENV, committer_date);
-        }
-        None => {}
+    if let Some(committer_date) = request.committer_date.as_deref() {
+        command.env(COMMITTER_DATE_ENV, committer_date);
     }
     match request.author_date.as_deref() {
         Some(author_date) => {
@@ -188,7 +184,11 @@ fn write_commit(
         .map_err(|error| commit_error(&error.to_string()))?;
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
-    Ok(CommitOutcome { commit_oid: commit.id().to_string() })
+    Ok(CommitOutcome {
+        commit_oid: commit.id().to_string(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 fn git_date(signature: &Signature) -> String {

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use providers_remote::{
-    daemon_deployment_consent_request, DaemonDeploymentConsent, VerifiedDaemonArtifact,
+    daemon_deployment_consent_request, resolve_ssh_deployment_target, DaemonDeploymentConsent,
+    VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_consent::{
@@ -32,6 +33,9 @@ impl DeploymentConsentService {
         if self.artifacts.is_empty() {
             return Err(shared_errors::Error::RemoteDaemonArtifactUnavailable);
         }
+        let ssh_binary = crate::remote_connection_service::discover_ssh_binary()?;
+        let target = resolve_ssh_deployment_target(&ssh_binary, &target)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
         daemon_deployment_consent_request(target, &self.artifacts)
             .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
     }
@@ -40,7 +44,8 @@ impl DeploymentConsentService {
         &self,
         target: RemoteDeploymentTarget,
     ) -> shared_errors::Result<RemoteDeploymentConsentGrant> {
-        let request = self.request(target)?;
+        let request = daemon_deployment_consent_request(target, &self.artifacts)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
         store::record_remote_deployment_consent(
             self.database.as_ref(),
             store::DurableGrantee::Gui,
@@ -87,7 +92,13 @@ pub async fn prepare_remote_deployment_consent(
     target: RemoteDeploymentTarget,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentRequest, IpcError> {
-    Ok(consent.inner().request(target)?)
+    let consent = Arc::clone(consent.inner());
+    tokio::task::spawn_blocking(move || consent.request(target))
+        .await
+        .map_err(|_| shared_errors::Error::Ipc {
+            detail: "remote deployment consent task failed".to_owned(),
+        })?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

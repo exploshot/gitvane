@@ -114,7 +114,7 @@ pub(crate) fn analyze_cargo_cached(
             push(&mut insights, unsupported(base), input.manifest_path)?;
             continue;
         }
-        let Some(packages) = locked else {
+        let Some(packages) = locked.as_deref() else {
             let mut insight = base;
             insight.resolution_state = ResolutionState::LockfileMissing;
             push(&mut insights, insight, input.manifest_path)?;

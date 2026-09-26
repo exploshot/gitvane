@@ -136,7 +136,7 @@ async fn all_ten_mutations_preserve_real_git_effects() {
         rewritten.parent_ids().collect::<Vec<_>>(),
         created.parent_ids().collect::<Vec<_>>()
     );
-    assert_eq!(rewritten.summary(), Some("reworded"));
+    assert_eq!(rewritten.summary(), Ok(Some("reworded")));
     std::fs::write(path.join("file.txt"), "amended content\n").unwrap();
     run!(MutationOperation::StageFile { path: "file.txt".into() });
     let amended = run!(MutationOperation::AmendCommit { request: commit("amended") })

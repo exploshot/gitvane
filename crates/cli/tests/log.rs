@@ -5,6 +5,7 @@ use gitvane_cli::{GlobalArgs, Target};
 use shared_types::GraphPageRequest;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::process::Command;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 fn append_commit(
@@ -21,6 +22,147 @@ fn append_commit(
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
     repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn append_dated_commit(
+    repo: &git2::Repository,
+    directory: &Path,
+    contents: &str,
+    message: &str,
+    author: &str,
+    timestamp: i64,
+) -> git2::Oid {
+    std::fs::write(directory.join(TRACKED), contents).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::new(author, EMAIL, &git2::Time::new(timestamp, 0)).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn git_log_shas(directory: &Path, flags: &[&str]) -> Vec<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .arg("log")
+        .arg("--format=%H")
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn log_author_and_date_flags_match_git_across_cursor_pages() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "old", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "middle", "Bob", 1_710_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "four\n", "new", "Alice", 1_720_000_000);
+    let filters = [
+        vec!["--author=Alice"],
+        vec!["--author=Ali.*"],
+        vec!["--since=2024-03-01"],
+        vec!["--until=2024-05-01"],
+        vec!["--author=Alice", "--since=2023-12-01", "--until=2024-08-01"],
+    ];
+    for flags in filters {
+        let expected = git_log_shas(&fixture.path, &flags);
+        assert!(!expected.is_empty());
+        let mut actual = Vec::new();
+        let mut cursor = None;
+        loop {
+            let mut args = vec!["log", "--limit", "1"];
+            args.extend(flags.iter().copied());
+            if let Some(value) = cursor.as_deref() {
+                args.extend(["--cursor", value]);
+            }
+            let (exit, reply) = json_in(&fixture.path, args);
+            assert_eq!(exit, 0, "{reply}");
+            assert_success(&reply, "log", "graphPage");
+            let page = &reply["result"]["data"];
+            let nodes = page["nodes"].as_array().unwrap();
+            assert_eq!(nodes.len(), 1);
+            actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+            cursor = page["nextCursor"].as_object().map(|value| {
+                format!(
+                    "{}:{}",
+                    value["snapshotId"].as_str().unwrap(),
+                    value["position"].as_str().unwrap()
+                )
+            });
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn log_author_filter_with_no_matches_returns_an_empty_page() {
+    let fixture = common::repository();
+    let expected = git_log_shas(&fixture.path, &["--author=Nobody"]);
+    assert!(expected.is_empty());
+    let (exit, reply) = json_in(&fixture.path, ["log", "--author=Nobody"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), expected.len());
+}
+
+#[test]
+fn log_graph_and_oneline_render_commit_rows() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let graph = gv_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert!(graph.status.success());
+    let text = String::from_utf8(graph.stdout).unwrap();
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--graph", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(text, String::from_utf8(stock.stdout).unwrap());
+    assert!(text.contains(&second.to_string()[..7]));
+    let oneline = gv_in(&fixture.path, ["log", "--oneline"]);
+    assert!(oneline.status.success());
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(oneline.stdout, stock.stdout);
+    let (exit, reply) = json_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "graphPage");
+    assert_eq!(reply["result"]["data"]["nodes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn log_cursor_rejects_changed_author_filter() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "second", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "third", "Alice", 1_710_000_000);
+    let (exit, reply) = json_in(&fixture.path, ["log", "--author=Alice", "--limit", "1"]);
+    assert_eq!(exit, 0);
+    let cursor = &reply["result"]["data"]["nextCursor"];
+    assert!(cursor.is_object());
+    let value = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let (exit, reply) =
+        json_in(&fixture.path, ["log", "--author=Bob", "--limit", "1", "--cursor", &value]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 }
 
 #[test]

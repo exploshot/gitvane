@@ -140,6 +140,8 @@ pub enum ReadOperation {
     LogPage {
         request: GraphPageRequest,
         positive_refs: Vec<String>,
+        #[serde(default)]
+        filter: git_engine::LogFilter,
     },
 }
 
@@ -681,12 +683,13 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             graph_page(path, &request, pages, checkpoint).map(ReadResult::GraphPage)
         }
-        ReadOperation::LogPage { request, positive_refs } => {
+        ReadOperation::LogPage { request, positive_refs, filter } => {
             let pages = services
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
-            log_page(path, &request, &positive_refs, pages, checkpoint).map(ReadResult::GraphPage)
+            log_page(path, &request, &positive_refs, &filter, pages, checkpoint)
+                .map(ReadResult::GraphPage)
         }
     }
 }
@@ -720,6 +723,7 @@ fn log_page(
     path: &str,
     request: &GraphPageRequest,
     positive_refs: &[String],
+    filter: &git_engine::LogFilter,
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
@@ -730,6 +734,7 @@ fn log_page(
             request.limit,
             request.seed_filter.as_ref(),
             positive_refs,
+            filter,
             checkpoint,
         )?;
         let mut pages =
@@ -738,7 +743,7 @@ fn log_page(
     } else {
         let mut pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.log_page(path, request, positive_refs)
+        pages.log_page(path, request, positive_refs, filter)
     }
 }
 

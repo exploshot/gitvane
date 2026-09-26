@@ -15,6 +15,7 @@ const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
+const NEXT_PREFIX: &str = "next ";
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -40,17 +41,35 @@ pub async fn run(
     target: &Target,
     limit: u32,
     cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
     let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
     let request = GraphPageRequest { seed_filter, pinned_sha: None, cursor, limit };
-    let result = target.read(ReadOperation::LogPage { request, positive_refs }).await?;
+    let result = target.read(ReadOperation::LogPage { request, positive_refs, filter }).await?;
     let ReadResult::GraphPage(page) = &result else {
         return Err(result_mismatch(COMMAND));
     };
-    let decorations = decorations(target).await?;
+    let (decorations, branches) = decorations(target).await?;
     let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
-    Output::new(COMMAND, &result, views::log(page, &decorations, next_cursor.as_deref()))
+    let text = if graph {
+        let selected_branches = if oneline { &[][..] } else { branches.as_slice() };
+        let mut text =
+            views::graph(&page.nodes, &page.layout, selected_branches, &page.opening_rails);
+        if let Some(cursor) = next_cursor.as_deref() {
+            text.push_str(NEXT_PREFIX);
+            text.push_str(&views::sanitize(cursor));
+            text.push('\n');
+        }
+        text
+    } else if oneline {
+        views::log(page, &HashMap::new(), next_cursor.as_deref())
+    } else {
+        views::log(page, &decorations, next_cursor.as_deref())
+    };
+    Output::new(COMMAND, &result, text)
 }
 
 pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
@@ -79,7 +98,9 @@ async fn seed_filter(
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }
 
-async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {
+async fn decorations(
+    target: &Target,
+) -> Result<(HashMap<String, Vec<String>>, Vec<BranchRef>), Failure> {
     let result = target.read(ReadOperation::Branches {}).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(COMMAND));
@@ -92,7 +113,7 @@ async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Fa
     for branch in ordered {
         map.entry(branch.target_sha.clone()).or_default().push(label(branch));
     }
-    Ok(map)
+    Ok((map, branches.clone()))
 }
 
 fn kind_rank(kind: RefKind) -> u8 {

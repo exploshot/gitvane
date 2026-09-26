@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
-use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore};
+use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter};
 use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
@@ -100,6 +100,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
         1,
         Some(&filter),
         &positive_refs,
+        &LogFilter::default(),
         || Ok(()),
     )
     .unwrap();
@@ -118,6 +119,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
                 limit: 1,
             },
             &positive_refs,
+            &LogFilter::default(),
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -144,6 +146,7 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
         1,
         Some(&filter),
         &[],
+        &LogFilter::default(),
         || {
             checkpoints += 1;
             Ok(())
@@ -183,6 +186,7 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         1,
         Some(&filter),
         &[],
+        &LogFilter::default(),
         || Ok(()),
     )
     .unwrap();
@@ -214,6 +218,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         1,
         Some(&filter),
         &positive,
+        &LogFilter::default(),
         || Ok(()),
     )
     .unwrap();
@@ -227,7 +232,8 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         limit: 1,
     };
     let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
-    let resumed = fresh.log_page(fixture.path(), &request, &positive).unwrap();
+    let resumed =
+        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default()).unwrap();
     assert_eq!(resumed.nodes.len(), 1);
     assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
 
@@ -239,6 +245,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
             fixture.path(),
             &GraphPageRequest { seed_filter: Some(alias_filter), ..request.clone() },
             &positive,
+            &LogFilter::default(),
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -246,7 +253,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
     let mut fresh = GraphPageStore::new_portable(limits).unwrap();
     assert!(matches!(
-        fresh.log_page(fixture.path(), &request, &redundant_positive),
+        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default()),
         Err(Error::GraphCursorRejected { .. })
     ));
 }

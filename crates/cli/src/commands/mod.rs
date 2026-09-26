@@ -41,6 +41,11 @@ const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITI
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
 const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
+const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
+const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git pattern";
+const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
+const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
+const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
@@ -114,6 +119,16 @@ pub enum Command {
             value_parser = log::parse_cursor
         )]
         cursor: Option<GraphCursor>,
+        #[arg(long, help = LOG_GRAPH_HELP)]
+        graph: bool,
+        #[arg(long, value_name = "PATTERN", help = LOG_AUTHOR_HELP, value_parser = crate::parse_text)]
+        author: Option<String>,
+        #[arg(long, value_name = "DATE", help = LOG_SINCE_HELP, value_parser = crate::parse_text)]
+        since: Option<String>,
+        #[arg(long, value_name = "DATE", help = LOG_UNTIL_HELP, value_parser = crate::parse_text)]
+        until: Option<String>,
+        #[arg(long, help = LOG_ONELINE_HELP)]
+        oneline: bool,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
     },
@@ -310,7 +325,18 @@ async fn dispatch(
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
-        Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
+        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+            log::run(
+                target,
+                limit,
+                cursor,
+                graph,
+                git_engine::LogFilter { author, since, until },
+                oneline,
+                refs,
+            )
+            .await
+        }
         Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {

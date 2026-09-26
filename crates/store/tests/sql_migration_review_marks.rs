@@ -6,6 +6,7 @@ use store::MIGRATIONS;
 
 use crate::sql_support::{
     created_table_names, open_before_stack_binding_source_repository, scratch, user_table_names,
+    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION,
 };
 
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
@@ -51,6 +52,9 @@ fn review_marks_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STACK_STEP_STRUCTURAL_RESOLUTION_VERSION);
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);

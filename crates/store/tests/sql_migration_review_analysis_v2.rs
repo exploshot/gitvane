@@ -7,6 +7,7 @@ use store::MIGRATIONS;
 
 use crate::sql_support::{
     open_before_stack_binding_source_repository, scratch, seed_chain, seeded_id, seeded_oid,
+    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION,
 };
 
 #[derive(diesel::QueryableByName)]
@@ -31,6 +32,9 @@ fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
 fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let directory = scratch();
     let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STACK_STEP_STRUCTURAL_RESOLUTION_VERSION);
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);

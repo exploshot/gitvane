@@ -816,7 +816,7 @@ pub async fn list_agent_worktree_leases(
     }
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         let leases = crate::desktop_workers::current()?.leases();
-        workspace_runtime::agent_leases::list_active_leases(&repo_path, leases.as_ref())
+        workspace_runtime::agent_leases::list_repository_leases(&repo_path, leases.as_ref())
     })
     .await
 }

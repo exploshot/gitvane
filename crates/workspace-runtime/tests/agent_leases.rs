@@ -2,7 +2,7 @@ use agents::{LeaseService, SystemLeaseClock, WorktreeAuthority};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use workspace_runtime::agent_leases::{break_agent_lease, list_active_leases};
+use workspace_runtime::agent_leases::{break_agent_lease, list_repository_leases};
 
 struct FixtureAuthority(PathBuf, PathBuf);
 impl WorktreeAuthority for FixtureAuthority {
@@ -93,7 +93,9 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
         }
     }
 
-    let listed_for_b = match list_active_leases(&repo_b_str, &leases) {
+    let repository_a_population = leases.snapshot().unwrap().len();
+    assert!(repository_a_population >= 1);
+    let listed_for_b = match list_repository_leases(&repo_b_str, &leases) {
         Ok(listed) => listed,
         Err(error) => panic!("expected a listing for repository B, got {error:?}"),
     };

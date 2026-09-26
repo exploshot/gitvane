@@ -1,5 +1,29 @@
 use super::*;
+use shared_types::remote_workers::WorkerOutcome;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+#[test]
+fn cancellation_before_admission_preserves_clean_worker_completion() {
+    let terminal = WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} };
+    assert!(terminal.is_terminal());
+    let cancelled =
+        Err(agents::WorkerProcessWaitError { outcome: None, error: WorkerError::Cancelled });
+    assert!(!worker_completion_failed(Some(&terminal), &cancelled));
+    let fenced = Err(agents::WorkerProcessWaitError {
+        outcome: None,
+        error: WorkerError::Lease(LeaseError::Fenced),
+    });
+    assert!(!worker_completion_failed(Some(&terminal), &fenced));
+    let refused = Err(agents::WorkerProcessWaitError {
+        outcome: None,
+        error: WorkerError::Lease(LeaseError::AuthorityRefused),
+    });
+    assert!(!worker_completion_failed(Some(&terminal), &refused));
+    let join_failed =
+        Err(agents::WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed });
+    assert!(worker_completion_failed(Some(&terminal), &join_failed));
+    assert!(worker_completion_failed(None, &cancelled));
+}
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }

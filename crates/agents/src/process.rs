@@ -122,6 +122,13 @@ pub struct OwnedProcess {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
 }
+#[derive(Debug, thiserror::Error)]
+#[error("worker process wait failed after {outcome:?}: {error}")]
+pub struct WorkerProcessWaitError {
+    pub outcome: Option<WorkerOutcome>,
+    #[source]
+    pub error: WorkerError,
+}
 impl OwnedProcess {
     pub fn id(&self) -> LeaseId {
         self.worker.id()
@@ -129,9 +136,16 @@ impl OwnedProcess {
     pub fn cancel(&self) {
         self.worker.cancel();
     }
-    pub async fn wait(&self) -> WorkerResult<WorkerOutcome> {
-        self.worker.wait().await?;
-        self.outcome.get().copied().ok_or(WorkerError::JoinFailed)
+    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError> {
+        let completion = self.worker.wait().await;
+        let outcome = self.outcome.get().copied();
+        match (completion, outcome) {
+            (Ok(()), Some(outcome)) => Ok(outcome),
+            (Ok(()), None) => {
+                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            }
+            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        }
     }
 }
 

@@ -18,6 +18,12 @@ pub enum WorkerError {
         cause: Box<WorkerError>,
         completion: Box<WorkerError>,
     },
+    #[error("owned worker failed ({cause}); advisory release also failed ({release})")]
+    ReleaseFailed {
+        #[source]
+        cause: Box<WorkerError>,
+        release: Box<WorkerError>,
+    },
 }
 
 pub type WorkerResult<T> = core::result::Result<T, WorkerError>;

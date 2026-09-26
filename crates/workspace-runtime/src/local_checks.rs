@@ -218,24 +218,41 @@ async fn execute_in_worktree(
             append_excerpt(&mut excerpt, text.as_str());
         }
     }
-    let status = match waited {
-        Ok(WorkerOutcome::Exited { code: 0 }) => LocalCheckStatus::Passed,
-        Ok(WorkerOutcome::Exited { code }) => {
-            LocalCheckStatus::Failed { exit_code: i32::from(code) }
+    let status = classify_wait(waited);
+    Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
+}
+
+pub fn classify_wait(
+    waited: Result<WorkerOutcome, agents::WorkerProcessWaitError>,
+) -> LocalCheckStatus {
+    let outcome = match waited {
+        Ok(outcome) => outcome,
+        Err(error) if worker_timed_out(&error.error) => return LocalCheckStatus::TimedOut,
+        Err(error) => {
+            eprintln!("local check worker completion: {error}");
+            match error.outcome {
+                Some(outcome) => outcome,
+                None => {
+                    return LocalCheckStatus::LaunchFailed {
+                        reason: bounded_reason(&error.error.to_string()),
+                    }
+                }
+            }
         }
-        Ok(WorkerOutcome::Signaled { signal }) => {
+    };
+    match outcome {
+        WorkerOutcome::Exited { code: 0 } => LocalCheckStatus::Passed,
+        WorkerOutcome::Exited { code } => LocalCheckStatus::Failed { exit_code: i32::from(code) },
+        WorkerOutcome::Signaled { signal } => {
             LocalCheckStatus::Failed { exit_code: -i32::from(signal.value()) }
         }
-        Ok(WorkerOutcome::Fenced {}) => {
+        WorkerOutcome::Fenced {} => {
             LocalCheckStatus::LaunchFailed { reason: WORKER_FAILURE.to_owned() }
         }
-        Ok(WorkerOutcome::LaunchFailed {}) => {
+        WorkerOutcome::LaunchFailed {} => {
             LocalCheckStatus::LaunchFailed { reason: WORKER_FAILURE.to_owned() }
         }
-        Err(error) if worker_timed_out(&error) => LocalCheckStatus::TimedOut,
-        Err(error) => LocalCheckStatus::LaunchFailed { reason: bounded_reason(&error.to_string()) },
-    };
-    Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
+    }
 }
 
 fn resolve_program(
@@ -312,6 +329,7 @@ fn worker_timed_out(error: &WorkerError) -> bool {
         WorkerError::StoppingFailed { cause, completion } => {
             worker_timed_out(cause) || worker_timed_out(completion)
         }
+        WorkerError::ReleaseFailed { cause, .. } => worker_timed_out(cause),
         _ => false,
     }
 }

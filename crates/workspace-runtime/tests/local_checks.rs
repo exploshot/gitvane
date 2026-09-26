@@ -3,9 +3,12 @@
 use std::fs;
 use std::path::Path;
 
+use agents::WorkerProcessWaitError;
 use git2::{IndexAddOption, Repository, Signature};
+use shared_errors::{Error, WorkerError};
+use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
-use workspace_runtime::local_checks::run_local_check_suite;
+use workspace_runtime::local_checks::{classify_wait, run_local_check_suite};
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -14,6 +17,8 @@ const MESSAGE: &str = "fixture";
 const FILE_NAME: &str = "tracked.txt";
 const FILE_CONTENT: &str = "unchanged\n";
 const WORKING_CONTENT: &str = "active checkout change\n";
+const ADVISORY_OPERATION: &str = "agent_lease_advisory";
+const NONZERO_EXIT: u8 = 7;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -130,6 +135,26 @@ async fn sleeping_check_times_out_and_cleans_its_worktree() {
     assert_eq!(run.checks[0].status, LocalCheckStatus::TimedOut);
     assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["slow".to_owned()] });
     fixture.assert_untouched_and_cleaned();
+}
+
+#[test]
+fn completed_check_keeps_exit_status_when_advisory_release_fails() {
+    let release_error = |outcome| {
+        let error = WorkerProcessWaitError {
+            outcome: Some(outcome),
+            error: WorkerError::Operation(Error::Repo {
+                operation: ADVISORY_OPERATION,
+                path: None,
+                detail: "release failed".to_owned(),
+            }),
+        };
+        classify_wait(Err(error))
+    };
+    assert_eq!(release_error(WorkerOutcome::Exited { code: 0 }), LocalCheckStatus::Passed);
+    assert_eq!(
+        release_error(WorkerOutcome::Exited { code: NONZERO_EXIT }),
+        LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) }
+    );
 }
 
 #[tokio::test]

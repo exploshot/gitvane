@@ -886,13 +886,10 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
-    let failed = terminal.is_none()
-        || matches!(
-            waited,
-            Err(WorkerError::StoppingFailed { .. }
-                | WorkerError::JoinFailed
-                | WorkerError::AlreadyObserved)
-        );
+    let failed = worker_completion_failed(terminal.as_ref(), &waited);
+    if let Err(error) = &waited {
+        eprintln!("remote worker completion: {error}");
+    }
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
     }
@@ -904,6 +901,23 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         },
         (None, _) => receipt.complete(true),
         _ => receipt.complete(false),
+    }
+}
+
+fn worker_completion_failed(
+    terminal: Option<&WorkerOutputUpdate>,
+    waited: &std::result::Result<
+        shared_types::remote_workers::WorkerOutcome,
+        agents::WorkerProcessWaitError,
+    >,
+) -> bool {
+    if terminal.is_none() {
+        return true;
+    }
+    match waited {
+        Ok(_) => false,
+        Err(error) if error.outcome.is_some() => false,
+        Err(error) => !agents::cancellation_refusal(&error.error),
     }
 }
 

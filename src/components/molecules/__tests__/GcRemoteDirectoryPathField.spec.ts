@@ -209,6 +209,28 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '/home' }))
   })
 
+  it('keeps the Browse listing when a typed path was queued before Browse', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce(ok('/home/ada', [{ name: 'home-project', kind: 'directory', isGitRepository: false }]))
+      .mockResolvedValueOnce(ok('/srv', [{ name: 'srv-project', kind: 'directory', isGitRepository: false }]))
+    const wrapper = mountField()
+    await wrapper.get('input').setValue('/srv/')
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await Promise.resolve()
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('home-project')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '~' }))
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('home-project')
+    expect(wrapper.text()).not.toContain('srv-project')
+  })
+
   it('cancels a different parent queued before returning to a cached parent', async () => {
     vi.useFakeTimers()
     mockCommands.listRemoteDirectory

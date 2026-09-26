@@ -5,9 +5,15 @@ pub(crate) use index_paths::{
 };
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::Read;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
+use rustix::fs::{
+    mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+};
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
@@ -15,7 +21,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{canonical_existing_repo_path, validated_path},
+    validation::{validated_index_entry_path, validated_path},
 };
 
 const CONFLICT_START: &[u8] = b"<<<<<<<";
@@ -23,6 +29,8 @@ const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
 const CONFLICT_DIVIDER: &[u8] = b"=======";
 const CONFLICT_END: &[u8] = b">>>>>>>";
 const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
+const CONFLICT_DIRECTORY_MODE: u32 = 0o777;
+const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -63,6 +71,7 @@ pub fn resolve_merge_conflicts(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
+        conflict_workdir_file(&repo, conflict, &resolution.path)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -77,14 +86,36 @@ pub fn resolve_merge_conflicts(
         }
     }
 
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    for resolution in &prepared {
-        checkout.path(literal_checkout_pathspec(&resolution.path));
+    if prepared.iter().any(|resolution| resolution.content.is_some()) {
+        let root = repo.workdir().ok_or_else(|| Error::Validation {
+            reason: "repository has no working directory".to_string(),
+        })?;
+        let checkout_directory = tempfile::Builder::new()
+            .prefix(CONFLICT_CHECKOUT_PREFIX)
+            .tempdir_in(root)
+            .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
+        let mut checkout = CheckoutBuilder::new();
+        checkout.force();
+        checkout.target_dir(checkout_directory.path());
+        for resolution in &prepared {
+            if resolution.content.is_some() {
+                checkout.path(literal_checkout_pathspec(&resolution.path));
+            }
+        }
+        repo.checkout_index(Some(&mut index), Some(&mut checkout))
+            .map_err(|err| git_err("checkout_index", err))?;
+        for resolution in &prepared {
+            if resolution.content.is_some() {
+                publish_conflict_path(&repo, checkout_directory.path(), &resolution.path)?;
+            }
+        }
     }
 
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))
-        .map_err(|err| git_err("checkout_index", err))?;
+    for resolution in &prepared {
+        if resolution.content.is_none() {
+            remove_conflict_path(&repo, &resolution.path)?;
+        }
+    }
 
     index.write().map_err(|err| git_err("index_write", err))
 }
@@ -114,7 +145,7 @@ fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
 fn conflict_file(repo: &Repository, conflict: IndexConflict) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
-    let hunks = workdir_conflict_hunks(repo, &path)?;
+    let hunks = workdir_conflict_hunks(repo, &conflict, &path)?;
     let ancestor = conflict_blob(repo, conflict.ancestor)?;
     let ours = conflict_blob(repo, conflict.our)?;
     let theirs = conflict_blob(repo, conflict.their)?;
@@ -224,12 +255,128 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
-fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let target = canonical_existing_repo_path(repo, path)?;
-
-    let content =
-        std::fs::read(&target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+fn workdir_conflict_hunks(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    path: &str,
+) -> Result<Vec<ConflictHunk>, Error> {
+    let Some(mut file) = conflict_workdir_file(repo, conflict, path)? else {
+        return Ok(Vec::new());
+    };
+    let mut content = Vec::new();
+    file.read_to_end(&mut content).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
     parse_conflict_hunks(&content, path)
+}
+
+fn conflict_workdir_file(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    path: &str,
+) -> Result<Option<std::fs::File>, Error> {
+    const SYMLINK_MODE: u32 = 0o120000;
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(None);
+    };
+    let info = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => info,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(err) => return Err(conflict_io_err(path, "inspect_conflict", err.into())),
+    };
+    let kind = FileType::from_raw_mode(info.st_mode);
+    if kind == FileType::Symlink
+        && [conflict.ancestor.as_ref(), conflict.our.as_ref(), conflict.their.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|entry| entry.mode == SYMLINK_MODE)
+    {
+        return Ok(None);
+    }
+    if kind != FileType::RegularFile {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file or index symlink"),
+        });
+    }
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| conflict_io_err(path, "open_conflict", err.into()))?;
+    let file = std::fs::File::from(descriptor);
+    if !file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.is_file() {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file"),
+        });
+    }
+    Ok(Some(file))
+}
+
+fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    validated_index_entry_path(repo, path)?;
+    let relative = validated_path(path)?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let root = root.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {err}"),
+    })?;
+    anchored_conflict_parent(&root, &relative, path, false)
+}
+
+fn anchored_conflict_parent(
+    root: &Path,
+    relative: &Path,
+    path: &str,
+    create: bool,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    let mut components = relative.components().peekable();
+    let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent = open(root, root_flags, Mode::empty())
+        .map_err(|err| conflict_io_err(path, "open_conflict_root", err.into()))?;
+    while let Some(component) = components.next() {
+        if components.peek().is_none() {
+            return Ok(Some((parent, component.as_os_str().to_os_string())));
+        }
+        let name = component.as_os_str();
+        parent = match openat(&parent, name, root_flags, Mode::empty()) {
+            Ok(directory) => directory,
+            Err(rustix::io::Errno::NOENT) if create => {
+                mkdirat(&parent, name, Mode::from_raw_mode(CONFLICT_DIRECTORY_MODE))
+                    .map_err(|err| conflict_io_err(path, "create_conflict_parent", err.into()))?;
+                openat(&parent, name, root_flags, Mode::empty())
+                    .map_err(|err| conflict_io_err(path, "open_conflict_parent", err.into()))?
+            }
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(err) => return Err(conflict_io_err(path, "open_conflict_parent", err.into())),
+        };
+    }
+    Err(conflict_error(path, "conflict path has no file name"))
+}
+
+fn publish_conflict_path(repo: &Repository, checkout_root: &Path, path: &str) -> Result<(), Error> {
+    let relative = validated_path(path)?;
+    let (source_parent, source_name) =
+        anchored_conflict_parent(checkout_root, &relative, path, false)?
+            .ok_or_else(|| conflict_error(path, "checkout did not create a parent directory"))?;
+    let destination_root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let (destination_parent, destination_name) =
+        anchored_conflict_parent(destination_root, &relative, path, true)?
+            .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+    renameat(&source_parent, &source_name, &destination_parent, &destination_name)
+        .map_err(|err| conflict_io_err(path, "publish_conflict", err.into()))
+}
+
+fn remove_conflict_path(repo: &Repository, path: &str) -> Result<(), Error> {
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(());
+    };
+    match unlinkat(&parent, &name, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(err) => Err(conflict_io_err(path, "remove_conflict", err.into())),
+    }
 }
 
 fn parse_conflict_hunks(content: &[u8], path: &str) -> Result<Vec<ConflictHunk>, Error> {
@@ -340,7 +487,7 @@ fn validate_resolution_paths(
 ) -> Result<(), Error> {
     let mut paths = HashSet::with_capacity(resolutions.len());
     for resolution in resolutions {
-        canonical_existing_repo_path(repo, &resolution.path)?;
+        validated_index_entry_path(repo, &resolution.path)?;
         if !paths.insert(&resolution.path) {
             return Err(conflict_error(&resolution.path, "duplicate conflict resolution path"));
         }

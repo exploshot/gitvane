@@ -95,6 +95,8 @@ pub(crate) fn validated_index_entry_path(repo: &Repository, path: &str) -> Resul
             reason: format!("path '{path}' resolves outside the repository root"),
         });
     }
+    reject_git_directory_path(repo, path, &canonical_ancestor)?;
+    reject_git_directory_path(repo, path, &target)?;
     Ok(target)
 }
 

@@ -185,6 +185,41 @@ fn branch_delete_refuses_the_checked_out_branch_like_git() {
 }
 
 #[test]
+fn branch_delete_refuses_a_branch_checked_out_in_a_linked_worktree_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let linked = fixture.temp.path().join("linked");
+        let added = Command::new("git")
+            .args(["worktree", "add", "-b", "occupied"])
+            .arg(&linked)
+            .arg("HEAD")
+            .current_dir(&fixture.path)
+            .output()
+            .unwrap();
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+        let linked_repo = git2::Repository::open(&linked).unwrap();
+        assert_eq!(linked_repo.head().unwrap().shorthand().unwrap(), "occupied");
+    }
+    let stock_result = Command::new("git")
+        .args(["branch", "-D", "occupied"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", "occupied", "--force"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("occupied"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
 fn branch_delete_of_an_unknown_branch_is_not_found() {
     let fixture = common::repository();
     let stock_result = Command::new("git")

@@ -156,7 +156,10 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             detail: UNMERGED_BRANCH.into(),
         });
     }
-    branch.delete().map_err(|err| git_err(DELETE, err))
+    branch.delete().map_err(|err| Error::BranchMutationRefused {
+        branch_name: request.branch_name.clone(),
+        detail: err.message().to_owned(),
+    })
 }
 
 pub(crate) fn branch_is_merged(

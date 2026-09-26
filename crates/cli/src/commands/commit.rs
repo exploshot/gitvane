@@ -79,8 +79,8 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) => outcome,
         _ => return Err(result_mismatch(COMMAND)),
     };
-    let text = views::commit(amend, outcome);
-    Output::new(COMMAND, &result, text)
+    let text = format!("{}{}", outcome.stdout, views::commit(amend, outcome));
+    Ok(Output::new(COMMAND, &result, text)?.with_stderr(outcome.stderr.clone()))
 }
 
 fn current_timestamp() -> Result<i64, Failure> {

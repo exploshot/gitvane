@@ -83,7 +83,11 @@ pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOut
         operation: RESET,
         detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
     })?;
-    Ok(CommitOutcome { commit_oid: entry.id_new().to_string() })
+    Ok(CommitOutcome {
+        commit_oid: entry.id_new().to_string(),
+        stdout: String::new(),
+        stderr: String::new(),
+    })
 }
 
 fn require_reset_success(output: &Output) -> Result<(), Error> {

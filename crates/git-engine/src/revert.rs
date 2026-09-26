@@ -121,7 +121,7 @@ fn run_revert(
         .peel_to_commit()
         .map_err(|err| git_err(REVERT, err))?
         .id();
-    Ok(CommitOutcome { commit_oid: oid.to_string() })
+    Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: String::new(), stderr: String::new() })
 }
 
 pub fn revert_commit_aborting_conflicts(
@@ -147,7 +147,7 @@ pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
         .peel_to_commit()
         .map_err(|err| git_err(REVERT, err))?
         .id();
-    Ok(CommitOutcome { commit_oid: oid.to_string() })
+    Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: String::new(), stderr: String::new() })
 }
 
 pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
@@ -160,7 +160,7 @@ pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
         .peel_to_commit()
         .map_err(|err| git_err(REVERT, err))?
         .id();
-    Ok(CommitOutcome { commit_oid: oid.to_string() })
+    Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: String::new(), stderr: String::new() })
 }
 
 fn require_identity(repo: &Repository, commit_oid: &str) -> Result<(), Error> {

@@ -15,6 +15,7 @@ const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
 const GIT: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const COMMIT: &str = "commit";
+const QUIET: &str = "--quiet";
 const AMEND: &str = "--amend";
 const NO_VERIFY: &str = "--no-verify";
 const MESSAGE_FLAG: &str = "-m";
@@ -105,7 +106,7 @@ fn write_commit(
     let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
     let date = git_date(&request.author);
     let mut command = Command::new(GIT);
-    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT);
+    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
     scrub_repository_location(&mut command, &repo)?;
     command.stdin(Stdio::null());
     match request.committer_date.as_deref() {
@@ -147,7 +148,11 @@ fn write_commit(
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
-    Ok(CommitOutcome { commit_oid: commit.id().to_string() })
+    Ok(CommitOutcome {
+        commit_oid: commit.id().to_string(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 fn git_date(signature: &Signature) -> String {

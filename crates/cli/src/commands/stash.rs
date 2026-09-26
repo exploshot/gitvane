@@ -64,26 +64,35 @@ pub enum StashCommand {
     List,
     #[command(about = SAVE_ABOUT)]
     Save {
-        #[arg(short, long, value_parser = crate::parse_text)]
+        #[arg(help = "Message for the new stash", short, long, value_parser = crate::parse_text)]
         message: Option<String>,
-        #[arg(long)]
+        #[arg(help = "Include untracked files in the stash", long)]
         include_untracked: bool,
     },
     #[command(about = APPLY_ABOUT)]
-    Apply { index: usize },
+    Apply {
+        #[arg(help = "Index of the stash to apply")]
+        index: usize,
+    },
     #[command(about = POP_ABOUT)]
-    Pop { index: usize },
+    Pop {
+        #[arg(help = "Index of the stash to apply and remove")]
+        index: usize,
+    },
     #[command(about = DROP_ABOUT)]
-    Drop { index: usize },
+    Drop {
+        #[arg(help = "Index of the stash to remove")]
+        index: usize,
+    },
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Stash index or object ID (defaults to latest)", value_parser = crate::parse_text)]
         entry: Option<String>,
-        #[arg(short, long)]
+        #[arg(help = "Show the stash as a patch", short, long)]
         patch: bool,
-        #[arg(long)]
+        #[arg(help = "Show changed-file statistics", long)]
         stat: bool,
-        #[arg(long)]
+        #[arg(help = "Include untracked files in the output", long)]
         include_untracked: bool,
     },
 }

@@ -40,16 +40,16 @@ pub enum LeaseCommand {
     List,
     #[command(about = TAKE_ABOUT)]
     Take {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Owner label for the lease", long, value_parser = crate::parse_text)]
         owner: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Task label for the lease", long, value_parser = crate::parse_text)]
         task: String,
-        #[arg(last = true, num_args = 1.., value_name = "COMMAND")]
+        #[arg(help = "Command to run while holding the lease", last = true, num_args = 1.., value_name = "COMMAND")]
         command: Vec<OsString>,
     },
     #[command(about = BREAK_ABOUT)]
     Break {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Lease ID to break", value_parser = crate::parse_text)]
         lease_id: String,
     },
 }

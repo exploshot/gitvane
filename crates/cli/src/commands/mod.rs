@@ -134,7 +134,7 @@ pub enum Command {
     },
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Revision to show", value_parser = crate::parse_text)]
         revision: String,
     },
     #[command(about = GRAPH_ABOUT)]
@@ -186,7 +186,7 @@ pub enum Command {
     },
     #[command(about = CHECKOUT_ABOUT)]
     Checkout {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Branch or revision to check out", value_parser = crate::parse_text)]
         revision: String,
     },
     #[command(about = TAG_ABOUT)]
@@ -238,31 +238,31 @@ pub enum Command {
     },
     #[command(about = FETCH_ABOUT)]
     Fetch {
-        #[arg(value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        #[arg(help = "Remote to fetch from", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: String,
-        #[arg(long)]
+        #[arg(help = "Remove stale remote-tracking references", long)]
         prune: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = PULL_ABOUT)]
     Pull {
-        #[arg(long)]
+        #[arg(help = "How to integrate fetched changes", long)]
         policy: transport::PullPolicyArg,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = PUSH_ABOUT)]
     Push {
-        #[arg(value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        #[arg(help = "Remote to push to", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Local branch to push or remote branch to delete", value_parser = crate::parse_text)]
         branch: String,
-        #[arg(long, conflicts_with = "delete")]
+        #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,
-        #[arg(long)]
+        #[arg(help = "Delete the branch on the remote", long)]
         delete: bool,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Require this remote branch tip before pushing", long, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
         #[command(flatten)]
         token: transport::TokenArgs,

@@ -21,18 +21,18 @@ pub enum TagCommand {
     List,
     #[command(about = DELETE_ABOUT)]
     Delete {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Tag to delete", value_parser = crate::parse_text)]
         name: String,
     },
     #[command(about = CREATE_ABOUT)]
     Create {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Name of the new tag", value_parser = crate::parse_text)]
         name: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = "Revision to tag (defaults to HEAD)", long, value_parser = crate::parse_text)]
         target: Option<String>,
-        #[arg(short, long, value_parser = crate::parse_text)]
+        #[arg(help = "Create an annotated tag with this message", short, long, value_parser = crate::parse_text)]
         message: Option<String>,
-        #[arg(short, long)]
+        #[arg(help = "Sign the annotated tag", short, long)]
         sign: bool,
     },
 }

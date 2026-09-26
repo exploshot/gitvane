@@ -35,12 +35,12 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, E
 pub enum ReviewCommand {
     #[command(about = DRAFT_ABOUT)]
     Draft {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(help = "JSON review draft request", long, value_name = "JSON", value_parser = crate::parse_text)]
         payload: String,
     },
     #[command(about = SUBMIT_ABOUT)]
     Submit {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(help = "JSON review submission request", long, value_name = "JSON", value_parser = crate::parse_text)]
         payload: String,
         #[command(flatten)]
         token: TokenArgs,

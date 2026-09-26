@@ -21,14 +21,14 @@ const SYNC_COMPLETE: &str = "pull request sync completed";
 pub enum PrCommand {
     #[command(about = LIST_ABOUT)]
     List {
-        #[arg(long, default_value_t = 0)]
+        #[arg(help = "Zero-based page of cached pull requests", long, default_value_t = 0)]
         page: u32,
-        #[arg(long, default_value_t = shared_types::MAX_PULL_REQUEST_PAGE_SIZE)]
+        #[arg(help = "Maximum pull requests in one page", long, default_value_t = shared_types::MAX_PULL_REQUEST_PAGE_SIZE)]
         limit: u32,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = "Local pull request ID to show", value_parser = crate::parse_text)]
         id: String,
     },
     #[command(about = SYNC_ABOUT)]

@@ -13,7 +13,7 @@ use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
 
 use crate::{
-    diff::{live_diff, selected_delta_index, selection_id},
+    diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     repository::{git_err, open_repository},
     validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
@@ -961,9 +961,9 @@ fn find_selection(
         let patch = Patch::from_diff(diff, file_index)
             .map_err(|err| staging_err("selection_patch", err))?;
         if let Some(mut patch) = patch {
-            let bytes = patch.to_buf().map_err(|err| staging_err("selection_patch_bytes", err))?;
+            let patch_oid = patch_identity(&mut patch)?;
             for hunk_index in 0..patch.num_hunks() {
-                if selection_id(snapshot, &bytes, hunk_index, staged)? == selection.id {
+                if selection_id(snapshot, &patch_oid, hunk_index, staged)? == selection.id {
                     return Ok((file_index, hunk_index));
                 }
             }

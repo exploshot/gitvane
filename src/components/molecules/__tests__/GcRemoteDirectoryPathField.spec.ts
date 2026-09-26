@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 
 import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
@@ -180,5 +180,40 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '/home' }))
+  })
+
+  it('shows only the new host listing when the previous host responds late', async () => {
+    let resolveOldHost: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOldHost = resolve }))
+      .mockResolvedValueOnce(ok('/home/new', [{ name: 'new-project', kind: 'directory', isGitRepository: false }]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await flushPromises()
+    resolveOldHost(ok('/home/old', [{ name: 'old-project', kind: 'directory', isGitRepository: false }]))
+    await flushPromises()
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ host: 'new-host', path: '~' }))
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('new-project')
+    expect(wrapper.text()).not.toContain('old-project')
+  })
+
+  it('cancels a queued old-host browse and displays a rejected new-host browse', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory.mockRejectedValueOnce(new Error('new host unavailable'))
+    const wrapper = mountField()
+    await wrapper.get('input').setValue('/home/')
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('new host unavailable')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'new-host', path: '/home' }))
   })
 })

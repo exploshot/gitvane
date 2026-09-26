@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
@@ -61,6 +61,20 @@ async function runList(path: string): Promise<void> {
 }
 
 const debouncedFetch = useDebouncedFn((path: string) => { void runList(path) }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates?.port], () => {
+  debouncedFetch.cancel()
+  lastRequestedParent = null
+  highlightedIndex.value = -1
+  browser.reset()
+  if (!panelOpen.value) return
+  const split = splitRemoteDirectoryPath(props.modelValue)
+  if (!browsable.value || split === null) {
+    panelOpen.value = false
+    return
+  }
+  void runList(split.parent)
+}, { flush: 'sync' })
 
 async function openBrowse(): Promise<void> {
   if (!browsable.value) return

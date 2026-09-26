@@ -12,6 +12,10 @@ const MIN_DISTINCT_HUNKS = 2
 const PURGE_BACKUP_ROOT = 'refs/gitvane/purge'
 const RESOLVED_REBASE = 'resolved replay\n'
 const RESOLVED_MERGE = 'resolved merge\n'
+const RESOLVED_DIRECT_MERGE = 'resolved direct merge\n'
+const DIRECT_MERGE_FILE = 'direct-merge.txt'
+const DIRECT_MERGE_SIDE = 'direct-merge-side'
+const MERGE_COMMIT_OID_COUNT = 3
 
 async function git(...args) {
   const { stdout } = await exec('git', ['-C', repo, ...args])
@@ -245,11 +249,44 @@ describe('real binary repository workflow', () => {
     await complete.waitForEnabled()
     await complete.click()
     await browser.waitUntil(async () => (await git('rev-parse', 'HEAD')).trim() !== ours)
-    assert.equal((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ').length, 3)
+    assert.equal((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ').length, MERGE_COMMIT_OID_COUNT)
     assert.equal((await git('rev-parse', 'HEAD^1')).trim(), ours)
     assert.equal((await git('rev-parse', 'HEAD^2')).trim(), theirs)
     assert.equal((await git('rev-parse', `refs/heads/${branch}`)).trim(), (await git('rev-parse', 'HEAD')).trim())
     assert.equal((await git('show', 'HEAD:merge.txt')).trim(), RESOLVED_MERGE.trim())
+    await assert.rejects(git('rev-parse', '-q', '--verify', 'MERGE_HEAD'))
+    await cleanIndexAndWorktree()
+  })
+
+  it('resolves an active repository merge without branch integration admission', async () => {
+    const base = await commitFile(DIRECT_MERGE_FILE, 'base\n', 'Direct merge base')
+    const branch = (await git('symbolic-ref', '--short', 'HEAD')).trim()
+    await git('branch', DIRECT_MERGE_SIDE, base)
+    const ours = await commitFile(DIRECT_MERGE_FILE, 'ours\n', 'Direct merge ours')
+    await git('checkout', DIRECT_MERGE_SIDE)
+    const theirs = await commitFile(DIRECT_MERGE_FILE, 'theirs\n', 'Direct merge theirs')
+    await git('checkout', branch)
+    await assert.rejects(git('merge', '--no-ff', DIRECT_MERGE_SIDE))
+    assert.equal((await git('rev-parse', 'HEAD')).trim(), ours)
+    assert.equal((await git('rev-parse', 'MERGE_HEAD')).trim(), theirs)
+    assert.ok((await git('ls-files', '-u')).includes(DIRECT_MERGE_FILE))
+
+    await browser.$('[data-ui="repo.refresh"]').click()
+    await openSurface('conflicts')
+    assert.equal(await browser.$('[data-integration-continue-merge]').isExisting(), false)
+    await resolveBuffer(RESOLVED_DIRECT_MERGE)
+    assert.equal((await git('ls-files', '-u')).trim(), '')
+    assert.equal((await git('show', `:${DIRECT_MERGE_FILE}`)).trim(), RESOLVED_DIRECT_MERGE.trim())
+    assert.equal(await readFile(join(repo, DIRECT_MERGE_FILE), 'utf8'), RESOLVED_DIRECT_MERGE)
+    assert.equal((await git('rev-parse', 'HEAD')).trim(), ours)
+    assert.equal((await git('rev-parse', 'MERGE_HEAD')).trim(), theirs)
+
+    await git('commit', '--no-edit')
+    assert.equal((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ').length, MERGE_COMMIT_OID_COUNT)
+    assert.equal((await git('rev-parse', 'HEAD^1')).trim(), ours)
+    assert.equal((await git('rev-parse', 'HEAD^2')).trim(), theirs)
+    assert.equal((await git('rev-parse', `refs/heads/${branch}`)).trim(), (await git('rev-parse', 'HEAD')).trim())
+    assert.equal((await git('show', `HEAD:${DIRECT_MERGE_FILE}`)).trim(), RESOLVED_DIRECT_MERGE.trim())
     await assert.rejects(git('rev-parse', '-q', '--verify', 'MERGE_HEAD'))
     await cleanIndexAndWorktree()
   })

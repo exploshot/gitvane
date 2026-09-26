@@ -628,13 +628,17 @@ fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> 
         return Ok(());
     };
     let mut reflog = repo.reflog("refs/stash").map_err(|error| git_err(OPERATION, error))?;
-    let old_entry = reflog
+    let mut removed = false;
+    while let Some(index) = reflog
         .iter()
         .enumerate()
         .find(|(index, entry)| *index > EMPTY && change.old_oid == entry.id_new().to_string())
-        .map(|(index, _)| index);
-    if let Some(index) = old_entry {
+        .map(|(index, _)| index)
+    {
         reflog.remove(index, true).map_err(|error| git_err(OPERATION, error))?;
+        removed = true;
+    }
+    if removed {
         reflog.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(())
@@ -1495,16 +1499,15 @@ fn gitignore_pattern(path: &[u8]) -> Result<String, Error> {
         return Err(refused("gitignore cannot represent a newline in an exact path"));
     }
     let mut escaped = String::new();
-    for character in value.chars() {
+    let trailing_start = value.trim_end_matches(' ').len();
+    for (position, character) in value.char_indices() {
+        if character == ' ' && position >= trailing_start {
+            escaped.push('\\');
+        }
         if matches!(character, '\\' | '*' | '?' | '[' | ']' | '#' | '!') {
             escaped.push('\\');
         }
         escaped.push(character);
-    }
-    let trailing_spaces = value.chars().rev().take_while(|character| *character == ' ').count();
-    for _ in 0..trailing_spaces {
-        let position = escaped.len() - ONE;
-        escaped.insert(position, '\\');
     }
     Ok(escaped)
 }

@@ -749,6 +749,54 @@ fn finalize_preserves_earlier_unaffected_stash_entries() {
 }
 
 #[test]
+fn finalize_removes_every_repeated_rewritten_stash_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"base").unwrap();
+    git(path, &["add", "safe"]);
+    git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["stash", "push", "-u", "-m", "purged"]);
+    let old_stash = git(path, &["rev-parse", "refs/stash"]);
+    let old_blob = git(path, &["rev-parse", "refs/stash^3:.env"]);
+    let repo = git2::Repository::open(path).unwrap();
+    let mut reflog = repo.reflog("refs/stash").unwrap();
+    let oid = git2::Oid::from_str(&old_stash).unwrap();
+    let signature = repo.signature().unwrap();
+    reflog.append(oid, &signature, Some("repeated stash")).unwrap();
+    reflog.append(oid, &signature, Some("repeated stash")).unwrap();
+    reflog.write().unwrap();
+    assert_eq!(
+        git(path, &["stash", "list", "--format=%H"])
+            .lines()
+            .filter(|entry| *entry == old_stash)
+            .count(),
+        3
+    );
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(path, &request).unwrap();
+    finalize_history_purge(path, &report.purge_id).unwrap();
+    assert!(!git(path, &["stash", "list", "--format=%H"]).lines().any(|entry| entry == old_stash));
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["cat-file", "-e", &old_blob])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
 fn finalize_refuses_when_an_excluded_remote_ref_keeps_the_purged_blob() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -873,6 +921,36 @@ fn appended_ignore_rule_preserves_a_trailing_space_in_the_filename() {
         .arg("-C")
         .arg(path)
         .args(["check-ignore", "-q", "secret "])
+        .status()
+        .unwrap();
+    assert!(ignored.success());
+}
+
+#[test]
+fn appended_ignore_rule_preserves_two_trailing_spaces_in_the_filename() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("secret  "), b"secret").unwrap();
+    fs::write(path.join("safe"), b"safe").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret  ".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+    purge_history(path, &request).unwrap();
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \\ \n");
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["check-ignore", "-q", "secret  "])
         .status()
         .unwrap();
     assert!(ignored.success());

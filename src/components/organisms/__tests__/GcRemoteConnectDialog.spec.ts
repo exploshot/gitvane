@@ -528,6 +528,28 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
   })
 
+  it('grants the resolved SSH destination shown in the approval dialog', async () => {
+    const resolved = { ...CONSENT_REQUEST, host: 'server-a.example.test', user: 'operator', port: 2222 }
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: resolved })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: {
+        schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
+        artifacts: resolved.artifacts, grantedAtUnixSeconds: 1_700_000_000,
+      },
+    })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({
+      schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
+    })
+  })
+
   it('declining calls no grant, connects nothing further and returns to the dialog', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()

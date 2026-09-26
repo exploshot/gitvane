@@ -1,6 +1,5 @@
 use crate::VerifiedDaemonArtifact;
 use shared_errors::RemoteConnectError as Error;
-use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
@@ -31,16 +30,4 @@ pub fn daemon_deployment_consent_request(
         described.push(RemoteConsentArtifact::from_manifest(artifact.manifest())?);
     }
     RemoteDeploymentConsentRequest::new(target, described)
-}
-
-pub(crate) fn intent_consent_request(
-    intent: &RemoteConnectIntent,
-    artifacts: &[Arc<VerifiedDaemonArtifact>],
-) -> Result<RemoteDeploymentConsentRequest> {
-    let target = RemoteDeploymentTarget::new(
-        intent.host().to_owned(),
-        intent.user().map(str::to_owned),
-        intent.port(),
-    )?;
-    daemon_deployment_consent_request(target, artifacts)
 }

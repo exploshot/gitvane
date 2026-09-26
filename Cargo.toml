@@ -54,6 +54,7 @@ keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sy
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "=2.2.2"
 tauri-plugin-mcp-bridge = "=0.13.0"
+tauri-plugin-wdio-webdriver = "=1.3.0"
 tauri-build = { version = "2", features = [] }
 specta = { version = "2.0.0-rc.20", features = ["derive", "serde"] }
 specta-typescript = "0.0.7"

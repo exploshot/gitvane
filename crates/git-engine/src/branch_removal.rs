@@ -179,10 +179,12 @@ pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchR
     let mut latest: Option<(u128, Oid)> = None;
     for reference in references {
         let reference = reference.map_err(|err| git_err(UNDO_OPERATION, err))?;
+        let sequence = backup_sequence(&reference, &scope)?;
         let ref_name = resolved_ref_name(&reference)?;
-        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
-        let Ok(sequence) = suffix.parse::<u128>() else { continue };
-        let Some(target) = reference.target() else { continue };
+        let target = reference.target().ok_or_else(|| Error::GitRefNotFound {
+            operation: UNDO_OPERATION,
+            git_ref: ref_name,
+        })?;
         let is_newer = match latest {
             Some((newest, _)) => sequence > newest,
             None => true,
@@ -259,9 +261,7 @@ fn next_backup_sequence(repository: &Repository, branch_name: &str) -> Result<u1
     let mut highest: Option<u128> = None;
     for reference in references {
         let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
-        let ref_name = resolved_ref_name(&reference)?;
-        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
-        let Ok(sequence) = suffix.parse::<u128>() else { continue };
+        let sequence = backup_sequence(&reference, &scope)?;
         highest = Some(match highest {
             Some(current) => current.max(sequence),
             None => sequence,
@@ -282,9 +282,7 @@ fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(
     let mut backups: Vec<(u128, Reference<'_>)> = Vec::new();
     for reference in references {
         let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
-        let ref_name = resolved_ref_name(&reference)?;
-        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
-        let Ok(sequence) = suffix.parse::<u128>() else { continue };
+        let sequence = backup_sequence(&reference, &scope)?;
         backups.push((sequence, reference));
     }
     backups.sort_by_key(|left| std::cmp::Reverse(left.0));
@@ -300,6 +298,16 @@ fn backup_scope(branch_name: &str) -> String {
 
 fn backup_ref_name(branch_name: &str, sequence: u128) -> String {
     format!("{}{sequence}", backup_scope(branch_name))
+}
+
+fn backup_sequence(reference: &Reference<'_>, scope: &str) -> Result<u128, Error> {
+    let ref_name = resolved_ref_name(reference)?;
+    let suffix = ref_name
+        .strip_prefix(scope)
+        .ok_or_else(|| Error::Validation { reason: BACKUP_REF_NAME_INVALID.to_string() })?;
+    suffix
+        .parse::<u128>()
+        .map_err(|source| Error::BranchRemovalBackupRefMalformed { ref_name, source })
 }
 
 fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {

@@ -76,6 +76,18 @@ const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
 const SLOW_GRAPH_PARENT_SECONDS: u64 = 10;
+const RANDOM_GRAPH_HISTORY_COUNT: usize = 366;
+const RANDOM_GRAPH_COMMITS: usize = 12;
+const RANDOM_GRAPH_FIRST_SEED: u64 = 1;
+const RANDOM_GRAPH_MULTIPLIER: u64 = 6_364_136_223_846_793_005;
+const RANDOM_GRAPH_INCREMENT: u64 = 1_442_695_040_888_963_407;
+const RANDOM_GRAPH_MERGE_STEP: usize = 4;
+const RANDOM_GRAPH_OCTOPUS_STEP: usize = 7;
+const RANDOM_GRAPH_DATE_OFFSET: i64 = 20;
+const RANDOM_GRAPH_MERGE_PARENTS: usize = 2;
+const RANDOM_GRAPH_OCTOPUS_PARENTS: usize = 3;
+const RANDOM_GRAPH_EXTRA_PARENT_MODULUS: u64 = 3;
+const RANDOM_GRAPH_DATE_SKEW_INTERVAL: usize = 3;
 
 struct Fixture {
     directory: TempDir,
@@ -119,6 +131,118 @@ impl Fixture {
     fn session(&self, limits: GraphPageLimits) -> GraphPageSession {
         GraphPageSession::capture(self.path(), limits, || Ok(())).unwrap()
     }
+}
+
+fn next_graph_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_mul(RANDOM_GRAPH_MULTIPLIER).wrapping_add(RANDOM_GRAPH_INCREMENT);
+    *state
+}
+
+#[test]
+fn random_graph_text_matches_stock_git() {
+    let mut histories = 0;
+    let mut merges = 0;
+    let mut octopus_merges = 0;
+    let mut multi_tip_histories = 0;
+    let mut skewed_dates = 0;
+    for seed in RANDOM_GRAPH_FIRST_SEED..RANDOM_GRAPH_FIRST_SEED + RANDOM_GRAPH_HISTORY_COUNT as u64
+    {
+        let fixture = Fixture::new();
+        let mut state = seed;
+        let mut commits = Vec::new();
+        for index in 0..RANDOM_GRAPH_COMMITS {
+            let mut parents = Vec::new();
+            if index == RANDOM_GRAPH_MERGE_STEP {
+                parents.extend([commits[index - 1], commits[0]]);
+            } else if index == RANDOM_GRAPH_OCTOPUS_STEP {
+                parents.extend([commits[index - 1], commits[index / 2], commits[0]]);
+            } else if !commits.is_empty() {
+                parents.push(commits[(next_graph_random(&mut state) as usize) % commits.len()]);
+                if next_graph_random(&mut state) % RANDOM_GRAPH_EXTRA_PARENT_MODULUS == 0 {
+                    let candidate =
+                        commits[(next_graph_random(&mut state) as usize) % commits.len()];
+                    if !parents.contains(&candidate) {
+                        parents.push(candidate);
+                    }
+                }
+            }
+            merges += usize::from(parents.len() >= RANDOM_GRAPH_MERGE_PARENTS);
+            octopus_merges += usize::from(parents.len() >= RANDOM_GRAPH_OCTOPUS_PARENTS);
+            let time = if index.is_multiple_of(RANDOM_GRAPH_DATE_SKEW_INTERVAL) {
+                skewed_dates += 1;
+                index as i64 - RANDOM_GRAPH_DATE_OFFSET
+            } else {
+                index as i64
+            };
+            commits.push(fixture.commit(time, &parents, &format!("random {seed} {index}")));
+        }
+        let main = commits[RANDOM_GRAPH_COMMITS - 1];
+        let side_parent =
+            commits[(next_graph_random(&mut state) as usize) % (RANDOM_GRAPH_COMMITS - 1)];
+        let side = fixture.commit(
+            RANDOM_GRAPH_COMMITS as i64 - RANDOM_GRAPH_DATE_OFFSET,
+            &[side_parent],
+            &format!("side {seed}"),
+        );
+        fixture.tip("refs/heads/main", main);
+        fixture.tip("refs/heads/side", side);
+        let case = LogCase::tips(&[main, side], &[], None, 0);
+        multi_tip_histories += 1;
+        let expected_commits =
+            git_log_output(&fixture, &["--format=%H", "--topo-order"], &case).lines().count();
+        assert!(expected_commits > 0);
+        let case = LogCase { commits: expected_commits, ..case };
+        for oneline in [false, true] {
+            let mut flags = vec!["--graph", "--no-decorate", "--topo-order"];
+            if oneline {
+                flags.push("--oneline");
+            }
+            let expected = git_log_output(&fixture, &flags, &case);
+            let (shas, actual) =
+                page_log(&fixture, &case, true, oneline, expected_commits as u32, true);
+            assert_eq!(shas.len(), expected_commits);
+            assert_eq!(actual, expected, "seed={seed} oneline={oneline}");
+        }
+        histories += 1;
+    }
+    assert_eq!(histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(octopus_merges >= RANDOM_GRAPH_HISTORY_COUNT);
+    assert_eq!(multi_tip_histories, RANDOM_GRAPH_HISTORY_COUNT);
+    assert!(skewed_dates >= RANDOM_GRAPH_HISTORY_COUNT);
+}
+
+#[test]
+fn graph_root_on_left_collapses_the_right_lane_like_stock_git() {
+    const EXPECTED_COMMITS: usize = 3;
+    let fixture = Fixture::new();
+    let left_root = fixture.commit(4, &[], "left root");
+    let right_root = fixture.commit(2, &[], "right root");
+    let right_tip = fixture.commit(3, &[right_root], "right tip");
+    fixture.tip("refs/heads/left", left_root);
+    fixture.tip("refs/heads/right", right_tip);
+    assert_paged_log_matches_unpaged(
+        &fixture,
+        &LogCase::tips(&[left_root, right_tip], &[], None, EXPECTED_COMMITS),
+    );
+}
+
+#[test]
+fn graph_root_on_right_does_not_collapse_the_left_lane() {
+    const EXPECTED_COMMITS: usize = 3;
+    let fixture = Fixture::new();
+    let left_root = fixture.commit(2, &[], "left root");
+    let left_tip = fixture.commit(5, &[left_root], "left tip");
+    let right_root = fixture.commit(4, &[], "right root");
+    fixture.tip("refs/heads/left", left_tip);
+    fixture.tip("refs/heads/right", right_root);
+    let case = LogCase::tips(&[left_tip, right_root], &[], None, EXPECTED_COMMITS);
+    let order = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case);
+    assert_eq!(
+        order.lines().map(str::to_owned).collect::<Vec<_>>(),
+        vec![left_tip.to_string(), right_root.to_string(), left_root.to_string()]
+    );
+    assert_paged_log_matches_unpaged(&fixture, &case);
 }
 
 fn collect_pages(
@@ -4647,8 +4771,30 @@ fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
 
 #[cfg(unix)]
 #[test]
+fn nested_ambiguous_roots_exclude_the_shared_unmatched_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "graph_pages::nested_ambiguous_unmatched_chain_worker", "--nocapture"])
+        .env("GV_NESTED_UNMATCHED_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_NESTED_UNMATCHED_CHAIN_WORKER", BOB, true);
+}
+
+#[cfg(unix)]
+#[test]
 fn ambiguous_unmatched_chain_worker() {
-    ambiguous_shared_chain_worker("GV_UNMATCHED_CHAIN_WORKER", BOB);
+    ambiguous_shared_chain_worker("GV_UNMATCHED_CHAIN_WORKER", BOB, false);
 }
 
 #[cfg(unix)]
@@ -4676,11 +4822,11 @@ fn ambiguous_roots_exclude_the_shared_matching_chain() {
 #[cfg(unix)]
 #[test]
 fn ambiguous_matching_chain_worker() {
-    ambiguous_shared_chain_worker("GV_MATCHING_CHAIN_WORKER", ALICE);
+    ambiguous_shared_chain_worker("GV_MATCHING_CHAIN_WORKER", ALICE, false);
 }
 
 #[cfg(unix)]
-fn ambiguous_shared_chain_worker(worker: &str, base_author: &str) {
+fn ambiguous_shared_chain_worker(worker: &str, base_author: &str, nested_root: bool) {
     use std::os::unix::fs::PermissionsExt;
 
     if std::env::var(worker).as_deref() != Ok("1") {
@@ -4694,15 +4840,25 @@ fn ambiguous_shared_chain_worker(worker: &str, base_author: &str) {
     }
     let mut tips = Vec::new();
     let mut merges = Vec::new();
+    let mut roots = Vec::new();
     for index in 0..UNMATCHED_SHARED_ROOTS {
         let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
         let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
         let nested = fixture.commit_as(3, &[left, chain_tip], &format!("nested {index}"), BOB);
         let merge = fixture.commit_as(4, &[nested, right], &format!("merge {index}"), BOB);
         merges.push(merge);
-        tips.push(fixture.commit_as(5, &[merge], &format!("tip {index}"), ALICE));
+        let root = if nested_root {
+            fixture.commit_as(5, &[merge], &format!("outer {index}"), BOB)
+        } else {
+            merge
+        };
+        roots.push(root);
+        tips.push(fixture.commit_as(6, &[root], &format!("tip {index}"), ALICE));
     }
-    assert_eq!((tips.len(), merges.len()), (UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS));
+    assert_eq!(
+        (tips.len(), merges.len(), roots.len()),
+        (UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS)
+    );
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
@@ -4717,7 +4873,7 @@ fn ambiguous_shared_chain_worker(worker: &str, base_author: &str) {
     );
     assert_eq!(page.nodes.len(), UNMATCHED_SHARED_ROOTS);
     let mut expected_page = page.clone();
-    for (tip, merge) in tips.iter().zip(&merges) {
+    for ((tip, merge), root) in tips.iter().zip(&merges).zip(&roots) {
         let output = Command::new("git")
             .args([
                 "-C",
@@ -4732,7 +4888,7 @@ fn ambiguous_shared_chain_worker(worker: &str, base_author: &str) {
             .unwrap();
         assert!(output.status.success());
         let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
-        assert_eq!(node.parents, vec![merge.to_string()]);
+        assert_eq!(node.parents, vec![root.to_string()]);
         node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
     }
     let expected = git_engine::render_graph_page(

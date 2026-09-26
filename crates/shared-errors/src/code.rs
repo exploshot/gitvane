@@ -77,6 +77,7 @@ macro_rules! define_error_codes {
 define_error_codes! {
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
+    Error::HistoryPurgeMalformedRemoteRef { .. } => "history_purge_malformed_remote_ref", InvalidInput,
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
@@ -122,6 +123,7 @@ define_error_codes! {
     Error::Repo { .. } => "repo", Internal,
     Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
     Error::Git { .. } => "git", Internal,
+    Error::BranchRemovalBackupRefMalformed { .. } => "branch_removal_backup_ref_malformed", InvalidInput,
     Error::GitExit { .. } => "git_exit", Internal,
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,
     Error::StructuralHelperCleanup { .. } => "structural_helper_cleanup", Internal,

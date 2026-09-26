@@ -42,6 +42,8 @@ const RETENTION_ROUNDS: usize = BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH + 1;
 const NO_DELAY_BRANCH: &str = "wip/no-delay";
 const BACKUP_COLLISION_BRANCH: &str = "wip/backup-collision";
 const BACKUP_LOCK_BRANCH: &str = "wip/backup-lock";
+const MALFORMED_BACKUP_BRANCH: &str = "wip/malformed-backup";
+const MALFORMED_BACKUP_SUFFIX: &str = "not-a-sequence";
 const MAX_BACKUP_SEQUENCE: u128 = u128::MAX;
 const FIRST_BACKUP_SEQUENCE: u128 = 0;
 const PROBE_BACKUP_SEQUENCE: u128 = 1;
@@ -324,6 +326,44 @@ fn seed_backup_ref(repo: &Repository, branch_name: &str, sequence: u128, tip: Oi
     let ref_name = backup_ref_name_for(branch_name, sequence);
     repo.reference(&ref_name, tip, false, SEEDED_BACKUP_MESSAGE).unwrap();
     ref_name
+}
+
+fn seed_malformed_backup_ref(repo: &Repository, branch_name: &str, tip: Oid) -> String {
+    let ref_name =
+        format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/{MALFORMED_BACKUP_SUFFIX}");
+    repo.reference(&ref_name, tip, false, SEEDED_BACKUP_MESSAGE).unwrap();
+    ref_name
+}
+
+#[test]
+fn undo_refuses_a_malformed_backup_ref() {
+    let scratch = init_repo("removal-malformed-backup-undo");
+    let tip = root_commit(&scratch.repo);
+    checkout_main(&scratch, tip);
+    let ref_name = seed_malformed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
+
+    let error = undo_branch_removal(scratch.path(), MALFORMED_BACKUP_BRANCH).unwrap_err();
+    assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
+    assert!(error.to_string().contains(&ref_name));
+}
+
+#[test]
+fn removal_refuses_a_malformed_backup_ref_before_deleting_the_branch() {
+    let scratch = init_repo("removal-malformed-backup-removal");
+    let tip = root_commit(&scratch.repo);
+    checkout_main(&scratch, tip);
+    set_branch(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
+    let ref_name = seed_malformed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(MALFORMED_BACKUP_BRANCH, tip, landed_verdict(tip)),
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
+    assert!(error.to_string().contains(&ref_name));
+    assert!(scratch.repo.find_branch(MALFORMED_BACKUP_BRANCH, git2::BranchType::Local).is_ok());
 }
 
 fn assert_backup_glob_populates(repo: &Repository, branch_name: &str, tip: Oid) {

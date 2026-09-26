@@ -54,6 +54,8 @@ const SANITIZE_FIXTURE: &str = "remotes-sanitize";
 const USERINFO_FIXTURE: &str = "remotes-userinfo";
 const FETCH_DESTINATION_FIXTURE: &str = "remotes-fetch-destination";
 const UPSTREAM: &str = "upstream";
+const AMBIGUOUS_REMOTE: &str = "ambiguous";
+const AMBIGUOUS_REMOTE_FETCH_KEY: &str = "remote.ambiguous.fetch";
 const REMOTE_USERNAME: &str = "s3cretuser";
 const REMOTE_TOKEN: &str = "t0kenvalue";
 const USERINFO_REMOTE_URL: &str = "https://s3cretuser:t0kenvalue@example.test/org/repo.git";
@@ -223,6 +225,21 @@ fn tracking_snapshot_refuses_non_tracking_references_and_missing_selected_remote
         capture_remote_tracking_snapshot(missing_identity.to_str().unwrap(), TRACKING_REF).unwrap(),
         RemoteTrackingSnapshotOutcome::MissingRemote,
     );
+}
+
+#[test]
+fn tracking_snapshot_propagates_ambiguous_remote_name_failure() {
+    let fixture = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    let identity = git_engine::repository_identity(repo_path(&fixture)).unwrap();
+    let remote_path = fixture.remote.path().to_str().unwrap();
+    fixture.local.remote(AMBIGUOUS_REMOTE, remote_path).unwrap();
+    fixture.local.config().unwrap().set_str(AMBIGUOUS_REMOTE_FETCH_KEY, FETCH_REFSPEC).unwrap();
+    let lookup_error = fixture.local.branch_remote_name(TRACKING_REF).unwrap_err();
+    assert_eq!(lookup_error.code(), git2::ErrorCode::Ambiguous);
+
+    let error =
+        capture_remote_tracking_snapshot(identity.to_str().unwrap(), TRACKING_REF).unwrap_err();
+    assert!(matches!(error, Error::Git { operation: "remote_tracking_snapshot", .. }));
 }
 
 #[test]

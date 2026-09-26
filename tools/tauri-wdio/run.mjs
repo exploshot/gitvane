@@ -1,0 +1,46 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
+
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'gitvane-wdio-'))
+const fixture = join(fixtureRoot, 'repo')
+const FIXTURE_LINE_COUNT = 40
+const FIRST_HUNK_LINE = 1
+const SECOND_HUNK_LINE = 38
+const lines = Array.from({ length: FIXTURE_LINE_COUNT }, (_, index) => `line ${index + 1}`)
+
+function run(command, args, env = process.env) {
+  return new Promise((resolveRun, reject) => {
+    const child = spawn(command, args, { env, stdio: 'inherit' })
+    child.on('error', reject)
+    child.on('exit', (code, signal) => {
+      if (code === 0) resolveRun()
+      else reject(new Error(`${command} exited with ${code ?? signal}`))
+    })
+  })
+}
+
+try {
+  await run('git', ['init', fixture])
+  await run('git', ['-C', fixture, 'config', 'user.name', 'GitVane E2E'])
+  await run('git', ['-C', fixture, 'config', 'user.email', 'gitvane-e2e@example.invalid'])
+  await writeFile(join(fixture, 'story.txt'), `${lines.join('\n')}\n`)
+  await run('git', ['-C', fixture, 'add', 'story.txt'])
+  await run('git', ['-C', fixture, 'commit', '-m', 'Initial fixture'])
+  lines[FIRST_HUNK_LINE] = 'first hunk'
+  lines[SECOND_HUNK_LINE] = 'second hunk'
+  await writeFile(join(fixture, 'story.txt'), `${lines.join('\n')}\n`)
+  const env = {
+    ...process.env,
+    HOME: fixtureRoot,
+    GITVANE_E2E_REPOSITORY_PATH: fixture,
+    XDG_CONFIG_HOME: join(fixtureRoot, 'config'),
+    XDG_DATA_HOME: join(fixtureRoot, 'data'),
+    XDG_CACHE_HOME: join(fixtureRoot, 'cache'),
+  }
+  await run(process.execPath, [resolve('node_modules/@wdio/cli/bin/wdio.js'),
+    'run', resolve('wdio.conf.mjs')], env)
+} finally {
+  await rm(fixtureRoot, { recursive: true, force: true })
+}

@@ -7,7 +7,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{ObjectType, Oid, Repository, RepositoryState, Sort, Status, StatusOptions};
+use git2::{
+    ObjectType, Oid, Reference, ReferenceType, Repository, RepositoryState, Sort, Status,
+    StatusOptions,
+};
 use regex::bytes::Regex;
 use shared_errors::Error;
 use shared_types::history_purge::{
@@ -1613,6 +1616,10 @@ fn gitignore_pattern(path: &[u8]) -> Result<String, Error> {
     Ok(escaped)
 }
 
+fn is_symbolic_remote_alias(reference: &Reference<'_>) -> bool {
+    reference.kind() == Some(ReferenceType::Symbolic)
+}
+
 fn remote_refs_containing(
     repo: &Repository,
     request: &PurgeRequest,
@@ -1627,17 +1634,17 @@ fn remote_refs_containing(
     {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        let remainder = name
-            .strip_prefix("refs/remotes/")
-            .ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
-        let (remote, branch) = remainder
-            .split_once('/')
-            .ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
+        let malformed = || Error::HistoryPurgeMalformedRemoteRef { ref_name: name.to_owned() };
+        let remainder = name.strip_prefix("refs/remotes/").ok_or_else(malformed)?;
+        let (remote, branch) = remainder.split_once('/').ok_or_else(malformed)?;
         if remote.is_empty() || branch.is_empty() {
-            return Err(refused(format!("invalid remote ref {name}")));
+            return Err(malformed());
         }
-        let oid =
-            reference.target().ok_or_else(|| refused(format!("invalid remote ref {name}")))?;
+        if is_symbolic_remote_alias(&reference) {
+            continue;
+        }
+        let resolved = reference.resolve().map_err(|error| git_err(OPERATION, error))?;
+        let oid = resolved.target().ok_or_else(malformed)?;
         let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
         walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
         let mut affected = false;

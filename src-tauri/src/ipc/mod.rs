@@ -2112,6 +2112,38 @@ pub async fn open_repository(
     app: tauri::AppHandle,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<RepositoryEndpoint>, IpcError> {
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let fixture_path = std::env::var_os("GITVANE_E2E_REPOSITORY_PATH");
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let path = if let Some(path) = fixture_path {
+        Some(std::path::PathBuf::from(path))
+    } else {
+        pick_repository_directory(&app).await?
+    };
+    #[cfg(not(all(feature = "wdio-webdriver", debug_assertions)))]
+    let path = pick_repository_directory(&app).await?;
+    let path = match path {
+        Some(path) => path,
+        None => return Ok(None),
+    };
+    let sql_store = Arc::clone(sql_store.inner());
+    let canonical = blocking_ipc(move || {
+        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+            operation: OPEN_REPOSITORY_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+        let identity = dispatch::repository_identity_from_directory(&canonical)?;
+        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
+        Ok(canonical)
+    })
+    .await?;
+    Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+}
+
+async fn pick_repository_directory(
+    app: &tauri::AppHandle,
+) -> Result<Option<std::path::PathBuf>, IpcError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
         let _ = sender.send(selection);
@@ -2126,19 +2158,7 @@ pub async fn open_repository(
     let path = selected.into_path().map_err(|_| shared_errors::Error::Validation {
         reason: REPOSITORY_SELECTION_NOT_A_PATH.to_string(),
     })?;
-    let sql_store = Arc::clone(sql_store.inner());
-    let canonical = blocking_ipc(move || {
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: OPEN_REPOSITORY_OPERATION,
-            path: Some(path),
-            detail: error.to_string(),
-        })?;
-        let identity = dispatch::repository_identity_from_directory(&canonical)?;
-        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
-        Ok(canonical)
-    })
-    .await?;
-    Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+    Ok(Some(path))
 }
 
 #[tauri::command]

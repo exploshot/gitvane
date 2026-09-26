@@ -740,8 +740,7 @@ impl GraphPageStore {
                 *end = Some(edge.parent_row);
             }
         }
-        let rail_bytes = if opening_rails.is_empty() { 0 } else { encoded_size(&opening_rails)? };
-        let mut bytes = RESPONSE_ENVELOPE_BYTES + rail_bytes;
+        let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&opening_rails)?;
         while end < desired_end {
             let size = session
                 .node_bytes

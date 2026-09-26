@@ -18,7 +18,7 @@ use crate::stack_graph::{
 };
 use crate::stack_merge_detection::{StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS};
 use crate::stack_navigation::stack_navigation_view;
-use crate::validation::canonical_oid;
+use crate::validation::{canonical_oid, validated_oid};
 
 pub const STACK_ANCESTRY_MAX_COMMITS: usize = 200_000;
 pub const STACK_DISCOVERY_MAX_BRANCHES: usize = 4_096;
@@ -261,7 +261,7 @@ impl StackRepository {
         for link in links {
             validated_branch_name(&link.head_branch)?;
             validated_branch_name(&link.binding.target_branch)?;
-            canonical_oid(&link.binding.last_seen_head_oid, NON_CANONICAL_OID_REASON)?;
+            validated_oid(&link.binding.last_seen_head_oid)?;
             let same_remote = link.binding.provider == first_link.binding.provider
                 && link.binding.remote_repository_id == first_link.binding.remote_repository_id;
             if !same_remote {

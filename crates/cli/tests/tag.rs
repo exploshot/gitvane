@@ -1,9 +1,129 @@
 mod common;
 
 use common::{assert_failure, assert_success, json_in};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 const TREE_REVISION: &str = "HEAD^{tree}";
+
+#[test]
+fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight("v0.9", &commit, false).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.tag("v1.0", &commit, &signature, "release", false).unwrap();
+    let git = Command::new("git").arg("tag").current_dir(&fixture.path).output().unwrap();
+    let gv = common::gv_in(&fixture.path, ["tag", "list"]);
+    assert_eq!(gv.status.code(), git.status.code());
+    assert_eq!(gv.stdout, git.stdout);
+}
+
+#[test]
+fn tag_delete_matches_git_for_lightweight_and_annotated_tags() {
+    for annotated in [false, true] {
+        let stock = common::repository();
+        let gv = common::repository();
+        for fixture in [&stock, &gv] {
+            let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+            if annotated {
+                let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+                fixture.repo.tag("v1.0", &commit, &signature, "release", false).unwrap();
+            } else {
+                fixture.repo.tag_lightweight("v1.0", &commit, false).unwrap();
+            }
+        }
+        let git = Command::new("git")
+            .args(["tag", "-d", "v1.0"])
+            .current_dir(&stock.path)
+            .output()
+            .unwrap();
+        let result = common::gv_in(&gv.path, ["tag", "delete", "v1.0"]);
+        assert_eq!(result.status.code(), git.status.code());
+        assert_eq!(stock.repo.tag_names(None).unwrap().len(), 0);
+        assert_eq!(gv.repo.tag_names(None).unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn tag_list_honors_git_sort_configuration() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    for name in ["v1", "v10", "v2"] {
+        fixture.repo.tag_lightweight(name, &commit, false).unwrap();
+    }
+    let mut config = fixture.repo.config().unwrap();
+    for sorting in
+        ["refname", "-refname", "version:refname", "-version:refname", "v:refname", "-v:refname"]
+    {
+        config.set_str("tag.sort", sorting).unwrap();
+        let stock = Command::new("git").arg("tag").current_dir(&fixture.path).output().unwrap();
+        let gv = common::gv_in(&fixture.path, ["tag", "list"]);
+        assert_eq!(gv.status.code(), stock.status.code(), "{sorting}");
+        assert_eq!(gv.stdout, stock.stdout, "{sorting}");
+        assert_eq!(String::from_utf8_lossy(&stock.stdout).lines().count(), 3);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tag_delete_runs_reference_transaction_hook_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+        fixture.repo.tag_lightweight("v1", &commit, false).unwrap();
+        let hook = fixture.repo.path().join("hooks/reference-transaction");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\nif [ \"$1\" = prepared ]; then exit 1; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let stock_delete =
+        Command::new("git").args(["tag", "-d", "v1"]).current_dir(&stock.path).output().unwrap();
+    let gv_delete = common::gv_in(&gv.path, ["tag", "delete", "v1"]);
+    assert_eq!(gv_delete.status.code(), stock_delete.status.code());
+    let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
+    let gv_trace = std::fs::read(gv.repo.path().join("hooks/trace")).unwrap();
+    assert!(!stock_trace.is_empty());
+    assert_eq!(gv_trace, stock_trace);
+    assert_eq!(stock.repo.tag_names(None).unwrap().len(), 1);
+    assert_eq!(gv.repo.tag_names(None).unwrap().len(), 1);
+}
+
+#[test]
+fn tag_list_and_delete_differential_runs_in_cli_suite() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+        fixture.repo.tag_lightweight("v1.10", &commit, false).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        fixture.repo.tag("v1.2", &commit, &signature, "release", false).unwrap();
+        fixture.repo.config().unwrap().set_str("tag.sort", "version:refname").unwrap();
+    }
+    let stock_list = Command::new("git").arg("tag").current_dir(&stock.path).output().unwrap();
+    let gv_list = common::gv_in(&gv.path, ["tag", "list"]);
+    assert_eq!(gv_list.status.code(), stock_list.status.code());
+    assert_eq!(gv_list.stdout, stock_list.stdout);
+    assert_eq!(String::from_utf8_lossy(&stock_list.stdout).lines().count(), 2);
+    for name in ["v1.2", "v1.10"] {
+        let stock_delete = Command::new("git")
+            .args(["tag", "-d", name])
+            .current_dir(&stock.path)
+            .output()
+            .unwrap();
+        let gv_delete = common::gv_in(&gv.path, ["tag", "delete", name]);
+        assert_eq!(gv_delete.status.code(), stock_delete.status.code());
+        let stock_tags = Command::new("git").arg("tag").current_dir(&stock.path).output().unwrap();
+        let gv_tags = Command::new("git").arg("tag").current_dir(&gv.path).output().unwrap();
+        assert_eq!(gv_tags.stdout, stock_tags.stdout);
+    }
+}
 
 #[test]
 fn tag_create_without_target_or_message_makes_a_lightweight_tag_at_head() {

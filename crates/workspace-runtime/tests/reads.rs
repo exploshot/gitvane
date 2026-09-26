@@ -60,6 +60,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
+        ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::Status {},
         ReadOperation::ChangeToken {},

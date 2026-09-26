@@ -49,6 +49,7 @@ pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
 pub use status::render as status;
 pub use tag::render as tag_created;
+pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;

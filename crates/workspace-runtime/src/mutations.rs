@@ -115,6 +115,9 @@ pub enum MutationOperation {
     CreateTag {
         request: TagCreateRequest,
     },
+    DeleteTag {
+        name: String,
+    },
     ResetBranch {
         request: ResetRequest,
     },
@@ -235,6 +238,7 @@ pub enum MutationResult {
     PruneWorktrees(Vec<Worktree>),
 
     CreateTag(TagCreateOutcome),
+    DeleteTag(()),
     ResetBranch(CommitOutcome),
     RevertCommit(CommitOutcome),
     RevertCommitRecoverable(CommitOutcome),
@@ -301,6 +305,7 @@ impl MutationOperation {
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
             Self::PruneWorktrees { .. } => "prune_worktrees",
             Self::CreateTag { .. } => "create_tag",
+            Self::DeleteTag { .. } => "delete_tag",
             Self::ResetBranch { .. } => "reset_branch",
             Self::RevertCommit { .. } => "revert_commit",
             Self::RevertCommitRecoverable { .. } => "revert_commit_recoverable",
@@ -353,6 +358,7 @@ impl MutationResult {
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
         into_prune_worktrees => PruneWorktrees: Vec<Worktree>,
         into_create_tag => CreateTag: TagCreateOutcome,
+        into_delete_tag => DeleteTag: (),
         into_reset_branch => ResetBranch: CommitOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
         into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
@@ -412,6 +418,7 @@ impl MutationResult {
                 )
                 | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
                 | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
+                | (Self::DeleteTag(_), MutationOperation::DeleteTag { .. })
                 | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
                 | (Self::RevertCommit(_), MutationOperation::RevertCommit { .. })
                 | (
@@ -627,6 +634,9 @@ fn dispatch_mutation(
 
         MutationOperation::CreateTag { request } => {
             git_engine::create_tag(path, &request).map(MutationResult::CreateTag)
+        }
+        MutationOperation::DeleteTag { name } => {
+            git_engine::delete_tag(path, &name).map(MutationResult::DeleteTag)
         }
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request).map(MutationResult::ResetBranch)

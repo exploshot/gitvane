@@ -29,6 +29,9 @@ const MIN_DEEP_PAGES: usize = 3;
 const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
 const MULTI_NODE_RESPONSE_BYTES: usize = 2 * GRAPH_RESPONSE_ENVELOPE_BYTES;
+const FULL_WIDE_PAGE: u32 = 512;
+const FULL_WIDE_FRONTIER: usize = 1_024;
+const SINGLE_REACHABILITY_WALK: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -1323,6 +1326,43 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
 }
 
 #[test]
+fn full_dated_page_with_a_wide_frontier_uses_one_bounded_reachability_walk() {
+    let source = include_str!("../src/graph_pages.rs");
+    let reachability = source.split("fn frontier_reachable<").nth(1).unwrap();
+    let reachability = reachability.split("fn advance_dated<").next().unwrap();
+    assert_eq!(reachability.matches(".revwalk()").count(), SINGLE_REACHABILITY_WALK);
+    assert!(reachability.contains("checkpoint()?"));
+    assert!(reachability.contains("index >= MAX_NODES"));
+    let resume = source.split("fn resume<F>(self, repo: &Repository").nth(1).unwrap();
+    let resume = resume.split("fn frontier_reachable<").next().unwrap();
+    assert!(!resume.contains("graph_descendant_of"));
+
+    let fixture = Fixture::new();
+    let tip_count = FULL_WIDE_PAGE as usize + FULL_WIDE_FRONTIER;
+    let positive = (0..tip_count)
+        .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), tip_count);
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), tip_count);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        None,
+        FULL_WIDE_PAGE,
+    );
+    assert_eq!(first.nodes.len(), FULL_WIDE_PAGE as usize);
+    assert_eq!(page_shas(&first), expected[..FULL_WIDE_PAGE as usize]);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor).len(), FULL_WIDE_FRONTIER);
+    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+}
+
+#[test]
 fn topo_frontier_over_the_old_budget_resumes_to_completion() {
     const TIP_COUNT: usize = 1_026;
     let fixture = Fixture::new();
@@ -2059,6 +2099,10 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     const CHAIN_LENGTH: usize = 2_052;
     const FIRST_PAGE: u32 = 2_048;
     const FOLLOWING_PAGE: u32 = 1;
+    let source = include_str!("../src/graph_pages.rs");
+    let resume = source.split("fn resume<F>(self, repo: &Repository").nth(1).unwrap();
+    let resume = resume.split("fn frontier_reachable<").next().unwrap();
+    assert!(resume.contains("*time >= boundary_time"));
     let fixture = Fixture::new();
     let mut parent = None;
     for index in 0..CHAIN_LENGTH {

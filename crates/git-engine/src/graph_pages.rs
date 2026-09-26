@@ -1038,7 +1038,10 @@ impl<'a> DatedScan<'a> {
         Ok(Scan::Stop)
     }
 
-    fn resume(self, repo: &Repository) -> Result<Option<ResumeWalk>, Error> {
+    fn resume<F>(self, repo: &Repository, checkpoint: &mut F) -> Result<Option<ResumeWalk>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         let queue = self.boundary.ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
         if !self.has_more {
             return Ok(None);
@@ -1067,27 +1070,29 @@ impl<'a> DatedScan<'a> {
                 }
             }
         }
-        let mut seen = Vec::new();
-        for (oid, time) in
-            self.seen.into_iter().chain(self.popped.into_iter().map(|(oid, time, _)| (oid, time)))
-        {
-            if descendants.contains(&oid) {
-                continue;
-            }
-            let mut reachable = false;
-            for tip in &frontier {
-                if repo
-                    .graph_descendant_of(*tip, oid)
-                    .map_err(|error| git_err(PAGE_OPERATION, error))?
-                {
-                    reachable = true;
-                    break;
-                }
-            }
-            if reachable {
-                seen.push((oid, time));
-            }
-        }
+        let boundary_time = self
+            .popped
+            .last()
+            .map(|(_, time, _)| *time)
+            .ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
+        let candidates = self
+            .seen
+            .into_iter()
+            .chain(
+                self.popped
+                    .into_iter()
+                    .filter(|(_, time, _)| *time >= boundary_time)
+                    .map(|(oid, time, _)| (oid, time)),
+            )
+            .filter(|(oid, _)| !descendants.contains(oid))
+            .collect::<Vec<_>>();
+        let wanted = candidates.iter().map(|(oid, _)| *oid).collect::<HashSet<_>>();
+        let reachable = match frontier_reachable(repo, &frontier, wanted, checkpoint)? {
+            Some(reachable) => reachable,
+            None => return Ok(Some(ResumeWalk::Replay)),
+        };
+        let seen =
+            candidates.into_iter().filter(|(oid, _)| reachable.contains(oid)).collect::<Vec<_>>();
         if seen.len() > MAX_DATED_SEEN_COMMITS {
             return Ok(Some(ResumeWalk::Replay));
         }
@@ -1096,6 +1101,41 @@ impl<'a> DatedScan<'a> {
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
         })))
     }
+}
+
+fn frontier_reachable<F>(
+    repo: &Repository,
+    frontier: &[Oid],
+    mut wanted: HashSet<Oid>,
+    checkpoint: &mut F,
+) -> Result<Option<HashSet<Oid>>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    let mut reachable = HashSet::new();
+    if wanted.is_empty() {
+        return Ok(Some(reachable));
+    }
+    let mut revwalk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for tip in frontier {
+        revwalk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    for (index, oid) in revwalk.enumerate() {
+        if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+            checkpoint()?;
+        }
+        if index >= MAX_NODES {
+            return Ok(None);
+        }
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if wanted.remove(&oid) {
+            reachable.insert(oid);
+            if wanted.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(Some(reachable))
 }
 
 fn advance_dated<F>(
@@ -1117,7 +1157,7 @@ where
         &since_filter(walk.filter),
     )?;
     scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
-    scan.resume(walk.repo)
+    scan.resume(walk.repo, checkpoint)
 }
 
 fn advance_dated_records(
@@ -1126,6 +1166,7 @@ fn advance_dated_records(
     records: &[(Oid, i64, Vec<Oid>)],
     last: Oid,
     has_more: bool,
+    checkpoint: &mut impl FnMut() -> Result<(), Error>,
 ) -> Result<Option<ResumeWalk>, Error> {
     let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
     for (oid, time, parents) in records {
@@ -1133,7 +1174,7 @@ fn advance_dated_records(
             break;
         }
     }
-    scan.resume(walk.repo)
+    scan.resume(walk.repo, checkpoint)
 }
 
 fn phase_records<F>(
@@ -1629,7 +1670,14 @@ impl GraphPageStore {
         let next_walk = match (boundary, &plan) {
             (Some((_, last)), PagePlan::Dated(dated)) if has_more || resumed => {
                 let next = if walk.filter == &LogFilter::default() {
-                    advance_dated_records(walk, dated, &dated_records[..end], last, has_more)?
+                    advance_dated_records(
+                        walk,
+                        dated,
+                        &dated_records[..end],
+                        last,
+                        has_more,
+                        checkpoint,
+                    )?
                 } else {
                     advance_dated(walk, dated, last, has_more, checkpoint)?
                 };

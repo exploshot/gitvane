@@ -11,6 +11,8 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const MERGED_HISTORY_COMMITS: usize = 4;
 const CONFIGURED_ABBREV: i32 = 12;
 const AMBIGUOUS_ABBREV: i32 = 4;
+const SIDE_DATE: &str = "1704067200 +0000";
+const MAIN_DATE: &str = "1711929600 +0000";
 
 fn append_commit(
     repo: &git2::Repository,
@@ -247,6 +249,20 @@ fn commit_file(directory: &Path, name: &str, contents: &str, message: &str) {
     git_in(directory, &["commit", "-m", message]);
 }
 
+fn commit_file_at(directory: &Path, name: &str, contents: &str, message: &str, date: &str) {
+    std::fs::write(directory.join(name), contents).unwrap();
+    git_in(directory, &["add", name]);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["commit", "-m", message])
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 fn assert_git_log_text(directory: &Path, flags: &[&str]) {
     let mut args = vec!["log"];
     args.extend_from_slice(flags);
@@ -261,6 +277,93 @@ fn assert_git_log_text(directory: &Path, flags: &[&str]) {
         .unwrap();
     assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
     assert_eq!(actual.stdout, expected.stdout);
+}
+
+#[test]
+fn implicit_head_log_excludes_other_branch_from_json_and_stock_text() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "side"]);
+    let side = append_commit(&fixture.repo, &fixture.path, "side\n", "side only");
+    git_in(&fixture.path, &["switch", &branch]);
+    let head = append_commit(&fixture.repo, &fixture.path, "head\n", "head only");
+    let expected = git_log_shas(&fixture.path, &[]);
+    assert_eq!(expected.len(), 2);
+    assert!(expected.contains(&head.to_string()));
+    assert!(!expected.contains(&side.to_string()));
+    let (exit, reply) = json_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert_eq!(exit, 0, "{reply}");
+    let actual: Vec<_> = reply["result"]["data"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["sha"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actual, expected);
+    assert_git_log_text(&fixture.path, &["--graph", "--oneline"]);
+}
+
+#[test]
+fn branchy_log_pages_follow_git_skip_order_and_text() {
+    let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "side"]);
+    commit_file_at(&fixture.path, "side.txt", "side\n", "side", SIDE_DATE);
+    git_in(&fixture.path, &["switch", &branch]);
+    commit_file_at(&fixture.path, "main.txt", "main\n", "main", MAIN_DATE);
+    git_in(&fixture.path, &["merge", "--no-ff", "side", "-m", "merge"]);
+    assert_ne!(git_log_shas(&fixture.path, &[]), git_log_shas(&fixture.path, &["--topo-order"]));
+    for flags in [vec!["--oneline"], vec!["--graph", "--oneline"]] {
+        let ordering = if flags.contains(&"--graph") { vec!["--topo-order"] } else { vec![] };
+        let expected = git_log_shas(&fixture.path, &ordering);
+        assert_eq!(expected.len(), MERGED_HISTORY_COMMITS);
+        let mut cursor = None;
+        let mut actual = Vec::new();
+        let mut text = String::new();
+        loop {
+            let mut args = vec!["log", "--limit", "1"];
+            args.extend(flags.iter().copied());
+            if let Some(value) = cursor.as_deref() {
+                args.extend(["--cursor", value]);
+            }
+            let output = gv_in(&fixture.path, &args);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let rendered = String::from_utf8(output.stdout).unwrap();
+            let (exit, reply) = json_in(&fixture.path, &args);
+            assert_eq!(exit, 0, "{reply}");
+            let page = &reply["result"]["data"];
+            let nodes = page["nodes"].as_array().unwrap();
+            assert_eq!(nodes.len(), 1);
+            actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+            let stock = Command::new("git")
+                .arg("-C")
+                .arg(&fixture.path)
+                .args(["log", "--no-decorate"])
+                .args(&flags)
+                .arg("--max-count=1")
+                .arg(format!("--skip={}", actual.len() - 1))
+                .output()
+                .unwrap();
+            assert!(stock.status.success());
+            let expected_text = String::from_utf8(stock.stdout).unwrap();
+            assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
+            text.push_str(&rendered[..expected_text.len()]);
+            cursor = page["nextCursor"].as_object().map(|value| {
+                format!(
+                    "{}:{}",
+                    value["snapshotId"].as_str().unwrap(),
+                    value["position"].as_str().unwrap()
+                )
+            });
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+        assert!(!text.is_empty());
+    }
 }
 
 #[test]

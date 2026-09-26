@@ -16,7 +16,6 @@ const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const NEXT_PREFIX: &str = "next ";
-const POSITION_RADIX: u32 = 16;
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -59,40 +58,16 @@ pub async fn run(
             request,
             positive_refs: positive_refs.clone(),
             filter: filter.clone(),
+            graph,
+            oneline,
         })
         .await?;
-    let ReadResult::GraphPage(page) = &result else {
+    let ReadResult::LogPage { page, text: stock_text } = &result else {
         return Err(result_mismatch(COMMAND));
     };
     let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
-    let text = if (graph || oneline) && matches!(target, Target::Local(_)) {
-        let local = target.local()?;
-        let path = local.path().to_str().ok_or_else(|| Error::Validation {
-            reason: "repository path is not UTF-8".to_owned(),
-        })?;
-        let skip = match cursor.as_ref() {
-            Some(cursor) => {
-                let (position, _) = cursor
-                    .position
-                    .split_once('-')
-                    .ok_or_else(|| Error::Validation { reason: MALFORMED_CURSOR.to_owned() })?;
-                usize::from_str_radix(position, POSITION_RADIX)
-                    .map_err(|_| Error::Validation { reason: MALFORMED_CURSOR.to_owned() })?
-            }
-            None => 0,
-        };
-        let hidden_refs =
-            seed_filter.as_ref().map_or(&[][..], |filter| filter.hidden_refs.as_slice());
-        let mut text = git_engine::render_stock_log(
-            path,
-            graph,
-            oneline,
-            page.nodes.len(),
-            skip,
-            &positive_refs,
-            hidden_refs,
-            &filter,
-        )?;
+    let text = if graph || oneline {
+        let mut text = stock_text.clone().ok_or_else(|| result_mismatch(COMMAND))?;
         if let Some(cursor) = next_cursor.as_deref() {
             text.push_str(NEXT_PREFIX);
             text.push_str(&views::sanitize(cursor));
@@ -100,24 +75,10 @@ pub async fn run(
         }
         text
     } else {
-        let (decorations, branches) = decorations(target).await?;
-        if graph {
-            let selected_branches = if oneline { &[][..] } else { branches.as_slice() };
-            let mut text =
-                views::graph(&page.nodes, &page.layout, selected_branches, &page.opening_rails);
-            if let Some(cursor) = next_cursor.as_deref() {
-                text.push_str(NEXT_PREFIX);
-                text.push_str(&views::sanitize(cursor));
-                text.push('\n');
-            }
-            text
-        } else if oneline {
-            views::log(page, &HashMap::new(), next_cursor.as_deref())
-        } else {
-            views::log(page, &decorations, next_cursor.as_deref())
-        }
+        let (decorations, _) = decorations(target).await?;
+        views::log(page, &decorations, next_cursor.as_deref())
     };
-    Output::new(COMMAND, &result, text)
+    Output::new(COMMAND, &ReadResult::GraphPage(page.clone()), text)
 }
 
 pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
@@ -141,7 +102,7 @@ async fn seed_filter(
         }
     }
     if positive.is_empty() && hidden.is_empty() {
-        return Ok((None, positive));
+        return Ok((None, vec![resolve_revision(target, COMMAND, "HEAD").await?]));
     }
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }

@@ -26,6 +26,8 @@ const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for thi
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
+const LOG_CURSOR_RADIX: u32 = 16;
+const LOG_CURSOR_SEPARATOR: char = '-';
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -142,6 +144,8 @@ pub enum ReadOperation {
         positive_refs: Vec<String>,
         #[serde(default)]
         filter: git_engine::LogFilter,
+        graph: bool,
+        oneline: bool,
     },
 }
 
@@ -187,6 +191,7 @@ pub enum ReadResult {
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
     GraphPage(GraphPage),
+    LogPage { page: GraphPage, text: Option<String> },
 }
 
 impl shared_types::remote_protocol::RpcOperation for ReadOperation {
@@ -362,7 +367,7 @@ impl ReadResult {
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
-                | (Self::GraphPage(_), ReadOperation::LogPage { .. })
+                | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
         )
     }
 }
@@ -683,13 +688,43 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             graph_page(path, &request, pages, checkpoint).map(ReadResult::GraphPage)
         }
-        ReadOperation::LogPage { request, positive_refs, filter } => {
+        ReadOperation::LogPage { request, positive_refs, filter, graph, oneline } => {
             let pages = services
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
-            log_page(path, &request, &positive_refs, &filter, pages, checkpoint)
-                .map(ReadResult::GraphPage)
+            let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
+            let text = if graph || oneline {
+                let skip = match request.cursor.as_ref() {
+                    Some(cursor) => {
+                        let (position, _) =
+                            cursor.position.split_once(LOG_CURSOR_SEPARATOR).ok_or_else(|| {
+                                Error::Validation { reason: "malformed log cursor".to_owned() }
+                            })?;
+                        usize::from_str_radix(position, LOG_CURSOR_RADIX).map_err(|_| {
+                            Error::Validation { reason: "malformed log cursor".to_owned() }
+                        })?
+                    }
+                    None => 0,
+                };
+                let hidden = request
+                    .seed_filter
+                    .as_ref()
+                    .map_or(&[][..], |filter| filter.hidden_refs.as_slice());
+                Some(git_engine::render_stock_log(
+                    path,
+                    graph,
+                    oneline,
+                    page.nodes.len(),
+                    skip,
+                    &positive_refs,
+                    hidden,
+                    &filter,
+                )?)
+            } else {
+                None
+            };
+            Ok(ReadResult::LogPage { page, text })
         }
     }
 }
@@ -724,6 +759,7 @@ fn log_page(
     request: &GraphPageRequest,
     positive_refs: &[String],
     filter: &git_engine::LogFilter,
+    graph: bool,
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
@@ -735,6 +771,7 @@ fn log_page(
             request.seed_filter.as_ref(),
             positive_refs,
             filter,
+            graph,
             checkpoint,
         )?;
         let mut pages =
@@ -743,7 +780,7 @@ fn log_page(
     } else {
         let mut pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.log_page(path, request, positive_refs, filter)
+        pages.log_page(path, request, positive_refs, filter, graph)
     }
 }
 

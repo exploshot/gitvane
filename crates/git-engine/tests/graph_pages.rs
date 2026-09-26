@@ -101,6 +101,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
         Some(&filter),
         &positive_refs,
         &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -120,6 +121,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             },
             &positive_refs,
             &LogFilter::default(),
+            false,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -147,6 +149,7 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
         Some(&filter),
         &[],
         &LogFilter::default(),
+        false,
         || {
             checkpoints += 1;
             Ok(())
@@ -187,6 +190,7 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         Some(&filter),
         &[],
         &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -219,6 +223,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         Some(&filter),
         &positive,
         &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -233,7 +238,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     };
     let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
     let resumed =
-        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default()).unwrap();
+        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default(), false).unwrap();
     assert_eq!(resumed.nodes.len(), 1);
     assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
 
@@ -246,6 +251,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
             &GraphPageRequest { seed_filter: Some(alias_filter), ..request.clone() },
             &positive,
             &LogFilter::default(),
+            false,
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -253,7 +259,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
     let mut fresh = GraphPageStore::new_portable(limits).unwrap();
     assert!(matches!(
-        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default()),
+        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default(), false),
         Err(Error::GraphCursorRejected { .. })
     ));
 }

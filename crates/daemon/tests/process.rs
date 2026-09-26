@@ -18,6 +18,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
+const LOG_ABBREV: i32 = 12;
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -168,6 +169,51 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     let cli = Cli::try_parse_from(arguments).unwrap();
     let output = commands::run(cli.command, &cli.global).await.unwrap();
     serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn remote_log_graph_and_oneline_use_daemon_git_rendering() {
+    let root = setup();
+    let repository_path = root.path().join("repository");
+    let repository = git2::Repository::open(&repository_path).unwrap();
+    repository.config().unwrap().set_i32("core.abbrev", LOG_ABBREV).unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    for flags in [vec!["--oneline"], vec!["--graph"], vec!["--graph", "--oneline"]] {
+        let mut arguments = vec![
+            "gv".to_owned(),
+            "--remote".to_owned(),
+            root.path().display().to_string(),
+            "--grant".to_owned(),
+            "Fixture repository".to_owned(),
+            "log".to_owned(),
+        ];
+        arguments.extend(flags.iter().map(|flag| (*flag).to_owned()));
+        let cli = Cli::try_parse_from(arguments).unwrap();
+        let output = commands::run(cli.command, &cli.global).await.unwrap();
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&repository_path)
+            .args(["log", "--no-decorate"])
+            .args(&flags)
+            .output()
+            .unwrap();
+        assert!(stock.status.success());
+        assert_eq!(output.text.as_bytes(), stock.stdout);
+    }
 }
 #[tokio::test]
 async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_agent() {

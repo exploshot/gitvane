@@ -45,12 +45,6 @@ pub struct LogFilter {
     pub until: Option<String>,
 }
 
-impl LogFilter {
-    fn active(&self) -> bool {
-        self.author.is_some() || self.since.is_some() || self.until.is_some()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct GraphPageLimits {
     pub max_nodes: usize,
@@ -103,6 +97,7 @@ pub struct GraphPageSession {
     filter: Option<GraphSeedFilter>,
     positive_refs: Vec<String>,
     log_exclusions: bool,
+    log_graph: bool,
     log_filter: LogFilter,
     pinned_sha: Option<String>,
     nodes: Vec<CommitNode>,
@@ -149,6 +144,7 @@ impl GraphPageSession {
             &[],
             pinned_sha,
             false,
+            false,
             &LogFilter::default(),
             checkpoint,
         )
@@ -161,6 +157,7 @@ impl GraphPageSession {
         seed_filter: Option<&GraphSeedFilter>,
         positive_refs: &[String],
         log_filter: &LogFilter,
+        graph: bool,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -179,6 +176,7 @@ impl GraphPageSession {
             positive_refs,
             None,
             true,
+            graph,
             log_filter,
             checkpoint,
         )
@@ -211,6 +209,7 @@ impl GraphPageSession {
             &[],
             None,
             false,
+            false,
             &LogFilter::default(),
             checkpoint,
         )
@@ -223,6 +222,7 @@ impl GraphPageSession {
         positive_refs: &[String],
         pinned_sha: Option<&str>,
         log_exclusions: bool,
+        log_graph: bool,
         log_filter: &LogFilter,
         mut checkpoint: F,
     ) -> Result<Self, Error>
@@ -247,19 +247,20 @@ impl GraphPageSession {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
         let repo = open_repository(snapshot.repository_id())?;
-        let matching = if log_filter.active() {
-            Some(matching_log_commits(&repo, log_filter, &snapshot)?)
-        } else {
-            None
-        };
         let excluded = if log_exclusions {
             excluded_ancestry(&repo, seed_filter, !snapshot.tips().is_empty(), &mut checkpoint)?
         } else {
             HashSet::new()
         };
+        let log_order = if log_exclusions {
+            Some(log_commit_order(&repo, positive_refs, seed_filter, log_filter, log_graph)?)
+        } else {
+            None
+        };
         let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
         let mut frontier =
             CommitFrontier::seeded(&repo, &snapshot, &std::collections::HashMap::new())?;
+        let mut log_oids = log_order.into_iter().flatten();
         let mut nodes = Vec::new();
         let mut resident_bytes = snapshot.repository_id().len();
         for tip in snapshot.tips() {
@@ -272,7 +273,7 @@ impl GraphPageSession {
         }
         let mut truncation = None;
         let mut visited = 0;
-        while let Some(oid) = frontier.pop() {
+        while let Some(oid) = if log_exclusions { log_oids.next() } else { frontier.pop() } {
             if excluded.contains(&oid) {
                 continue;
             }
@@ -284,11 +285,6 @@ impl GraphPageSession {
                 break;
             }
             visited += 1;
-            if matching.as_ref().is_some_and(|matches| !matches.contains(&oid)) {
-                let node = commit_node(&repo, oid)?;
-                frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
-                continue;
-            }
             let (object_bytes, _) =
                 odb.read_header(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             if object_bytes > limits.max_response_bytes - RESPONSE_ENVELOPE_BYTES {
@@ -310,11 +306,13 @@ impl GraphPageSession {
                 break;
             }
             resident_bytes += retained_bytes;
-            frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
+            if !log_exclusions {
+                frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
+            }
             nodes.push(node);
         }
         checkpoint()?;
-        let mut nodes = order_commit_window(nodes)?;
+        let mut nodes = if log_exclusions { nodes } else { order_commit_window(nodes)? };
         checkpoint()?;
         let mut layout = crate::layout_commits(&nodes, pinned_sha);
         let mut layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
@@ -341,6 +339,7 @@ impl GraphPageSession {
             filter: seed_filter.cloned(),
             positive_refs: positive_refs.to_vec(),
             log_exclusions,
+            log_graph,
             log_filter: log_filter.clone(),
             pinned_sha: pinned_sha.map(str::to_owned),
             nodes,
@@ -361,22 +360,28 @@ impl GraphPageSession {
     }
 }
 
-fn matching_log_commits(
+fn log_commit_order(
     repo: &Repository,
+    positive_refs: &[String],
+    seed_filter: Option<&GraphSeedFilter>,
     filter: &LogFilter,
-    snapshot: &CommitGraphRefSnapshot,
-) -> Result<HashSet<Oid>, Error> {
+    graph: bool,
+) -> Result<Vec<Oid>, Error> {
     for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
         if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
             return Err(invalid("log filter is empty or exceeds the input bound"));
         }
     }
-    if snapshot.tips().is_empty() {
-        return Ok(HashSet::new());
+    if positive_refs.is_empty() && seed_filter.is_some_and(|filter| !filter.hidden_refs.is_empty())
+    {
+        return Ok(Vec::new());
     }
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
-    command.arg("log").arg("--format=%H").arg(format!("--max-count={MAX_NODES}"));
+    command.arg("log").arg("--format=%H").arg(format!("--max-count={}", MAX_NODES + 1));
+    if graph {
+        command.arg("--topo-order");
+    }
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }
@@ -386,7 +391,10 @@ fn matching_log_commits(
     if let Some(until) = &filter.until {
         command.arg(format!("--until={until}"));
     }
-    command.args(snapshot.tips().iter().map(|tip| tip.target_oid()));
+    command.args(positive_refs);
+    if let Some(seed_filter) = seed_filter {
+        command.args(seed_filter.hidden_refs.iter().map(|reference| format!("^{reference}")));
+    }
     let output = command
         .output()
         .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
@@ -395,7 +403,7 @@ fn matching_log_commits(
             reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });
     }
-    let text = std::str::from_utf8(&output.stdout)
+    let text = String::from_utf8(output.stdout)
         .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
     text.lines()
         .map(|line| {
@@ -573,7 +581,7 @@ impl GraphPageStore {
         repo_path: &str,
         request: &GraphPageRequest,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, &[], false, &LogFilter::default())
+        self.page_with_mode(repo_path, request, &[], false, false, &LogFilter::default())
     }
 
     pub fn log_page(
@@ -582,8 +590,9 @@ impl GraphPageStore {
         request: &GraphPageRequest,
         positive_refs: &[String],
         log_filter: &LogFilter,
+        graph: bool,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, positive_refs, true, log_filter)
+        self.page_with_mode(repo_path, request, positive_refs, true, graph, log_filter)
     }
 
     fn page_with_mode(
@@ -592,6 +601,7 @@ impl GraphPageStore {
         request: &GraphPageRequest,
         positive_refs: &[String],
         log_exclusions: bool,
+        log_graph: bool,
         log_filter: &LogFilter,
     ) -> Result<GraphPage, Error> {
         self.validate_limit(request.limit)?;
@@ -633,6 +643,7 @@ impl GraphPageStore {
                     request.seed_filter.as_ref(),
                     positive_refs,
                     log_filter,
+                    log_graph,
                     || Ok(()),
                 )?
             } else {
@@ -659,6 +670,9 @@ impl GraphPageStore {
         }
         if retained.session.log_exclusions != log_exclusions {
             return Err(rejected(cursor, "graph cursor belongs to another history mode"));
+        }
+        if retained.session.log_graph != log_graph {
+            return Err(rejected(cursor, "graph cursor belongs to another log order"));
         }
         if retained.session.log_filter != *log_filter {
             return Err(rejected(cursor, "graph cursor belongs to another log filter"));
@@ -791,6 +805,7 @@ fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
         &session.filter,
         &session.positive_refs,
         session.log_exclusions,
+        session.log_graph,
         &session.log_filter,
     ))
     .map_err(|error| invalid(&format!("graph selection serialization failed: {error}")))?;

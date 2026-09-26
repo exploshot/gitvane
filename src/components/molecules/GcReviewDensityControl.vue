@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { REVIEW_DENSITY_COPY as copy, REVIEW_DENSITY_OPTIONS } from '@/constants/reviewAnalysis'
 import type { ReviewDensity } from '@/types/generated/bindings'
@@ -8,6 +8,7 @@ const props = defineProps<{ density: ReviewDensity; shown: number; folded: numbe
 
 const emit = defineEmits<{ 'update:density': [density: ReviewDensity] }>()
 
+const group = ref<HTMLDivElement | null>(null)
 const selectedIndex = computed(() => REVIEW_DENSITY_OPTIONS.findIndex((option) => option.value === props.density))
 const selectedHint = computed(() => REVIEW_DENSITY_OPTIONS[selectedIndex.value]?.hint ?? '')
 const countLabel = computed(() => props.folded === 0 ? copy.foldedNone : copy.shownFolded(props.shown, props.folded))
@@ -17,17 +18,18 @@ function choose(density: ReviewDensity): void {
   emit('update:density', density)
 }
 
-function moveFocus(delta: 1 | -1, event: KeyboardEvent): void {
+watch(() => props.density, () => {
+  if (!group.value?.contains(document.activeElement)) return
+  const target = group.value.children.item(selectedIndex.value)
+  if (target instanceof HTMLButtonElement) target.focus()
+}, { flush: 'post' })
+
+function moveFocus(delta: 1 | -1): void {
   if (props.busy) return
   const count = REVIEW_DENSITY_OPTIONS.length
   const nextIndex = (selectedIndex.value + delta + count) % count
   const next = REVIEW_DENSITY_OPTIONS[nextIndex]
   if (next === undefined) return
-  const current = event.currentTarget
-  if (!(current instanceof HTMLButtonElement)) return
-  const target = current.parentElement?.children.item(nextIndex)
-  if (!(target instanceof HTMLButtonElement)) return
-  target.focus()
   choose(next.value)
 }
 </script>
@@ -35,7 +37,7 @@ function moveFocus(delta: 1 | -1, event: KeyboardEvent): void {
 <template>
   <div class="review-density-control">
     <p class="review-density-label">{{ copy.label }}</p>
-    <div class="review-density-options" role="radiogroup" :aria-label="copy.groupLabel">
+    <div ref="group" class="review-density-options" role="radiogroup" :aria-label="copy.groupLabel">
       <button
         v-for="option in REVIEW_DENSITY_OPTIONS"
         :key="option.value"
@@ -48,10 +50,10 @@ function moveFocus(delta: 1 | -1, event: KeyboardEvent): void {
         :aria-description="option.hint"
         :disabled="busy"
         @click="choose(option.value)"
-        @keydown.left.prevent="moveFocus(-1, $event)"
-        @keydown.up.prevent="moveFocus(-1, $event)"
-        @keydown.right.prevent="moveFocus(1, $event)"
-        @keydown.down.prevent="moveFocus(1, $event)"
+        @keydown.left.prevent="moveFocus(-1)"
+        @keydown.up.prevent="moveFocus(-1)"
+        @keydown.right.prevent="moveFocus(1)"
+        @keydown.down.prevent="moveFocus(1)"
       >{{ option.label }}</button>
     </div>
     <p class="review-density-hint">{{ selectedHint }}</p>

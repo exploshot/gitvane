@@ -65,6 +65,7 @@ interface ReviewAnalysisState {
   activeScopeKey: string | null
   transient: ReviewAnalysisRecord
   requestGeneration: number
+  densityGeneration: number
   selectedDiff: DiffFile | null
   selectedAnchor: ReviewAnchor | null
   diffLoading: boolean
@@ -163,6 +164,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     activeScopeKey: null,
     transient: emptyRecord(),
     requestGeneration: 0,
+    densityGeneration: 0,
     selectedDiff: null,
     selectedAnchor: null,
     diffLoading: false,
@@ -288,11 +290,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || record.analysis.scope.providerAccountId !== request.providerAccountId) return
+      const previousDensity = record.density
+      const generation = ++this.densityGeneration
+      record.density = request.density
       try {
         const density = await setReviewDensity(request)
-        if (this.activeScopeKey === scopeKey) record.density = density
+        if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey) fail(record, reason)
+        if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) {
+          record.density = previousDensity
+          fail(record, reason)
+        }
       }
     },
     async updateNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<void> {

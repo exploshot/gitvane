@@ -94,6 +94,22 @@ describe('review analysis store', () => {
     expect(store.active.expandedNodes).toEqual([{ kind: 'file', fileId: 'request' }])
   })
 
+  it('selects density while saving and restores it when saving fails', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    let rejectDensity!: (reason: Error) => void
+    mockCommands.setReviewDensity.mockImplementation(() => new Promise((_resolve, reject) => { rejectDensity = reject }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    const saving = store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    expect(store.active.density).toBe('10x')
+
+    rejectDensity(new Error('save failed'))
+    await saving
+    expect(store.active.density).toBe('1x')
+    expect(store.active.error).toContain('save failed')
+  })
+
   it('uses the stored expansion list after false removes an override', async () => {
     mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.setReviewNodeExpanded.mockResolvedValue(ok([]))

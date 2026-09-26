@@ -109,10 +109,12 @@ fn successful_commit_hook_output_reaches_cli_like_git() {
     let gv_output = gv_in(&gv.path, ["commit", "-m", SECOND_MESSAGE]);
     assert!(stock_output.status.success(), "{stock_output:?}");
     assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
-    assert!(String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
-    assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDERR));
-    assert!(String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
-    assert!(String::from_utf8_lossy(&gv_output.stderr).contains(HOOK_STDERR), "{gv_output:?}");
+    for hook_line in [HOOK_STDOUT, HOOK_STDERR] {
+        assert!(String::from_utf8_lossy(&stock_output.stderr).contains(hook_line));
+        assert!(String::from_utf8_lossy(&gv_output.stderr).contains(hook_line), "{gv_output:?}");
+    }
+    assert!(!String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
+    assert!(!String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {

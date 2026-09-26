@@ -23,7 +23,9 @@ fn pull_is_registered_with_explicit_policy_job_and_typed_outcome() {
     assert!(pull[0].contains("job: JobId"));
     assert!(pull[0].contains("Promise<Result<PullOutcome, IpcError>>"));
     assert!(bindings.contains("TAURI_INVOKE(\"pull_branch\", { repoPath, request, job })"));
-    assert!(bindings.contains("export type PullPolicy = \"fastForwardOnly\" | \"rebase\""));
+    assert!(
+        bindings.contains("export type PullPolicy = \"fastForwardOnly\" | \"merge\" | \"rebase\"")
+    );
 }
 
 #[tokio::test]

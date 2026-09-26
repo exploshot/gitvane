@@ -1714,6 +1714,8 @@ impl LogCase {
     fn selection(&self) -> Vec<String> {
         let mut args: Vec<String> =
             self.filter.author.iter().map(|author| format!("--author={author}")).collect();
+        args.extend(self.filter.since.iter().map(|since| format!("--since={since}")));
+        args.extend(self.filter.until.iter().map(|until| format!("--until={until}")));
         args.extend(self.positive.iter().cloned());
         args.extend(self.hidden.iter().map(|hidden| format!("^{hidden}")));
         args
@@ -2627,7 +2629,6 @@ fn root_walk_over_the_commit_budget_uses_replay() {
     assert_eq!(page_shas(&first), vec![unrelated.to_string()]);
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor), vec![tip.to_string()]);
     assert!(walk_steps >= ROOT_WALK_BUDGET);
     assert_eq!(cursor_state(&cursor)["walk"], "replay");
     let second = streamed_page(
@@ -3533,15 +3534,7 @@ fn filtered_graph_parent_matches_each_individual_git_walk() {
         let mut selected = Vec::new();
         for parent in &node.parents {
             let output = Command::new("git")
-                .args([
-                    "-C",
-                    fixture.path(),
-                    "rev-list",
-                    "--max-count=1",
-                    "--topo-order",
-                    "--author=Alice",
-                    parent,
-                ])
+                .args(["-C", fixture.path(), "rev-list", "--no-walk", "--author=Alice", parent])
                 .output()
                 .unwrap();
             assert!(output.status.success());
@@ -3558,9 +3551,29 @@ fn filtered_graph_parent_matches_each_individual_git_walk() {
     assert!(selected_roots >= 2);
     let selected_main =
         expected_page.nodes.iter().find(|node| node.sha == main_tip.to_string()).unwrap();
-    assert_eq!(selected_main.parents, vec![right.to_string()]);
+    assert!(selected_main.parents.is_empty());
     let actual =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let stock = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "log",
+            "--no-color",
+            "--no-decorate",
+            "--graph",
+            "--oneline",
+            "--topo-order",
+            "--author=Alice",
+            "refs/heads/main",
+            "refs/heads/side",
+        ])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    let stock = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock.lines().count(), page.nodes.len());
+    assert_eq!(actual, stock);
     let expected = git_engine::render_graph_page(
         fixture.path(),
         None,

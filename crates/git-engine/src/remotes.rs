@@ -76,6 +76,7 @@ const REFSPEC_DESTINATION_SEPARATOR: char = ':';
 const REFSPEC_FORCE_PREFIX: char = '+';
 const REFSPEC_NEGATIVE_PREFIX: char = '^';
 const REFSPEC_WILDCARD: char = '*';
+const ADVERTISED_REF_NAME_INVALID: &str = "remote advertised a reference name that is not UTF-8";
 const NON_UTF8_REMOTE_NAME: &str = "remote name is not UTF-8";
 const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
 const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
@@ -660,6 +661,10 @@ fn fetch_remote_inner(
         checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
         checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     }
+    let followed_tags = match tag_policy {
+        AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
+        AutotagOption::None | AutotagOption::All | AutotagOption::Unspecified => Vec::new(),
+    };
     let mut observer = RemoteCallbacks::new();
     observer.update_tips(|ref_name, old_oid, new_oid| {
         let mut recorded = updates.take();
@@ -671,13 +676,124 @@ fn fetch_remote_inner(
         updates.set(recorded);
         true
     });
+    let tip_tag_policy = match tag_policy {
+        AutotagOption::Auto => AutotagOption::None,
+        policy => policy,
+    };
     remote
-        .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tag_policy, None)
+        .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tip_tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
     if prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
     }
-    Ok((FetchOutcome { remote_name, updates: updates.take() }, true))
+    let mut recorded = updates.take();
+    for (name, oid) in followed_tags {
+        repo.reference(&name, oid, false, OP_FETCH).map_err(|error| git_err(OP_FETCH, error))?;
+        recorded.push(RefUpdate {
+            ref_name: name,
+            old_oid: Oid::zero().to_string(),
+            new_oid: oid.to_string(),
+        });
+    }
+    Ok((FetchOutcome { remote_name, updates: recorded }, true))
+}
+
+fn followed_tags(
+    repo: &Repository,
+    remote: &Remote<'_>,
+    refspecs: &[String],
+) -> Result<Vec<(String, Oid)>, Error> {
+    let heads = remote.list().map_err(|error| git_err(OP_LIST_REMOTE_HEADS, error))?;
+    let mut advertised = Vec::with_capacity(heads.len());
+    for head in heads {
+        advertised.push((advertised_head_name(head)?, head.oid()));
+    }
+    let mut fetched = Vec::new();
+    for (_, oid) in advertised.iter().filter(|(name, _)| fetched_by_refspecs(refspecs, name)) {
+        if let Some(commit) = peeled_commit(repo, *oid)? {
+            fetched.push(commit);
+        }
+    }
+    let mut followed = Vec::new();
+    for (name, oid) in advertised {
+        if !name.starts_with(LOCAL_TAG_REF_PREFIX) || !git2::Reference::is_valid_name(name) {
+            continue;
+        }
+        match repo.find_reference(name) {
+            Ok(_) => continue,
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OP_FIND_LOCAL_TAG, error)),
+        }
+        let Some(commit) = peeled_commit(repo, oid)? else { continue };
+        if reaches_fetched_commit(repo, &fetched, commit)? {
+            followed.push((name.to_owned(), oid));
+        }
+    }
+    Ok(followed)
+}
+
+fn advertised_head_name<'head>(head: &'head RemoteHead<'_>) -> Result<&'head str, Error> {
+    let bytes = head
+        .name_bytes()
+        .ok_or_else(|| Error::Validation { reason: ADVERTISED_REF_NAME_INVALID.to_owned() })?;
+    std::str::from_utf8(bytes)
+        .map_err(|_| Error::Validation { reason: ADVERTISED_REF_NAME_INVALID.to_owned() })
+}
+
+fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
+    let mut matched = false;
+    for refspec in refspecs {
+        match refspec.strip_prefix(REFSPEC_NEGATIVE_PREFIX) {
+            Some(excluded) if refspec_source_matches(excluded, name) => return false,
+            Some(_) => {}
+            None => {
+                let body = refspec.trim_start_matches(REFSPEC_FORCE_PREFIX);
+                let source = match body.split_once(REFSPEC_DESTINATION_SEPARATOR) {
+                    Some((source, _)) => source,
+                    None => body,
+                };
+                matched |= refspec_source_matches(source, name);
+            }
+        }
+    }
+    matched
+}
+
+fn refspec_source_matches(source: &str, name: &str) -> bool {
+    match source.split_once(REFSPEC_WILDCARD) {
+        Some((prefix, suffix)) => {
+            name.len() >= prefix.len() + suffix.len()
+                && name.starts_with(prefix)
+                && name.ends_with(suffix)
+        }
+        None => source == name,
+    }
+}
+
+fn peeled_commit(repo: &Repository, oid: Oid) -> Result<Option<Oid>, Error> {
+    let object = match repo.find_object(oid, None) {
+        Ok(object) => object,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OP_FETCH, error)),
+    };
+    match object.peel(git2::ObjectType::Commit) {
+        Ok(commit) => Ok(Some(commit.id())),
+        Err(error) if matches!(error.code(), ErrorCode::Peel | ErrorCode::InvalidSpec) => Ok(None),
+        Err(error) => Err(git_err(OP_FETCH, error)),
+    }
+}
+
+fn reaches_fetched_commit(repo: &Repository, fetched: &[Oid], commit: Oid) -> Result<bool, Error> {
+    for head in fetched {
+        if *head == commit
+            || repo
+                .graph_descendant_of(*head, commit)
+                .map_err(|error| git_err(OP_GRAPH_DESCENDANT, error))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn configured_fetch_prune(repo: &Repository, remote_name: &str) -> Result<bool, Error> {

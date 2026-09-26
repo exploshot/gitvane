@@ -94,9 +94,16 @@ pub fn resolve_merge_conflicts(
             .prefix(CONFLICT_CHECKOUT_PREFIX)
             .tempdir_in(root)
             .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
+        let empty_tree_id = repo
+            .treebuilder(None)
+            .and_then(|builder| builder.write())
+            .map_err(|err| git_err("empty_checkout_baseline", err))?;
+        let empty_tree =
+            repo.find_tree(empty_tree_id).map_err(|err| git_err("empty_checkout_baseline", err))?;
         let mut checkout = CheckoutBuilder::new();
         checkout.force();
         checkout.target_dir(checkout_directory.path());
+        checkout.baseline(&empty_tree);
         for resolution in &prepared {
             if resolution.content.is_some() {
                 checkout.path(literal_checkout_pathspec(&resolution.path));

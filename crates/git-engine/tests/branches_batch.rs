@@ -214,13 +214,15 @@ fn batch_counts_distinct_tips_across_mask_words() {
 struct CountCalls {
     walks: usize,
     pair_walks: usize,
+    unbounded_walks: usize,
 }
 
 impl<'ast> Visit<'ast> for CountCalls {
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
         match call.method.to_string().as_str() {
-            "revwalk" => self.walks += 1,
+            "revwalk" | "merge_base_octopus" | "merge_base_many" => self.unbounded_walks += 1,
             "graph_ahead_behind" => self.pair_walks += 1,
+            "run" => self.walks += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, call);
@@ -234,6 +236,7 @@ fn branch_counts_use_one_walk_for_all_distinct_tips() {
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
     assert_eq!(calls.pair_walks, 0);
+    assert_eq!(calls.unbounded_walks, 0);
     let functions: Vec<_> = file
         .items
         .iter()

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Commit, Oid, Repository, Sort};
+use git2::{Commit, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -78,7 +78,6 @@ const GRAPH_BODY_INDENT: &str = "    ";
 const CARRIED_GRAPH_RAILS: usize = 2;
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
-const FIRST_FILTERED_PARENT_COUNT: usize = 1;
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
 const REV_LIST_COMMAND: &str = "rev-list";
@@ -1036,105 +1035,37 @@ fn visible_graph_parents_batch(
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
         return Ok(parent_rows.to_vec());
     }
-    if let [row] = parent_rows {
-        if let [parent] = row.as_slice() {
-            let selected = log_commit_order_window(
-                repo,
-                std::slice::from_ref(parent),
-                hidden_refs,
-                filter,
-                true,
-                FIRST_FILTERED_PARENT_COUNT,
-            )?;
-            return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
+    let mut parents = Vec::new();
+    for parent in parent_rows.iter().flatten() {
+        if !parents.contains(parent) {
+            parents.push(parent.clone());
         }
     }
-    let parents = parent_rows.iter().flatten().cloned().collect::<Vec<_>>();
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let command = git_rev_list_command(
-        repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            NO_COMMIT_HEADER_OPTION.to_owned(),
-            TOPO_ORDER_OPTION.to_owned(),
-        ],
-        &parents,
-        hidden_refs,
-        filter,
-    )?;
-    let mut matches = HashSet::new();
+    let mut options = vec![WALK_RECORD_FORMAT.to_owned(), NO_COMMIT_HEADER_OPTION.to_owned()];
+    if hidden_refs.is_empty() {
+        options.push(NO_WALK_OPTION.to_owned());
+    }
+    let command = git_rev_list_command(repo, &options, &parents, hidden_refs, filter)?;
+    let mut shown = HashSet::new();
     scan_walk_records(command, &mut || Ok(()), |oid, _, _| {
-        matches.insert(oid);
+        shown.insert(oid);
         Ok(Scan::Continue)
     })?;
-    let mut cache: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
-        let mut visible = Vec::new();
+        let mut visible: Vec<String> = Vec::new();
         for parent in row {
-            let root = crate::validation::validated_oid(parent)?;
-            let selected = if let Some(selected) = cache.get(&root) {
-                *selected
-            } else {
-                let mut path = Vec::new();
-                let mut current = root;
-                let selected = loop {
-                    if let Some(selected) = cache.get(&current) {
-                        break *selected;
-                    }
-                    if matches.contains(&current) {
-                        break Some(current);
-                    }
-                    let commit = repo
-                        .find_commit(current)
-                        .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                    path.push(current);
-                    match commit.parent_count() {
-                        0 => break None,
-                        1 => {
-                            current = commit
-                                .parent_id(0)
-                                .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                        }
-                        _ => break first_matching_graph_parent(repo, root, &matches)?,
-                    }
-                };
-                for oid in path {
-                    cache.insert(oid, selected);
-                }
-                cache.insert(root, selected);
-                selected
-            };
-            if let Some(oid) = selected {
-                let sha = oid.to_string();
-                if !visible.contains(&sha) {
-                    visible.push(sha);
-                }
+            let oid = crate::validation::validated_oid(parent)?;
+            if shown.contains(&oid) && !visible.contains(parent) {
+                visible.push(parent.clone());
             }
         }
         result.push(visible);
     }
     Ok(result)
-}
-
-fn first_matching_graph_parent(
-    repo: &Repository,
-    root: Oid,
-    matches: &HashSet<Oid>,
-) -> Result<Option<Oid>, Error> {
-    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.push(root).map_err(|error| git_err(PAGE_OPERATION, error))?;
-    for oid in walk {
-        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
-        if matches.contains(&oid) {
-            return Ok(Some(oid));
-        }
-    }
-    Ok(None)
 }
 
 fn render_batched_log_bodies(
@@ -2318,6 +2249,9 @@ impl GraphPageStore {
     }
 
     pub fn detached_desktop_graph_store(&self, request: &GraphPageRequest) -> Result<Self, Error> {
+        if self.portable {
+            return Self::new_portable(self.limits.clone());
+        }
         let mut worker = Self::new(self.limits.clone())?;
         if let Some(cursor) = &request.cursor {
             let session = self.desktop_sessions.get(&cursor.snapshot_id).ok_or_else(|| {
@@ -2359,6 +2293,9 @@ impl GraphPageStore {
         request: &GraphPageRequest,
         page: &GraphPage,
     ) -> Result<(), Error> {
+        if self.portable {
+            return Ok(());
+        }
         let worker_session = worker
             .desktop_sessions
             .remove(&page.snapshot_id)
@@ -2427,6 +2364,30 @@ impl GraphPageStore {
         Ok(())
     }
 
+    fn portable_graph_page<F>(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        mut checkpoint: F,
+    ) -> Result<GraphPage, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if request.cursor.is_some() {
+            checkpoint()?;
+            return self.page(repo_path, request);
+        }
+        let session = GraphPageSession::capture_for_page_pinned(
+            repo_path,
+            self.limits.clone(),
+            request.limit,
+            request.seed_filter.as_ref(),
+            request.pinned_sha.as_deref(),
+            checkpoint,
+        )?;
+        self.insert(session, request.limit)
+    }
+
     pub fn desktop_graph_page<F>(
         &mut self,
         repo_path: &str,
@@ -2438,7 +2399,7 @@ impl GraphPageStore {
     {
         self.validate_limit(request.limit)?;
         if self.portable {
-            return Err(invalid("desktop graph requires retained cursors"));
+            return self.portable_graph_page(repo_path, request, checkpoint);
         }
         checkpoint()?;
         let now = Instant::now();

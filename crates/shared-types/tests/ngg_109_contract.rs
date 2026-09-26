@@ -825,6 +825,15 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             "truncated"
         ]
     );
+    check!(
+        WorktreeStateRead,
+        WorktreeStateRead {
+            path: "/tmp/worktree".into(),
+            state: None,
+            error: Some("worktree is missing".into())
+        },
+        ["error", "path", "state"]
+    );
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",

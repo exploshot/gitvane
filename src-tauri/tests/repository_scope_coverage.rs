@@ -104,8 +104,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 39;
-const TYPED_READ_COMMANDS: usize = 25;
+const READ_REGISTRY_COMMANDS: usize = 42;
+const TYPED_READ_COMMANDS: usize = 26;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -130,11 +130,12 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Subtrees",
     "WorkingFile",
     "WorktreeState",
+    "WorktreeStates",
     "WorktreeWipDiff",
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 10;
+const CLI_TYPED_READ_COMMANDS: usize = 12;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ResolveRevision",
@@ -166,9 +167,21 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/conflicts.rs",
         "list",
     ),
+    (
+        "ConfiguredFetchRefspecs",
+        "configured_fetch_refspecs",
+        "../crates/cli/src/commands/transport.rs",
+        "fetch",
+    ),
+    (
+        "ConfiguredPullPolicy",
+        "configured_pull_policy",
+        "../crates/cli/src/commands/transport.rs",
+        "pull",
+    ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 38;
-const MUTATION_REGISTRY_VARIANTS: usize = 57;
+const MUTATION_REGISTRY_VARIANTS: usize = 58;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -203,6 +216,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "HistoryEdit",
     "StageFile",
     "UnstageFile",
+    "UnstagePaths",
     "StagePathspec",
     "StageHunk",
     "UnstageHunk",
@@ -228,7 +242,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DropStash",
     "MergeLocalPullRequest",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -243,6 +257,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
     "ContinueRevert",
     "AbortRevert",
     "StagePathspec",
+    "UnstagePaths",
     "DeleteTag",
     "AddRemote",
     "RemoveRemote",

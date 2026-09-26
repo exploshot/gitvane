@@ -26,14 +26,17 @@ fn executable_uses_prebuilt_inode_while_body_is_open_for_writing() {
 const SHELL_PREFIX: &[u8] = concat!("#!", "/bin/sh").as_bytes();
 const EXPECTED_SHELL_FILE_COUNT: usize = 44;
 const MIN_SHELL_FILE_POPULATION: usize = 30;
+const IGNORED_SIDECAR_OUTPUT: &str = "src-tauri/binaries";
 
-fn count_shell_files(directory: &Path) -> usize {
+fn count_shell_files(directory: &Path, ignored: &Path) -> usize {
     std::fs::read_dir(directory)
         .expect("read source tree")
         .map(|entry| {
             let path = entry.expect("source entry").path();
-            if path.is_dir() {
-                count_shell_files(&path)
+            if path == ignored {
+                0
+            } else if path.is_dir() {
+                count_shell_files(&path, ignored)
             } else {
                 usize::from(
                     std::fs::read(path)
@@ -49,8 +52,9 @@ fn count_shell_files(directory: &Path) -> usize {
 #[test]
 fn shell_script_source_census_has_expected_population() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let actual = count_shell_files(&workspace.join("crates"))
-        + count_shell_files(&workspace.join("src-tauri"));
+    let ignored = workspace.join(IGNORED_SIDECAR_OUTPUT);
+    let actual = count_shell_files(&workspace.join("crates"), &ignored)
+        + count_shell_files(&workspace.join("src-tauri"), &ignored);
     assert!(actual >= MIN_SHELL_FILE_POPULATION);
     assert_eq!(actual, EXPECTED_SHELL_FILE_COUNT);
 }

@@ -250,6 +250,7 @@ fn fast_forward_preserves_unrelated_local_edits_like_git() {
             write_file(repository.workdir().unwrap(), LOCAL_FILE, EDITED_CONTENT);
             if staged {
                 let mut index = repository.index().unwrap();
+                index.read(true).unwrap();
                 index.add_path(Path::new(LOCAL_FILE)).unwrap();
                 index.write().unwrap();
             }
@@ -272,7 +273,8 @@ fn fast_forward_preserves_unrelated_local_edits_like_git() {
                 std::fs::read_to_string(repository.workdir().unwrap().join(LOCAL_FILE)).unwrap(),
                 EDITED_CONTENT
             );
-            let index = repository.index().unwrap();
+            let mut index = repository.index().unwrap();
+            index.read(true).unwrap();
             let indexed = index.get_path(Path::new(LOCAL_FILE), 0).unwrap();
             assert_eq!(
                 repository.find_blob(indexed.id).unwrap().content(),
@@ -530,6 +532,7 @@ fn configured_rebase_preserves_unrelated_uncommitted_edit() {
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
     write_file(fixture.local.workdir().unwrap(), LOCAL_COMMIT_FILE, "local commit\n");
     let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     index.add_path(Path::new(LOCAL_COMMIT_FILE)).unwrap();
     index.write().unwrap();
     drop(index);

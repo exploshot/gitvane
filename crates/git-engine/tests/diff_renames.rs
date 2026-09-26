@@ -7,6 +7,7 @@ const OLD_PATH: &str = "a.txt";
 const NEW_PATH: &str = "a_renamed.txt";
 const ORIGINAL: &str = "line1\nline2\nline3\nextra line\n";
 const EDITED: &str = "line1\nline2\nline3\nextra line\nfeature line\n";
+const UNRELATED_ADDED_BODY: &str = "unrelated selected addition\n";
 const EXPECTED_RENAME_FILES: usize = 1;
 const EXPECTED_UNDETECTED_FILES: usize = 2;
 const EXPECTED_CHANGED_FILES_WITH_SIBLING: usize = 2;
@@ -167,7 +168,7 @@ fn selected_addition_and_deletion_reuse_rename_lookup_for_the_same_tree_pair() {
     stage(&repo, CORRUPT_OLD_PATH);
     let old = commit(&repo, None);
     std::fs::remove_file(temp.path().join(SCOPED_DELETED_PATH)).unwrap();
-    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), EDITED).unwrap();
+    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), UNRELATED_ADDED_BODY).unwrap();
     std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
         .unwrap();
     std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();

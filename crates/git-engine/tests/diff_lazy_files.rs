@@ -66,8 +66,11 @@ fn summary_identity_tracks_effective_diff_attribute_and_driver_binary_setting() 
     let identity = || {
         let listed = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
             .expect("list changed file");
-        assert_eq!(listed.len(), 1);
-        listed[0].identity.clone().expect("file identity")
+        assert!(!listed.is_empty());
+        let tracked: Vec<_> =
+            listed.iter().filter(|file| file.new_path.as_deref() == Some(IDENT_FILE)).collect();
+        assert_eq!(tracked.len(), 1);
+        tracked[0].identity.clone().expect("file identity")
     };
     let plain = identity();
     write_file(directory.path(), ".gitattributes", "tracked.txt diff=custom\n");
@@ -144,7 +147,7 @@ fn summary_identity_tracks_content_attributes_and_core_settings() {
 }
 
 #[test]
-fn non_utf8_workdir_path_keeps_lossy_display_and_raw_identity() {
+fn non_utf8_workdir_path_lists_raw_path_and_content_identity() {
     use std::os::unix::ffi::OsStrExt;
 
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -160,7 +163,16 @@ fn non_utf8_workdir_path_keeps_lossy_display_and_raw_identity() {
     let files = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
         .expect("list non-UTF-8 path");
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].new_path.as_deref(), Some("non-utf8-�.txt"));
+    let raw_identity = format!(
+        "git-raw-path:{}",
+        raw_path
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    assert_eq!(files[0].new_path.as_deref(), Some(raw_identity.as_str()));
     assert!(files[0].identity.is_some());
 }
 

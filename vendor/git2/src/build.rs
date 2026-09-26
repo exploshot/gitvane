@@ -84,6 +84,7 @@ pub struct CheckoutBuilder<'cb> {
     our_label: Option<CString>,
     ancestor_label: Option<CString>,
     target_dir: Option<CString>,
+    baseline: Option<&'cb Tree<'cb>>,
     paths: Vec<CString>,
     path_ptrs: Vec<*const c_char>,
     file_perm: Option<i32>,
@@ -335,6 +336,7 @@ impl<'cb> CheckoutBuilder<'cb> {
             path_ptrs: Vec::new(),
             paths: Vec::new(),
             target_dir: None,
+            baseline: None,
             ancestor_label: None,
             our_label: None,
             their_label: None,
@@ -542,6 +544,12 @@ impl<'cb> CheckoutBuilder<'cb> {
         self
     }
 
+    /// Set the tree the target is compared against instead of `HEAD`.
+    pub fn baseline(&mut self, tree: &'cb Tree<'cb>) -> &mut CheckoutBuilder<'cb> {
+        self.baseline = Some(tree);
+        self
+    }
+
     /// The name of the common ancestor side of conflicts
     pub fn ancestor_label(&mut self, label: &str) -> &mut CheckoutBuilder<'cb> {
         self.ancestor_label = Some(CString::new(label).unwrap());
@@ -605,6 +613,9 @@ impl<'cb> CheckoutBuilder<'cb> {
 
         if let Some(ref c) = self.target_dir {
             opts.target_directory = c.as_ptr();
+        }
+        if let Some(tree) = self.baseline {
+            opts.baseline = tree.raw();
         }
         if let Some(ref c) = self.ancestor_label {
             opts.ancestor_label = c.as_ptr();

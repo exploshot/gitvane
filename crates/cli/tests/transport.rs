@@ -847,7 +847,9 @@ fn pull_without_policy_honors_pull_ff_false_like_git() {
         let parent = repository.head().unwrap().peel_to_commit().unwrap();
         std::fs::write(repository.workdir().unwrap().join(LOCAL_FILE), LOCAL_CONTENT).unwrap();
         let mut index = repository.index().unwrap();
+        index.read(true).unwrap();
         index.add_path(Path::new(LOCAL_FILE)).unwrap();
+        index.write().unwrap();
         let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
         let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
         repository

@@ -556,7 +556,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let pull = actual.iter().find(|tool| tool["name"] == "pull").unwrap();
     assert_eq!(
         pull["inputSchema"]["properties"]["policy"]["enum"],
-        json!(["fast-forward-only", "rebase"])
+        json!(["fast-forward-only", "merge", "rebase"])
     );
     let lease = actual.iter().find(|tool| tool["name"] == "lease.take").unwrap();
     assert_eq!(lease["inputSchema"]["properties"]["command"]["type"], "array");
@@ -678,6 +678,7 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     }));
     assert_eq!(escaped["error"]["code"], -32602);
 
+    fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
     let held = spawn_take(&fixture.path, "marc", "ngg-503");
     let (_, expected) = json_in(&fixture.path, ["fetch", "origin"]);
     let refused = server.send(&json!({

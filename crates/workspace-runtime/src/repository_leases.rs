@@ -20,6 +20,8 @@ const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
+#[cfg(feature = "lease-test-support")]
+const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
 fn mode() -> Mode {
     Mode::RUSR | Mode::WUSR
 }
@@ -381,6 +383,10 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                 self.phase(RepositoryLeaseTestPhase::RepositoryLockAcquired);
             }
             Err(error) if error == Errno::WOULDBLOCK => {
+                #[cfg(feature = "lease-test-support")]
+                if let Some(path) = std::env::var_os(CONTENDED_MARKER_ENV) {
+                    std::fs::write(path, b"").map_err(|_| LeaseError::StateUnavailable)?;
+                }
                 if !matches!(&state.stage, Stage::Established(_)) {
                     return Err(LeaseError::Occupied);
                 }

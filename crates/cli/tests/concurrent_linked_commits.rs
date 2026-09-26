@@ -17,8 +17,6 @@ const SECOND_FILE: &str = "second.txt";
 const FIRST_MESSAGE: &str = "first linked commit";
 const SECOND_MESSAGE: &str = "second linked commit";
 const HOOK_WAIT: Duration = Duration::from_secs(3);
-const CONTENDER_START: Duration = Duration::from_secs(1);
-const POLL: Duration = Duration::from_millis(20);
 const HOOK_MAX_POLLS: usize = 100;
 const HOOK: &str = "#!/bin/sh\nif [ -n \"$GV_TEST_READY\" ]; then\n  touch \"$GV_TEST_READY\"\n  count=0\n  while [ ! -f \"$GV_TEST_RELEASE\" ]; do\n    count=$((count + 1))\n    if [ \"$count\" -ge \"$GV_TEST_MAX_POLLS\" ]; then exit 1; fi\n    sleep 0.1\n  done\nfi\n";
 
@@ -60,6 +58,7 @@ fn commits_in_distinct_linked_worktrees_wait_and_both_succeed() {
 
     let ready = fixture.temp.path().join("first-ready");
     let release = fixture.temp.path().join("release-first");
+    let contended = fixture.temp.path().join("second-contended");
     let first_child = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--repo"])
         .arg(&first)
@@ -73,7 +72,7 @@ fn commits_in_distinct_linked_worktrees_wait_and_both_succeed() {
         .unwrap();
     let deadline = Instant::now() + HOOK_WAIT;
     while !ready.is_file() && Instant::now() < deadline {
-        thread::sleep(POLL);
+        thread::yield_now();
     }
     assert!(ready.is_file());
 
@@ -81,16 +80,22 @@ fn commits_in_distinct_linked_worktrees_wait_and_both_succeed() {
         .args(["--repo"])
         .arg(&second)
         .args(["commit", "-m", SECOND_MESSAGE])
+        .env("GITVANE_TEST_LEASE_CONTENDED_MARKER", &contended)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    thread::sleep(CONTENDER_START);
-    let second_waited = second_child.try_wait().unwrap().is_none();
+    let deadline = Instant::now() + HOOK_WAIT;
+    while !contended.is_file() && Instant::now() < deadline {
+        if let Some(status) = second_child.try_wait().unwrap() {
+            panic!("second commit exited before contending for the lease: {status}");
+        }
+        thread::yield_now();
+    }
+    assert!(contended.is_file(), "second commit did not contend for the held lease");
     fs::write(&release, "").unwrap();
     let first_status = first_child.wait_with_output().unwrap();
     let second_status = second_child.wait_with_output().unwrap();
-    assert!(second_waited, "second commit refused the occupied lease");
     assert!(first_status.status.success(), "{first_status:?}");
     assert!(second_status.status.success(), "{second_status:?}");
 

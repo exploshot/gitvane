@@ -138,6 +138,7 @@ pub use local_pull_request_merge::{
 pub use merge::{abort_merge, continue_merge, start_merge, MergeOutcome, MergeStatus};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
+    skip_native_rebase,
 };
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::{pull_branch, pull_branch_aborting_conflicts, pull_remote_name};

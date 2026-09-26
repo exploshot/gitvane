@@ -12,11 +12,13 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
 const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
+const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
 const PLAN_COMMAND: &str = "rebase.plan";
 const RUN_COMMAND: &str = "rebase.run";
 const CONTINUE_COMMAND: &str = "rebase.continue";
+const SKIP_COMMAND: &str = "rebase.skip";
 const ABORT_COMMAND: &str = "rebase.abort";
 const RECOVERIES_COMMAND: &str = "rebase.recoveries";
 const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
@@ -26,7 +28,9 @@ const AMBIGUOUS_PAUSE: &str =
 const MULTIPLE_LEGACY_PAUSES: &str =
     "more than one paused rebase is recoverable in this repository";
 const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
+const NATIVE_SKIP_TEXT: &str = "Rebase advanced to";
 const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
+const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RebaseCommand {
@@ -42,6 +46,8 @@ pub enum RebaseCommand {
     },
     #[command(about = CONTINUE_ABOUT)]
     Continue,
+    #[command(about = SKIP_ABOUT)]
+    Skip,
     #[command(about = ABORT_ABOUT)]
     Abort,
     #[command(about = RECOVERIES_ABOUT)]
@@ -53,6 +59,7 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
         RebaseCommand::Run { upstream } => run_rebase(target, &upstream).await,
         RebaseCommand::Continue => continue_rebase(target).await,
+        RebaseCommand::Skip => skip_rebase(target).await,
         RebaseCommand::Abort => abort_rebase(target).await,
         RebaseCommand::Recoveries => recoveries(target).await,
     }
@@ -147,6 +154,18 @@ async fn abort_rebase(target: &Target) -> Result<Output, Failure> {
     };
     let text = views::rebase_abort(recovery);
     Output::new(ABORT_COMMAND, &result, text)
+}
+
+async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
+    if paused(target, SKIP_COMMAND).await?.is_some() {
+        return Err(Error::Validation { reason: LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
+    }
+    let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
+    let MutationResult::SkipNativeRebase(outcome) = &result else {
+        return Err(result_mismatch(SKIP_COMMAND));
+    };
+    let text = format!("{NATIVE_SKIP_TEXT} {}\n", outcome.commit_oid);
+    Output::new(SKIP_COMMAND, &result, text)
 }
 
 async fn recoveries(target: &Target) -> Result<Output, Failure> {

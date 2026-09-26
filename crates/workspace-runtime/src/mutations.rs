@@ -63,6 +63,7 @@ pub enum MutationOperation {
         expected_head_oid: String,
     },
     ContinueNativeRebase {},
+    SkipNativeRebase {},
     AbortNativeRebase {},
     ContinueRebase {
         pause: RebasePause,
@@ -224,6 +225,7 @@ pub enum MutationResult {
     ExecuteRebase(RebaseExecution),
     RunNativeRebase(RebaseExecution),
     ContinueNativeRebase(CommitOutcome),
+    SkipNativeRebase(CommitOutcome),
     AbortNativeRebase(CommitOutcome),
     ContinueRebase(RebaseExecution),
     ResolveConflicts(()),
@@ -294,6 +296,7 @@ impl MutationOperation {
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
             Self::RunNativeRebase { .. } => "run_native_rebase",
             Self::ContinueNativeRebase { .. } => "continue_native_rebase",
+            Self::SkipNativeRebase { .. } => "skip_native_rebase",
             Self::AbortNativeRebase { .. } => "abort_native_rebase",
             Self::ContinueRebase { .. } => "continue_rebase_plan",
             Self::ResolveConflicts { .. } => "resolve_merge_conflicts",
@@ -353,6 +356,7 @@ impl MutationResult {
         into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
         into_run_native_rebase => RunNativeRebase: RebaseExecution,
         into_continue_native_rebase => ContinueNativeRebase: CommitOutcome,
+        into_skip_native_rebase => SkipNativeRebase: CommitOutcome,
         into_abort_native_rebase => AbortNativeRebase: CommitOutcome,
         into_continue_rebase_plan => ContinueRebase: RebaseExecution,
         into_resolve_merge_conflicts => ResolveConflicts: (),
@@ -406,6 +410,7 @@ impl MutationResult {
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
                 | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
                 | (Self::ContinueNativeRebase(_), MutationOperation::ContinueNativeRebase { .. })
+                | (Self::SkipNativeRebase(_), MutationOperation::SkipNativeRebase { .. })
                 | (Self::AbortNativeRebase(_), MutationOperation::AbortNativeRebase { .. })
                 | (Self::ContinueRebase(_), MutationOperation::ContinueRebase { .. })
                 | (Self::ResolveConflicts(_), MutationOperation::ResolveConflicts { .. })
@@ -578,6 +583,9 @@ fn dispatch_mutation(
         }
         MutationOperation::ContinueNativeRebase {} => {
             git_engine::continue_native_rebase(path).map(MutationResult::ContinueNativeRebase)
+        }
+        MutationOperation::SkipNativeRebase {} => {
+            git_engine::skip_native_rebase(path).map(MutationResult::SkipNativeRebase)
         }
         MutationOperation::AbortNativeRebase {} => {
             git_engine::abort_native_rebase(path).map(MutationResult::AbortNativeRebase)

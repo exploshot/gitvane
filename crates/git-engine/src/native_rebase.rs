@@ -20,6 +20,7 @@ const GIT_PROGRAM: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const CONTINUE_FLAG: &str = "--continue";
+const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
 const REBASE_HEAD: &str = "REBASE_HEAD";
 const EMPTY_DIAGNOSTIC: &str = "git rebase failed without diagnostic output";
@@ -97,6 +98,13 @@ pub fn continue_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
     run(&repo, repo_path, CONTINUE_FLAG)?;
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
+}
+
+pub fn skip_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_native_rebase(&repo)?;
+    run(&repo, repo_path, SKIP_FLAG)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
 }
 

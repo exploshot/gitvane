@@ -29,6 +29,10 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
         MutationResult::ContinueNativeRebase(commit.clone()),
     );
     assert_remote_pair(
+        MutationOperation::SkipNativeRebase {},
+        MutationResult::SkipNativeRebase(commit.clone()),
+    );
+    assert_remote_pair(
         MutationOperation::AbortNativeRebase {},
         MutationResult::AbortNativeRebase(commit.clone()),
     );

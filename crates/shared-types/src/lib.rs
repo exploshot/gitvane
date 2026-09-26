@@ -651,6 +651,14 @@ pub struct WorktreeState {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct WorktreeStateRead {
+    pub path: String,
+    pub state: Option<WorktreeState>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CommitRequest {
     pub message: String,

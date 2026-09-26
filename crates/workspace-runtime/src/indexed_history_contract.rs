@@ -65,6 +65,7 @@ impl ReadOperation {
             | Self::NativeRebaseInProgress { .. }
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
+            | Self::WorktreeStates { .. }
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
             | Self::Subtrees { .. }
@@ -165,6 +166,7 @@ impl ReadResult {
                 | Self::NativeRebaseInProgress(_)
                 | Self::Worktrees(_)
                 | Self::WorktreeState(_)
+                | Self::WorktreeStates(_)
                 | Self::Submodules(_)
                 | Self::SubmoduleInspection(_)
                 | Self::Subtrees(_)

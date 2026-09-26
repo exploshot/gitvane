@@ -25,7 +25,7 @@ use shared_types::{
     SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
     TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
     WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeViewState,
+    WorktreeState, WorktreeStateRead, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -866,6 +866,27 @@ pub async fn get_worktree_state(
     )
     .await?
     .into_get_worktree_state()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_worktree_states(
+    repo_path: String,
+    paths: Vec<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<WorktreeStateRead>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::WorktreeStates { paths },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_get_worktree_states()
     .map_err(IpcError::from)
 }
 

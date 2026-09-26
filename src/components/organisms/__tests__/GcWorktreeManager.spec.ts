@@ -20,7 +20,7 @@ import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, Re
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), addWorktree: vi.fn(),
   removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   listAgentWorktreeLeases: vi.fn(), breakAgentWorktreeLease: vi.fn(),
@@ -89,6 +89,14 @@ beforeEach(() => {
     if (worktree === undefined) throw new Error('Missing test record')
     return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
   })
+  commands.getWorktreeStates.mockImplementation(async (repo: string, paths: string[]) => ({
+    status: 'ok', data: await Promise.all(paths.map(async path => {
+      const result = await commands.getWorktreeState(repo, path)
+      return result.status === 'error'
+        ? { path, state: null, error: result.error.message }
+        : { path, state: result.data, error: null }
+    })),
+  }))
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [prunable] })

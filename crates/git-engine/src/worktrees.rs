@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,7 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 
 use crate::{
@@ -122,6 +123,10 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
 }
 
 fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
+    collect_worktree_records(repo, true)
+}
+
+fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<Worktree>, Error> {
     let mut worktrees = Vec::new();
 
     if repo.workdir().is_some() {
@@ -145,9 +150,12 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         push_worktree_record(&mut linked, repo, &worktree)?;
     }
-    linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
+    if sort_linked {
+        linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
+    }
+    let mut seen: HashSet<String> = worktrees.iter().map(|record| record.path.clone()).collect();
     for record in linked {
-        if !worktrees.iter().any(|listed| listed.path == record.path) {
+        if seen.insert(record.path.clone()) {
             worktrees.push(record);
         }
     }
@@ -957,6 +965,60 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     }
 
     Ok(pruned)
+}
+
+pub fn get_worktree_states(
+    repo_path: &str,
+    paths: &[String],
+) -> Result<Vec<WorktreeStateRead>, Error> {
+    let repo = open_repository(repo_path)?;
+    let current = repo
+        .workdir()
+        .map(|path| {
+            canonicalize_path(path, STATE_OPERATION)
+                .and_then(|path| path_as_string(&path, STATE_OPERATION))
+        })
+        .transpose()?;
+    let records: HashMap<String, Worktree> = collect_worktree_records(&repo, false)?
+        .into_iter()
+        .map(|record| (record.path.clone(), record))
+        .collect();
+    paths
+        .iter()
+        .map(|path| {
+            let result = match records.get(path) {
+                Some(record) => {
+                    let status = if record.prunable {
+                        Ok(unavailable_status())
+                    } else {
+                        directory_missing(Path::new(path), STATE_OPERATION).and_then(|missing| {
+                            if missing {
+                                Ok(unavailable_status())
+                            } else {
+                                get_repository_status(path)
+                            }
+                        })
+                    };
+                    status.map(|status| WorktreeState {
+                        worktree: record.clone(),
+                        is_current: current.as_deref() == Some(path.as_str()),
+                        status,
+                    })
+                }
+                None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
+            };
+            Ok(match result {
+                Ok(state) => {
+                    WorktreeStateRead { path: path.clone(), state: Some(state), error: None }
+                }
+                Err(error) => WorktreeStateRead {
+                    path: path.clone(),
+                    state: None,
+                    error: Some(error.to_string()),
+                },
+            })
+        })
+        .collect()
 }
 
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {

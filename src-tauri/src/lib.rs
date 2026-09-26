@@ -205,6 +205,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::list_remote_worker_profiles,
             ipc::launch_remote_worker,
             ipc::get_worktree_state,
+            ipc::get_worktree_states,
             ipc::get_worktree_view_state,
             ipc::save_worktree_view_state,
             ipc::get_repository_configuration,

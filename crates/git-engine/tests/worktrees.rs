@@ -491,6 +491,40 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
 }
 
 #[test]
+fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() {
+    let fixture = build_fixture("batch-states");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+    let paths = vec![
+        added.worktree.path.clone(),
+        repo_path(&fixture).to_owned(),
+        fixture.path.join("unregistered").to_string_lossy().into_owned(),
+    ];
+    let states = git_engine::get_worktree_states(repo_path(&fixture), &paths)
+        .expect("batch read must succeed");
+    assert_population_and_count(states.len(), paths.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD);
+    for (requested, entry) in paths.iter().zip(&states) {
+        assert_eq!(&entry.path, requested);
+    }
+    for entry in &states[..EXPECTED_WORKTREE_COUNT_AFTER_ADD] {
+        let individual = git_engine::get_worktree_state(repo_path(&fixture), &entry.path)
+            .expect("registered state must be readable");
+        let batched = entry.state.as_ref().expect("registered batch state must be readable");
+        assert_eq!(batched.worktree.path, individual.worktree.path);
+        assert_eq!(batched.is_current, individual.is_current);
+        assert_eq!(batched.status.head_sha, individual.status.head_sha);
+        assert!(entry.error.is_none());
+    }
+    assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].state.is_none());
+    assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].error.is_some());
+}
+
+#[test]
 fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     let fixture = build_fixture("deleted-not-pruned");
     let added = git_engine::add_worktree(

@@ -560,7 +560,11 @@ fn get_diff_path_validated(
     let mut diff = pathspec_diff(&repo, target, &[path])?;
     if diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted)) {
         checkpoint()?;
-        let pairs = rename_pairs(&repo, target, snapshot, checkpoint)?;
+        let pairs = match rename_pairs(&repo, target, snapshot, checkpoint) {
+            Ok(pairs) => pairs,
+            Err(Error::Git { operation: "diff_find_similar", .. }) => Vec::new(),
+            Err(error) => return Err(error),
+        };
         let mut paths = vec![path.to_owned()];
         for (old, new) in pairs {
             checkpoint()?;

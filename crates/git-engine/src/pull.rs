@@ -353,27 +353,20 @@ fn rebase_touches_local_changes(
         .map_err(|error| git_err(PULL, error))?
         .tree()
         .map_err(|error| git_err(PULL, error))?;
-    let previous_tree = repo
-        .find_commit(previous)
-        .map_err(|error| git_err(PULL, error))?
-        .tree()
-        .map_err(|error| git_err(PULL, error))?;
     let target_tree = repo
         .find_commit(target)
         .map_err(|error| git_err(PULL, error))?
         .tree()
         .map_err(|error| git_err(PULL, error))?;
     let mut changed_paths = Vec::new();
-    for tree in [&previous_tree, &target_tree] {
-        let diff = repo
-            .diff_tree_to_tree(Some(&base_tree), Some(tree), None)
-            .map_err(|error| git_err(PULL, error))?;
-        for delta in diff.deltas() {
-            for path in
-                [delta.old_file().path_bytes(), delta.new_file().path_bytes()].into_iter().flatten()
-            {
-                changed_paths.push(path.to_vec());
-            }
+    let diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&target_tree), None)
+        .map_err(|error| git_err(PULL, error))?;
+    for delta in diff.deltas() {
+        for path in
+            [delta.old_file().path_bytes(), delta.new_file().path_bytes()].into_iter().flatten()
+        {
+            changed_paths.push(path.to_vec());
         }
     }
     let mut options = StatusOptions::new();

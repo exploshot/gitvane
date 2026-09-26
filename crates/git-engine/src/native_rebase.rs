@@ -3,7 +3,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use git2::{Repository, RepositoryState};
+use git2::{IndexEntry, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
@@ -34,6 +34,11 @@ const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
+
+struct StagedEntry {
+    path: PathBuf,
+    entry: Option<IndexEntry>,
+}
 
 pub fn run_native_rebase(
     repo_path: &str,
@@ -82,6 +87,7 @@ fn run_native_rebase_with_autostash(
         return Err(Error::RebaseInProgress);
     }
     ensure_no_active_rebase_in(&repo)?;
+    let staged = if autostash { staged_entries(&repo, expected_head)? } else { Vec::new() };
     match run(&repo, repo_path, upstream_oid, autostash) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
@@ -91,6 +97,9 @@ fn run_native_rebase_with_autostash(
             return Err(error);
         }
         Ok(()) => {}
+    }
+    if autostash {
+        restore_staged_entries(&repo, staged)?;
     }
     let after = repo
         .head()
@@ -110,6 +119,45 @@ fn run_native_rebase_with_autostash(
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+}
+
+fn staged_entries(repo: &Repository, head: git2::Oid) -> Result<Vec<StagedEntry>, Error> {
+    let tree = repo
+        .find_commit(head)
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    let diff = repo
+        .diff_tree_to_index(Some(&tree), Some(&index), None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let mut staged = Vec::new();
+    for delta in diff.deltas() {
+        for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
+            if staged.iter().any(|item: &StagedEntry| item.path == path) {
+                continue;
+            }
+            staged.push(StagedEntry { path: path.to_path_buf(), entry: index.get_path(path, 0) });
+        }
+    }
+    Ok(staged)
+}
+
+fn restore_staged_entries(repo: &Repository, staged: Vec<StagedEntry>) -> Result<(), Error> {
+    if staged.is_empty() {
+        return Ok(());
+    }
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    for item in staged {
+        match item.entry {
+            Some(entry) => index.add(&entry).map_err(|error| rebase_error(error.to_string()))?,
+            None => {
+                index.remove_path(&item.path).map_err(|error| rebase_error(error.to_string()))?
+            }
+        }
+    }
+    index.write().map_err(|error| rebase_error(error.to_string()))
 }
 
 pub fn continue_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {

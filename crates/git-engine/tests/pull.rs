@@ -518,7 +518,7 @@ fn configured_rebase_preserves_unrelated_uncommitted_edit() {
 }
 
 #[test]
-fn divergent_rebase_refuses_local_edit_to_replayed_path() {
+fn divergent_rebase_preserves_local_edit_to_replayed_path() {
     const DIRTY_CONTENT: &str = "dirty replayed file\n";
     let fixture = BareRemoteFixture::new("pull-rebase-dirty-replay");
     configure_committer(&fixture.local);
@@ -535,11 +535,53 @@ fn divergent_rebase_refuses_local_edit_to_replayed_path() {
 
     let outcome = pull(&fixture, PullPolicy::Rebase);
 
-    assert_eq!(outcome.refusal_reason, Some(PullRefusalReason::DirtyWorktree));
-    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), head);
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    let rebased = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    assert_ne!(rebased.id(), head);
+    assert_eq!(rebased.parent_id(0).unwrap(), fixture.remote.refname_to_id(MAIN_REF).unwrap());
     assert_eq!(
         std::fs::read_to_string(fixture.local.workdir().unwrap().join("local.txt")).unwrap(),
         DIRTY_CONTENT
+    );
+}
+
+#[test]
+fn divergent_rebase_preserves_staged_and_unstaged_versions() {
+    const STAGED_FILE: &str = "staged.txt";
+    const STAGED_CONTENT: &str = "staged edit\n";
+    const WORKTREE_CONTENT: &str = "unstaged edit\n";
+    const LOCAL_FILE: &str = "local.txt";
+    const LOCAL_CONTENT: &str = "local commit\n";
+    let fixture = BareRemoteFixture::new("pull-rebase-staged-edit");
+    configure_committer(&fixture.local);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(LOCAL_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    write_file(fixture.local.workdir().unwrap(), STAGED_FILE, STAGED_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(STAGED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    write_file(fixture.local.workdir().unwrap(), STAGED_FILE, WORKTREE_CONTENT);
+    let target = fixture.advance_remote();
+
+    let outcome = pull(&fixture, PullPolicy::Rebase);
+
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    assert_eq!(
+        fixture.local.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap(),
+        target
+    );
+    let index = fixture.local.index().unwrap();
+    let staged = index.get_path(Path::new(STAGED_FILE), 0).unwrap();
+    assert_eq!(fixture.local.find_blob(staged.id).unwrap().content(), STAGED_CONTENT.as_bytes());
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(STAGED_FILE)).unwrap(),
+        WORKTREE_CONTENT
     );
 }
 

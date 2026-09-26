@@ -15,7 +15,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{canonical_existing_repo_path, validated_path},
+    validation::{validated_index_entry_path, validated_path},
 };
 
 const CONFLICT_START: &[u8] = b"<<<<<<<";
@@ -63,6 +63,7 @@ pub fn resolve_merge_conflicts(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
+        conflict_workdir_file(&repo, conflict, &resolution.path)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -77,14 +78,31 @@ pub fn resolve_merge_conflicts(
         }
     }
 
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    for resolution in &prepared {
-        checkout.path(literal_checkout_pathspec(&resolution.path));
+    if prepared.iter().any(|resolution| resolution.content.is_some()) {
+        let mut checkout = CheckoutBuilder::new();
+        checkout.force();
+        for resolution in &prepared {
+            if resolution.content.is_some() {
+                checkout.path(literal_checkout_pathspec(&resolution.path));
+            }
+        }
+        repo.checkout_index(Some(&mut index), Some(&mut checkout))
+            .map_err(|err| git_err("checkout_index", err))?;
     }
 
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))
-        .map_err(|err| git_err("checkout_index", err))?;
+    for resolution in &prepared {
+        if resolution.content.is_none() {
+            let target = validated_index_entry_path(&repo, &resolution.path)?;
+            match target.symlink_metadata() {
+                Ok(_) => std::fs::remove_file(&target)
+                    .map_err(|err| conflict_io_err(&resolution.path, "remove_conflict", err))?,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(conflict_io_err(&resolution.path, "inspect_conflict", err));
+                }
+            }
+        }
+    }
 
     index.write().map_err(|err| git_err("index_write", err))
 }
@@ -114,7 +132,7 @@ fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
 fn conflict_file(repo: &Repository, conflict: IndexConflict) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
-    let hunks = workdir_conflict_hunks(repo, &path)?;
+    let hunks = workdir_conflict_hunks(repo, &conflict, &path)?;
     let ancestor = conflict_blob(repo, conflict.ancestor)?;
     let ours = conflict_blob(repo, conflict.our)?;
     let theirs = conflict_blob(repo, conflict.their)?;
@@ -224,12 +242,43 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
-fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let target = canonical_existing_repo_path(repo, path)?;
-
+fn workdir_conflict_hunks(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    path: &str,
+) -> Result<Vec<ConflictHunk>, Error> {
+    let Some(target) = conflict_workdir_file(repo, conflict, path)? else {
+        return Ok(Vec::new());
+    };
     let content =
-        std::fs::read(&target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+        std::fs::read(target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
     parse_conflict_hunks(&content, path)
+}
+
+fn conflict_workdir_file(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    path: &str,
+) -> Result<Option<PathBuf>, Error> {
+    const SYMLINK_MODE: u32 = 0o120000;
+    let target = validated_index_entry_path(repo, path)?;
+    match target.symlink_metadata() {
+        Ok(metadata) if metadata.is_file() => Ok(Some(target)),
+        Ok(metadata)
+            if metadata.file_type().is_symlink()
+                && [conflict.ancestor.as_ref(), conflict.our.as_ref(), conflict.their.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|entry| entry.mode == SYMLINK_MODE) =>
+        {
+            Ok(None)
+        }
+        Ok(_) => Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file or index symlink"),
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(conflict_io_err(path, "inspect_conflict", err)),
+    }
 }
 
 fn parse_conflict_hunks(content: &[u8], path: &str) -> Result<Vec<ConflictHunk>, Error> {
@@ -340,7 +389,7 @@ fn validate_resolution_paths(
 ) -> Result<(), Error> {
     let mut paths = HashSet::with_capacity(resolutions.len());
     for resolution in resolutions {
-        canonical_existing_repo_path(repo, &resolution.path)?;
+        validated_index_entry_path(repo, &resolution.path)?;
         if !paths.insert(&resolution.path) {
             return Err(conflict_error(&resolution.path, "duplicate conflict resolution path"));
         }

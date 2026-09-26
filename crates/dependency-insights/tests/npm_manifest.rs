@@ -215,6 +215,62 @@ fn package_lock_versions_resolve_public_and_private_sources() {
 }
 
 #[test]
+fn incompatible_lockfile_versions_remain_unresolved() {
+    let cases = [
+        (
+            r#"{"dependencies":{"react":"^2"}}"#,
+            "package-lock.json",
+            r#"{"lockfileVersion":1,"dependencies":{"react":{"version":"1.0.0"}}}"#,
+        ),
+        (
+            r#"{"dependencies":{"react":"^2"}}"#,
+            "package-lock.json",
+            r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"1.0.0"}}}"#,
+        ),
+        (
+            r#"{"dependencies":{"compat":"npm:react@^2"}}"#,
+            "pnpm-lock.yaml",
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      compat:\n        version: react@1.0.0\n",
+        ),
+        (
+            r#"{"dependencies":{"react":"latest"}}"#,
+            "package-lock.json",
+            r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"1.0.0"}}}"#,
+        ),
+    ];
+    for (manifest, path, lock) in cases {
+        let rows = parse_manifest(
+            "package.json",
+            manifest.as_bytes(),
+            Some(NpmLockfile { path, bytes: lock.as_bytes() }),
+            &public_registry(),
+        )
+        .expect("valid lockfile fixture");
+        assert_population(manifest, &rows);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].resolved.is_none());
+        assert_eq!(rows[0].resolution_state, ResolutionState::Unresolved);
+    }
+}
+
+#[test]
+fn npm_range_alternatives_accept_compatible_lockfile_version() {
+    let manifest = r#"{"dependencies":{"react":"^1 || ^2"}}"#;
+    let lock = r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"2.1.0"}}}"#;
+    let rows = parse_manifest(
+        "package.json",
+        manifest.as_bytes(),
+        Some(NpmLockfile { path: "package-lock.json", bytes: lock.as_bytes() }),
+        &public_registry(),
+    )
+    .expect("valid npm range fixture");
+    assert_population(manifest, &rows);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].resolution_state, ResolutionState::Resolved);
+    assert_eq!(rows[0].resolved.as_ref().expect("compatible version").version, "2.1.0");
+}
+
+#[test]
 fn registry_context_never_assumes_unproven_public_provenance() {
     for registry in [
         RegistryContext::default(),

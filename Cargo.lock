@@ -1069,6 +1069,7 @@ dependencies = [
 name = "dependency-insights"
 version = "0.1.0"
 dependencies = [
+ "node-semver",
  "semver",
  "serde",
  "serde_json",

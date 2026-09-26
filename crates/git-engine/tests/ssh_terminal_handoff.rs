@@ -128,6 +128,14 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
             std::thread::sleep(IDLE_TIMEOUT);
             return;
         }
+        Ok("holder") => {
+            let root = PathBuf::from(std::env::var(ROOT_ENV).unwrap());
+            let mut grandchild = child_command("idle", &root).spawn().unwrap();
+            wait_for_file(&root.join("idle"));
+            std::fs::write(root.join("grandchild-pid"), grandchild.id().to_string()).unwrap();
+            grandchild.wait().unwrap();
+            return;
+        }
         _ => {}
     }
 
@@ -179,6 +187,58 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = child_command("holder", temp.path());
+    command.process_group(0);
+    let mut holder = command.spawn().unwrap();
+    let pid_file = temp.path().join("grandchild-pid");
+    wait_for_file(&pid_file);
+    let raw_pid: i32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGSTOP) }, 0);
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                raw_pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+            )
+        };
+        assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+        if info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGSTOP as u32 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "grandchild did not stop on SIGSTOP");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert!(holder.try_wait().unwrap().is_none());
+    let group = Pid::from_raw(holder.id() as i32).unwrap();
+    resume_process_group(group, ChildResume::AfterTerminalAccessStop).unwrap();
+    std::thread::sleep(POLL_INTERVAL);
+    let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+    let bytes = unsafe {
+        libc::proc_pidinfo(
+            raw_pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+        )
+    };
+    assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+    assert_eq!(info.pbi_status, libc::SSTOP);
+    assert_eq!(info.pbi_xstatus, libc::SIGSTOP as u32);
+    assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGCONT) }, 0);
+    assert_eq!(unsafe { libc::kill(-(holder.id() as i32), libc::SIGKILL) }, 0);
+    holder.wait().unwrap();
 }
 
 #[test]

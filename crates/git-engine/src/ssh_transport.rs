@@ -1011,7 +1011,8 @@ fn run(
         _ => transport_failed(),
     })?;
     let mut foreground = if interactive {
-        match TerminalForeground::new(&mut child, ChildResume::AfterTerminalAccessStop) {
+        match TerminalForeground::new(&mut child, ChildResume::AfterTerminalAccessStop, checkpoint)
+        {
             Ok(foreground) => foreground,
             Err(error) => {
                 terminate(&mut child)?;
@@ -1144,7 +1145,11 @@ struct TerminalForeground {
 }
 
 impl TerminalForeground {
-    fn new(child: &mut Child, resume: ChildResume) -> Result<Option<Self>, Error> {
+    fn new(
+        child: &mut Child,
+        resume: ChildResume,
+        checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+    ) -> Result<Option<Self>, Error> {
         let terminal = match File::open(CONTROLLING_TERMINAL) {
             Ok(terminal) => terminal,
             Err(error) if error.raw_os_error() == Some(libc::ENXIO) => return Ok(None),
@@ -1156,6 +1161,9 @@ impl TerminalForeground {
         }
         if original_group != unsafe { libc::getpgrp() } {
             return Ok(None);
+        }
+        if let Some(checkpoint) = checkpoint {
+            checkpoint()?;
         }
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
         if set_terminal_group(&terminal, group).is_err() {
@@ -1289,7 +1297,7 @@ fn drive(
             }
             if interactive {
                 suspend_background_job()?;
-                *foreground = TerminalForeground::new(child, ChildResume::Always)?;
+                *foreground = TerminalForeground::new(child, ChildResume::Always, None)?;
                 if foreground.is_some() {
                     last_progress = Instant::now();
                     continue;

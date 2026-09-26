@@ -266,7 +266,15 @@ fn add_worktree_with_placement_internal(
         return Err(with_rollback(original, rollback_add(&repo, &rollback)));
     }
     if run_hook {
-        run_post_checkout_hook(&target_path, &git_dir)?;
+        run_post_checkout_hook(
+            &target_path,
+            &git_dir,
+            Oid::ZERO_SHA1,
+            branch
+                .get()
+                .target()
+                .ok_or_else(|| worktree_err(ADD_OPERATION, MALFORMED_WORKTREE_HEAD))?,
+        )?;
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
@@ -329,6 +337,23 @@ pub fn add_worktree_at_revision(
         name,
         worktree_path,
         start_point,
+        WorktreePlacement::ContainedInRepository,
+    )
+}
+
+pub fn add_detached_worktree(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    commit_oid: &str,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    add_worktree_detached_at_revision(
+        repo_path,
+        &repo,
+        name,
+        worktree_path,
+        validated_oid(commit_oid)?,
         WorktreePlacement::ContainedInRepository,
     )
 }
@@ -536,7 +561,7 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir)?;
+    run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir, Oid::ZERO_SHA1, commit_oid)?;
     get_worktree_state(repo_path, &state.worktree.path)
 }
 
@@ -545,7 +570,12 @@ fn checkout_worktree_with_git(path: &Path, git_dir: &Path) -> Result<(), Error> 
     run_worktree_git_command(path, git_dir, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
 }
 
-fn run_post_checkout_hook(path: &Path, git_dir: &Path) -> Result<(), Error> {
+pub(crate) fn run_post_checkout_hook(
+    path: &Path,
+    git_dir: &Path,
+    old_oid: Oid,
+    new_oid: Oid,
+) -> Result<(), Error> {
     let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
     let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
     let hooks_directory = match config.get_path(HOOKS_PATH_CONFIG) {
@@ -570,14 +600,8 @@ fn run_post_checkout_hook(path: &Path, git_dir: &Path) -> Result<(), Error> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
     }
-    let oid = repo
-        .head()
-        .map_err(|err| git_err(ADD_OPERATION, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(ADD_OPERATION, err))?
-        .id();
-    let old_oid = Oid::ZERO_SHA1.to_string();
-    let new_oid = oid.to_string();
+    let old_oid = old_oid.to_string();
+    let new_oid = new_oid.to_string();
     let mut command = Command::new(&hook);
     command
         .arg(&old_oid)
@@ -676,7 +700,7 @@ fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Err
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(rollback.name);
     match directory_missing(&admin, ADD_OPERATION) {
         Ok(false) => {
-            if let Err(error) = std::fs::remove_dir_all(&admin) {
+            if let Err(error) = std::fs::remove_dir(&admin) {
                 failures.push(error.to_string());
             }
         }
@@ -697,7 +721,7 @@ fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Err
     }
     match directory_missing(rollback.target, ADD_OPERATION) {
         Ok(false) => {
-            if let Err(error) = std::fs::remove_dir_all(rollback.target) {
+            if let Err(error) = std::fs::remove_dir(rollback.target) {
                 failures.push(error.to_string());
             }
         }

@@ -163,6 +163,17 @@ describe('GcCommitGraphRow', () => {
 })
 
 describe('GcCommitGraphRow context menu', () => {
+  it('offers commit checkout, detached worktree, and patch actions without a ref', () => {
+    const actions = commitMenuActions(mountCommitRow({ refs: [] }))
+    const enabled = commandIds(actions)
+    expect(enabled.length).toBeGreaterThan(0)
+    for (const id of [
+      COMMIT_ACTION_IDS.checkoutCommit,
+      COMMIT_ACTION_IDS.createWorktree,
+      COMMIT_ACTION_IDS.applyPatch,
+      COMMIT_ACTION_IDS.createPatch,
+    ]) expect(enabled).toContain(id)
+  })
   const remote = {
     ...makeBranch('origin/topic', childCommit.sha, 'remoteBranch'),
     fullName: 'refs/remotes/origin/topic',

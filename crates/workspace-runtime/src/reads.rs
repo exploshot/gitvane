@@ -64,6 +64,9 @@ pub enum ReadOperation {
         remote_name: String,
     },
     ConfiguredPullPolicy {},
+    CommitPatch {
+        commit_oid: String,
+    },
     BuildRebase {
         upstream_oid: String,
         head_oid: String,
@@ -187,6 +190,7 @@ pub enum ReadResult {
     HistoryPurges(Vec<PurgeManifest>),
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
+    CommitPatch(String),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -226,6 +230,7 @@ impl ReadOperation {
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
+            Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
@@ -291,6 +296,7 @@ impl ReadOperation {
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
+            Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
@@ -338,6 +344,7 @@ impl ReadResult {
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
+        into_create_patch_from_commit => CommitPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
@@ -383,6 +390,7 @@ impl ReadResult {
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
+                | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
@@ -681,6 +689,9 @@ fn dispatch_read(
 
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path).map(ReadResult::CommitIdentity)
+        }
+        ReadOperation::CommitPatch { commit_oid } => {
+            git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
         }
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)

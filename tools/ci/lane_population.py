@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1711),
+    'git-engine': ('git_engine_integration', 1727),
     'store': ('store_integration', 516),
     'ngg': ('ngg_integration', 387),
     'providers': ('providers_integration', 573),
@@ -27,6 +27,24 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 231),
     'gitvane-cli': ('gitvane_cli_integration', 513),
 }
+RESTORED_COMMIT_ROW_TESTS = (
+    'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
+    'checkout_arbitrary_commit_detaches_head_without_moving_branch',
+    'checkout_branch_runs_post_checkout_hook_with_attached_head',
+    'checkout_commit_ignores_a_branch_named_like_the_oid',
+    'checkout_commit_reports_failed_hook_after_updating_head',
+    'checkout_commit_runs_configured_post_checkout_hook_after_detaching_head',
+    'dirty_checkout_refuses_without_changing_head_or_bytes',
+    'empty_commit_does_not_export_a_header_only_patch',
+    'failed_partial_worktree_add_removes_filter_created_content',
+    'failed_worktree_add_preserves_a_replacement_target',
+    'failed_worktree_add_preserves_content_created_by_an_external_filter',
+    'failed_worktree_checkout_removes_directory_registration_and_branch',
+    'failed_worktree_rollback_preserves_original_and_cleanup_errors',
+    'generated_commit_patch_contains_a_real_diff',
+    'preexisting_worktree_admin_directory_is_preserved',
+    'preexisting_worktree_target_is_preserved',
+)
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 243)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '6bc677aa24276d4ffbbbbfe348d1a32ae5bcdfc6eeb097783647716ce3343275',
@@ -39,7 +57,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '42f61a258859cf96cf397a33cdffebd3473ccf1ef4d7a1a8743b8c83de1c8445',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1710),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1726),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 515),
 }
 REQUIRED_TEST_NAMES = {
@@ -151,6 +169,15 @@ def gated(source, arguments, launcher=None):
     print(f'lane population: {declared} declared tests compiled from {source} ({compiled[0]})')
 
 
+def assert_restored_commit_row_tests(names):
+    restored = {name.rsplit('::', 1)[-1] for name in names if name.startswith('commit_row_actions::')}
+    expected = set(RESTORED_COMMIT_ROW_TESTS)
+    if restored != expected:
+        missing = sorted(expected - restored)
+        extra = sorted(restored - expected)
+        raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
+
+
 def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
     arguments = ['--locked', '-p', package]
     if features is not None:
@@ -168,6 +195,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         )
     if len(set(names)) != expected:
         raise ValueError(f'{package}: discovered test names are not unique')
+    if package == 'git-engine':
+        assert_restored_commit_row_tests(names)
     missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
     if missing:
         raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
@@ -176,7 +205,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        basenames = sorted(name.rsplit('::', 1)[-1] for name in names)
+        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:
             raise ValueError(f'{identity}: discovered test names differ from approved inventory')

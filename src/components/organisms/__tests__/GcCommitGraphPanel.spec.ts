@@ -22,6 +22,7 @@ const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(),
+  checkoutBranch: vi.fn(), checkoutCommit: vi.fn(), addDetachedWorktree: vi.fn(), applyPatch: vi.fn(), createPatchFromCommit: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn(), openWorktree: vi.fn() }))
@@ -527,6 +528,53 @@ describe('graph commit actions', () => {
     expect(commands.createBranch).toHaveBeenCalledTimes(1)
     expect(commands.createBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: 'feature/pin', startPoint: childCommit.sha })
     expect(document.body.querySelector('[data-ui="commit-prompt.text"]')).toBeNull()
+  })
+
+  it('checks out a bare commit through the detached IPC command', async () => {
+    commands.checkoutCommit.mockResolvedValue({ status: 'ok', data: {
+      headOid: childCommit.sha, branchName: null, refusalReason: null,
+    } })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.checkoutCommit, childCommit.sha, null)
+    await flushPromises()
+    expect(commands.checkoutCommit).toHaveBeenCalledTimes(1)
+    expect(commands.checkoutCommit).toHaveBeenCalledWith(REPO_PATH, childCommit.sha)
+    expect(commands.checkoutBranch).not.toHaveBeenCalled()
+  })
+
+  it('creates a detached worktree from a bare commit after receiving a name and relative path', async () => {
+    commands.addDetachedWorktree.mockResolvedValue({ status: 'ok', data: {} })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.createWorktree, childCommit.sha, null)
+    await nextTick()
+    await typePrompt('review-commit', 'review-commit')
+    await clickPrompt()
+    expect(commands.addDetachedWorktree).toHaveBeenCalledTimes(1)
+    expect(commands.addDetachedWorktree).toHaveBeenCalledWith(REPO_PATH, 'review-commit', 'review-commit', childCommit.sha)
+  })
+
+  it('applies patch text from the commit row through the existing IPC command', async () => {
+    commands.applyPatch.mockResolvedValue({ status: 'ok', data: { appliedPaths: ['history.txt'], conflictedPaths: [], skippedPaths: [] } })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.applyPatch, childCommit.sha, null)
+    await nextTick()
+    await typePrompt('diff --git a/history.txt b/history.txt')
+    await clickPrompt()
+    expect(commands.applyPatch).toHaveBeenCalledTimes(1)
+    expect(commands.applyPatch).toHaveBeenCalledWith(REPO_PATH, { patchText: 'diff --git a/history.txt b/history.txt' })
+  })
+
+  it('copies the generated patch for the selected bare commit', async () => {
+    const patch = 'From commit\ndiff --git a/history.txt b/history.txt\n'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    commands.createPatchFromCommit.mockResolvedValue({ status: 'ok', data: patch })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.createPatch, childCommit.sha, null)
+    await flushPromises()
+    expect(commands.createPatchFromCommit).toHaveBeenCalledTimes(1)
+    expect(commands.createPatchFromCommit).toHaveBeenCalledWith(REPO_PATH, childCommit.sha)
+    expect(writeText).toHaveBeenCalledWith(patch)
   })
 
   it('sends only the annotation message and surfaces engine identity failures', async () => {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository, Sort};
+use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -146,99 +146,52 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-const TIP_MASK_BITS: usize = u64::BITS as usize;
-
 fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
-    let mut tips = Vec::new();
-    let mut tip_indices = HashMap::new();
+    let mut cached = HashMap::new();
+    let mut counts = Vec::with_capacity(pairs.len());
     for &(local, upstream) in pairs {
         if local == upstream {
+            counts.push((0, 0));
             continue;
         }
-        for oid in [local, upstream] {
-            if let std::collections::hash_map::Entry::Vacant(entry) = tip_indices.entry(oid) {
-                entry.insert(tips.len());
-                tips.push(oid);
-            }
+        if let Some(&count) = cached.get(&(local, upstream)) {
+            counts.push(count);
+            continue;
         }
-    }
-    if tips.is_empty() {
-        return Ok(vec![(0, 0); pairs.len()]);
-    }
-
-    let mask_words = tips.len().div_ceil(TIP_MASK_BITS);
-    let mut pending = HashMap::new();
-    let mut walk = repo.revwalk().map_err(|err| git_err("branches_revwalk", err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err("branches_sort", err))?;
-    for (index, oid) in tips.iter().copied().enumerate() {
-        let mask = pending.entry(oid).or_insert_with(|| vec![0; mask_words]);
-        mask[index / TIP_MASK_BITS] |= 1 << (index % TIP_MASK_BITS);
-        walk.push(oid).map_err(|err| git_err("branches_push", err))?;
-    }
-    match repo.merge_base_octopus(&tips) {
-        Ok(common) => walk.hide(common).map_err(|err| git_err("branches_hide", err))?,
-        Err(err) if err.code() == ErrorCode::NotFound => {}
-        Err(err) => return Err(git_err("branches_common_base", err)),
-    }
-
-    let pair_indices: Vec<_> = pairs
-        .iter()
-        .map(|(local, upstream)| {
-            if local == upstream {
-                return Ok(None);
+        let (ahead, behind) = match repo.graph_ahead_behind(local, upstream) {
+            Ok(counts) => counts,
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                let base = repo
+                    .merge_base(local, upstream)
+                    .map_err(|base_err| git_err("branches_common_base", base_err))?;
+                (count_to_base(repo, local, base)?, count_to_base(repo, upstream, base)?)
             }
-            let local_index = tip_indices.get(local).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
-                detail: format!("missing local tip {local}"),
-            })?;
-            let upstream_index = tip_indices.get(upstream).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
-                detail: format!("missing upstream tip {upstream}"),
-            })?;
-            Ok(Some((local_index, upstream_index)))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let mut counts = vec![(0_u32, 0_u32); pairs.len()];
-    for oid in walk {
-        let oid = oid.map_err(|err| git_err("branches_walk", err))?;
-        let mask = pending.remove(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing reachability for commit {oid}"),
+            Err(err) => return Err(git_err("branches_ahead_behind", err)),
+        };
+        let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
+            operation: "branches_ahead_count",
+            detail: err.to_string(),
         })?;
-        let shared_by_all = mask.iter().enumerate().all(|(word_index, &word)| {
-            let bits = tips.len() - word_index * TIP_MASK_BITS;
-            let expected = if bits >= TIP_MASK_BITS { u64::MAX } else { (1_u64 << bits) - 1 };
-            word == expected
-        });
-        if !shared_by_all {
-            for (indices, (ahead, behind)) in pair_indices.iter().zip(&mut counts) {
-                let Some((local, upstream)) = indices else {
-                    continue;
-                };
-                let local_reaches =
-                    mask[*local / TIP_MASK_BITS] & (1_u64 << (*local % TIP_MASK_BITS)) != 0;
-                let upstream_reaches =
-                    mask[*upstream / TIP_MASK_BITS] & (1_u64 << (*upstream % TIP_MASK_BITS)) != 0;
-                if local_reaches && !upstream_reaches {
-                    *ahead = ahead.checked_add(1).ok_or_else(|| Error::Git {
-                        operation: "branches_ahead_count",
-                        detail: format!("ahead count overflows for commit {oid}"),
-                    })?;
-                } else if upstream_reaches && !local_reaches {
-                    *behind = behind.checked_add(1).ok_or_else(|| Error::Git {
-                        operation: "branches_behind_count",
-                        detail: format!("behind count overflows for commit {oid}"),
-                    })?;
-                }
-            }
-        }
-        let commit = repo.find_commit(oid).map_err(|err| git_err("branches_commit", err))?;
-        for parent in commit.parent_ids() {
-            let parent_mask = pending.entry(parent).or_insert_with(|| vec![0; mask_words]);
-            for (target, source) in parent_mask.iter_mut().zip(&mask) {
-                *target |= source;
-            }
-        }
+        let behind = u32::try_from(behind).map_err(|err| Error::Git {
+            operation: "branches_behind_count",
+            detail: err.to_string(),
+        })?;
+        let count = (ahead, behind);
+        cached.insert((local, upstream), count);
+        counts.push(count);
     }
     Ok(counts)
+}
+
+fn count_to_base(repo: &Repository, tip: Oid, base: Oid) -> Result<usize, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err("branches_revwalk", err))?;
+    walk.push(tip).map_err(|err| git_err("branches_push", err))?;
+    walk.hide(base).map_err(|err| git_err("branches_hide", err))?;
+    walk.try_fold(0_usize, |count, oid| {
+        oid.map_err(|err| git_err("branches_walk", err))?;
+        count.checked_add(1).ok_or_else(|| Error::Git {
+            operation: "branches_count",
+            detail: format!("commit count overflows for tip {tip}"),
+        })
+    })
 }

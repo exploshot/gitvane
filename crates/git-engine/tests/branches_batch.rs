@@ -214,6 +214,7 @@ fn batch_counts_distinct_tips_across_mask_words() {
 struct CountCalls {
     walks: usize,
     pair_walks: usize,
+    octopus_bases: usize,
 }
 
 impl<'ast> Visit<'ast> for CountCalls {
@@ -221,6 +222,7 @@ impl<'ast> Visit<'ast> for CountCalls {
         match call.method.to_string().as_str() {
             "revwalk" => self.walks += 1,
             "graph_ahead_behind" => self.pair_walks += 1,
+            "merge_base_octopus" => self.octopus_bases += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, call);
@@ -228,12 +230,13 @@ impl<'ast> Visit<'ast> for CountCalls {
 }
 
 #[test]
-fn branch_counts_use_one_walk_for_all_distinct_tips() {
+fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     let source = include_str!("../src/branches.rs");
     let file = syn::parse_file(source).expect("branch source must parse");
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
-    assert_eq!(calls.pair_walks, 0);
+    assert_eq!(calls.octopus_bases, 0);
+    assert_eq!(calls.pair_walks, 1);
     let functions: Vec<_> = file
         .items
         .iter()
@@ -245,5 +248,5 @@ fn branch_counts_use_one_walk_for_all_distinct_tips() {
     assert_eq!(functions.len(), 1);
     let mut batch_calls = CountCalls::default();
     batch_calls.visit_block(&functions[0].block);
-    assert_eq!(batch_calls.walks, 1);
+    assert_eq!(batch_calls.walks, 0);
 }

@@ -268,6 +268,7 @@ enum Fault {
 struct RecordingJournal {
     operation: Option<StackOperation>,
     dropped: Vec<git_engine::RestackDroppedEntity>,
+    drops_committed: bool,
     drop_record_calls: usize,
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
@@ -276,6 +277,14 @@ struct RecordingJournal {
 }
 
 impl RecordingJournal {
+    fn listed_drops(&self) -> &[git_engine::RestackDroppedEntity] {
+        if self.drops_committed {
+            &self.dropped
+        } else {
+            &[]
+        }
+    }
+
     fn recorded(&mut self) -> &mut StackOperation {
         self.operation.as_mut().expect("the operation must have begun")
     }
@@ -313,6 +322,11 @@ fn terminal(state: &StackOperationState) -> bool {
 }
 
 impl StackOperationJournal for RecordingJournal {
+    fn commit_dropped_entities(&mut self, _: &StackOperationId) -> Result<(), Error> {
+        self.drops_committed = true;
+        Ok(())
+    }
+
     fn record_dropped_entities(
         &mut self,
         _: &StackId,
@@ -7782,6 +7796,7 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     let mut journal = RecordingJournal::default();
     let paused_operation = apply_conflicted(&scenario, &mut journal);
     assert_eq!(paused(&paused_operation).len(), 1);
+    assert_eq!(journal.listed_drops().len(), 0);
     resolve_pause_file(&paused_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, BRANCH);
     let root = scenario.pause_root();
     let result = continue_restack_with_drops(
@@ -7802,6 +7817,7 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     assert_eq!(dropped.entity.qualified_name, "value");
     assert_eq!(dropped.entity.dropped_text, UPSTREAM.trim_end());
     assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 1);
 }
 
 #[test]
@@ -7848,9 +7864,11 @@ fn aborting_a_paused_restack_discards_its_drops() {
     assert!(!paused(&paused_operation).is_empty());
     journal.dropped.push(seeded_drop(BRANCH_A));
     assert_eq!(journal.dropped.len(), 1);
+    assert_eq!(journal.listed_drops().len(), 0);
     let aborted = run_abort(&scenario, &paused_operation, &mut journal).unwrap();
     assert_eq!(aborted.state, StackOperationState::Aborted);
     assert!(journal.dropped.is_empty());
+    assert_eq!(journal.listed_drops().len(), 0);
 }
 
 #[test]

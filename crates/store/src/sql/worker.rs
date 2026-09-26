@@ -342,6 +342,17 @@ impl SqlStore {
         self.call(move |connection| dropped_entity_change::insert(connection, &records)).await
     }
 
+    pub async fn commit_dropped_entity_changes_for_operation(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
+        })
+        .await
+    }
+
     pub async fn delete_dropped_entity_changes_for_operation(
         &self,
         repository_identity: String,

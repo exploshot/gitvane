@@ -70,6 +70,13 @@ impl git_engine::StackOperationJournal for SqlStackOperationJournal {
         block_on(self.store.insert_dropped_entity_changes(records))
     }
 
+    fn commit_dropped_entities(&mut self, operation_id: &StackOperationId) -> Result<()> {
+        block_on(self.store.commit_dropped_entity_changes_for_operation(
+            self.repository_identity.clone(),
+            operation_id.as_str().to_string(),
+        ))
+    }
+
     fn delete_dropped_entities(
         &mut self,
         operation_id: &StackOperationId,

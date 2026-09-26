@@ -168,6 +168,8 @@ pub trait StackOperationJournal {
         entities: &[RestackDroppedEntity],
     ) -> Result<(), Error>;
 
+    fn commit_dropped_entities(&mut self, operation_id: &StackOperationId) -> Result<(), Error>;
+
     fn delete_dropped_entities(
         &mut self,
         operation_id: &StackOperationId,
@@ -736,6 +738,10 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
         journal.transition(&operation.id, &StackOperationState::Running, context.now_unix_ms)?;
     }
     journal.transition(&operation.id, &StackOperationState::Completed, context.now_unix_ms)?;
+    if let Err(error) = journal.commit_dropped_entities(&operation.id) {
+        journal.delete_dropped_entities(&operation.id, None)?;
+        return Err(error);
+    }
     let mut completed = operation.clone();
     completed.state = StackOperationState::Completed;
     completed.updated_at_unix_ms = context.now_unix_ms;
@@ -1352,16 +1358,23 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         cancelled_branch: Option<&str>,
         settle: impl FnOnce(&mut Self) -> Result<(), Error>,
     ) -> Result<StackOperation, Error> {
-        let outcome = settle(&mut self).and_then(|()| self.finish(pauses, stops));
+        let outcome = settle(&mut self).and_then(|()| self.finish(pauses, stops)).and_then(|()| {
+            if let Some(branch_name) = repaused_branch {
+                delete_repause_intent(&self.repository, &self.operation.id, branch_name)?;
+            }
+            if let Some(branch_name) = cancelled_branch {
+                delete_ref(&self.repository, &cancelled_ref(&self.operation.id, branch_name))?;
+            }
+            if matches!(self.operation.state, StackOperationState::Completed) {
+                self.journal.commit_dropped_entities(&self.operation.id)?;
+            }
+            Ok(())
+        });
         match outcome {
-            Ok(()) => {
-                if let Some(branch_name) = repaused_branch {
-                    delete_repause_intent(&self.repository, &self.operation.id, branch_name)?;
-                }
-                if let Some(branch_name) = cancelled_branch {
-                    delete_ref(&self.repository, &cancelled_ref(&self.operation.id, branch_name))?;
-                }
-                Ok(self.operation)
+            Ok(()) => Ok(self.operation),
+            Err(error) if matches!(self.operation.state, StackOperationState::Completed) => {
+                self.journal.delete_dropped_entities(&self.operation.id, None)?;
+                Err(error)
             }
             Err(error) => self.fail(error),
         }

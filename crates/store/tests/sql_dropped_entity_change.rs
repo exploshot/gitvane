@@ -35,6 +35,13 @@ async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
     let store = store::open_app_sql_store(directory.path()).unwrap();
     store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
     store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
+    let pending =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(pending.len(), 0);
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
     assert!(store
         .list_dropped_entity_changes(OTHER_REPOSITORY.to_string(), STACK.to_string())
         .await
@@ -105,6 +112,17 @@ async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
         .insert_dropped_entity_changes(vec![first, second_branch, second_operation])
         .await
         .unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(
+            REPOSITORY.to_string(),
+            SECOND_OPERATION.to_string(),
+        )
+        .await
+        .unwrap();
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(rows.len(), 3);
@@ -128,6 +146,37 @@ async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].operation_id, SECOND_OPERATION);
+}
+
+#[tokio::test]
+async fn paused_restack_hides_pending_rows_until_completion_and_abort_removes_them() {
+    const ABORTED_OPERATION: &str = "restack-aborted";
+    let directory = tempfile::TempDir::new().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    let mut aborted = record();
+    aborted.operation_id = ABORTED_OPERATION.to_string();
+    store.insert_dropped_entity_changes(vec![record(), aborted]).await.unwrap();
+    let paused =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(paused.len(), 0);
+    store
+        .delete_dropped_entity_changes_for_operation(
+            REPOSITORY.to_string(),
+            ABORTED_OPERATION.to_string(),
+        )
+        .await
+        .unwrap();
+    let after_abort =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(after_abort.len(), 0);
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    let completed =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].operation_id, OPERATION);
 }
 
 #[tokio::test]

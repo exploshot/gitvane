@@ -303,6 +303,10 @@ struct MatrixJournal {
 }
 
 impl StackOperationJournal for MatrixJournal {
+    fn commit_dropped_entities(&mut self, _: &shared_types::StackOperationId) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn record_dropped_entities(
         &mut self,
         _: &shared_types::StackId,

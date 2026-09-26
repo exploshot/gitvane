@@ -11,7 +11,10 @@ const INSERT_OPERATION: &str = "dropped_entity_change_insert";
 const LIST_OPERATION: &str = "dropped_entity_change_list";
 const REVIEW_OPERATION: &str = "dropped_entity_change_review";
 const DELETE_OPERATION: &str = "dropped_entity_change_delete";
+const COMMIT_OPERATION: &str = "dropped_entity_change_commit";
 const INVALID_RECORD: &str = "dropped entity change has invalid fields";
+const PENDING: &str = "pending";
+const COMMITTED: &str = "committed";
 const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
@@ -31,12 +34,14 @@ struct Row {
     resolved_commit_oid: String,
     content_sha256: String,
     dropped_text: String,
+    state: String,
     recorded_at_unix_ms: i64,
     reviewed_at_unix_ms: Option<i64>,
 }
 
 impl From<Row> for DroppedEntityChange {
     fn from(row: Row) -> Self {
+        let _ = &row.state;
         Self {
             id: row.id,
             repository_identity: row.repository_identity,
@@ -102,6 +107,7 @@ pub fn insert(connection: &mut SqliteConnection, records: &[NewDroppedEntityChan
                         dropped_entity_change::resolved_commit_oid.eq(&record.resolved_commit_oid),
                         dropped_entity_change::content_sha256.eq(&record.content_sha256),
                         dropped_entity_change::dropped_text.eq(&record.dropped_text),
+                        dropped_entity_change::state.eq(PENDING),
                         dropped_entity_change::recorded_at_unix_ms.eq(record.recorded_at_unix_ms),
                     ))
                     .on_conflict_do_nothing()
@@ -110,6 +116,23 @@ pub fn insert(connection: &mut SqliteConnection, records: &[NewDroppedEntityChan
             Ok(())
         })
         .map_err(|error| map_backend_error(INSERT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))
+}
+
+pub fn commit_operation(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    operation_id: &str,
+) -> Result<()> {
+    diesel::update(
+        dropped_entity_change::table
+            .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+            .filter(dropped_entity_change::operation_id.eq(operation_id))
+            .filter(dropped_entity_change::state.eq(PENDING)),
+    )
+    .set(dropped_entity_change::state.eq(COMMITTED))
+    .execute(connection)
+    .map_err(|error| map_backend_error(COMMIT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    Ok(())
 }
 
 pub fn delete_operation(
@@ -152,6 +175,7 @@ pub fn list(
     let rows: Vec<Row> = dropped_entity_change::table
         .filter(dropped_entity_change::repository_identity.eq(repository_identity))
         .filter(dropped_entity_change::stack_id.eq(stack_id))
+        .filter(dropped_entity_change::state.eq(COMMITTED))
         .order((dropped_entity_change::recorded_at_unix_ms, dropped_entity_change::id))
         .select(Row::as_select())
         .load(connection)
@@ -171,6 +195,7 @@ pub fn mark_reviewed(
             .filter(dropped_entity_change::id.eq(id))
             .filter(dropped_entity_change::repository_identity.eq(repository_identity))
             .filter(dropped_entity_change::stack_id.eq(stack_id))
+            .filter(dropped_entity_change::state.eq(COMMITTED))
             .filter(dropped_entity_change::reviewed_at_unix_ms.is_null()),
     )
     .set(dropped_entity_change::reviewed_at_unix_ms.eq(reviewed_at_unix_ms))

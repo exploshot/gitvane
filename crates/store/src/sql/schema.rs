@@ -15,6 +15,7 @@ diesel::table! {
         resolved_commit_oid -> Text,
         content_sha256 -> Text,
         dropped_text -> Text,
+        state -> Text,
         recorded_at_unix_ms -> BigInt,
         reviewed_at_unix_ms -> Nullable<BigInt>,
     }

@@ -273,6 +273,30 @@ describe('automatic repository refresh', () => {
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
   })
+  it('keeps a changed token pending while staging blocks refresh and retries on the next poll', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('ready')
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    store.stagingPending['file'] = true
+    refresh.mockImplementationOnce(async () => {
+      expect(store.stagingPending['file']).toBe(true)
+      return false
+    })
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
+    expect(store.refreshError).toBeNull()
+
+    delete store.stagingPending['file']
+    await nextTick()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+  })
   it('skips the duplicate open refresh when loadRepository seeded the same change token', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)

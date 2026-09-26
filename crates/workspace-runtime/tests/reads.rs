@@ -125,6 +125,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
             | ReadResult::Stashes(_)
+            | ReadResult::HistoryPurges(_)
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),

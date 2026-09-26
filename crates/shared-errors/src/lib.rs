@@ -107,6 +107,10 @@ pub enum DispatchPhase {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("history purge refused: {reason}")]
+    HistoryPurgeRefused { reason: String },
+    #[error("history purge ref moved: {ref_name}")]
+    HistoryPurgeRefMoved { ref_name: String },
     #[error("branch integration refused: {reason}")]
     BranchIntegration { reason: BranchIntegrationRejection },
     #[error("{source}")]

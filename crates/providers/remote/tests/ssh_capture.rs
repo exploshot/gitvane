@@ -101,6 +101,22 @@ fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn trust_anchor_accepts_read_only_acl_after_last_entry() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let hosts = root.path().join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow read")
+        .arg(&hosts)
+        .status()
+        .expect("chmod ACL");
+    assert!(status.success(), "chmod must install the ACL");
+    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn trust_anchor_refuses_acl_write_grant_without_mode_write_bits() {
     let root = tempfile::tempdir().expect("tempdir");
     let hosts = root.path().join(KNOWN_HOSTS);

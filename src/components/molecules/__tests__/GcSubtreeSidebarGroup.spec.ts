@@ -51,6 +51,19 @@ describe('GcSubtreeSidebarGroup', () => {
     expect(hook(wrapper, 'add').exists()).toBe(true)
   })
 
+  it.each(['loading', 'error'] as const)('hides retained subtree actions when a refresh is %s', async state => {
+    const wrapper = mountGroup({ subtrees: [subtreeEntry()] })
+    await hook(wrapper, 'row.pull').trigger('click')
+    const staleAction = new DOMWrapper(teleportedNode('pull-form.subtree-pull-action'))
+    await wrapper.setProps({ subtreeState: state, subtreeError: state === 'error' ? { code: 'git', message: 'subtree list failed' } : null })
+    expect(hook(wrapper, 'row').exists()).toBe(false)
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.pull-form.subtree"]`)).toBeNull()
+    await staleAction.trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    await wrapper.setProps({ subtreeState: 'ready', subtreeError: null })
+    expect(hook(wrapper, 'row').exists()).toBe(true)
+  })
+
   it('opens the add-subtree modal from the header action', async () => {
     const wrapper = mountGroup()
     await hook(wrapper, 'add').trigger('click')

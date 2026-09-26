@@ -508,6 +508,12 @@ impl RepositoryAdmission {
     pub fn metadata(&self) -> &git_engine::RepositoryMetadata {
         &self.metadata
     }
+    pub fn with_binding<T>(
+        &self,
+        operation: impl FnOnce() -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        git_engine::with_repository_binding(&self.canonical, &self.metadata, operation)
+    }
 }
 
 impl RepositoryScope {

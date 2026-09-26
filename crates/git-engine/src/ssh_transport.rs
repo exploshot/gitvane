@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use git2::{Oid, Repository};
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
-use rustix::process::{kill_process_group, Pid, Signal};
+use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
 use shared_errors::{Error, PushRejection, TransportCause};
 
 use super::{
@@ -1008,7 +1008,7 @@ fn run(
         _ => transport_failed(),
     })?;
     let mut foreground = if interactive {
-        match TerminalForeground::new(&mut child) {
+        match TerminalForeground::new(&mut child, ChildResume::AfterTerminalAccessStop) {
             Ok(foreground) => foreground,
             Err(error) => {
                 terminate(&mut child)?;
@@ -1135,13 +1135,19 @@ fn child_pid(child: &Child) -> Result<Pid, Error> {
     i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(transport_failed)
 }
 
+#[derive(Clone, Copy)]
+enum ChildResume {
+    Always,
+    AfterTerminalAccessStop,
+}
+
 struct TerminalForeground {
     terminal: File,
     original_group: libc::pid_t,
 }
 
 impl TerminalForeground {
-    fn new(child: &mut Child) -> Result<Option<Self>, Error> {
+    fn new(child: &mut Child, resume: ChildResume) -> Result<Option<Self>, Error> {
         let terminal = match File::open(CONTROLLING_TERMINAL) {
             Ok(terminal) => terminal,
             Err(error) if error.raw_os_error() == Some(libc::ENXIO) => return Ok(None),
@@ -1162,11 +1168,15 @@ impl TerminalForeground {
             return Err(transport_failed());
         }
         let foreground = Self { terminal, original_group };
-        let resumed =
-            child_pid(child).and_then(|pid| match kill_process_group(pid, Signal::CONT) {
+        let resumed = child_pid(child).and_then(|pid| {
+            if !resume_required(pid, resume)? {
+                return Ok(());
+            }
+            match kill_process_group(pid, Signal::CONT) {
                 Ok(()) | Err(Errno::SRCH) => Ok(()),
                 Err(_) => Err(transport_failed()),
-            });
+            }
+        });
         if let Err(error) = resumed {
             foreground.restore()?;
             return Err(error);
@@ -1186,6 +1196,19 @@ impl TerminalForeground {
         match kill_process_group(child_pid(child)?, Signal::CONT) {
             Ok(()) | Err(Errno::SRCH) => Ok(()),
             Err(_) => Err(transport_failed()),
+        }
+    }
+}
+
+fn resume_required(pid: Pid, resume: ChildResume) -> Result<bool, Error> {
+    match resume {
+        ChildResume::Always => Ok(true),
+        ChildResume::AfterTerminalAccessStop => {
+            let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
+            Ok(status
+                .and_then(|status| status.stopping_signal())
+                .is_some_and(|signal| signal == libc::SIGTTIN || signal == libc::SIGTTOU))
         }
     }
 }
@@ -1290,7 +1313,7 @@ fn drive(
             }
             if interactive {
                 suspend_background_job()?;
-                *foreground = TerminalForeground::new(child)?;
+                *foreground = TerminalForeground::new(child, ChildResume::Always)?;
                 if foreground.is_some() {
                     last_progress = Instant::now();
                     continue;

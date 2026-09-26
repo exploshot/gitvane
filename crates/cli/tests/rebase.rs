@@ -656,12 +656,18 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
         }
     }
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
-    assert_eq!(topic_tip(&fixture.repo), fixture.upstream1);
-    assert_eq!(topic_tip(&stock.repo), stock.upstream1);
+    let fixture_tip = fixture.repo.find_commit(topic_tip(&fixture.repo)).unwrap();
+    let stock_tip = stock.repo.find_commit(topic_tip(&stock.repo)).unwrap();
+    assert_eq!(fixture_tip.parent_ids().collect::<Vec<_>>(), [fixture.upstream1]);
+    assert_eq!(stock_tip.parent_ids().collect::<Vec<_>>(), [stock.upstream1]);
+    assert_eq!(fixture_tip.message_bytes(), stock_tip.message_bytes());
+    assert_eq!(fixture_tip.tree_id(), stock_tip.tree_id());
     assert_eq!(
         fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id(),
         stock.repo.head().unwrap().peel_to_commit().unwrap().tree_id()
     );
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "upstream-change\n");
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
 }
 
 #[test]

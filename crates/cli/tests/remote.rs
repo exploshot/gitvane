@@ -183,14 +183,15 @@ fn remote_rename_reference_transaction_hook_run_matches_git() {
 
     let actual = common::repository();
     let stock = common::repository();
+    let shared_hooks = tempfile::tempdir().unwrap();
+    let hooks = shared_hooks.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::fs::write(&hook, EVENT_HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     for fixture in [&actual, &stock] {
         fixture.repo.remote("origin", "https://example.invalid/project.git").unwrap();
         fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
-        let hooks = fixture.temp.path().join("hooks");
-        std::fs::create_dir(&hooks).unwrap();
-        let hook = hooks.join("reference-transaction");
-        std::fs::write(&hook, EVENT_HOOK).unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     }
     let arguments = ["remote", "rename", "origin", "upstream"];

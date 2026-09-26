@@ -27,8 +27,6 @@ const MISSING_CONFLICT_PATH: &str = "rebase conflict did not identify a path";
 const SOURCE_CHANGED: &str = "the source branch or tip changed before rebase";
 const NO_ACTIVE_REBASE: &str = "no paused rebase is recoverable in this repository";
 const OPERATION_IN_PROGRESS: &str = "complete the current Git operation before starting a rebase";
-const OLDER_REBASE_ACTIVE: &str =
-    "an older paused rebase must be recovered before starting a native rebase";
 const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
 const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
@@ -62,7 +60,7 @@ pub fn run_native_rebase(
     if recoveries.entries.iter().any(|entry| {
         matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
     }) {
-        return Err(Error::Validation { reason: OLDER_REBASE_ACTIVE.to_owned() });
+        return Err(Error::RebaseInProgress);
     }
     ensure_no_active_rebase_in(&repo)?;
     match run(&repo, repo_path, upstream_oid) {

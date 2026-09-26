@@ -284,7 +284,7 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
     );
-    assert!(matches!(native, Err(shared_errors::Error::Validation { .. })), "{native:?}");
+    assert!(matches!(native, Err(shared_errors::Error::RebaseInProgress)), "{native:?}");
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
     assert_eq!(run_exit, 4, "{run_reply}");
     common::assert_failure(&run_reply, "rebase_in_progress", "refused");

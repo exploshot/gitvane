@@ -11,7 +11,9 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
-use rustix::fs::{open, openat, statat, unlinkat, AtFlags, FileType, Mode, OFlags};
+use rustix::fs::{
+    mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+};
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
@@ -27,6 +29,8 @@ const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
 const CONFLICT_DIVIDER: &[u8] = b"=======";
 const CONFLICT_END: &[u8] = b">>>>>>>";
 const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
+const CONFLICT_DIRECTORY_MODE: u32 = 0o777;
+const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -83,8 +87,16 @@ pub fn resolve_merge_conflicts(
     }
 
     if prepared.iter().any(|resolution| resolution.content.is_some()) {
+        let root = repo.workdir().ok_or_else(|| Error::Validation {
+            reason: "repository has no working directory".to_string(),
+        })?;
+        let checkout_directory = tempfile::Builder::new()
+            .prefix(CONFLICT_CHECKOUT_PREFIX)
+            .tempdir_in(root)
+            .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
         let mut checkout = CheckoutBuilder::new();
         checkout.force();
+        checkout.target_dir(checkout_directory.path());
         for resolution in &prepared {
             if resolution.content.is_some() {
                 checkout.path(literal_checkout_pathspec(&resolution.path));
@@ -92,6 +104,11 @@ pub fn resolve_merge_conflicts(
         }
         repo.checkout_index(Some(&mut index), Some(&mut checkout))
             .map_err(|err| git_err("checkout_index", err))?;
+        for resolution in &prepared {
+            if resolution.content.is_some() {
+                publish_conflict_path(&repo, checkout_directory.path(), &resolution.path)?;
+            }
+        }
     }
 
     for resolution in &prepared {
@@ -304,6 +321,15 @@ fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsS
     let root = root.canonicalize().map_err(|err| Error::Validation {
         reason: format!("repository root cannot be canonicalized: {err}"),
     })?;
+    anchored_conflict_parent(&root, &relative, path, false)
+}
+
+fn anchored_conflict_parent(
+    root: &Path,
+    relative: &Path,
+    path: &str,
+    create: bool,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
     let mut components = relative.components().peekable();
     let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut parent = open(root, root_flags, Mode::empty())
@@ -312,13 +338,35 @@ fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsS
         if components.peek().is_none() {
             return Ok(Some((parent, component.as_os_str().to_os_string())));
         }
-        parent = match openat(&parent, component.as_os_str(), root_flags, Mode::empty()) {
+        let name = component.as_os_str();
+        parent = match openat(&parent, name, root_flags, Mode::empty()) {
             Ok(directory) => directory,
+            Err(rustix::io::Errno::NOENT) if create => {
+                mkdirat(&parent, name, Mode::from_raw_mode(CONFLICT_DIRECTORY_MODE))
+                    .map_err(|err| conflict_io_err(path, "create_conflict_parent", err.into()))?;
+                openat(&parent, name, root_flags, Mode::empty())
+                    .map_err(|err| conflict_io_err(path, "open_conflict_parent", err.into()))?
+            }
             Err(rustix::io::Errno::NOENT) => return Ok(None),
             Err(err) => return Err(conflict_io_err(path, "open_conflict_parent", err.into())),
         };
     }
     Err(conflict_error(path, "conflict path has no file name"))
+}
+
+fn publish_conflict_path(repo: &Repository, checkout_root: &Path, path: &str) -> Result<(), Error> {
+    let relative = validated_path(path)?;
+    let (source_parent, source_name) =
+        anchored_conflict_parent(checkout_root, &relative, path, false)?
+            .ok_or_else(|| conflict_error(path, "checkout did not create a parent directory"))?;
+    let destination_root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let (destination_parent, destination_name) =
+        anchored_conflict_parent(destination_root, &relative, path, true)?
+            .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+    renameat(&source_parent, &source_name, &destination_parent, &destination_name)
+        .map_err(|err| conflict_io_err(path, "publish_conflict", err.into()))
 }
 
 fn remove_conflict_path(repo: &Repository, path: &str) -> Result<(), Error> {

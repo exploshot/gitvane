@@ -408,6 +408,65 @@ fn symlink_conflict_path_can_be_listed_and_resolved() {
 }
 
 #[test]
+fn resolving_regular_conflict_does_not_modify_outside_hardlink() {
+    let mut fixture = build_fixture("outside-hardlink");
+    let outside = create_outside_path(&mut fixture, "outside-hardlink");
+    let outside_file = outside.join(CONFLICT_FILE);
+    std::fs::write(&outside_file, INITIAL_CONTENT).expect("outside file must be writable");
+    std::fs::remove_file(fixture.path.join(CONFLICT_FILE))
+        .expect("conflict file must be removable");
+    std::fs::hard_link(&outside_file, fixture.path.join(CONFLICT_FILE))
+        .expect("outside hardlink must be creatable");
+
+    let conflict = single_conflict(&fixture);
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("conflict must resolve without changing the outside inode");
+
+    assert_resolved(&fixture, OURS_CONTENT.as_bytes());
+    assert_eq!(
+        std::fs::read(outside_file).expect("outside file must remain readable"),
+        INITIAL_CONTENT.as_bytes()
+    );
+}
+
+#[test]
+fn resolving_index_symlink_does_not_write_through_outside_target() {
+    let mut fixture = build_fixture("outside-symlink-target");
+    let outside = create_outside_path(&mut fixture, "outside-symlink-target");
+    let outside_file = outside.join(CONFLICT_FILE);
+    std::fs::write(&outside_file, INITIAL_CONTENT).expect("outside file must be writable");
+    let mut index = fixture.repo.index().expect("index must be readable");
+    let mut entry = index
+        .get_path(Path::new(CONFLICT_FILE), OURS_STAGE)
+        .expect("conflict must have an ours stage");
+    let target = outside_file.to_str().expect("outside path must be UTF-8");
+    entry.mode = SYMLINK_MODE;
+    entry.id = fixture.repo.blob(target.as_bytes()).expect("link blob must be writable");
+    index.add(&entry).expect("symlink stage must be writable");
+    index.write().expect("conflicted index must be writable");
+    std::fs::remove_file(fixture.path.join(CONFLICT_FILE))
+        .expect("conflict file must be removable");
+    symlink(&outside_file, fixture.path.join(CONFLICT_FILE))
+        .expect("conflicted symlink must be creatable");
+
+    let conflict = single_conflict(&fixture);
+    assert!(conflict.hunks.is_empty());
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("index symlink must resolve without writing through its target");
+
+    let resolved = fixture.path.join(CONFLICT_FILE);
+    assert_eq!(std::fs::read_link(resolved).expect("resolved link must exist"), outside_file);
+    assert_eq!(
+        std::fs::read(&outside_file).expect("outside file must remain readable"),
+        INITIAL_CONTENT.as_bytes()
+    );
+}
+
+#[test]
 fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
     let fixture = build_fixture_with_conflict_path("invalid-paths", NESTED_CONFLICT_FILE);
     let rejected_paths = [

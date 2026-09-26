@@ -1,3 +1,5 @@
+mod sql_support;
+
 use diesel_migrations::MigrationHarness;
 use rusqlite::params;
 use shared_types::{WorkspaceSession, WorkspaceTab};
@@ -7,6 +9,10 @@ use store::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, MIGRATIONS,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
+
+use crate::sql_support::revert_after;
+
+const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
 
 const DURABLE_TABLES: [(&str, bool); 10] = [
     ("durable_app_settings", false),
@@ -27,7 +33,9 @@ fn restored_oversized_records_are_refused_on_single_and_list_reads() {
     let root = tempfile::tempdir().unwrap();
     let path = sql_database_path(root.path());
     let mut connection = open_migrated(&path).unwrap();
-    connection.revert_last_migration(MIGRATIONS).unwrap();
+    revert_after(&mut connection, DURABLE_PAYLOAD_LIMIT_VERSION);
+    let reverted = connection.revert_last_migration(MIGRATIONS).unwrap();
+    assert_eq!(reverted.to_string(), DURABLE_PAYLOAD_LIMIT_VERSION);
     drop(connection);
 
     let session = WorkspaceSession {
@@ -112,7 +120,9 @@ fn restored_multibyte_text_reads_are_limited_by_bytes() {
     let root = tempfile::tempdir().unwrap();
     let path = sql_database_path(root.path());
     let mut connection = open_migrated(&path).unwrap();
-    connection.revert_last_migration(MIGRATIONS).unwrap();
+    revert_after(&mut connection, DURABLE_PAYLOAD_LIMIT_VERSION);
+    let reverted = connection.revert_last_migration(MIGRATIONS).unwrap();
+    assert_eq!(reverted.to_string(), DURABLE_PAYLOAD_LIMIT_VERSION);
     drop(connection);
 
     let payload = MULTIBYTE_TEXT.repeat(DURABLE_RECORD_BUDGET_BYTES + 1);

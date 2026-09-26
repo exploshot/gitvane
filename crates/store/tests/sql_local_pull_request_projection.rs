@@ -16,8 +16,8 @@ use store::{
 use crate::sql_support::{open_in, revert_after, scratch};
 
 const LOCAL_PULL_REQUEST_PROJECTION_VERSION: &str = "00000000000027";
-const PROJECTION_GENERATION_VERSION: &str = "00000000000040";
-const PREVIOUS_MIGRATION_VERSION: &str = "00000000000039";
+const PROJECTION_GENERATION_VERSION: &str = "00000000000042";
+const PREVIOUS_MIGRATION_VERSION: &str = "00000000000041";
 
 fn projection(
     repository_identity: &str,

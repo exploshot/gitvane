@@ -5,7 +5,7 @@ use diesel_migrations::MigrationHarness;
 use store::{read_pull_request_cache, PullRequestSyncScope, MIGRATIONS};
 
 use crate::sql_support::{
-    open_in, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
+    open_in, revert_after, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
     PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
@@ -16,6 +16,7 @@ const TABLE: &str = "pull_request_cache_revision";
 fn existing_pull_requests_gain_a_revision_row_and_the_migration_reverts() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert cache revision");
     assert_eq!(reverted.to_string(), VERSION);
     assert!(user_table_names(&mut connection).iter().all(|name| name != TABLE));

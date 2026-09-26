@@ -57,6 +57,29 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('skips a graph read when the token matches while reconciling working-tree status', async () => {
+    const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
+    store.commitGraph = [childCommit, rootCommit]
+    const graph = store.commitGraph
+    const layout = store.commitGraphLayout
+
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.status).toEqual(clean)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.commitGraphLayout).toBe(layout)
+    expect(store.refreshRevision).toBe(0)
+  })
+
+  it('reads the graph when branches changed despite a matching token', async () => {
+    const store = ready()
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+  })
+
   it('clears branch and graph load failures when refresh restores both sections', async () => {
     const store = ready()
     store.$patch({

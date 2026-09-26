@@ -4,6 +4,8 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { WatchStopHandle } from 'vue'
 
 import { toIpcError } from '@/utils/ipcError'
+import { graphPinFor } from '@/composables/graphPin'
+import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
@@ -21,11 +23,16 @@ interface RepositoryChangeToken {
   repoPath: string
   loadGeneration: number
   token: string
+  graphContext: string
 }
 
 type PollReason = 'restart' | 'reconcile' | 'native' | 'manual'
 type RepositoryStore = ReturnType<typeof useRepositoryStore>
 type RemoteConnectionsStore = ReturnType<typeof useRemoteConnectionsStore>
+
+function graphContext(path: string): string {
+  return JSON.stringify([graphPinFor(path), graphSeedFilterFor(path)])
+}
 
 function refreshError(reason: unknown): IpcError {
   if (typeof reason === 'object' && reason !== null && 'code' in reason && 'message' in reason
@@ -89,6 +96,7 @@ function createTabController(
     let refreshSkipped = false
     const generationAtStart = loadGeneration.value
     const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
+    const requestedGraphContext = graphContext(path)
     running = current
     unblockedWhileRunning = false
     const nativeInvalidation = pendingInvalidation && (remote || watchKind.value === 'active')
@@ -120,7 +128,10 @@ function createTabController(
       }
       const tab = store.resolveTab(tabId)
       if (trigger === 'reconcile' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
-        const refreshed = await store.refreshRepository(tabId)
+        const skipGraph = trigger === 'reconcile' && acceptedToken !== null
+          && result.data === acceptedToken && tab?.state.graphLoadError === null
+          && accepted?.graphContext === requestedGraphContext
+        const refreshed = await store.refreshRepository(tabId, skipGraph)
         refreshSkipped = !refreshed
         if (refreshed && alive && current === generation && path === repoPath.value) {
           const settled = store.resolveTab(tabId)
@@ -128,7 +139,7 @@ function createTabController(
             settled.state.refreshError = null
             settled.state.refreshState = 'ready'
           }
-          accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
+          accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data, graphContext: requestedGraphContext }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
         } else if (!refreshed && alive && current === generation && path === repoPath.value) {
           pendingInvalidation = true
@@ -204,7 +215,7 @@ function createTabController(
     if (tab === null || path === null || tab.state.loadState !== 'ready' || !isRepositoryChangeToken(tab.state.loadChangeToken)) return
     const generationNow = loadGeneration.value
     if (accepted?.repoPath === path && accepted.loadGeneration === generationNow) return
-    accepted = { repoPath: path, loadGeneration: generationNow, token: tab.state.loadChangeToken }
+    accepted = { repoPath: path, loadGeneration: generationNow, token: tab.state.loadChangeToken, graphContext: graphContext(path) }
   }
   function restart(): void {
     generation += 1

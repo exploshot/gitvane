@@ -60,6 +60,7 @@ interface RepositoryRefreshEntry {
   repoPath: string
   loadGeneration: number
   refreshGeneration: number
+  skipGraph: boolean
   result: Promise<boolean>
 }
 
@@ -586,7 +587,7 @@ export const useRepositoryStore = defineStore('repository', {
       ++tab.handles.refreshGeneration
       if (tab.state.refreshState === 'loading') tab.state.refreshState = 'idle'
     },
-    async refreshRepository(tabId: TabId | null = null): Promise<boolean> {
+    async refreshRepository(tabId: TabId | null = null, skipGraph = false): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
@@ -599,7 +600,8 @@ export const useRepositoryStore = defineStore('repository', {
       const entryKey = scope ?? UNATTACHED_TAB_KEY
       const pending = entries.get(entryKey)
       if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
-        && pending.refreshGeneration === tab.handles.refreshGeneration) return pending.result
+        && pending.refreshGeneration === tab.handles.refreshGeneration
+        && (!pending.skipGraph || skipGraph)) return pending.result
       const generation = ++tab.handles.refreshGeneration
       const statusGeneration = tab.handles.statusGeneration
       const worktreeGeneration = tab.handles.worktreeGeneration
@@ -632,11 +634,13 @@ export const useRepositoryStore = defineStore('repository', {
             received.state.refreshState = 'error'
             return false
           }
-          const graph = await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
+          const readGraph = !skipGraph || received.state.graphLoadError !== null
+            || !sameMetadata(received.state.branches, branches.data)
+          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data)) : null
           const graphTarget = current()
           if (graphTarget === null) return false
-          if (graph.status === 'error') { graphTarget.state.refreshError = graph.error; graphTarget.state.refreshState = 'error'; return false }
-          if (!isRefreshGraph(graph.data)) {
+          if (graph?.status === 'error') { graphTarget.state.refreshError = graph.error; graphTarget.state.refreshState = 'error'; return false }
+          if (graph !== null && !isRefreshGraph(graph.data)) {
             graphTarget.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
             graphTarget.state.refreshState = 'error'
             return false
@@ -661,17 +665,19 @@ export const useRepositoryStore = defineStore('repository', {
           }))
           const settled = current()
           if (settled === null) return false
-          const sameGraph = settled.state.commitGraph.length === graph.data.nodes.length
+          const sameGraph = graph === null || settled.state.commitGraph.length === graph.data.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
           const sameBranches = sameMetadata(settled.state.branches, branches.data)
           const sameStatus = sameMetadata(settled.state.status, status.data)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
-          if (!sameGraph) settled.state.commitGraph = graph.data.nodes
-          settled.state.commitGraphLayout = graph.data.layout
+          if (graph !== null) {
+            if (!sameGraph) settled.state.commitGraph = graph.data.nodes
+            settled.state.commitGraphLayout = graph.data.layout
+          }
           if (!sameBranches) settled.state.branches = branches.data
-          settled.state.graphLoadError = null
+          if (graph !== null) settled.state.graphLoadError = null
           settled.state.branchLoadError = null
           if (!sameStatus) settled.state.status = status.data
           if (!sameWorktrees) settled.state.worktreeRows = rows
@@ -682,7 +688,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeConfirmation = null
           settled.state.discardConfirmation = null
           settled.state.refreshState = 'ready'
-          ++settled.state.refreshRevision
+          if (graph !== null) ++settled.state.refreshRevision
           return true
         } catch (reason: unknown) {
           const failed = current()
@@ -696,7 +702,7 @@ export const useRepositoryStore = defineStore('repository', {
             && slice.state.refreshState === 'loading') slice.state.refreshState = 'idle'
         }
       })()
-      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, result: promise })
+      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, skipGraph, result: promise })
       void promise.finally(() => {
         if (entries.get(entryKey)?.result === promise) entries.delete(entryKey)
       })

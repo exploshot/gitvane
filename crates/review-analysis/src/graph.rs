@@ -15,6 +15,7 @@ const RUST_SUPER_ROOT: &str = "super";
 const RUST_SOURCE_DIRECTORY: &str = "src";
 const RUST_SOURCE_PREFIX: &str = "src/";
 const RUST_SOURCE_SEPARATOR: &str = "/src/";
+const RUST_BIN_DIRECTORY: &str = "bin";
 const RUST_LIBRARY_ROOT: &str = "lib.rs";
 const RUST_BINARY_ROOT: &str = "main.rs";
 const RUST_DIRECTORY_MODULE: &str = "mod.rs";
@@ -216,17 +217,26 @@ fn rust_import_candidates(
     importer: &str,
     specifier: &str,
     module_declaration: bool,
+    module_scope: &[String],
 ) -> Vec<String> {
     if !importer.ends_with(RUST_MODULE_FILE_SUFFIX) {
         return Vec::new();
     }
-    let crate_root = if importer.starts_with(RUST_SOURCE_PREFIX) {
+    let source_root = if importer.starts_with(RUST_SOURCE_PREFIX) {
         RUST_SOURCE_DIRECTORY.to_string()
     } else {
         let Some((prefix, _)) = importer.split_once(RUST_SOURCE_SEPARATOR) else {
             return Vec::new();
         };
         format!("{prefix}/{RUST_SOURCE_DIRECTORY}")
+    };
+    let bin_prefix = format!("{source_root}/{RUST_BIN_DIRECTORY}/");
+    let crate_root = match importer.strip_prefix(&bin_prefix) {
+        Some(relative) => match relative.split_once('/') {
+            Some((binary, _)) => format!("{bin_prefix}{binary}"),
+            None => format!("{bin_prefix}{}", relative.trim_end_matches(RUST_MODULE_FILE_SUFFIX)),
+        },
+        None => source_root,
     };
     let filename = importer.rsplit('/').next();
     let module_directory = match filename {
@@ -236,6 +246,13 @@ fn rust_import_candidates(
         Some(_) => importer.trim_end_matches(RUST_MODULE_FILE_SUFFIX).to_string(),
         None => return Vec::new(),
     };
+    let module_directory = if importer == format!("{crate_root}{RUST_MODULE_FILE_SUFFIX}") {
+        crate_root.clone()
+    } else {
+        module_directory
+    };
+    let module_directory =
+        module_scope.iter().fold(module_directory, |base, name| format!("{base}/{name}"));
     let segments = specifier
         .split(RUST_MODULE_SEPARATOR)
         .filter(|segment| !segment.is_empty())
@@ -450,13 +467,15 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
     }
     for (importer_index, file) in files.iter().enumerate() {
         for section in &file.sections {
-            for (specifier, module_declaration) in
+            for ((specifier, module_scope), module_declaration) in
                 section.tokens.import_specifiers.iter().map(|specifier| (specifier, false)).chain(
                     section.tokens.module_specifiers.iter().map(|specifier| (specifier, true)),
                 )
             {
                 let mut target = None;
-                for candidate in rust_import_candidates(&file.path, specifier, module_declaration) {
+                for candidate in
+                    rust_import_candidates(&file.path, specifier, module_declaration, module_scope)
+                {
                     let matched = by_path.get(candidate.as_str()).copied();
                     if matched.is_some() {
                         target = matched;

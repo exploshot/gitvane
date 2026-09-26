@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use shared_errors::{Error, Result};
 use shared_types::{DiffHunk, DiffLineOrigin};
 
 pub(crate) const MIN_SYMBOL_BYTES: usize = 3;
@@ -119,6 +120,7 @@ const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
 const RUST_MODULE_PREFIX: &str = "mod ";
+const RUST_PUBLIC_MODULE_PREFIX: &str = "pub mod ";
 const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
@@ -136,8 +138,8 @@ pub(crate) enum LanguageFamily {
 pub(crate) struct HunkTokens {
     pub definitions: BTreeSet<String>,
     pub references: BTreeSet<String>,
-    pub import_specifiers: BTreeSet<String>,
-    pub module_specifiers: BTreeSet<String>,
+    pub import_specifiers: BTreeSet<(String, Vec<String>)>,
+    pub module_specifiers: BTreeSet<(String, Vec<String>)>,
     pub public_surface: bool,
     pub function_context: Option<String>,
     pub additions: u64,
@@ -325,6 +327,23 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     }
 }
 
+fn inline_module_import(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_start();
+    let remainder = trimmed
+        .strip_prefix(RUST_MODULE_PREFIX)
+        .or_else(|| trimmed.strip_prefix(RUST_PUBLIC_MODULE_PREFIX))?;
+    let (name, body) = remainder.split_once('{')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+    let (specifier, module_declaration) =
+        import_specifier(LanguageFamily::Rust, body.trim_start())?;
+    (!module_declaration).then(|| (specifier, name.to_string()))
+}
+
 pub(crate) fn function_context(header: &str) -> Option<String> {
     let context = header.splitn(HUNK_HEADER_SEGMENTS, HUNK_HEADER_MARKER).nth(2)?.trim();
     if context.is_empty() || context.chars().any(char::is_control) {
@@ -338,7 +357,56 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
+pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
+    let mut scopes = Vec::new();
+    let mut modules = Vec::<(usize, String)>::new();
+    let mut depth = 0usize;
+    for line in source.lines() {
+        scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
+        let trimmed = line.trim_start();
+        let mut declaration = trimmed
+            .strip_prefix(RUST_MODULE_PREFIX)
+            .or_else(|| trimmed.strip_prefix(RUST_PUBLIC_MODULE_PREFIX))
+            .and_then(|remainder| {
+                let name = remainder
+                    .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+                    .next()?;
+                (remainder.contains('{') && !name.is_empty()).then(|| name.to_string())
+            });
+        let mut inside_string = false;
+        let mut escaped = false;
+        for character in line.chars() {
+            if character == '"' && !escaped {
+                inside_string = !inside_string;
+            }
+            if !inside_string {
+                match character {
+                    '{' => {
+                        depth += 1;
+                        if let Some(name) = declaration.take() {
+                            modules.push((depth, name));
+                        }
+                    }
+                    '}' => {
+                        if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
+                            modules.pop();
+                        }
+                        depth = depth.saturating_sub(1);
+                    }
+                    _ => {}
+                }
+            }
+            escaped = character == '\\' && !escaped;
+        }
+    }
+    scopes
+}
+
+pub(crate) fn tokenize_hunk(
+    path: &str,
+    hunk: &DiffHunk,
+    module_scopes: &[Vec<String>],
+) -> Result<HunkTokens> {
     let family = language_family(path);
     let mut tokens =
         HunkTokens { function_context: function_context(&hunk.header), ..HunkTokens::default() };
@@ -350,11 +418,35 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
             DiffLineOrigin::Context => continue,
         }
         if line.origin == DiffLineOrigin::Addition {
-            if let Some((specifier, module_declaration)) = import_specifier(family, content) {
-                if module_declaration {
-                    tokens.module_specifiers.insert(specifier);
+            let inline_import =
+                (family == LanguageFamily::Rust).then(|| inline_module_import(content)).flatten();
+            if let Some((specifier, module_declaration)) = inline_import
+                .as_ref()
+                .map(|(specifier, _)| (specifier.clone(), false))
+                .or_else(|| import_specifier(family, content))
+            {
+                let mut scope = if family == LanguageFamily::Rust {
+                    let index = line
+                        .new_lineno
+                        .and_then(|number| number.checked_sub(1))
+                        .and_then(|index| usize::try_from(index).ok())
+                        .ok_or_else(|| Error::Validation {
+                            reason: "review Rust import line has no valid source position"
+                                .to_string(),
+                        })?;
+                    module_scopes.get(index).cloned().ok_or_else(|| Error::Validation {
+                        reason: "review Rust import module scope is unavailable".to_string(),
+                    })?
                 } else {
-                    tokens.import_specifiers.insert(specifier);
+                    Vec::new()
+                };
+                if let Some((_, module)) = inline_import {
+                    scope.push(module);
+                }
+                if module_declaration {
+                    tokens.module_specifiers.insert((specifier, scope));
+                } else {
+                    tokens.import_specifiers.insert((specifier, scope));
                 }
             }
             tokens.public_surface = tokens.public_surface || public_surface_line(content);
@@ -380,5 +472,5 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
             }
         }
     }
-    tokens
+    Ok(tokens)
 }

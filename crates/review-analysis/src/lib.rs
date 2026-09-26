@@ -25,7 +25,7 @@ use crate::ordering::{
     kind_order, order_group, priority_for, ranking_for, score_node, OrderedNode,
 };
 use crate::phase::PhaseTimer;
-use crate::tokens::tokenize_hunk;
+use crate::tokens::{language_family, rust_module_scopes, tokenize_hunk, LanguageFamily};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, InboxRanking, InboxRankingSignal,
@@ -569,13 +569,21 @@ fn build_file<'source>(
             return Err(invalid("complete review coverage has no textual hunks"));
         }
         let mut revisions = FileRevisions::for_file(base_reader, head_reader, diff_file);
+        let module_scopes = if language_family(&inventory_file.path) == LanguageFamily::Rust {
+            match head_reader.read_blob_text(&inventory_file.path)? {
+                Some(source) => rust_module_scopes(&source),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
         for (index, hunk) in diff_file.hunks.iter().enumerate() {
             let position =
                 index.checked_add(1).ok_or_else(|| invalid("review section index overflowed"))?;
             sections.push(SectionFacts {
                 id: format!("{SECTION_ID_PREFIX}-{position:0width$}", width = ID_DIGITS),
                 change_kind: classify_hunk(path_classification, hunk),
-                tokens: tokenize_hunk(&inventory_file.path, hunk),
+                tokens: tokenize_hunk(&inventory_file.path, hunk, &module_scopes)?,
             });
             section_anchors.push(ranges_for_hunk(&mut revisions, scope, diff_file, hunk)?);
         }

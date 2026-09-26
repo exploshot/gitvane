@@ -20,17 +20,12 @@ const repository = useRepositoryStore()
 const { openPath } = useRepositoryNavigation()
 const { valid } = useRepositoryStatusGroups()
 const { repoPath, loadState, status, currentBranch, stagingError } = storeToRefs(repository)
-const { repositories, storageUnavailable } = storeToRefs(useRecentRepositories())
+const { displayRepositories: repositories, storageUnavailable } = storeToRefs(useRecentRepositories())
 const showAll = ref(false)
 const query = ref('')
 const filteredRepositories = computed(() => repositories.value.filter((recent) => recent.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const visibleRepositories = computed(() => (showAll.value || query.value.length > 0) ? filteredRepositories.value : filteredRepositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
 const dateFormatter = new Intl.DateTimeFormat(undefined, OPENED_DATE_FORMAT)
-
-function repositoryName(path: string): string {
-  const segments = path.split(/[/\\]/).filter(Boolean)
-  return segments.at(-1) ?? path
-}
 </script>
 
 <template>
@@ -50,8 +45,8 @@ function repositoryName(path: string): string {
       <GcRepoCard
         v-for="recent in visibleRepositories"
         :key="recent.path"
-        :path="recent.path"
-        :name="repositoryName(recent.path)"
+        :path="recent.displayPath"
+        :name="recent.displayName"
         :opened-at="dateFormatter.format(recent.openedAt)"
         :opened-at-iso="new Date(recent.openedAt).toISOString()"
         :active="recent.path === repoPath && loadState === 'ready'"

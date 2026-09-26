@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
+import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -24,7 +25,7 @@ function mountSwitchers() {
   recent.recordRepository('/repos/current')
   recent.recordRepository('/another/same name ')
   const wrapper = mount(GcRepositorySwitchers, { attachTo: document.body, global: { plugins: [pinia] } })
-  return { wrapper, store, feature, workspace: useWorkspaceStore(pinia) }
+  return { wrapper, store, feature, workspace: useWorkspaceStore(pinia), pinia }
 }
 function popup(): HTMLElement {
   const panel = document.querySelector<HTMLElement>('.repository-switch-menu')
@@ -40,7 +41,7 @@ async function search(value: string) {
 
 describe('GcRepositorySwitchers', () => {
   it('escapes bidi controls in recent and active repository labels while opening the original path', async () => {
-    const { wrapper, store, workspace } = mountSwitchers()
+    const { wrapper, store, workspace, pinia } = mountSwitchers()
     const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
     const path = `/qa/${controls.join('')}evil`
     const escaped = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
@@ -72,7 +73,13 @@ describe('GcRepositorySwitchers', () => {
     vi.spyOn(store, 'loadRepository').mockResolvedValue()
     option.click()
     await flushPromises()
-    expect(workspace.repositoryTabFor(path)).not.toBeNull()
+    const opened = workspace.repositoryTabFor(path)
+    if (opened === null) throw new Error('Expected opened repository tab')
+    expect(opened.label).toBe(`${escaped}evil`)
+    expect(opened.repoPath).toBe(path)
+    const tab = mount(GcWorkspaceTab, { props: { tab: opened, current: true }, global: { plugins: [pinia] } })
+    expect(tab.get('[data-ui="workspace-tab-member"]').text()).toContain(`${escaped}evil`)
+    expect(tab.get('[data-ui="workspace-tab-member"]').text()).not.toContain('\u202e')
   })
 
   it('searches recent repositories by full path and opens the exact selected path', async () => {

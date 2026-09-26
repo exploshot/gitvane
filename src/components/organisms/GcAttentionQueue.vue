@@ -14,7 +14,7 @@ import { useShellStore } from '@/stores/shell'
 
 const repository = useRepositoryStore()
 const shell = useShellStore()
-const { repoPath, loadState, error, stagingError, repositoryName } = storeToRefs(repository)
+const { repoPath, displayRepositoryPath, loadState, error, stagingError, repositoryName } = storeToRefs(repository)
 const { items, valid } = useDashboardAttention()
 const { openPath } = useRepositoryNavigation()
 
@@ -30,7 +30,7 @@ function act(action: DashboardAction): void {
     <div class="border-b border-bd px-gc-14 py-gc-12">
       <GcSectionLabel :label="WORKSPACE_COPY.attention" />
       <p class="mt-gc-4 text-gc-10_5 text-tx3">{{ WORKSPACE_COPY.scope }}</p>
-      <p v-if="repoPath" :title="repoPath" class="mt-gc-6 truncate text-gc-12 text-tx2">{{ repositoryName }}</p>
+      <p v-if="repoPath" :title="displayRepositoryPath" class="mt-gc-6 truncate text-gc-12 text-tx2">{{ repositoryName }}</p>
     </div>
     <div v-if="loadState === 'error'" role="alert" class="p-gc-14">
       <p class="text-gc-12 text-red">{{ error?.message ?? WORKSPACE_COPY.unavailable }}</p>

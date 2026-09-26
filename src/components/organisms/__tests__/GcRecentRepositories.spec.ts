@@ -97,7 +97,8 @@ describe('GcRecentRepositories', () => {
     const escapedControls = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
     const displayedPath = `/qa/<img src=x onerror=alert(1)>/${escapedControls}evil`
 
-    expect(card.props('path')).toBe(path)
+    expect(card.props('path')).toBe(displayedPath)
+    expect(recent.repositories[0]?.path).toBe(path)
     expect(card.text()).toContain(displayedPath)
     expect(button.attributes('title')).toBe(displayedPath)
     expect(button.attributes('aria-label')).toContain(`${escapedControls}evil`)

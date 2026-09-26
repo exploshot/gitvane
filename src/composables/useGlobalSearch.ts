@@ -1,7 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import {
@@ -14,7 +13,6 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
-import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 export interface GlobalSearchResult {
   id: string
@@ -67,13 +65,13 @@ export function useGlobalSearch() {
     }
   }
 
-  const repositoryResults = computed<GlobalSearchResult[]>(() => recent.repositories
+  const repositoryResults = computed<GlobalSearchResult[]>(() => recent.displayRepositories
     .filter((entry) => matches(query.value, entry.path))
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
     .map((entry) => ({
       id: `repository:${entry.path}`,
-      label: visibleRepositoryText(repositoryPathSegment(entry.path) ?? entry.path),
-      detail: visibleRepositoryText(entry.path),
+      label: entry.displayName,
+      detail: entry.displayPath,
       activate: () => { void navigation.openPath(entry.path) },
     })))
 

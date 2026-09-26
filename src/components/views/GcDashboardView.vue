@@ -34,7 +34,7 @@ onUnmounted(() => { clearInterval(clock) })
 
 <template>
   <GcDashboardTemplate>
-    <template #toolbar><span v-if="repository.repoPath" :title="repository.repoPath" class="ml-auto truncate text-gc-12 text-tx2">{{ WORKSPACE_COPY.active }} · {{ repository.repoPath }}</span></template>
+    <template #toolbar><span v-if="repository.repoPath" :title="repository.displayRepositoryPath" class="ml-auto truncate text-gc-12 text-tx2">{{ WORKSPACE_COPY.active }} · {{ repository.displayRepositoryPath }}</span></template>
     <template #header>
       <div>
         <h1 class="text-gc-22 font-bold tracking-gc-heading">{{ WORKSPACE_COPY.title }}</h1>

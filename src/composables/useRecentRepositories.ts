@@ -1,12 +1,17 @@
 import { defineStore } from 'pinia'
 
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
-import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
 import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
 
 export interface RecentRepository {
   path: string
   openedAt: number
+}
+
+export interface DisplayRecentRepository extends RecentRepository {
+  displayPath: string
+  displayName: string
 }
 
 function isRecentRepository(value: unknown): value is RecentRepository {
@@ -46,6 +51,14 @@ export const useRecentRepositories = defineStore('recentRepositories', {
     repositories: readRecentRepositories(),
     storageUnavailable: false,
   }),
+  getters: {
+    displayRepositories(state): DisplayRecentRepository[] {
+      return state.repositories.map((entry) => {
+        const display = repositoryDisplay(entry.path)
+        return { ...entry, displayPath: display.displayPath, displayName: display.displayName ?? display.displayPath }
+      })
+    },
+  },
   actions: {
     recordRepository(path: string, openedAt = Date.now()): void {
       const entry = { path: canonicalRepositoryPath(path), openedAt }

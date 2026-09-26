@@ -58,3 +58,21 @@ it('shows stale and denied states and discards an old repository reply', async (
   expect(wrapper.text()).toContain(copy.missingMapping)
   expect(wrapper.findAll('li')).toHaveLength(0)
 })
+it('settles loading when a repository switch removes the issue mapping', async () => {
+  let finish!: (value: unknown) => void
+  ipc.listAssignedIssueTrackerIssues.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const wrapper = mount(GcIssueIntake)
+  expect(wrapper.vm.$.setupState.loading).toBe(true)
+
+  const tracker = useIssueTrackerStore()
+  tracker.repoPath = '/two'
+  tracker.bindings = []
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(copy.missingMapping)
+  expect(wrapper.vm.$.setupState.loading).toBe(false)
+  finish({ status: 'ok', data: { kind: 'fresh', issues: [issue], nextOffset: null, fetchedAtMillis: 1 } })
+  await flushPromises()
+  expect(wrapper.vm.$.setupState.loading).toBe(false)
+  expect(wrapper.findAll('li')).toHaveLength(0)
+})

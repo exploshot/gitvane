@@ -14,16 +14,19 @@ case "$target" in aarch64-apple-darwin|x86_64-apple-darwin) ;; *) echo "macos-pa
 set -- "$bundle"/*.app
 [ "$#" -eq 1 ] && [ -d "$1" ] || { echo "macos-package: expected exactly one .app in $bundle" >&2; exit 1; }
 app=$1
+sidecar="$app/Contents/MacOS/gitvane-structural-helper"
 name=$(basename "$app" .app)
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+	codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$sidecar"
 	codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$app"
 else
+	codesign --force --sign - "$sidecar"
 	codesign --force --sign - "$app"
 fi
-codesign --verify --strict --verbose=2 "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
 
 python3 "$root/tools/ci/desktop_smoke.py" --config "$config" -- "$app/Contents/MacOS/$executable"
 

@@ -85,13 +85,7 @@ struct Request {
 }
 
 pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralResolution> {
-    let program = match helper_path() {
-        Ok(program) => program,
-        Err(Error::StructuralHelperUnavailable { .. }) => {
-            return Ok(declined(StructuralAttemptDecline::HelperFailed));
-        }
-        Err(error) => return Err(error),
-    };
+    let program = helper_path()?;
     Ok(resolve_with_program(blobs, &program, HELPER_TIMEOUT))
 }
 

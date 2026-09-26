@@ -7,6 +7,7 @@ use gitvane_cli::{
     Cli,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -70,8 +71,17 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
     let Some(object) = input.as_object() else {
         return false;
     };
-    let required = schema["required"].as_array().unwrap();
-    if required.iter().any(|name| !object.contains_key(name.as_str().unwrap())) {
+    if schema["required"].as_array().is_some_and(|required| {
+        required.iter().any(|name| !object.contains_key(name.as_str().unwrap()))
+    }) {
+        return false;
+    }
+    if let Some(parts) = schema["allOf"].as_array() {
+        if parts.iter().any(|part| !schema_accepts(part, input)) {
+            return false;
+        }
+    }
+    if !schema["not"].is_null() && schema_accepts(&schema["not"], input) {
         return false;
     }
     for keyword in ["anyOf", "oneOf"] {
@@ -91,6 +101,9 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
             }
         }
     }
+    if schema["properties"].is_null() {
+        return true;
+    }
     object.iter().all(|(name, value)| {
         let field = &schema["properties"][name];
         if field.is_null() {
@@ -98,11 +111,61 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
         }
         if let Some(items) = value.as_array() {
             if let Some(minimum) = field["minItems"].as_u64() {
-                return items.len() as u64 >= minimum;
+                if (items.len() as u64) < minimum {
+                    return false;
+                }
             }
+            if let Some(minimum) = field["items"]["minLength"].as_u64() {
+                return items
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|text| text.len() as u64 >= minimum));
+            }
+        }
+        if let Some(minimum) = field["minLength"].as_u64() {
+            return value.as_str().is_some_and(|text| text.len() as u64 >= minimum);
         }
         true
     })
+}
+
+fn sample_value(arg: &clap::Arg) -> Value {
+    let text = arg
+        .get_possible_values()
+        .into_iter()
+        .find(|value| !value.is_hide_set())
+        .map(|value| value.get_name().to_owned())
+        .unwrap_or_else(|| "1".to_owned());
+    match arg.get_action() {
+        clap::ArgAction::SetTrue => json!(true),
+        clap::ArgAction::SetFalse => json!(false),
+        clap::ArgAction::Count => json!(1),
+        clap::ArgAction::Append => json!([text]),
+        _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => json!([text]),
+        _ => json!(text),
+    }
+}
+
+fn arg_words(arg: &clap::Arg, value: &Value) -> Vec<String> {
+    let values = if let Some(items) = value.as_array() {
+        items.iter().map(|item| item.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    } else if let Some(text) = value.as_str() {
+        vec![text.to_owned()]
+    } else {
+        Vec::new()
+    };
+    if let Some(long) = arg.get_long() {
+        if values.is_empty() {
+            return vec![format!("--{long}")];
+        }
+        return values.into_iter().map(|value| format!("--{long}={value}")).collect();
+    }
+    if let Some(short) = arg.get_short() {
+        if values.is_empty() {
+            return vec![format!("-{short}")];
+        }
+        return values.into_iter().flat_map(|value| [format!("-{short}"), value]).collect();
+    }
+    values
 }
 
 #[test]
@@ -130,6 +193,119 @@ fn every_tool_schema_rejects_clap_rejected_missing_inputs() {
             assert!(!schema_accepts(&tool["inputSchema"], &empty), "{name} accepts empty input");
         }
     }
+}
+
+#[test]
+fn every_tool_schema_rejects_clap_conflicts() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 92, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let mut checked = 0;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let command =
+            name.split('.').fold(&root, |parent, part| parent.find_subcommand(part).unwrap());
+        let mut pairs = BTreeSet::new();
+        for arg in command.get_arguments() {
+            for other in command.get_arg_conflicts_with(arg) {
+                pairs.insert([arg.get_id().as_str(), other.get_id().as_str()].map(str::to_owned));
+            }
+            if arg.is_exclusive_set() {
+                for other in command.get_arguments().filter(|other| other.get_id() != arg.get_id())
+                {
+                    pairs.insert(
+                        [arg.get_id().as_str(), other.get_id().as_str()].map(str::to_owned),
+                    );
+                }
+            }
+        }
+        for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
+            let members: Vec<_> = group.get_args().map(|arg| arg.as_str()).collect();
+            for (index, first) in members.iter().enumerate() {
+                for second in members.iter().skip(index + 1) {
+                    pairs.insert([first.to_string(), second.to_string()]);
+                }
+            }
+        }
+        for [first, second] in pairs {
+            let first_arg =
+                command.get_arguments().find(|arg| arg.get_id().as_str() == first).unwrap();
+            let second_arg =
+                command.get_arguments().find(|arg| arg.get_id().as_str() == second).unwrap();
+            let mut input = serde_json::Map::new();
+            input.insert(first.clone(), sample_value(first_arg));
+            input.insert(second.clone(), sample_value(second_arg));
+            let input = Value::Object(input);
+            let mut argv = vec![command.get_name().to_owned()];
+            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_none()) {
+                argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
+            }
+            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_some()) {
+                argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
+            }
+            assert!(
+                command.clone().try_get_matches_from(argv).is_err(),
+                "{name}: {first} with {second} should conflict"
+            );
+            assert!(
+                tool["inputSchema"]["allOf"].as_array().unwrap().iter().any(|clause| {
+                    clause["not"]["required"] == json!([first, second])
+                        || clause["not"]["required"] == json!([second, first])
+                }),
+                "{name}: missing conflict for {first} and {second}"
+            );
+            assert!(
+                !schema_accepts(&tool["inputSchema"], &input),
+                "{name} accepts {first} with {second}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no Clap conflicts were checked");
+}
+
+#[test]
+fn every_tool_schema_rejects_empty_values_rejected_by_clap_parsers() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 93, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let mut checked = 0;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let command =
+            name.split('.').fold(&root, |parent, part| parent.find_subcommand(part).unwrap());
+        for arg in command.get_arguments() {
+            let field = &tool["inputSchema"]["properties"][arg.get_id().as_str()];
+            let string_field = if field["type"] == "array" { &field["items"] } else { field };
+            if string_field["type"] != "string" {
+                continue;
+            }
+            let probe = clap::Command::new("probe").arg(
+                clap::Arg::new("value").long("value").value_parser(arg.get_value_parser().clone()),
+            );
+            if probe.try_get_matches_from(["probe", "--value="]).is_ok() {
+                continue;
+            }
+            let empty = if field["type"] == "array" { json!([""]) } else { json!("") };
+            let mut input = serde_json::Map::new();
+            input.insert(arg.get_id().as_str().to_owned(), empty);
+            let input = Value::Object(input);
+            assert_eq!(string_field["minLength"], 1, "{name}: {} lacks minLength", arg.get_id());
+            assert!(
+                !schema_accepts(&tool["inputSchema"], &input),
+                "{name} accepts empty {}",
+                arg.get_id()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no non-empty value parsers were checked");
 }
 
 #[test]

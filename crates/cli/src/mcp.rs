@@ -1,11 +1,11 @@
 use crate::commands::lease::{self, LeaseCommand};
 use crate::reply::{Failure, Output, Reply};
 use crate::{commands, Cli, Command, GlobalArgs, Target};
-use clap::{ArgAction, CommandFactory, Parser};
+use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use shared_errors::Error;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -145,6 +145,13 @@ fn tool_schema(command: &clap::Command) -> Value {
                 field["minItems"] = json!(range.min_values());
             }
         }
+        if rejects_empty_value(arg) {
+            if field["type"] == "array" {
+                field["items"]["minLength"] = json!(1);
+            } else if field["type"] == "string" {
+                field["minLength"] = json!(1);
+            }
+        }
         let possible: Vec<_> = arg
             .get_possible_values()
             .into_iter()
@@ -187,7 +194,51 @@ fn tool_schema(command: &clap::Command) -> Value {
             })
             .collect::<Vec<_>>());
     }
+    let mut conflicts = BTreeSet::new();
+    for arg in command.get_arguments() {
+        let name = arg.get_id().as_str();
+        for other in command.get_arg_conflicts_with(arg) {
+            add_conflict(&mut conflicts, name, other.get_id().as_str());
+        }
+        if arg.is_exclusive_set() {
+            for other in command.get_arguments() {
+                add_conflict(&mut conflicts, name, other.get_id().as_str());
+            }
+        }
+    }
+    for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
+        let members: Vec<_> = group.get_args().map(|arg| arg.as_str()).collect();
+        for (index, name) in members.iter().enumerate() {
+            for other in members.iter().skip(index + 1) {
+                add_conflict(&mut conflicts, name, other);
+            }
+        }
+    }
+    let exclusions: Vec<_> = conflicts
+        .into_iter()
+        .map(|(first, second)| json!({"not": {"required": [first, second]}}))
+        .collect();
+    if !exclusions.is_empty() {
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.extend(exclusions);
+        } else {
+            schema["allOf"] = json!(exclusions);
+        }
+    }
     schema
+}
+
+fn add_conflict(conflicts: &mut BTreeSet<(String, String)>, first: &str, second: &str) {
+    if first != second {
+        let pair = if first < second { (first, second) } else { (second, first) };
+        conflicts.insert((pair.0.to_owned(), pair.1.to_owned()));
+    }
+}
+
+fn rejects_empty_value(arg: &Arg) -> bool {
+    let probe = clap::Command::new("probe")
+        .arg(Arg::new("value").long("value").value_parser(arg.get_value_parser().clone()));
+    probe.try_get_matches_from(["probe", "--value="]).is_err()
 }
 
 fn numeric_arg(arg: &clap::Arg) -> bool {

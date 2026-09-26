@@ -30,12 +30,14 @@ fn clone_spawn_guard_allows_overlapping_grant_after_release() {
     let scope = Arc::new(RepositoryScope::default());
     let guard = scope.guard_clone_destination(&destination, &parent_fd).unwrap();
     let (attempted, ready) = std::sync::mpsc::channel();
+    let (proceed, start_grant) = std::sync::mpsc::sync_channel(0);
     let (completed, result) = std::sync::mpsc::channel();
     let worker_scope = Arc::clone(&scope);
     let worker_parent = parent.clone();
     let worker = std::thread::spawn(move || {
         let identity = repository_identity_from_directory(&worker_parent).unwrap();
         attempted.send(()).unwrap();
+        start_grant.recv_timeout(DEADLINE).unwrap();
         let outcome = worker_scope.grant_repository_identity(
             identity,
             &worker_parent,
@@ -44,6 +46,8 @@ fn clone_spawn_guard_allows_overlapping_grant_after_release() {
         completed.send(outcome).unwrap();
     });
     ready.recv_timeout(DEADLINE).unwrap();
+    proceed.send(()).unwrap();
+    assert!(matches!(result.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
     drop(guard);
     result.recv_timeout(DEADLINE).unwrap().unwrap();
     worker.join().unwrap();

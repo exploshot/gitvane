@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,7 @@ fn assert_terminal(
     });
     finished.recv_timeout(WATCH_DEADLINE).unwrap().unwrap();
     worker.join().unwrap();
-    assert!(receiver.try_recv().is_err());
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
 }
 
 #[test]

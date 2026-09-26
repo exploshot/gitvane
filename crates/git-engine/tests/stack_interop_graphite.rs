@@ -3,6 +3,7 @@ pub mod stack_interop_support;
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH};
 use git2::Oid;
+use git_engine::FOREIGN_STACK_JSON_MAX_BYTES;
 use git_engine::{
     confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
 };
@@ -81,6 +82,14 @@ const CAPTURED_THIRD_ROOT: &str = "ABC-101-nested-report-hierarchy";
 const CAPTURED_FOURTH_ROOT: &str = "fix-ci-with-package-feed";
 const CAPTURED_REF_COUNT: usize = 6;
 const CAPTURED_STACK_COUNT: usize = 4;
+const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
+const GRAPHITE_REF_LOG: &str = "Graphite test metadata";
+const OVERSIZED_BLOB_EXTRA_BYTES: usize = 1;
+const GRAPH_REJECTION_CASES: usize = 2;
+const INVALID_NAME_CASES: usize = 2;
+const SINGLE_METADATA_REF: usize = 1;
+const CYCLE_METADATA_REFS: usize = 2;
+const INVALID_BRANCH_NAME: &str = "invalid..branch";
 
 struct Tree {
     a: Oid,
@@ -610,4 +619,109 @@ fn real_graphite_ref_corpus_imports_parent_chain_in_recorded_order() {
     assert_eq!(plan.imported_stacks.len(), CAPTURED_STACK_COUNT);
     assert_files_unchanged(&files);
     assert_eq!(ref_snapshot(&fixture.local), refs);
+}
+
+fn write_ref_metadata(fixture: &BareRemoteFixture, name: &str, metadata: serde_json::Value) {
+    let bytes = serde_json::to_vec(&metadata).unwrap();
+    let oid = fixture.local.blob(&bytes).unwrap();
+    fixture
+        .local
+        .reference(&format!("{GRAPHITE_REF_PREFIX}{name}"), oid, true, GRAPHITE_REF_LOG)
+        .unwrap();
+}
+
+fn write_ref_config(fixture: &BareRemoteFixture) {
+    std::fs::write(git_dir(fixture).join(CONFIG_FILE), br#"{"trunk":"main"}"#).unwrap();
+}
+
+fn assert_metadata_ref_count(fixture: &BareRemoteFixture, expected: usize) {
+    let actual = fixture
+        .local
+        .references()
+        .unwrap()
+        .map(|reference| reference.unwrap())
+        .filter(|reference| {
+            reference.name().is_some_and(|name| name.starts_with(GRAPHITE_REF_PREFIX))
+        })
+        .count();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn oversized_graphite_ref_is_rejected_from_odb_header() {
+    let fixture = BareRemoteFixture::new("interop-graphite-oversized-ref");
+    let size = usize::try_from(FOREIGN_STACK_JSON_MAX_BYTES).unwrap() + OVERSIZED_BLOB_EXTRA_BYTES;
+    let oid = fixture.local.blob(&vec![b' '; size]).unwrap();
+    fixture
+        .local
+        .reference(&format!("{GRAPHITE_REF_PREFIX}{BRANCH_A}"), oid, true, GRAPHITE_REF_LOG)
+        .unwrap();
+    assert_metadata_ref_count(&fixture, SINGLE_METADATA_REF);
+    assert_eq!(fixture.local.odb().unwrap().read_header(oid).unwrap().0, size);
+    let error = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err();
+    match error {
+        shared_errors::Error::Validation { reason } => {
+            assert!(reason.contains("exceeds its size bound"));
+        }
+        other => panic!("expected oversized metadata rejection: {other:?}"),
+    }
+}
+
+#[test]
+fn graphite_ref_parent_cycles_and_dangling_parents_are_rejected() {
+    let cases = [("cycle", BRANCH_B, Some(BRANCH_A)), ("dangling", GHOST_PARENT, None)];
+    assert_eq!(cases.len(), GRAPH_REJECTION_CASES);
+    for (label, parent, second_parent) in cases {
+        let fixture = BareRemoteFixture::new(&format!("interop-graphite-ref-{label}"));
+        write_ref_config(&fixture);
+        write_ref_metadata(
+            &fixture,
+            BRANCH_A,
+            serde_json::json!({"parentBranchName": parent, "children": second_parent.map(|_| vec![BRANCH_B])}),
+        );
+        if let Some(second_parent) = second_parent {
+            write_ref_metadata(
+                &fixture,
+                BRANCH_B,
+                serde_json::json!({"parentBranchName": second_parent, "children": [BRANCH_A]}),
+            );
+        }
+        let expected_refs =
+            if label == "cycle" { CYCLE_METADATA_REFS } else { SINGLE_METADATA_REF };
+        assert_metadata_ref_count(&fixture, expected_refs);
+        let rejection =
+            stack_rejection(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+        match label {
+            "cycle" => assert!(matches!(rejection, StackRejection::CycleDetected { .. })),
+            "dangling" => assert_eq!(
+                rejection,
+                StackRejection::DanglingParent {
+                    branch_name: BRANCH_A.to_string(),
+                    parent_branch: GHOST_PARENT.to_string(),
+                }
+            ),
+            other => panic!("unexpected graph case: {other}"),
+        }
+    }
+}
+
+#[test]
+fn graphite_ref_parent_and_child_names_are_validated_during_parsing() {
+    let cases = [
+        ("parent", serde_json::json!({"parentBranchName": INVALID_BRANCH_NAME})),
+        ("child", serde_json::json!({"children": [INVALID_BRANCH_NAME]})),
+    ];
+    assert_eq!(cases.len(), INVALID_NAME_CASES);
+    for (label, metadata) in cases {
+        let fixture = BareRemoteFixture::new(&format!("interop-graphite-invalid-{label}"));
+        write_ref_metadata(&fixture, BRANCH_A, metadata);
+        assert_metadata_ref_count(&fixture, SINGLE_METADATA_REF);
+        let error = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err();
+        match error {
+            shared_errors::Error::Validation { reason } => {
+                assert!(reason.contains("invalid local branch name"));
+            }
+            other => panic!("expected invalid branch name rejection: {other:?}"),
+        }
+    }
 }

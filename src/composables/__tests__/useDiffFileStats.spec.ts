@@ -211,6 +211,25 @@ describe('progressive diff counts', () => {
     expect(pending).toHaveLength(1)
   })
 
+  it('retries an unavailable result when the file identity is unchanged', async () => {
+    const counts = scan()
+    const files = entries(1)
+    counts.start('/repo', { kind: 'workdirToIndex' }, files)
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0], { status: 'ok', data: [{ kind: 'unavailable', path: 'file-0.ts', reason: 'temporary failure' }] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ kind: 'unavailable' })
+    counts.invalidate()
+    counts.start('/repo', { kind: 'workdirToIndex' }, files, () => true, true)
+    expect(counts.stats.value['file-0.ts']).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(2)
+    expect(pending[1].paths).toEqual(['file-0.ts'])
+    settle(pending[1])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ kind: 'ready', additions: 12 })
+  })
+
   it('recounts a file whose content changes at the same path', async () => {
     const counts = scan()
     const original = entries(1)

@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt;
 
 use git2::{
-    Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions, DiffHunk as GitDiffHunk,
-    DiffLine as GitDiffLine,
+    AttrCheckFlags, AttrValue, Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions,
+    DiffHunk as GitDiffHunk, DiffLine as GitDiffLine,
 };
 use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
@@ -18,6 +19,7 @@ use crate::{
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
+const DIFF_ATTRIBUTE: &str = "diff";
 
 fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
@@ -388,10 +390,10 @@ fn summary_identity(
     } else {
         None
     };
-    let new_id = if !new.exists() {
-        Some(Oid::ZERO_SHA1)
+    let new_identity = if !new.exists() {
+        Some(Oid::ZERO_SHA1.to_string())
     } else if new.is_valid_id() {
-        Some(new.id())
+        Some(new.id().to_string())
     } else if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
         && matches!(
             new.mode(),
@@ -402,30 +404,63 @@ fn summary_identity(
             detail: "Diff path cannot be used for content identity".to_string(),
         })?;
         let file = canonical_existing_repo_path(repo, path)?;
-        let bytes = std::fs::read(file).map_err(|error| Error::Diff {
-            detail: format!("Diff content identity read failed: {error}"),
+        let metadata = std::fs::metadata(file).map_err(|error| Error::Diff {
+            detail: format!("Diff content identity metadata failed: {error}"),
         })?;
-        Some(
-            Oid::hash_object(ObjectType::Blob, &bytes)
-                .map_err(|error| git_err("diff_content_identity", error))?,
-        )
+        Some(format!(
+            "workdir:{}:{}:{}:{}:{}:{}",
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ino(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        ))
     } else {
         None
     };
-    let (Some(old_id), Some(new_id)) = (old_id, new_id) else { return Ok(None) };
+    let (Some(old_id), Some(new_identity)) = (old_id, new_identity) else {
+        return Ok(None);
+    };
+    let path = new.path().or_else(|| old.path()).ok_or_else(|| Error::Diff {
+        detail: "Diff entry has no path for attribute identity".to_string(),
+    })?;
+    let attribute = diff_attribute_identity(repo, path)?;
     let source = format!(
-        "{:?}:{}:{}:{}:{}:{:?}:{:?}",
+        "{:?}:{}:{}:{}:{}:{:?}:{:?}:{}",
         delta.status(),
         old_id,
-        new_id,
+        new_identity,
         u32::from(old.mode()),
         u32::from(new.mode()),
         old.path_bytes(),
         new.path_bytes(),
+        attribute,
     );
     Oid::hash_object(ObjectType::Blob, source.as_bytes())
         .map(|id| Some(id.to_string()))
         .map_err(|error| git_err("diff_summary_identity", error))
+}
+
+fn diff_attribute_identity(repo: &Repository, path: &std::path::Path) -> Result<String, Error> {
+    let raw = repo
+        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
+        .map_err(|error| git_err("diff_summary_attribute", error))?;
+    let attribute = AttrValue::from_string(raw);
+    let configured = if let AttrValue::String(driver) = attribute {
+        let config = repo.config().map_err(|error| git_err("diff_summary_config", error))?;
+        let key = format!("diff.{driver}.binary");
+        match config.get_entry(&key) {
+            Ok(entry) => Some(
+                entry.value().map_err(|error| git_err("diff_summary_config", error))?.to_string(),
+            ),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err("diff_summary_config", error)),
+        }
+    } else {
+        None
+    };
+    Ok(format!("{attribute:?}:{configured:?}"))
 }
 
 pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {

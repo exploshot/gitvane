@@ -10,6 +10,68 @@ const CHANGED_FILE_COUNT: usize = 851;
 const FILE_BODY_BYTES: usize = 48 * 1024;
 const RESULT_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 const FILE_LIST_BUDGET_BYTES: usize = 256 * 1024;
+const LARGE_SPARSE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+
+#[test]
+fn listing_a_large_unreadable_workdir_file_uses_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "large.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("large.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    let file_path = directory.path().join("large.txt");
+    let file = std::fs::OpenOptions::new().write(true).open(&file_path).expect("open sparse file");
+    file.set_len(LARGE_SPARSE_FILE_BYTES).expect("grow sparse file");
+    drop(file);
+    std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o000))
+        .expect("deny file reads");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let listed = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+        .expect("list without reading file content");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].identity.is_some());
+    std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o600))
+        .expect("restore file permissions");
+}
+
+#[test]
+fn summary_identity_tracks_effective_diff_attribute_and_driver_binary_setting() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "tracked.txt", "before\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("tracked.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "tracked.txt", "after\n");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let identity = || {
+        let listed = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+            .expect("list changed file");
+        assert_eq!(listed.len(), 1);
+        listed[0].identity.clone().expect("file identity")
+    };
+    let plain = identity();
+    write_file(directory.path(), ".gitattributes", "tracked.txt diff=custom\n");
+    let attributed = identity();
+    assert_ne!(plain, attributed);
+    repo.config()
+        .expect("repository config")
+        .set_bool("diff.custom.binary", true)
+        .expect("binary driver");
+    let binary = identity();
+    assert_ne!(attributed, binary);
+    repo.config()
+        .expect("repository config")
+        .set_bool("diff.custom.binary", false)
+        .expect("text driver");
+    let text = identity();
+    assert_ne!(binary, text);
+}
 
 #[test]
 fn summary_identity_changes_when_workdir_content_changes_at_the_same_path() {

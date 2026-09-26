@@ -91,8 +91,9 @@ export function useDiffFileStats() {
       return path === null ? [] : [path]
     })
     const paths = new Set(entryPaths)
-    stats.value = Object.fromEntries(Object.entries(retained).filter(([path]) =>
-      paths.has(path) && nextIdentities.has(path) && previousIdentities.get(path) === nextIdentities.get(path)))
+    stats.value = Object.fromEntries(Object.entries(retained).filter(([path, record]) =>
+      record.kind === 'ready' && paths.has(path) && nextIdentities.has(path)
+      && previousIdentities.get(path) === nextIdentities.get(path)))
     identities = nextIdentities
     queue = entryPaths.filter(path => !Object.hasOwn(stats.value, path))
     updating.value = new Set()

@@ -3,7 +3,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use git2::{IndexEntry, Repository, RepositoryState};
+use git2::{Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
@@ -34,10 +34,12 @@ const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
+const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
 
-struct StagedEntry {
-    path: PathBuf,
-    entry: Option<IndexEntry>,
+struct StagedChanges {
+    head: Oid,
+    tree: Oid,
+    paths: Vec<PathBuf>,
 }
 
 pub fn run_native_rebase(
@@ -87,7 +89,7 @@ fn run_native_rebase_with_autostash(
         return Err(Error::RebaseInProgress);
     }
     ensure_no_active_rebase_in(&repo)?;
-    let staged = if autostash { staged_entries(&repo, expected_head)? } else { Vec::new() };
+    let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
     match run(&repo, repo_path, upstream_oid, autostash) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
@@ -98,7 +100,7 @@ fn run_native_rebase_with_autostash(
         }
         Ok(()) => {}
     }
-    if autostash {
+    if let Some(staged) = staged {
         restore_staged_entries(&repo, staged)?;
     }
     let after = repo
@@ -121,40 +123,62 @@ fn run_native_rebase_with_autostash(
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
 }
 
-fn staged_entries(repo: &Repository, head: git2::Oid) -> Result<Vec<StagedEntry>, Error> {
+fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
     let tree = repo
         .find_commit(head)
         .map_err(|error| rebase_error(error.to_string()))?
         .tree()
         .map_err(|error| rebase_error(error.to_string()))?;
-    let index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
     let diff = repo
         .diff_tree_to_index(Some(&tree), Some(&index), None)
         .map_err(|error| rebase_error(error.to_string()))?;
-    let mut staged = Vec::new();
+    let mut paths = Vec::new();
     for delta in diff.deltas() {
         for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
-            if staged.iter().any(|item: &StagedEntry| item.path == path) {
+            if paths.iter().any(|item: &PathBuf| item == path) {
                 continue;
             }
-            staged.push(StagedEntry { path: path.to_path_buf(), entry: index.get_path(path, 0) });
+            paths.push(path.to_path_buf());
         }
     }
-    Ok(staged)
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let staged_tree = index.write_tree().map_err(|error| rebase_error(error.to_string()))?;
+    Ok(Some(StagedChanges { head, tree: staged_tree, paths }))
 }
 
-fn restore_staged_entries(repo: &Repository, staged: Vec<StagedEntry>) -> Result<(), Error> {
-    if staged.is_empty() {
-        return Ok(());
+fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
+    let old_tree = repo
+        .find_commit(staged.head)
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let rebased_tree = repo
+        .head()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .peel_to_commit()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let staged_tree =
+        repo.find_tree(staged.tree).map_err(|error| rebase_error(error.to_string()))?;
+    let merged = repo
+        .merge_trees(&old_tree, &rebased_tree, &staged_tree, None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    if merged.has_conflicts() {
+        return Err(rebase_error(STAGED_CHANGES_CONFLICT.to_owned()));
     }
     let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
     index.read(true).map_err(|error| rebase_error(error.to_string()))?;
-    for item in staged {
-        match item.entry {
+    for path in staged.paths {
+        match merged.get_path(&path, 0) {
             Some(entry) => index.add(&entry).map_err(|error| rebase_error(error.to_string()))?,
-            None => {
-                index.remove_path(&item.path).map_err(|error| rebase_error(error.to_string()))?
+            None if index.get_path(&path, 0).is_some() => {
+                index.remove_path(&path).map_err(|error| rebase_error(error.to_string()))?
             }
+            None => {}
         }
     }
     index.write().map_err(|error| rebase_error(error.to_string()))

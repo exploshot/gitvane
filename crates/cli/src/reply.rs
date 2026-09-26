@@ -14,6 +14,7 @@ pub const EXIT_CONFLICT: u8 = 5;
 pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
+pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
@@ -104,7 +105,15 @@ impl Failure {
     }
 
     pub fn exit_code(&self) -> u8 {
-        exit_code(self.class())
+        match self {
+            Self::Local(Error::StagePathspecUnmatched { .. }) => EXIT_GIT_PATHSPEC_UNMATCHED,
+            Self::LocalWithWarning { error, .. }
+                if matches!(error.as_ref(), Error::StagePathspecUnmatched { .. }) =>
+            {
+                EXIT_GIT_PATHSPEC_UNMATCHED
+            }
+            _ => exit_code(self.class()),
+        }
     }
 
     pub fn warning(&self) -> Option<&str> {

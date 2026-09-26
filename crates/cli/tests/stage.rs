@@ -11,6 +11,7 @@ const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
+const GIT_PATHSPEC_EXIT: i32 = 128;
 
 fn assert_stage_success(reply: &Value, command: &str, expected_paths: &[&str]) {
     assert_eq!(reply["status"], "success", "{reply}");
@@ -156,9 +157,9 @@ fn explicit_repository_uses_its_root_from_a_nested_invocation() {
 fn stage_rejects_a_pathspec_matching_nothing() {
     let fixture = repository();
     let (exit, reply) = json_in(&fixture.path, ["stage", NEW_FILE]);
-    assert_ne!(exit, 0);
-    common::assert_failure(&reply, "validation", "invalid_input");
-    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+    assert_eq!(exit, GIT_PATHSPEC_EXIT);
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"));
     let staged = indexed_paths(&fixture.repo);
     let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
     assert!(expected_population > 0);
@@ -361,8 +362,8 @@ fn stage_multiple_pathspecs_stage_nothing_when_one_is_invalid() {
     let fixture = repository();
     fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", NEW_FILE, UNMATCHED_FILE]);
-    assert_ne!(exit, 0);
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, GIT_PATHSPEC_EXIT);
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
     let staged = indexed_paths(&fixture.repo);
     assert!(!staged.iter().any(|path| path == NEW_FILE), "{staged:?}");
 }
@@ -376,8 +377,8 @@ fn stage_multiple_pathspecs_stage_nothing_when_one_matches_nothing_like_stock_gi
     }
     let (exit, reply) =
         json_in(&gv_fixture.path, ["stage", NEW_FILE, "does-not-exist-anywhere.txt"]);
-    assert_ne!(exit, 0, "{reply}");
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
     let git_status = std::process::Command::new("git")
         .arg("-C")
         .arg(&git_fixture.path)
@@ -591,9 +592,9 @@ fn glob_pathspec_stages_matches_like_stock_git() {
 fn glob_pathspec_matching_nothing_fails_like_stock_git() {
     let fixture = repository();
     let (exit, reply) = json_in(&fixture.path, ["stage", "--", "*.log"]);
-    assert_ne!(exit, 0);
-    common::assert_failure(&reply, "validation", "invalid_input");
-    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+    assert_eq!(exit, GIT_PATHSPEC_EXIT);
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"));
     let git_output = std::process::Command::new("git")
         .arg("-C")
         .arg(&fixture.path)
@@ -764,9 +765,9 @@ fn pathspec_magic_is_matched_literally_and_fails_closed() {
     fs::write(fixture.path.join("keep.log"), "keep\n").unwrap();
     for magic in [":(exclude)*.log", ":!keep.log"] {
         let (exit, reply) = json_in(&fixture.path, ["stage", "--", magic]);
-        assert_ne!(exit, 0, "{reply}");
-        common::assert_failure(&reply, "validation", "invalid_input");
-        assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"), "{reply}");
+        assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+        common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("did not match any files"), "{reply}");
     }
 }
 

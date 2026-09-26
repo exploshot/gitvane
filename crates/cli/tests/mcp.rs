@@ -7,6 +7,7 @@ use gitvane_cli::{
     Cli,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -66,6 +67,356 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
     }
 }
 
+fn schema_accepts(schema: &Value, input: &Value) -> bool {
+    let Some(object) = input.as_object() else {
+        return false;
+    };
+    if schema["required"].as_array().is_some_and(|required| {
+        required.iter().any(|name| !object.contains_key(name.as_str().unwrap()))
+    }) {
+        return false;
+    }
+    if let Some(parts) = schema["allOf"].as_array() {
+        if parts.iter().any(|part| !schema_accepts(part, input)) {
+            return false;
+        }
+    }
+    if !schema["not"].is_null() && schema_accepts(&schema["not"], input) {
+        return false;
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(choices) = schema[keyword].as_array() {
+            let matches = choices.iter().filter(|choice| schema_accepts(choice, input)).count();
+            if matches == 0 || (keyword == "oneOf" && matches != 1) {
+                return false;
+            }
+        }
+    }
+    if schema["properties"].is_null() {
+        return true;
+    }
+    object.iter().all(|(name, value)| {
+        let field = &schema["properties"][name];
+        if field.is_null() {
+            return schema["additionalProperties"] != false;
+        }
+        if !field["const"].is_null() && field["const"] != *value {
+            return false;
+        }
+        if let Some(minimum) = field["minimum"].as_u64() {
+            if !value.as_u64().is_some_and(|number| number >= minimum) {
+                return false;
+            }
+        }
+        if let Some(items) = value.as_array() {
+            if let Some(minimum) = field["minItems"].as_u64() {
+                if (items.len() as u64) < minimum {
+                    return false;
+                }
+            }
+            if let Some(maximum) = field["maxItems"].as_u64() {
+                if (items.len() as u64) > maximum {
+                    return false;
+                }
+            }
+            if let Some(minimum) = field["items"]["minLength"].as_u64() {
+                return items
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|text| text.len() as u64 >= minimum));
+            }
+        }
+        if let Some(minimum) = field["minLength"].as_u64() {
+            return value.as_str().is_some_and(|text| text.len() as u64 >= minimum);
+        }
+        true
+    })
+}
+
+fn sample_value(arg: &clap::Arg) -> Value {
+    let text = arg
+        .get_possible_values()
+        .into_iter()
+        .find(|value| !value.is_hide_set())
+        .map(|value| value.get_name().to_owned())
+        .unwrap_or_else(|| "1".to_owned());
+    match arg.get_action() {
+        clap::ArgAction::SetTrue => json!(true),
+        clap::ArgAction::SetFalse => json!(false),
+        clap::ArgAction::Count => json!(1),
+        clap::ArgAction::Append => json!([text]),
+        _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => json!([text]),
+        _ => json!(text),
+    }
+}
+
+fn arg_words(arg: &clap::Arg, value: &Value) -> Vec<String> {
+    let values = if let Some(items) = value.as_array() {
+        items.iter().map(|item| item.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    } else if let Some(text) = value.as_str() {
+        vec![text.to_owned()]
+    } else {
+        Vec::new()
+    };
+    if let Some(long) = arg.get_long() {
+        if values.is_empty() {
+            return vec![format!("--{long}")];
+        }
+        return values.into_iter().map(|value| format!("--{long}={value}")).collect();
+    }
+    if let Some(short) = arg.get_short() {
+        if values.is_empty() {
+            return vec![format!("-{short}")];
+        }
+        return values.into_iter().flat_map(|value| [format!("-{short}"), value]).collect();
+    }
+    values
+}
+
+#[test]
+fn every_tool_schema_rejects_clap_rejected_missing_inputs() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 90, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let root = Cli::command();
+        let command = name
+            .split('.')
+            .fold(&root, |command, part| command.find_subcommand(part).unwrap())
+            .clone();
+        let empty = json!({});
+        let unknown = json!({"unknown_schema_field": true});
+        assert!(command
+            .clone()
+            .try_get_matches_from([command.get_name(), "--unknown_schema_field"])
+            .is_err());
+        assert!(!schema_accepts(&tool["inputSchema"], &unknown), "{name} accepts unknown input");
+        if command.clone().try_get_matches_from([command.get_name()]).is_err() {
+            assert!(!schema_accepts(&tool["inputSchema"], &empty), "{name} accepts empty input");
+        }
+    }
+}
+
+#[test]
+fn every_tool_schema_rejects_clap_conflicts() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 92, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let mut checked = 0;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let command =
+            name.split('.').fold(&root, |parent, part| parent.find_subcommand(part).unwrap());
+        let mut pairs = BTreeSet::new();
+        for arg in command.get_arguments() {
+            for other in command.get_arg_conflicts_with(arg) {
+                pairs.insert([arg.get_id().as_str(), other.get_id().as_str()].map(str::to_owned));
+            }
+            if arg.is_exclusive_set() {
+                for other in command.get_arguments().filter(|other| other.get_id() != arg.get_id())
+                {
+                    pairs.insert(
+                        [arg.get_id().as_str(), other.get_id().as_str()].map(str::to_owned),
+                    );
+                }
+            }
+        }
+        for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
+            let members: Vec<_> = group.get_args().map(|arg| arg.as_str()).collect();
+            for (index, first) in members.iter().enumerate() {
+                for second in members.iter().skip(index + 1) {
+                    pairs.insert([first.to_string(), second.to_string()]);
+                }
+            }
+        }
+        for [first, second] in pairs {
+            let first_arg =
+                command.get_arguments().find(|arg| arg.get_id().as_str() == first).unwrap();
+            let second_arg =
+                command.get_arguments().find(|arg| arg.get_id().as_str() == second).unwrap();
+            let mut input = serde_json::Map::new();
+            input.insert(first.clone(), sample_value(first_arg));
+            input.insert(second.clone(), sample_value(second_arg));
+            let input = Value::Object(input);
+            let mut argv = vec![command.get_name().to_owned()];
+            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_none()) {
+                argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
+            }
+            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_some()) {
+                argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
+            }
+            assert!(
+                command.clone().try_get_matches_from(argv).is_err(),
+                "{name}: {first} with {second} should conflict"
+            );
+            assert!(
+                !schema_accepts(&tool["inputSchema"], &input),
+                "{name} accepts {first} with {second}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no Clap conflicts were checked");
+}
+
+#[test]
+fn every_tool_schema_rejects_empty_values_rejected_by_clap_parsers() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 93, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let mut checked = 0;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let command =
+            name.split('.').fold(&root, |parent, part| parent.find_subcommand(part).unwrap());
+        for arg in command.get_arguments() {
+            let field = &tool["inputSchema"]["properties"][arg.get_id().as_str()];
+            let string_field = if field["type"] == "array" { &field["items"] } else { field };
+            if string_field["type"] != "string" {
+                continue;
+            }
+            let probe = clap::Command::new("probe").arg(
+                clap::Arg::new("value").long("value").value_parser(arg.get_value_parser().clone()),
+            );
+            if probe.try_get_matches_from(["probe", "--value="]).is_ok() {
+                continue;
+            }
+            let empty = if field["type"] == "array" { json!([""]) } else { json!("") };
+            let mut input = serde_json::Map::new();
+            input.insert(arg.get_id().as_str().to_owned(), empty);
+            let input = Value::Object(input);
+            assert_eq!(string_field["minLength"], 1, "{name}: {} lacks minLength", arg.get_id());
+            assert!(
+                !schema_accepts(&tool["inputSchema"], &input),
+                "{name} accepts empty {}",
+                arg.get_id()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no non-empty value parsers were checked");
+}
+
+#[test]
+fn lease_take_schema_rejects_an_empty_command() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 91, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let lease = tools.iter().find(|tool| tool["name"] == "lease.take").unwrap();
+    let command =
+        Cli::command().find_subcommand("lease").unwrap().find_subcommand("take").unwrap().clone();
+    let no_command = json!({"owner": "agent", "task": "task", "command": []});
+    assert!(command.try_get_matches_from(["take", "--owner=agent", "--task=task", "--"]).is_err());
+    assert!(!schema_accepts(&lease["inputSchema"], &no_command));
+}
+
+#[test]
+fn false_flag_does_not_conflict_with_a_commit_selector() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 94, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let diff = tools.iter().find(|tool| tool["name"] == "diff").unwrap();
+    let arguments = json!({"staged": false, "commit": "HEAD"});
+    let command = Cli::command().find_subcommand("diff").unwrap().clone();
+    assert!(command.try_get_matches_from(["diff", "--commit=HEAD"]).is_ok());
+    assert!(schema_accepts(&diff["inputSchema"], &arguments));
+    let (_, expected) = json_in(&fixture.path, ["diff", "--commit", "HEAD"]);
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 95, "method": "tools/call",
+        "params": {"name": "diff", "arguments": arguments}
+    }));
+    assert_eq!(actual["result"]["structuredContent"], expected);
+}
+
+#[test]
+fn empty_path_arrays_are_rejected_like_clap() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 96, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let arguments = json!({"paths": []});
+    for name in ["stage", "unstage"] {
+        let command = root.find_subcommand(name).unwrap().clone();
+        assert!(command.try_get_matches_from([name]).is_err(), "{name} accepts no paths");
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["paths"]["minItems"], 0);
+        let choices = tool["inputSchema"]["oneOf"].as_array().unwrap();
+        assert!(choices.iter().any(|choice| choice["properties"]["paths"]["minItems"] == 1));
+        assert!(!schema_accepts(&tool["inputSchema"], &arguments));
+    }
+}
+
+#[test]
+fn positional_array_limits_include_separator_and_required_options() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for (name, field, fixed_words) in [("log", "refs", 1), ("lease.take", "command", 3)] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let limit = MAX_ARGUMENTS - fixed_words;
+        assert_eq!(tool["inputSchema"]["properties"][field]["maxItems"], limit);
+        let mut arguments = if name == "lease.take" {
+            json!({"owner": "agent", "task": "task"})
+        } else {
+            json!({})
+        };
+        arguments[field] = json!(vec!["HEAD"; limit]);
+        assert!(schema_accepts(&tool["inputSchema"], &arguments), "{name} rejects limit");
+        arguments[field] = json!(vec!["HEAD"; limit + 1]);
+        assert!(!schema_accepts(&tool["inputSchema"], &arguments), "{name} accepts limit + 1");
+    }
+    let at_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 98, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS - 1]}}
+    }));
+    assert!(at_limit["error"].is_null(), "{at_limit}");
+    let over_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS]}}
+    }));
+    assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 100, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let log = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    let arguments = json!({"refs": []});
+    assert!(Cli::command()
+        .find_subcommand("log")
+        .unwrap()
+        .clone()
+        .try_get_matches_from(["log"])
+        .is_ok());
+    assert!(schema_accepts(&log["inputSchema"], &arguments));
+    let (_, expected) = json_in(&fixture.path, ["log"]);
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+        "params": {"name": "log", "arguments": arguments}
+    }));
+    assert_eq!(actual["result"]["structuredContent"], expected);
+}
+
 #[test]
 fn initialize_and_list_match_the_clap_tree() {
     let fixture = common::repository();
@@ -100,6 +451,51 @@ fn initialize_and_list_match_the_clap_tree() {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
     }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
+    assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
+    let status = actual.iter().find(|tool| tool["name"] == "status").unwrap();
+    assert_eq!(status["inputSchema"]["properties"], json!({}));
+    let fetch = actual.iter().find(|tool| tool["name"] == "fetch").unwrap();
+    assert_eq!(fetch["inputSchema"]["properties"]["remote_name"]["type"], "string");
+    assert_eq!(fetch["inputSchema"]["properties"]["prune"]["type"], "boolean");
+    assert_eq!(fetch["inputSchema"]["required"], json!(["remote_name"]));
+    let pull = actual.iter().find(|tool| tool["name"] == "pull").unwrap();
+    assert_eq!(
+        pull["inputSchema"]["properties"]["policy"]["enum"],
+        json!(["fast-forward-only", "rebase"])
+    );
+    let lease = actual.iter().find(|tool| tool["name"] == "lease.take").unwrap();
+    assert_eq!(lease["inputSchema"]["properties"]["command"]["type"], "array");
+    let log = actual.iter().find(|tool| tool["name"] == "log").unwrap();
+    assert_eq!(log["inputSchema"]["properties"]["limit"]["type"], "integer");
+    assert_eq!(log["inputSchema"]["properties"]["refs"]["type"], "array");
+}
+
+#[test]
+fn structured_tool_arguments_dispatch_and_reject_wrong_types() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let (_, expected) = json_in(&fixture.path, ["status"]);
+    let status = server.send(&json!({
+        "jsonrpc": "2.0", "id": 70, "method": "tools/call",
+        "params": {"name": "status", "arguments": {}}
+    }));
+    assert_eq!(status["result"]["structuredContent"], expected);
+    let (_, expected_log) = json_in(&fixture.path, ["log", "--limit", "1", "HEAD"]);
+    let log = server.send(&json!({
+        "jsonrpc": "2.0", "id": 73, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"limit": 1, "refs": ["HEAD"]}}
+    }));
+    assert_eq!(log["result"]["structuredContent"], expected_log);
+    let invalid = server.send(&json!({
+        "jsonrpc": "2.0", "id": 71, "method": "tools/call",
+        "params": {"name": "fetch", "arguments": {"remote_name": 42}}
+    }));
+    assert_eq!(invalid["error"]["code"], -32602);
+    let unknown = server.send(&json!({
+        "jsonrpc": "2.0", "id": 72, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": []}}
+    }));
+    assert_eq!(unknown["error"]["code"], -32602);
 }
 
 #[test]
@@ -109,7 +505,7 @@ fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
     let (_, expected) = json_in(&fixture.path, ["status"]);
     let status = server.send(&json!({
         "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": []}, "_meta": {"progressToken": 3}}
+        "params": {"name": "status", "arguments": {}, "_meta": {"progressToken": 3}}
     }));
     assert_eq!(status["result"]["isError"], false);
     assert_eq!(status["result"]["structuredContent"], expected);
@@ -120,7 +516,7 @@ fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
     assert_eq!(malformed["error"]["code"], -32700);
     let unknown = server.send(&json!({
         "jsonrpc": "2.0", "id": 4, "method": "tools/call",
-        "params": {"name": "does.not.exist", "arguments": {"argv": []}}
+        "params": {"name": "does.not.exist", "arguments": {}}
     }));
     assert_eq!(unknown["error"]["code"], -32602);
     let oversized = server.send_bytes(&vec![b'x'; MAX_LINE_BYTES + 1]);
@@ -133,38 +529,39 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     let mut server = Server::start(&fixture.path);
     let invalid = server.send(&json!({
         "jsonrpc": "2.0", "id": 5, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": [42]}}
+        "params": {"name": "fetch", "arguments": {"remote_name": 42}}
     }));
     assert_eq!(invalid["error"]["code"], -32602);
     let unknown_field = server.send(&json!({
         "jsonrpc": "2.0", "id": 6, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": [], "extra": true}}
+        "params": {"name": "status", "arguments": {"extra": true}}
     }));
     assert_eq!(unknown_field["error"]["code"], -32602);
     let too_many = server.send(&json!({
         "jsonrpc": "2.0", "id": 9, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": vec!["x"; MAX_ARGUMENTS + 1]}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-655", "command": vec!["x"; MAX_ARGUMENTS + 1]
+        }}
     }));
     assert_eq!(too_many["error"]["code"], -32602);
     let parsed_refusal = server.send(&json!({
         "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": ["--unknown-option"]}}
+        "params": {"name": "pull", "arguments": {"policy": "unknown-policy"}}
     }));
     assert_eq!(parsed_refusal["result"]["isError"], true);
     assert_failure(&parsed_refusal["result"]["structuredContent"], "validation", "invalid_input");
     let other = common::repository();
     let escaped = server.send(&json!({
         "jsonrpc": "2.0", "id": 10, "method": "tools/call",
-        "params": {"name": "status", "arguments": {"argv": ["--repo", other.path.to_str().unwrap()]}}
+        "params": {"name": "status", "arguments": {"repo": other.path.to_str().unwrap()}}
     }));
-    assert_eq!(escaped["result"]["isError"], true);
-    assert_failure(&escaped["result"]["structuredContent"], "validation", "invalid_input");
+    assert_eq!(escaped["error"]["code"], -32602);
 
     let held = spawn_take(&fixture.path, "marc", "ngg-503");
     let (_, expected) = json_in(&fixture.path, ["fetch", "origin"]);
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 8, "method": "tools/call",
-        "params": {"name": "fetch", "arguments": {"argv": ["origin"]}}
+        "params": {"name": "fetch", "arguments": {"remote_name": "origin"}}
     }));
     assert_eq!(refused["result"]["isError"], true);
     let envelope = &refused["result"]["structuredContent"];
@@ -204,7 +601,7 @@ fn merge_conflict_tool_call_reports_typed_error() {
     let mut server = Server::start(&fixture.path);
     let response = server.send(&json!({
         "jsonrpc": "2.0", "id": 12, "method": "tools/call",
-        "params": {"name": "merge.start", "arguments": {"argv": ["other"]}}
+        "params": {"name": "merge.start", "arguments": {"revision": "other"}}
     }));
     assert_eq!(response["result"]["isError"], true);
     assert_failure(&response["result"]["structuredContent"], "merge_conflict", "conflict");
@@ -221,7 +618,7 @@ fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     let mut server = Server::start(&fixture.path);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 11, "method": "tools/call",
-        "params": {"name": "worktree.add", "arguments": {"argv": [outside.to_str().unwrap()]}}
+        "params": {"name": "worktree.add", "arguments": {"path": outside.to_str().unwrap()}}
     }));
     assert_eq!(reply["result"]["isError"], true);
     assert_failure(&reply["result"]["structuredContent"], "worktree", "internal");
@@ -249,10 +646,9 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     let (_, expected) = json_in(&fixture.path, ["status"]);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 21, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {"argv": [
-            "--owner", "marc", "--task", "ngg-598",
-            "--", "status", "--json"
-        ]}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-598", "command": ["status", "--json"]
+        }}
     }));
     assert_eq!(reply["result"]["isError"], false, "{reply}");
     let envelope = &reply["result"]["structuredContent"];
@@ -276,7 +672,7 @@ fn mcp_pull_refusal_and_lease_take_report_incomplete_outcomes() {
     let mut server = Server::start(&fixture.path);
     let direct = server.send(&json!({
         "jsonrpc": "2.0", "id": 40, "method": "tools/call",
-        "params": {"name": "pull", "arguments": {"argv": ["--policy", "fast-forward-only"]}}
+        "params": {"name": "pull", "arguments": {"policy": "fast-forward-only"}}
     }));
     assert_eq!(direct["result"]["isError"], true, "{direct}");
     let direct_reply = &direct["result"]["structuredContent"];
@@ -306,10 +702,9 @@ fn mcp_lease_take_refuses_a_non_gv_first_word() {
     let mut server = Server::start(&fixture.path);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 24, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {"argv": [
-            "--owner", "marc", "--task", "ngg-598",
-            "--", "sh", "-c", "echo hi"
-        ]}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-598", "command": ["sh", "-c", "echo hi"]
+        }}
     }));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
@@ -326,10 +721,9 @@ fn mcp_lease_take_refuses_mcp_as_the_first_word() {
     let mut server = Server::start(&fixture.path);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 25, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {"argv": [
-            "--owner", "marc", "--task", "ngg-598",
-            "--", "mcp"
-        ]}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-598", "command": ["mcp"]
+        }}
     }));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
@@ -346,9 +740,9 @@ fn mcp_lease_take_without_a_trailing_command_is_refused_not_hung() {
     let mut server = Server::start(&fixture.path);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 22, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {"argv": [
-            "--owner", "marc", "--task", "ngg-598"
-        ]}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-598"
+        }}
     }));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
@@ -359,11 +753,11 @@ fn mcp_lease_take_without_a_trailing_command_is_refused_not_hung() {
 }
 
 fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {
-    let mut argv = vec!["--owner", "marc", "--task", "ngg-598", "--"];
-    argv.extend_from_slice(trailing);
     server.send(&json!({
         "jsonrpc": "2.0", "id": id, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {"argv": argv}}
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-598", "command": trailing
+        }}
     }))
 }
 

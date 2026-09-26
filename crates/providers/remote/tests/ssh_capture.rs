@@ -101,6 +101,41 @@ fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn trust_anchor_accepts_empty_parent_acl() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let status = std::process::Command::new("chmod")
+        .arg("-N")
+        .arg(&parent)
+        .status()
+        .expect("clear parent ACL");
+    assert!(status.success(), "chmod must clear the parent ACL");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn trust_anchor_accepts_read_only_parent_acl_after_last_entry() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow read")
+        .arg(&parent)
+        .status()
+        .expect("chmod parent ACL");
+    assert!(status.success(), "chmod must install the parent ACL");
+    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn trust_anchor_accepts_read_only_acl_after_last_entry() {
     let root = tempfile::tempdir().expect("tempdir");
     let hosts = root.path().join(KNOWN_HOSTS);

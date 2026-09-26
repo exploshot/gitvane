@@ -90,6 +90,7 @@ export function useRepositoryNavigation() {
       toasts.remove(`worktree-open:${closingPath}`)
       toasts.remove(`submodule-open:${closingPath}`)
       toasts.remove(`history-pages:${closingPath}`)
+      toasts.remove(`history-index:${closingPath}`)
     }
     if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
     else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {

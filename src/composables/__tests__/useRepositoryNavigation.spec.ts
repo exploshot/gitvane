@@ -194,6 +194,20 @@ describe('useRepositoryNavigation', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('removes the closed repository history index error without clearing another tab', () => {
+    const navigation = useRepositoryNavigation()
+    const workspace = useWorkspaceStore()
+    const toasts = useToastStore()
+    const closing = workspace.openRepositoryTab('/ungranted')
+    workspace.openRepositoryTab('/granted')
+    toasts.show({ key: 'history-index:/ungranted', kind: 'error', message: 'Repository is not open in this session.' })
+    toasts.show({ key: 'history-index:/granted', kind: 'error', message: 'Index request failed.' })
+
+    navigation.closeTab(closing)
+
+    expect(toasts.items.map(toast => toast.key)).toEqual(['history-index:/granted'])
+  })
+
   it('brings the repository view forward when activating a tab from another view', async () => {
     const repository = useRepositoryStore()
     const workspace = useWorkspaceStore()

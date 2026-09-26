@@ -2,6 +2,7 @@ use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::git_environment::scrub_repository_location;
 use crate::repository::{git_err, open_repository};
@@ -31,6 +32,37 @@ const USER_EMAIL_CONFIG: &str = "user.email";
 const IDENTITY_TIMESTAMP: i64 = 0;
 const IDENTITY_OFFSET_MINUTES: i32 = 0;
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
+const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
+const SECONDS_PER_MINUTE: i64 = 60;
+
+pub fn current_author_signature(name: String, email: String) -> Result<Signature, Error> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+    let timestamp = i64::try_from(elapsed.as_secs())
+        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+    author_signature_at(name, email, timestamp)
+}
+
+pub fn author_signature_at(
+    name: String,
+    email: String,
+    timestamp: i64,
+) -> Result<Signature, Error> {
+    let epoch = libc::time_t::try_from(timestamp)
+        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let result = unsafe { libc::localtime_r(&epoch, local.as_mut_ptr()) };
+    if result.is_null() {
+        return Err(Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() });
+    }
+    let local = unsafe { local.assume_init() };
+    let offset_minutes = i32::try_from(local.tm_gmtoff / SECONDS_PER_MINUTE)
+        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+    let signature = Signature { name, email, timestamp, offset_minutes };
+    validated_signature(&signature)?;
+    Ok(signature)
+}
 
 pub fn get_commit_identity(repo_path: &str) -> Result<Option<CommitIdentity>, Error> {
     let repo = open_repository(repo_path)?;

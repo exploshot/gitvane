@@ -19,6 +19,8 @@ const AUTHOR_OVERRIDE: &str = "Override Author";
 const AUTHOR_OVERRIDE_EMAIL: &str = "author@override.invalid";
 const COMMITTER_OVERRIDE: &str = "Override Committer";
 const COMMITTER_OVERRIDE_EMAIL: &str = "committer@override.invalid";
+const LOCAL_TIMEZONE: &str = "UTC-03";
+const LOCAL_OFFSET_MINUTES: i32 = 3 * 60;
 #[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
 
@@ -38,6 +40,42 @@ fn add_second_commit(repository: &Path) {
     assert_eq!(staged.status.code(), Some(0), "{staged:?}");
     let committed = git(repository, &["commit", "-m", SECOND_MESSAGE]);
     assert_eq!(committed.status.code(), Some(0), "{committed:?}");
+}
+
+#[test]
+fn default_author_offset_matches_git_in_local_timezone() {
+    let stock = repository();
+    let gv = repository();
+    for fixture in [&stock, &gv] {
+        configure_identity(&fixture.repo);
+        std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
+        let staged = git(&fixture.path, &["add", SECOND_FILE]);
+        assert!(staged.status.success(), "{staged:?}");
+    }
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["commit", "-m", SECOND_MESSAGE])
+        .env("TZ", LOCAL_TIMEZONE)
+        .env_remove("GIT_AUTHOR_DATE")
+        .env_remove("GIT_COMMITTER_DATE")
+        .output()
+        .unwrap();
+    let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&gv.path)
+        .args(["commit", "-m", SECOND_MESSAGE])
+        .env("TZ", LOCAL_TIMEZONE)
+        .env_remove("GIT_AUTHOR_DATE")
+        .env_remove("GIT_COMMITTER_DATE")
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    let stock_author = stock.repo.head().unwrap().peel_to_commit().unwrap().author().when();
+    let gv_author = gv.repo.head().unwrap().peel_to_commit().unwrap().author().when();
+    assert_eq!(stock_author.offset_minutes(), LOCAL_OFFSET_MINUTES);
+    assert_eq!(gv_author.offset_minutes(), stock_author.offset_minutes());
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {

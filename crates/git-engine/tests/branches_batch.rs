@@ -333,13 +333,17 @@ fn independent_pairs_stop_at_their_own_shared_history() {
             .expect("remote branch must be created");
     }
     fixture.tracked_branch("first", &first_local);
-    let mut second = fixture.repo.branch("second", &second_local, false).expect("branch must exist");
+    let mut second =
+        fixture.repo.branch("second", &second_local, false).expect("branch must exist");
     second.set_upstream(Some("origin/other")).expect("upstream must be set");
 
     let root_name = first_root.id().to_string();
     let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    std::fs::write(fixture.repo.path().join("objects").join(prefix).join(suffix), b"invalid git object")
-        .expect("deep ancestor must be corruptible");
+    std::fs::write(
+        fixture.repo.path().join("objects").join(prefix).join(suffix),
+        b"invalid git object",
+    )
+    .expect("deep ancestor must be corruptible");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
     let branches = list_branches(path).expect("independent pairs must stop at their own bases");
@@ -372,8 +376,11 @@ fn unequal_paths_do_not_fail_on_a_corrupt_deep_ancestor() {
 
     let root_name = root.id().to_string();
     let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    std::fs::write(fixture.repo.path().join("objects").join(prefix).join(suffix), b"invalid git object")
-        .expect("deep ancestor must be corruptible");
+    std::fs::write(
+        fixture.repo.path().join("objects").join(prefix).join(suffix),
+        b"invalid git object",
+    )
+    .expect("deep ancestor must be corruptible");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
     let branches = list_branches(path).expect("shared history must hide corrupt deep ancestry");

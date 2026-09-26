@@ -494,14 +494,14 @@ fn history_contains_purge(
             Some(ObjectType::Tree) => {
                 return Ok(tree_contains_oid(repo, target, purged_blobs, &mut HashMap::new())?
                     || tree_contains(
-                    repo,
-                    target,
-                    b"",
-                    request,
-                    regexes,
-                    &mut HashMap::new(),
-                    &mut HashMap::new(),
-                )?);
+                        repo,
+                        target,
+                        b"",
+                        request,
+                        regexes,
+                        &mut HashMap::new(),
+                        &mut HashMap::new(),
+                    )?);
             }
             Some(ObjectType::Commit) => break,
             _ => return Err(refused("unsupported ref target")),
@@ -517,14 +517,15 @@ fn history_contains_purge(
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if tree_contains_oid(repo, commit.tree_id(), purged_blobs, &mut oid_cache)?
             || tree_contains(
-            repo,
-            commit.tree_id(),
-            b"",
-            request,
-            regexes,
-            &mut tree_cache,
-            &mut blob_cache,
-        )? {
+                repo,
+                commit.tree_id(),
+                b"",
+                request,
+                regexes,
+                &mut tree_cache,
+                &mut blob_cache,
+            )?
+        {
             return Ok(true);
         }
     }
@@ -569,7 +570,11 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
     Ok(blobs)
 }
 
-fn collect_history_blobs(repo: &Repository, oid: Oid, blobs: &mut HashSet<Oid>) -> Result<(), Error> {
+fn collect_history_blobs(
+    repo: &Repository,
+    oid: Oid,
+    blobs: &mut HashSet<Oid>,
+) -> Result<(), Error> {
     let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
     match object.kind() {
         Some(ObjectType::Blob) => {

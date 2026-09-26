@@ -43,8 +43,10 @@ impl RepositoryLeaseHold {
     }
 
     pub fn checkpoint(&self) -> Result<(), Error> {
-        let publication =
-            self.permit.enter_publication().map_err(|error| map_lease_error(&self.admission, error))?;
+        let publication = self
+            .permit
+            .enter_publication()
+            .map_err(|error| map_lease_error(&self.admission, error))?;
         publication.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
     }
 

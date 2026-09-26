@@ -303,7 +303,7 @@ pub struct GraphLayoutRow {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitGraph {
-    pub nodes: Vec<CommitNode>,
+    pub nodes: std::sync::Arc<Vec<CommitNode>>,
     pub layout: Vec<GraphLayoutRow>,
 }
 

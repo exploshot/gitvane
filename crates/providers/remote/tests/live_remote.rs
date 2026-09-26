@@ -12,14 +12,14 @@ use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{decode_remote_connect_intent, RemoteConnectIntent};
 use shared_types::remote_events::{InvalidationKind, RepositoryInvalidation};
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
-use shared_types::{BranchRef, CommitNode, RepositoryStatus};
+use shared_types::{BranchRef, CommitNode, RepositoryStatus, Signature};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const SSH_HOST: &str = "GITVANE_LIVE_SSH_HOST";
@@ -346,13 +346,35 @@ fn parse_porcelain_paths(output: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn expect_commit_graph(result: RepositoryResult) -> Vec<CommitNode> {
+fn expect_commit_graph(result: RepositoryResult) -> Arc<Vec<CommitNode>> {
     let RepositoryResult::Read(read_result) = result else {
         panic!("live_remote: get_commit_graph returned a Mutation result, not a Read result");
     };
     read_result.into_commit_graph().unwrap_or_else(|error| {
         panic!("live_remote: get_commit_graph result did not match: {error:?}")
     })
+}
+
+#[test]
+fn commit_graph_read_preserves_shared_nodes() {
+    let signature = Signature {
+        name: "fixture".to_string(),
+        email: "fixture@example.test".to_string(),
+        timestamp: 1,
+        offset_minutes: 0,
+    };
+    let nodes = Arc::new(vec![CommitNode {
+        sha: "a".repeat(40),
+        parents: Vec::new(),
+        author: signature.clone(),
+        committer: signature,
+        summary: "fixture".to_string(),
+        body: None,
+    }]);
+    let result = RepositoryResult::Read(ReadResult::CommitGraph(Arc::clone(&nodes)));
+
+    assert_eq!(nodes.len(), 1);
+    assert!(Arc::ptr_eq(&nodes, &expect_commit_graph(result)));
 }
 
 fn expect_status(result: RepositoryResult) -> RepositoryStatus {
@@ -561,7 +583,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         owned.client().unwrap_or_else(|error| panic!("live_remote: client() failed: {error:?}"));
 
     let mut graph_samples = Vec::with_capacity(RPC_SAMPLES);
-    let mut nodes = Vec::new();
+    let mut nodes = Arc::new(Vec::new());
     for _ in 0..RPC_SAMPLES {
         let (result, elapsed) =
             typed_read(client, &grant, ReadOperation::CommitGraph { seed_filter: None }).await;

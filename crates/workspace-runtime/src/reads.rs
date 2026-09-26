@@ -174,7 +174,7 @@ pub enum ReadResult {
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
 
-    CommitGraph(Vec<CommitNode>),
+    CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
     Tags(Vec<String>),
     ResolveRevision(String),
@@ -309,7 +309,7 @@ impl ReadResult {
         into_stash_show_patch => StashShowPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
-        into_commit_graph => CommitGraph: Vec<CommitNode>,
+        into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_tags => Tags: Vec<String>,
         into_status => Status: RepositoryStatus,

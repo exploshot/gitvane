@@ -367,14 +367,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(
         CommitGraph,
         CommitGraph {
-            nodes: vec![CommitNode {
+            nodes: std::sync::Arc::new(vec![CommitNode {
                 sha: graph_row.sha.clone(),
                 parents: vec!["b".repeat(40)],
                 author: signature(),
                 committer: signature(),
                 summary: "merge".into(),
                 body: None,
-            }],
+            }]),
             layout: vec![graph_row],
         },
         ["layout", "nodes"]

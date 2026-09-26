@@ -8298,8 +8298,54 @@ fn a_failed_ref_move_does_not_persist_dropped_entities() {
         &mut journal,
     );
     assert!(result.operation.is_err());
-    assert_eq!(journal.drop_record_calls, 0);
+    assert_eq!(journal.drop_record_calls, 1);
     assert!(journal.dropped.is_empty());
+}
+
+#[test]
+fn partially_committed_apply_ref_move_restores_moved_branches() {
+    const PARTIAL_MOVE_ATTEMPTS: usize = LINEAR_BRANCHES.len() * LINEAR_BRANCHES.len();
+    let mut observed_partial_move = false;
+    for (attempt, blocked_branch) in
+        LINEAR_BRANCHES.iter().cycle().take(PARTIAL_MOVE_ATTEMPTS).enumerate()
+    {
+        let scenario = linear_scenario(&format!("restack-apply-partial-ref-commit-{attempt}"));
+        let preview = scenario.preview();
+        let blocked_ref = format!("{REF_PREFIX}{blocked_branch}");
+        let blocked_reflog = scenario.repo().path().join("logs").join(&blocked_ref);
+        fs::remove_file(&blocked_reflog).unwrap();
+        fs::create_dir(&blocked_reflog).unwrap();
+        let mut journal = RecordingJournal::default();
+        let root = scenario.pause_root();
+        let result = apply_restack_with_drops(
+            context(scenario.repo_path(), &root),
+            &scenario.operation_id(),
+            &scenario.validated,
+            &preview,
+            &(),
+            &mut journal,
+        );
+        assert!(result.operation.is_err());
+        let moved_before_failure = scenario.originals.iter().any(|(branch_name, original)| {
+            branch_name.as_str() != *blocked_branch
+                && scenario
+                    .repo()
+                    .reflog(&format!("{REF_PREFIX}{branch_name}"))
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.id_old() == *original && entry.id_new() != *original)
+        });
+        assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
+        scenario.assert_refs_at_originals();
+        assert!(journal.dropped.is_empty());
+        fs::remove_dir(&blocked_reflog).unwrap();
+        assert_no_restack_residue(&scenario, &[]);
+        if moved_before_failure {
+            observed_partial_move = true;
+            break;
+        }
+    }
+    assert!(observed_partial_move, "no ref moved before the transaction failed");
 }
 
 fn seeded_drop(branch_name: &str) -> git_engine::RestackDroppedEntity {

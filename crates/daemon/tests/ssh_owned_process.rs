@@ -227,6 +227,8 @@ impl Fixture {
                 user: Some("fixture-user".to_owned()),
                 port: 2222,
                 pinned_host: None,
+                pinned_proxy_command: None,
+                pinned_proxy_jump: None,
                 graceful_timeout: OWNER_GRACE,
             },
             &self.receipt,
@@ -406,6 +408,8 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
         known_hosts: hosts,
         intent,
         pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
     };
     let token = consent_token(&artifact);
     let capabilities = discover_ssh_host(&config, &token).await.unwrap();
@@ -522,6 +526,8 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
         known_hosts: hosts,
         intent: intent.clone(),
         pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
     };
     let token = consent_token(&artifact);
     let capabilities = discover_ssh_host(&config, &token).await.unwrap();

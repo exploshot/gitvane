@@ -6,9 +6,66 @@ use std::process::{Command, Output};
 
 const OTHER: &str = "nested/other.txt";
 const DIRECTORY: &str = "nested";
+const RENAMED: &str = "tracked_renamed.txt";
+const RENAME_BASE: &str = "line1\nline2\nline3\nextra line\n";
+const RENAME_EDITED: &str = "line1\nline2\nline3\nextra line\nfeature line\n";
 
 fn stock_diff(repository: &Path, args: &[&str]) -> Output {
     Command::new("git").arg("-C").arg(repository).arg("diff").args(args).output().unwrap()
+}
+
+#[test]
+fn range_rename_matches_git_status_and_keeps_only_the_edit() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), RENAME_BASE).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let old = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "rename base", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    std::fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED)).unwrap();
+    std::fs::write(fixture.path.join(RENAMED), RENAME_EDITED).unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(old).unwrap();
+    let new = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "rename edit", &tree, &[&parent])
+        .unwrap();
+    let range = format!("{old}..{new}");
+
+    let stock = stock_diff(&fixture.path, &["--name-status", &range]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    let entries: Vec<_> = stock_text.lines().collect();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].starts_with('R'));
+    assert!(entries[0].contains(TRACKED));
+    assert!(entries[0].contains(RENAMED));
+
+    let human = gv_in(&fixture.path, ["diff", "--range", &range]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let human_text = String::from_utf8(human.stdout).unwrap();
+    assert_eq!(human_text.matches("diff --git ").count(), entries.len());
+    assert!(human_text.contains("+feature line\n"));
+    assert!(!human_text.contains("-line1\n"));
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range]);
+    assert_eq!(exit, stock.status.code().unwrap());
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), entries.len());
+    assert_eq!(files[0]["status"], "renamed");
+    assert_eq!(files[0]["oldPath"], TRACKED);
+    assert_eq!(files[0]["newPath"], RENAMED);
 }
 
 fn expected_paths(repository: &Path, selector: &[&str]) -> Vec<String> {

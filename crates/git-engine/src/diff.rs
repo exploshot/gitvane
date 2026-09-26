@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 
-use git2::{Delta, Diff, DiffBinary, DiffDelta, DiffHunk as GitDiffHunk, DiffLine as GitDiffLine};
+use git2::{
+    Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions, DiffHunk as GitDiffHunk,
+    DiffLine as GitDiffLine,
+};
 use git2::{DiffOptions, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
@@ -15,6 +18,12 @@ use crate::{
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
+
+fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
+    let mut options = DiffFindOptions::new();
+    options.by_config();
+    diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
+}
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
     selectable_diff(repo_path, false, None, &|| Ok(()))
@@ -84,10 +93,10 @@ pub(crate) fn live_diff_with_untracked<'repo>(
     if let Some(path) = path {
         options.pathspec(path);
     }
-    if staged {
+    let mut diff = if staged {
         let tree = head_tree(repo)?;
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
-            .map_err(|err| git_err("diff_tree_to_index", err))
+            .map_err(|err| git_err("diff_tree_to_index", err))?
     } else {
         if include_untracked {
             options
@@ -96,8 +105,10 @@ pub(crate) fn live_diff_with_untracked<'repo>(
                 .show_untracked_content(true);
         }
         repo.diff_index_to_workdir(None, Some(&mut options))
-            .map_err(|err| git_err("diff_index_to_workdir", err))
-    }
+            .map_err(|err| git_err("diff_index_to_workdir", err))?
+    };
+    detect_similar(&mut diff)?;
+    Ok(diff)
 }
 
 pub(crate) fn selection_id(
@@ -136,8 +147,11 @@ pub(crate) fn tree_diff<'repo>(
     if let Some(path) = path {
         options.pathspec(path);
     }
-    repo.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut options))
-        .map_err(|err| git_err("diff_tree_to_tree", err))
+    let mut diff = repo
+        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut options))
+        .map_err(|err| git_err("diff_tree_to_tree", err))?;
+    detect_similar(&mut diff)?;
+    Ok(diff)
 }
 
 fn tree_diff_files(
@@ -187,8 +201,11 @@ fn workdir_diff_with_untracked<'repo>(
     if let Some(path) = path {
         options.pathspec(path);
     }
-    repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
-        .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))
+    let mut diff = repo
+        .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
+        .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?;
+    detect_similar(&mut diff)?;
+    Ok(diff)
 }
 
 fn workdir_diff_files(

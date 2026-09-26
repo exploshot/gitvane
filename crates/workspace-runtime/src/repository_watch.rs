@@ -270,7 +270,7 @@ struct WatchState {
 }
 
 pub struct RepositoryWatchService {
-    state: Mutex<WatchState>,
+    state: Arc<Mutex<WatchState>>,
     emit: EmitInvalidation,
     profile: WatchProfile,
 }
@@ -370,13 +370,13 @@ impl RepositoryWatchService {
         emit: impl Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync + 'static,
     ) -> Self {
         Self {
-            state: Mutex::new(WatchState {
+            state: Arc::new(Mutex::new(WatchState {
                 subscriptions: HashMap::new(),
                 next: 0,
                 next_ticket: 0,
                 owners: HashMap::new(),
                 closed: false,
-            }),
+            })),
             emit: Arc::new(emit),
             profile,
         }
@@ -597,6 +597,7 @@ impl RepositoryWatchService {
             watcher.watch(path, RecursiveMode::NonRecursive).map_err(watch_error)?;
         }
         let worker_stop = Arc::clone(&stop);
+        let state = Arc::clone(&self.state);
         let emit = Arc::clone(&self.emit);
         let event_template = RepositoryWatchEvent {
             subscription,
@@ -610,7 +611,7 @@ impl RepositoryWatchService {
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
-                run_events(
+                let result = run_events(
                     receiver,
                     worker_stop,
                     topology_changed,
@@ -618,7 +619,25 @@ impl RepositoryWatchService {
                     emit,
                     event_template,
                     worker_context,
-                )
+                );
+                if result.is_err() {
+                    match state.lock() {
+                        Ok(mut state) => {
+                            if let Some(mut failed) = state.subscriptions.remove(&subscription) {
+                                failed.worker.take();
+                                if let Some(owner) = state
+                                    .owners
+                                    .values_mut()
+                                    .find(|owner| owner.subscription == Some(subscription))
+                                {
+                                    owner.subscription = None;
+                                }
+                            }
+                        }
+                        Err(_) => eprintln!("repository watcher state lock poisoned"),
+                    }
+                }
+                result
             })
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))

@@ -1,6 +1,7 @@
 use std::collections::{hash_map::RandomState, HashMap};
 use std::hash::BuildHasher;
-use std::process::Command;
+use std::io::{Read, Seek};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPON
     - MAX_RESPONSE_BYTES
     - REMOTE_RESPONSE_ENVELOPE_BYTES)
     / MAX_JSON_BYTES_PER_TEXT_BYTE;
+const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
@@ -467,19 +469,52 @@ pub fn render_stock_log(
     }
     command.args(positive_refs);
     command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
-    let output = command
-        .output()
-        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
-    if !output.status.success() {
-        return Err(Error::Validation {
-            reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
+    let mut stderr = tempfile::tempfile().map_err(git_log_io_error)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(stderr.try_clone().map_err(git_log_io_error)?);
+    let mut child = command.spawn().map_err(git_log_io_error)?;
+    let mut stdout = Vec::new();
+    let stdout_pipe = match child.stdout.take() {
+        Some(pipe) => pipe,
+        None => {
+            stop_git_log(&mut child)?;
+            return Err(invalid("git log stdout pipe is unavailable"));
+        }
+    };
+    let read_result =
+        stdout_pipe.take((MAX_RENDERED_LOG_BYTES + 1) as u64).read_to_end(&mut stdout);
+    if let Err(error) = read_result {
+        stop_git_log(&mut child)?;
+        return Err(git_log_io_error(error));
     }
-    if output.stdout.len() > MAX_RENDERED_LOG_BYTES {
+    if stdout.len() > MAX_RENDERED_LOG_BYTES {
+        stop_git_log(&mut child)?;
         return Err(invalid("rendered log exceeds the remote response budget"));
     }
-    String::from_utf8(output.stdout)
-        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })
+    let status = child.wait().map_err(git_log_io_error)?;
+    if !status.success() {
+        stderr.rewind().map_err(git_log_io_error)?;
+        let mut detail = Vec::new();
+        stderr.take(MAX_GIT_LOG_ERROR_BYTES).read_to_end(&mut detail).map_err(git_log_io_error)?;
+        return Err(Error::Validation {
+            reason: String::from_utf8_lossy(&detail).trim().to_owned(),
+        });
+    }
+    String::from_utf8(stdout).map_err(git_log_io_error)
+}
+
+fn git_log_io_error(error: impl std::fmt::Display) -> Error {
+    Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() }
+}
+
+fn stop_git_log(child: &mut Child) -> Result<(), Error> {
+    let kill_result = child.kill();
+    let wait_result = child.wait();
+    kill_result.map_err(git_log_io_error)?;
+    wait_result.map_err(git_log_io_error)?;
+    Ok(())
 }
 
 fn validate_log_hidden_refs(seed_filter: Option<&GraphSeedFilter>) -> Result<(), Error> {

@@ -13,8 +13,8 @@ const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
-const OVERSIZED_LOG_COMMITS: usize = 8;
-const OVERSIZED_LOG_MESSAGE_BYTES: usize = 900 * 1024;
+const OVERSIZED_LOG_COMMITS: usize = 50;
+const OVERSIZED_LOG_MESSAGE_BYTES: usize = 800 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -85,6 +85,10 @@ fn collect_pages(
 
 #[test]
 fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
+    assert!(
+        OVERSIZED_LOG_COMMITS * OVERSIZED_LOG_MESSAGE_BYTES
+            > shared_types::remote_protocol::MAX_RESPONSE_BYTES
+    );
     let fixture = Fixture::new();
     let message = "x".repeat(OVERSIZED_LOG_MESSAGE_BYTES);
     let mut parent = None;
@@ -107,6 +111,16 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
     assert!(
         matches!(result, Err(Error::Validation { reason }) if reason.contains("response budget"))
     );
+}
+
+#[test]
+fn stock_log_caps_stdout_before_the_child_finishes() {
+    let source = include_str!("../src/graph_pages.rs");
+    let rendering = source.split("pub fn render_stock_log(").nth(1).unwrap();
+    let rendering = rendering.split("fn validate_log_hidden_refs").next().unwrap();
+    assert!(!rendering.contains(".output()"));
+    assert!(rendering.contains(".take((MAX_RENDERED_LOG_BYTES + 1) as u64)"));
+    assert!(rendering.contains("stop_git_log(&mut child)?;"));
 }
 
 #[test]

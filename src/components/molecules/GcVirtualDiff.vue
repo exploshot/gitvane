@@ -9,7 +9,7 @@ import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DiffRowHeights } from '@/composables/diffRowHeights'
-import { useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
+import { findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
@@ -167,9 +167,10 @@ function matchesAnchor(line: DiffLine | null): boolean {
     && number >= anchor.lineStart && number <= anchor.lineEnd
 }
 function revealAnchor(): void {
-  const target = visibleDiffRows(spans.value, 0, rowCount.value).find((row) =>
-    matchesAnchor(row.line) || matchesAnchor(row.old) || matchesAnchor(row.next))
-  if (target !== undefined) setScroll(sizes.value.offset(target.index))
+  const anchor = props.selectedAnchor
+  if (anchor === null) return
+  const index = findDiffAnchorIndex(spans.value, anchor)
+  if (index !== null) setScroll(sizes.value.offset(index))
 }
 watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }, { flush: 'post', immediate: true })
 watch(() => props.activeLine, (line) => {

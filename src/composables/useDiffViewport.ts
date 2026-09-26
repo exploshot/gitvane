@@ -2,9 +2,10 @@ import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import type { DiffContextGap } from '@/constants/diffContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
 
 export interface DiffSpan {
   start: number
@@ -111,6 +112,24 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
     }
   }
   return result
+}
+
+export function findDiffAnchorIndex(spans: readonly DiffSpan[], anchor: Pick<ReviewAnchor, 'side' | 'lineStart' | 'lineEnd'>): number | null {
+  function matches(line: DiffLine | null): boolean {
+    if (line === null || resolveDiffSide(line) !== anchor.side) return false
+    const number = resolveLineNumber(line)
+    return number !== null && number >= anchor.lineStart && number <= anchor.lineEnd
+  }
+  for (const span of spans) {
+    if (span.kind === 'header' || span.kind === 'gap') continue
+    const lines = span.sourceLines ?? span.hunk.lines
+    for (let offset = 0; offset < span.count; offset += 1) {
+      const old = span.oldStart !== null && offset < span.oldCount ? lines[span.oldStart + offset]! : null
+      const next = span.nextStart !== null && offset < span.nextCount ? lines[span.nextStart + offset]! : null
+      if (matches(old) || matches(next)) return span.start + offset
+    }
+  }
+  return null
 }
 
 export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>, gaps: Readonly<Ref<readonly DiffContextGap[]>> = shallowRef([])) {

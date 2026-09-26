@@ -101,6 +101,85 @@ fn restored_oversized_records_are_refused_on_single_and_list_reads() {
 }
 
 #[test]
+fn restored_multibyte_text_reads_are_limited_by_bytes() {
+    const DURABLE_READ_COUNT: usize = 5;
+    let read_source = include_str!("../src/sql/durable_records.rs");
+    assert_eq!(
+        read_source.matches("substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES})").count(),
+        DURABLE_READ_COUNT
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let path = sql_database_path(root.path());
+    let mut connection = open_migrated(&path).unwrap();
+    connection.revert_last_migration(MIGRATIONS).unwrap();
+    drop(connection);
+
+    let payload = MULTIBYTE_TEXT.repeat(DURABLE_RECORD_BUDGET_BYTES + 1);
+    assert_eq!(payload.chars().count(), DURABLE_RECORD_BUDGET_BYTES + 1);
+    assert!(payload.len() > DURABLE_RECORD_BUDGET_BYTES + 1);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_workspace_session (record_key, payload) VALUES (?1, ?2)",
+            params![WORKSPACE_SESSION_CURRENT_SLOT, &payload],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2)",
+            params!["profile", &payload],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES ('gui', ?1, ?2)",
+            params!["repository", &payload],
+        )
+        .unwrap();
+    let (storage_type, character_slice_bytes, byte_slice_bytes): (String, i64, i64) =
+        connection
+            .query_row(
+                "SELECT typeof(payload), length(CAST(substr(payload, 1, ?1) AS BLOB)), \
+             length(substr(CAST(payload AS BLOB), 1, ?1)) \
+             FROM durable_workspace_session WHERE record_key = ?2",
+                params![DURABLE_RECORD_BUDGET_BYTES + 1, WORKSPACE_SESSION_CURRENT_SLOT],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+    assert_eq!(storage_type, "text");
+    assert_eq!(character_slice_bytes as usize, payload.len());
+    assert_eq!(byte_slice_bytes as usize, DURABLE_RECORD_BUDGET_BYTES + 1);
+    drop(connection);
+
+    let store = open_app_sql_store(root.path()).unwrap();
+    assert!(matches!(
+        get_workspace_session(&store),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_workspace_session"
+    ));
+    assert!(matches!(
+        list_provider_profiles(&store),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_provider_profiles"
+    ));
+    assert!(matches!(
+        load_authorized_repositories(&store, DurableGrantee::Gui),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_authorized_repositories"
+    ));
+}
+
+#[test]
 fn every_durable_table_rejects_oversized_inserts_and_updates() {
     let root = tempfile::tempdir().unwrap();
     let path = sql_database_path(root.path());

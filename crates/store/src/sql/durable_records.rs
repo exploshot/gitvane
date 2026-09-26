@@ -52,7 +52,7 @@ pub(crate) fn get(
     key: &str,
 ) -> Result<Option<Vec<u8>>> {
     diesel::sql_query(format!(
-        "SELECT substr(payload, 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key = ?1"
+        "SELECT substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key = ?1"
     ))
         .bind::<Text, _>(key)
         .get_result::<DurablePayloadRow>(connection)
@@ -66,7 +66,7 @@ pub(crate) fn list(
     table: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(payload, 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key"
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key"
     ))
         .load(connection)
         .map_err(sql_err("durable_list", table))
@@ -79,7 +79,7 @@ pub(crate) fn list_prefix(
     prefix: &str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(payload, 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
          AND record_key < ?2 ORDER BY record_key"
     ))
     .bind::<Text, _>(prefix)
@@ -170,7 +170,7 @@ pub(crate) fn security_get(
     key: &str,
 ) -> Result<Option<Vec<u8>>> {
     diesel::sql_query(format!(
-        "SELECT substr(payload, 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 AND record_key = ?2"
+        "SELECT substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 AND record_key = ?2"
     ))
         .bind::<Text, _>(grantee)
         .bind::<Text, _>(key)
@@ -186,7 +186,7 @@ pub(crate) fn security_list(
     grantee: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(payload, 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 \
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE grantee = ?1 \
          ORDER BY record_key"
     ))
     .bind::<Text, _>(grantee)

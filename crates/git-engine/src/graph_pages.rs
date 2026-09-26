@@ -583,7 +583,7 @@ fn git_rev_list_command(
     validate_log_filter(filter)?;
     let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
+    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
     command.arg(REV_LIST_COMMAND).args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));

@@ -7,7 +7,7 @@ import { STACK_RESTORE_REFUSAL_COPY } from '@/constants/stacks'
 import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 
 const ROOT = process.cwd()
-const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
+const REFUSAL_PATH = 'crates/shared-types/src/ipc_refusal.rs'
 const SHARED_REFUSAL_PATH = 'crates/shared-errors/src/stack.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const SHARED_REFUSAL_ENUM = 'StackRejection'

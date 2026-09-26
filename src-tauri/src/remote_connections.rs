@@ -1187,7 +1187,7 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
                 message: failure.error.message.as_str().to_owned(),
                 remote_connect: None,
                 remote_clone: None,
-                refusal: None,
+                refusal: typed.refusal().cloned(),
             },
             Err(error) => error,
         };

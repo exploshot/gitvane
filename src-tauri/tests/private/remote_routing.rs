@@ -1480,6 +1480,143 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
 }
 
 #[test]
+fn typed_daemon_refusals_round_trip_each_payload_kind() {
+    let cases = [
+        ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
+        (
+            "submodule_url_unusable",
+            serde_json::json!({"kind": "submoduleUrl", "reason": "missing"}),
+        ),
+        (
+            "submodule_removal_refused",
+            serde_json::json!({"kind": "submoduleRemoval", "reason": "gitmodulesSectionMissing"}),
+        ),
+        (
+            "subtree_mutation_refused",
+            serde_json::json!({"kind": "subtreeMutation", "reason": "prefixAbsolute"}),
+        ),
+        (
+            "subtree_trailer_malformed",
+            serde_json::json!({"kind": "subtreeTrailer", "reason": "prefixEmpty"}),
+        ),
+        ("worktree_lock_refused", serde_json::json!({"kind": "worktree", "reason": "lockRefused"})),
+        (
+            "saved_pr_view",
+            serde_json::json!({"kind": "savedPrView", "reason": "notOwnedByAccount"}),
+        ),
+        ("stack", serde_json::json!({"kind": "stack", "reason": "schemaVersionUnsupported"})),
+        (
+            "stack_checkout_refresh_failed",
+            serde_json::json!({"kind": "stackCheckoutRefreshFailed", "completedPaths": ["done"], "failedPath": "failed", "untouchedPaths": ["pending"]}),
+        ),
+        (
+            "branch_hygiene",
+            serde_json::json!({"kind": "branchHygiene", "reason": "baseRefMalformed"}),
+        ),
+        (
+            "branch_upstream_refused",
+            serde_json::json!({"kind": "branchUpstream", "reason": "invalidLocalBranch"}),
+        ),
+        (
+            "branch_integration",
+            serde_json::json!({"kind": "branchIntegration", "reason": "invalidPair"}),
+        ),
+        (
+            "review_capture",
+            serde_json::json!({"kind": "reviewCapture", "reason": "connectionAccountChanged"}),
+        ),
+        (
+            "review_repository",
+            serde_json::json!({"kind": "reviewRepository", "reason": {"kind": "offline"}}),
+        ),
+        (
+            "pull_request_start",
+            serde_json::json!({"kind": "pullRequestStart", "reason": "disconnectedAccount"}),
+        ),
+        (
+            "review_order_rules",
+            serde_json::json!({"kind": "reviewOrderRules", "tableSource": "global", "reason": "unsupportedVersion"}),
+        ),
+        (
+            "dependency_insights",
+            serde_json::json!({"kind": "dependencyInsights", "reason": "bundleOverBudget"}),
+        ),
+    ];
+    let source = syn::parse_file(include_str!("../../../crates/shared-types/src/ipc_refusal.rs"))
+        .expect("valid refusal source");
+    let population = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "IpcRefusal" => Some(item.variants.len()),
+            _ => None,
+        })
+        .expect("IpcRefusal is declared");
+    assert!(population > 1);
+    assert_eq!(cases.len(), population);
+    for (code, refusal) in cases {
+        let class = shared_errors::error_class_for_code(code).expect("known error code");
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                typed: Some(RpcTypedFailure::new(code, class).unwrap()),
+            },
+        };
+        let mut wire = serde_json::to_value(failure).unwrap();
+        wire["error"]["typed"]["refusal"] = refusal.clone();
+        let mut mismatch = wire.clone();
+        mismatch["error"]["typed"]["code"] = serde_json::json!("validation");
+        mismatch["error"]["typed"]["class"] = serde_json::json!("invalid_input");
+        assert!(serde_json::from_value::<RpcErrorResponse>(mismatch).is_err());
+        let decoded: RpcErrorResponse = serde_json::from_value(wire).unwrap();
+        let desktop = rpc_failure_ipc_error(decoded);
+        assert_eq!(desktop.message, code);
+        assert_eq!(serde_json::to_value(desktop.refusal).unwrap(), refusal);
+    }
+}
+
+#[test]
+fn daemon_stash_entry_moved_refusal_reaches_the_desktop() {
+    let error = Error::StashMutationRefused {
+        operation: "apply",
+        reason: shared_errors::StashMutationRefusal::EntryMoved {
+            index: 0,
+            expected_oid: COMMIT_SHA.to_owned(),
+            actual_oid: GHOST.to_owned(),
+        },
+    };
+    let typed = RpcTypedFailure::from_error(&error).unwrap();
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(error.to_string()).unwrap(),
+            data: None,
+            typed: Some(typed),
+        },
+    };
+    let wire = serde_json::to_value(failure).unwrap();
+    let refusal = serde_json::json!({"kind": "stash", "reason": "entryMoved"});
+    assert_eq!(wire["error"]["typed"]["refusal"], refusal);
+    let decoded: RpcErrorResponse = serde_json::from_value(wire).unwrap();
+    let desktop = rpc_failure_ipc_error(decoded);
+    assert_eq!(serde_json::to_value(desktop.refusal).unwrap(), refusal);
+}
+
+#[test]
 fn remote_revert_mainline_rpc_codes_keep_desktop_codes() {
     let cases = [
         (RpcFailureCode::RevertMainlineRequired, IpcErrorCode::RevertMainlineRequired),

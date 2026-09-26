@@ -1404,7 +1404,7 @@ fn an_invalid_rule_table_refuses_and_names_the_source_it_came_from() {
     assert_eq!(
         cases.len(),
         source_variant_count(
-            include_str!("../../src/error/refusal.rs"),
+            include_str!("../../../crates/shared-types/src/ipc_refusal.rs"),
             "IpcReviewOrderRuleSource"
         ),
         "every rule table source must have a refusal case"

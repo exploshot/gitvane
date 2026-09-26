@@ -512,7 +512,7 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
             git_exit: None,
         });
     }
-    let typed = RpcTypedFailure::new(error.code(), error.class())?;
+    let typed = RpcTypedFailure::from_error(&error)?;
     let message = ProtocolText::from_diagnostic(&error.to_string())?;
     Ok(RpcFailure {
         code: RpcFailureCode::ExecutionFailed,

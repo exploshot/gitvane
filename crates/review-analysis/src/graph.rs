@@ -131,12 +131,13 @@ type EvidenceKey = (ReviewNodeId, ReviewNodeId, ReviewRelationKind);
 
 struct RelationBuilder {
     entries: BTreeMap<EvidenceKey, (String, ReviewRelationEvidence)>,
+    candidates_generated: usize,
     truncated: bool,
 }
 
 impl RelationBuilder {
     fn new() -> Self {
-        Self { entries: BTreeMap::new(), truncated: false }
+        Self { entries: BTreeMap::new(), candidates_generated: 0, truncated: false }
     }
 
     fn insert(
@@ -147,14 +148,15 @@ impl RelationBuilder {
         discriminator: String,
         evidence: ReviewRelationEvidence,
     ) {
+        if self.candidates_generated >= MAX_REVIEW_RELATIONS {
+            self.truncated = true;
+            return;
+        }
+        self.candidates_generated += 1;
         if from == to {
             return;
         }
         let key = (from.clone(), to.clone(), kind);
-        if !self.entries.contains_key(&key) && self.entries.len() >= MAX_REVIEW_RELATIONS {
-            self.truncated = true;
-            return;
-        }
         match self.entries.get(&key) {
             Some((existing, _)) if existing.as_str() <= discriminator.as_str() => {}
             _ => {

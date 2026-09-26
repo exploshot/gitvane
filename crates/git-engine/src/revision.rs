@@ -50,6 +50,15 @@ pub fn resolve_log_revision_for_resume(repo_path: &str, revision: &str) -> Resul
         Err(error) => return Err(git_err(RESOLVE_REVISION, error)),
     };
     let direct = reference.resolve().map_err(|error| git_err(RESOLVE_REVISION, error))?;
+    if direct.is_tag() {
+        let commit = direct.peel_to_commit().map_err(|error| match error.code() {
+            ErrorCode::Peel | ErrorCode::NotFound | ErrorCode::InvalidSpec => {
+                Error::RevisionNotCommit { revision: revision.to_owned() }
+            }
+            _ => git_err(RESOLVE_REVISION, error),
+        })?;
+        return Ok(commit.id().to_string());
+    }
     let target = direct
         .target()
         .ok_or_else(|| Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") })?;

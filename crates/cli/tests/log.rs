@@ -528,6 +528,29 @@ fn log_decorates_a_tag_pointing_at_a_commit() {
 }
 
 #[test]
+fn annotated_tag_log_resumes_with_the_peeled_commit_snapshot() {
+    let fixture = common::repository();
+    let tip = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let tag =
+        fixture.repo.tag("annotated", commit.as_object(), &signature, "release", false).unwrap();
+    assert_ne!(tag, tip);
+    let args = ["log", "--limit", "1", "annotated"];
+    let (exit, first) = json_in(&fixture.path, args);
+    assert_eq!(exit, 0, "{first}");
+    let page = &first["result"]["data"];
+    assert_eq!(page["nodes"][0]["sha"], tip.to_string());
+    let cursor = next_cursor(page).unwrap();
+    let (exit, resumed) =
+        json_in(&fixture.path, ["log", "--limit", "1", "--cursor", &cursor, "annotated"]);
+    assert_eq!(exit, 0, "{resumed}");
+    let resumed_page = &resumed["result"]["data"];
+    assert_eq!(resumed_page["nodes"][0]["sha"], fixture.head.to_string());
+    assert!(next_cursor(resumed_page).is_none());
+}
+
+#[test]
 fn a_zero_limit_is_rejected_as_invalid_input() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "0"]);
@@ -1112,6 +1135,24 @@ fn next_cursor(page: &serde_json::Value) -> Option<String> {
     })
 }
 
+fn matches_stock_page_bytes(actual: &[u8], stock: &[u8], cursor: Option<&str>) -> bool {
+    let mut expected = stock.to_vec();
+    if let Some(cursor) = cursor {
+        expected.extend_from_slice(format!("next {cursor}\n").as_bytes());
+    }
+    actual == expected
+}
+
+#[test]
+fn stock_page_comparison_rejects_extra_rendered_bytes() {
+    assert!(!matches_stock_page_bytes(b"* row\nextra\n", b"* row\n", None));
+    assert!(!matches_stock_page_bytes(
+        b"* row\nextra\nnext snapshot:position\n",
+        b"* row\n",
+        Some("snapshot:position"),
+    ));
+}
+
 fn remove_loose_commit(directory: &Path, sha: &str) {
     let path = directory.join(".git").join("objects").join(&sha[..2]).join(&sha[2..]);
     std::fs::remove_file(&path).unwrap();
@@ -1211,9 +1252,16 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
             .unwrap();
         assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
         let expected_text = String::from_utf8(stock.stdout).unwrap();
-        assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
-        text.push_str(&expected_text);
         cursor = next_cursor(page);
+        assert!(
+            matches_stock_page_bytes(
+                rendered.as_bytes(),
+                expected_text.as_bytes(),
+                cursor.as_deref()
+            ),
+            "{rendered:?} vs {expected_text:?} with {cursor:?}"
+        );
+        text.push_str(&rendered[..expected_text.len()]);
         if cursor.is_none() {
             break;
         }

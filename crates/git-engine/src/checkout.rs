@@ -134,9 +134,16 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    let mut branch = repo
-        .find_branch(&request.branch_name, BranchType::Local)
-        .map_err(|err| git_err(DELETE, err))?;
+    let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::GitRefNotFound {
+                operation: DELETE,
+                git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name),
+            }
+        } else {
+            git_err(DELETE, err)
+        }
+    })?;
     if branch.is_head() {
         return Err(Error::BranchMutationRefused {
             branch_name: request.branch_name.clone(),
@@ -144,7 +151,10 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
         });
     }
     if !request.force && !branch_is_merged(&repo, &branch, DELETE)? {
-        return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: UNMERGED_BRANCH.into(),
+        });
     }
     branch.delete().map_err(|err| git_err(DELETE, err))
 }
@@ -191,8 +201,13 @@ fn resolve_branch<'repo>(
 ) -> Result<Option<ResolvedBranch<'repo>>, Error> {
     if let Some(name) = target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         validate_branch_name(name)?;
-        let branch =
-            repo.find_branch(name, BranchType::Local).map_err(|err| git_err(CHECKOUT, err))?;
+        let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
+            if err.code() == ErrorCode::NotFound {
+                Error::GitRefNotFound { operation: CHECKOUT, git_ref: target.to_owned() }
+            } else {
+                git_err(CHECKOUT, err)
+            }
+        })?;
         return Ok(Some((branch, None)));
     }
     let remote_name = if let Some(name) = target.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {

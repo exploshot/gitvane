@@ -185,11 +185,18 @@ fn branch_delete_refuses_the_checked_out_branch_like_git() {
 }
 
 #[test]
-fn branch_delete_of_an_unknown_branch_is_a_generic_git_error_not_a_typed_not_found() {
+fn branch_delete_of_an_unknown_branch_is_not_found() {
     let fixture = common::repository();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", "does-not-exist"])
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
     let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "does-not-exist"]);
-    assert_eq!(exit, 1);
-    assert_failure(&reply, "git", "internal");
+    assert_eq!(exit, 3);
+    assert_failure(&reply, "git_ref_not_found", "not_found");
+    assert!(reply["message"].as_str().unwrap().contains("does-not-exist"));
 }
 
 fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
@@ -222,8 +229,10 @@ fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
         .output()
         .unwrap();
     let (gv_plain_exit, gv_plain_reply) = json_in(&gv.path, ["branch", "delete", "doomed"]);
-    assert_eq!(gv_plain_exit, stock_plain.status.code().unwrap());
-    assert_failure(&gv_plain_reply, "git", "internal");
+    assert!(!stock_plain.status.success());
+    assert_eq!(gv_plain_exit, 4);
+    assert_failure(&gv_plain_reply, "branch_mutation_refused", "refused");
+    assert!(gv_plain_reply["message"].as_str().unwrap().contains("not merged"));
     assert!(git2::Repository::open(&stock.path)
         .unwrap()
         .find_branch("doomed", BranchType::Local)

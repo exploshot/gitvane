@@ -8,7 +8,7 @@ use common::bare_remote::{
 };
 use git2::{BranchType, Oid};
 use git_engine::{checkout_branch, create_branch, delete_branch};
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 
 const TOPIC: &str = "topic";
@@ -193,10 +193,36 @@ fn delete_refuses_current_head_even_with_opt_in() {
 }
 
 #[test]
+fn delete_missing_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing");
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "delete_branch", git_ref } if git_ref == TOPIC_REF
+    ));
+}
+
+#[test]
+fn checkout_missing_explicit_local_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("checkout-missing-local-branch");
+    let error = checkout(&fixture, TOPIC_REF).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "checkout", git_ref } if git_ref == TOPIC_REF
+    ));
+}
+
+#[test]
 fn delete_unmerged_branch_requires_explicit_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-unmerged");
     let oid = remote_topic(&fixture);
-    assert!(delete(&fixture, TOPIC, false).is_err());
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, detail }
+            if branch_name == TOPIC && detail.contains("not merged")
+    ));
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(oid)

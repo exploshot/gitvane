@@ -31,11 +31,14 @@ impl Fixture {
         self.directory.path().to_str().unwrap()
     }
     fn commit(&self, time: i64, parents: &[Oid], message: &str) -> Oid {
+        self.commit_as(time, parents, message, "Test")
+    }
+    fn commit_as(&self, time: i64, parents: &[Oid], message: &str, author: &str) -> Oid {
         let mut raw = format!("tree {}\n", self.tree);
         for parent in parents {
             raw.push_str(&format!("parent {parent}\n"));
         }
-        raw.push_str(&format!("author Test <test@example.test> {time} +0000\ncommitter Test <test@example.test> {time} +0000\n\n{message}\n"));
+        raw.push_str(&format!("author {author} <test@example.test> {time} +0000\ncommitter Test <test@example.test> {time} +0000\n\n{message}\n"));
         self.repo.odb().unwrap().write(ObjectType::Commit, raw.as_bytes()).unwrap()
     }
     fn tip(&self, name: &str, oid: Oid) {
@@ -627,6 +630,40 @@ fn streamed_log_does_not_emit_a_newer_shared_ancestor_twice() {
     }
     assert_eq!(emitted.len(), 5);
     assert_eq!(emitted.iter().filter(|oid| *oid == &shared.to_string()).count(), 1);
+}
+
+#[test]
+fn filtered_streamed_log_keeps_both_parents_of_an_unmatched_merge() {
+    let fixture = Fixture::new();
+    let root = fixture.commit_as(1, &[], "root", "Bob");
+    let left = fixture.commit_as(2, &[root], "left", "Alice");
+    let right = fixture.commit_as(3, &[root], "right", "Alice");
+    let merge = fixture.commit_as(4, &[left, right], "merge", "Bob");
+    fixture.tip("refs/heads/main", merge);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let filter = LogFilter { author: Some("Alice".to_owned()), ..LogFilter::default() };
+    let mut cursor = None;
+    let mut actual = Vec::new();
+    loop {
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 },
+                &[merge.to_string()],
+                &filter,
+                false,
+                || Ok(()),
+            )
+            .unwrap();
+        actual.extend(page.nodes.into_iter().map(|node| node.sha));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(actual.len() <= 2);
+    }
+    assert_eq!(actual.len(), 2);
+    assert_eq!(actual, [right.to_string(), left.to_string()]);
 }
 
 #[test]

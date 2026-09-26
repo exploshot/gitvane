@@ -733,11 +733,7 @@ impl GraphPageStore {
             let mut frontier = position.frontier;
             let mut emitted = position.emitted;
             for node in &nodes {
-                if frontier.len() == 1 {
-                    frontier.clear();
-                } else {
-                    frontier.retain(|oid| oid != &node.sha);
-                }
+                frontier.retain(|oid| oid != &node.sha);
                 if !frontier.is_empty() {
                     let ancestor = Oid::from_str(&node.sha)
                         .map_err(|_| invalid("log page commit is invalid"))?;

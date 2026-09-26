@@ -14,6 +14,8 @@ const GIT: &str = "git";
 const REDIRECTED_WORKTREE: &str = "redirected";
 const REDIRECTED_BRANCH: &str = "redirected-branch";
 const REDIRECTED_MARKER: &str = "redirected-hook.args";
+const FAILED_HOOK_FILE: &str = "hook-created.txt";
+const FAILED_HOOK_CONTENT: &str = "preserve me\n";
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new(GIT).arg("-C").arg(directory).args(args).output().expect("git runs");
@@ -106,6 +108,104 @@ fn every_add_path_matches_git_checkout_filters_and_post_checkout_hook() {
             std::fs::read_to_string(actual_path.join(HOOK_RECORD)).expect("hook ran"),
             std::fs::read_to_string(baseline.join(HOOK_RECORD)).expect("baseline hook ran")
         );
+    }
+}
+
+#[test]
+fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() {
+    let root = tempfile::tempdir().expect("tempdir exists");
+    git(root.path(), &["init", "-q", "-b", "main"]);
+    git(root.path(), &["config", "user.name", "Test"]);
+    git(root.path(), &["config", "user.email", "test@example.test"]);
+    std::fs::write(root.path().join("file.txt"), "committed\n").expect("file is writable");
+    git(root.path(), &["add", "."]);
+    git(root.path(), &["commit", "-qm", "initial"]);
+    let hooks = root.path().join("custom-hooks");
+    std::fs::create_dir(&hooks).expect("hook directory is creatable");
+    script_fixture::write_executable(
+        &hooks.join("post-checkout"),
+        "#!/bin/sh\nprintf 'preserve me\\n' > hook-created.txt\nexit 1\n",
+    );
+    git(root.path(), &["config", "core.hooksPath", hooks.to_str().expect("UTF-8 path")]);
+    let repo = git2::Repository::open(root.path()).expect("repository opens");
+    let commit = repo.head().expect("HEAD exists").peel_to_commit().expect("commit exists");
+    let cases = ["existing", "from-start", "revision"];
+    assert_eq!(cases.len(), EXPECTED_ADD_PATH_COUNT);
+    assert!(!cases.is_empty());
+
+    for case in cases {
+        let baseline_name = format!("baseline-{case}");
+        let actual_name = format!("actual-{case}");
+        let baseline_path = root.path().join(&baseline_name);
+        let actual_path = root.path().join(&actual_name);
+        let baseline_path_str = baseline_path.to_str().expect("UTF-8 baseline path");
+        if case == "existing" {
+            repo.branch(&baseline_name, &commit, false).expect("baseline branch is created");
+            repo.branch(&actual_name, &commit, false).expect("actual branch is created");
+        }
+        let baseline_args: Vec<&str> = match case {
+            "existing" => vec!["worktree", "add", "-q", baseline_path_str, &baseline_name],
+            "from-start" => {
+                vec!["worktree", "add", "-q", "-b", &baseline_name, baseline_path_str, "HEAD"]
+            }
+            "revision" => {
+                vec!["worktree", "add", "-q", "--detach", baseline_path_str, "HEAD"]
+            }
+            _ => unreachable!(),
+        };
+        let baseline = Command::new(GIT)
+            .arg("-C")
+            .arg(root.path())
+            .args(&baseline_args)
+            .output()
+            .expect("stock git runs");
+        assert!(!baseline.status.success(), "stock git reports the failed hook");
+        assert_eq!(
+            std::fs::read_to_string(baseline_path.join(FAILED_HOOK_FILE))
+                .expect("stock git preserves the hook file"),
+            FAILED_HOOK_CONTENT
+        );
+        repo.find_worktree(&baseline_name).expect("stock git keeps the worktree registered");
+
+        let actual = match case {
+            "existing" => git_engine::add_worktree(
+                root.path().to_str().expect("UTF-8 repository path"),
+                &actual_name,
+                &actual_name,
+                &actual_name,
+            ),
+            "from-start" => git_engine::add_worktree_from_start(
+                root.path().to_str().expect("UTF-8 repository path"),
+                &actual_name,
+                &actual_name,
+                &actual_name,
+                "HEAD",
+            ),
+            "revision" => git_engine::add_worktree_at_revision(
+                root.path().to_str().expect("UTF-8 repository path"),
+                &actual_name,
+                &actual_name,
+                "HEAD",
+            ),
+            _ => unreachable!(),
+        };
+        actual.expect_err("GitVane reports the failed hook");
+        assert_eq!(
+            std::fs::read_to_string(actual_path.join(FAILED_HOOK_FILE))
+                .expect("GitVane preserves the hook file"),
+            FAILED_HOOK_CONTENT
+        );
+        repo.find_worktree(&actual_name).expect("GitVane keeps the worktree registered");
+        let actual_repo = git2::Repository::open(&actual_path).expect("created worktree opens");
+        let baseline_repo = git2::Repository::open(&baseline_path).expect("stock worktree opens");
+        assert_eq!(
+            actual_repo.head_detached().expect("created HEAD is readable"),
+            baseline_repo.head_detached().expect("stock HEAD is readable")
+        );
+        if case != "revision" {
+            repo.find_branch(&actual_name, git2::BranchType::Local)
+                .expect("created worktree branch is preserved");
+        }
     }
 }
 

@@ -12,7 +12,8 @@ const BLOB_CONTENT: &str = "not a commit\n";
 const LIGHTWEIGHT_TAG: &str = "v1.0.0-lightweight";
 const ANNOTATED_TAG: &str = "v1.0.0-annotated";
 const COLLIDING_TAG: &str = "already-exists";
-const BLOB_TARGET_TAG: &str = "blob-target";
+const SOURCE_TAG: &str = "source-tag-object";
+const TARGET_CASES: [&str; 4] = ["commit", "tree", "blob", "tag"];
 const ILLEGAL_TAG_NAME: &str = "bad~name";
 const MISSING_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const TAGGER_NAME: &str = "Tag Author";
@@ -212,19 +213,36 @@ fn signing_without_an_annotation_is_refused_before_creating_a_tag() {
 }
 
 #[test]
-fn tag_on_a_non_commit_object_is_refused() {
-    let fixture = Fixture::new("tag-non-commit-target");
+fn lightweight_and_annotated_tags_preserve_each_git_object_target() {
+    let fixture = Fixture::new("tag-object-targets");
+    let tree_oid = fixture.repo.find_commit(fixture.head_oid).unwrap().tree_id();
     let blob_oid = fixture.repo.blob(BLOB_CONTENT.as_bytes()).unwrap();
-    let mut request = lightweight_request(&fixture, BLOB_TARGET_TAG);
-    request.target_oid = blob_oid.to_string();
+    let source = create_tag(fixture.path(), &annotated_request(&fixture, SOURCE_TAG)).unwrap();
+    let tag_oid = Oid::from_str(&source.tag_oid).unwrap();
+    let targets = [fixture.head_oid, tree_oid, blob_oid, tag_oid];
+    assert_eq!(targets.len(), TARGET_CASES.len());
 
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
+    for (name, target_oid) in TARGET_CASES.into_iter().zip(targets) {
+        let lightweight_name = format!("{name}-lightweight");
+        let mut lightweight = lightweight_request(&fixture, &lightweight_name);
+        lightweight.target_oid = target_oid.to_string();
+        let outcome = create_tag(fixture.path(), &lightweight).unwrap();
+        assert!(!outcome.annotated);
+        assert_eq!(outcome.target_oid, target_oid.to_string());
+        assert_eq!(outcome.tag_oid, target_oid.to_string());
+        let reference =
+            fixture.repo.find_reference(&format!("refs/tags/{lightweight_name}")).unwrap();
+        assert_eq!(reference.target().unwrap(), target_oid);
 
-    assert!(
-        matches!(failure, Error::TagTargetInvalid { ref tag_name, .. } if tag_name == BLOB_TARGET_TAG),
-        "{failure:?}"
-    );
-    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
+        let annotated_name = format!("{name}-annotated");
+        let mut annotated = annotated_request(&fixture, &annotated_name);
+        annotated.target_oid = target_oid.to_string();
+        let outcome = create_tag(fixture.path(), &annotated).unwrap();
+        assert!(outcome.annotated);
+        assert_eq!(outcome.target_oid, target_oid.to_string());
+        let created_tag = fixture.repo.find_tag(Oid::from_str(&outcome.tag_oid).unwrap()).unwrap();
+        assert_eq!(created_tag.target_id(), target_oid);
+    }
 }
 
 #[test]

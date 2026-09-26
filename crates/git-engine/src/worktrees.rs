@@ -7,6 +7,8 @@ use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
     Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
+#[cfg(unix)]
+use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
@@ -85,13 +87,13 @@ const GIT_DIRECTORY_FLAG: &str = "-C";
 const CHECKOUT_INDEX: &str = "checkout-index";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
-const HOOK_COMMAND: &str = "hook";
-const HOOK_RUN: &str = "run";
-const IGNORE_MISSING_HOOK: &str = "--ignore-missing";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
-const HOOK_ARGUMENT_SEPARATOR: &str = "--";
+const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
+const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
+const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const BRANCH_CHECKOUT_FLAG: &str = "1";
-const GIT_COMMAND_FAILED: &str = "git worktree checkout failed without a diagnostic";
+const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,6 +537,29 @@ fn checkout_worktree_with_git(path: &Path) -> Result<(), Error> {
 
 fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
     let repo = Repository::open(path).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let hooks_directory = match config.get_path(HOOKS_PATH_CONFIG) {
+        Ok(configured) if configured.is_absolute() => configured,
+        Ok(configured) => path.join(configured),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            repo.commondir().join(DEFAULT_HOOK_DIRECTORY)
+        }
+        Err(err) => return Err(git_err(ADD_OPERATION, err)),
+    };
+    let hook = hooks_directory.join(POST_CHECKOUT_HOOK);
+    #[cfg(unix)]
+    match rustix::fs::access(&hook, Access::EXEC_OK) {
+        Ok(()) => {}
+        Err(Errno::NOENT | Errno::ACCESS) => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
+    #[cfg(not(unix))]
+    match std::fs::metadata(&hook) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(worktree_err(ADD_OPERATION, "post-checkout hook is not a file")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
     let oid = repo
         .head()
         .map_err(|err| git_err(ADD_OPERATION, err))?
@@ -543,19 +568,17 @@ fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
         .id();
     let old_oid = Oid::zero().to_string();
     let new_oid = oid.to_string();
-    run_worktree_git_command(
-        path,
-        &[
-            HOOK_COMMAND,
-            HOOK_RUN,
-            IGNORE_MISSING_HOOK,
-            POST_CHECKOUT_HOOK,
-            HOOK_ARGUMENT_SEPARATOR,
-            &old_oid,
-            &new_oid,
-            BRANCH_CHECKOUT_FLAG,
-        ],
-    )
+    let mut command = Command::new(&hook);
+    command
+        .arg(&old_oid)
+        .arg(&new_oid)
+        .arg(BRANCH_CHECKOUT_FLAG)
+        .current_dir(path)
+        .stdin(Stdio::null());
+    scrub_repository_location_without_selection(&mut command);
+    command.env(GIT_DIR_ENV, repo.path()).env(GIT_WORK_TREE_ENV, path);
+    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
 }
 
 fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
@@ -563,6 +586,10 @@ fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
     scrub_repository_location_without_selection(&mut command);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
+}
+
+fn git_command_output(output: std::process::Output) -> Result<(), Error> {
     if output.status.success() {
         return Ok(());
     }
@@ -572,7 +599,7 @@ fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
         .take(MAX_GIT_DIAGNOSTIC_CHARS)
         .collect();
     if detail.is_empty() {
-        Err(worktree_err(ADD_OPERATION, GIT_COMMAND_FAILED))
+        Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))
     } else {
         Err(worktree_err(ADD_OPERATION, &detail))
     }

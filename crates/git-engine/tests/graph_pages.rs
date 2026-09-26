@@ -52,6 +52,11 @@ const MAX_DATED_FRONTIER_TIPS: usize = 4_096;
 const FULL_ROOTED_FRONTIER_TIPS: usize = MAX_DATED_FRONTIER_TIPS + 1;
 const PIN_WALK_WIDE_TIPS: usize = 128;
 const PIN_WALK_WIDE_PARENTS: usize = 128;
+const ENCODED_ROOTED_FRONTIER_TIPS: usize = 4_000;
+const MAX_ENCODED_ROOT_WALK_STEPS: usize =
+    2 * ENCODED_ROOTED_FRONTIER_TIPS - ROOT_WALK_CHECKPOINT_INTERVAL / 8;
+const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
+const RESPONSE_BOUND_FIRST_MESSAGE_BYTES: usize = 32 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -2462,6 +2467,78 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
 }
 
 #[test]
+fn resumed_merge_keeps_each_parent_lane_root_separate() {
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let mut chain = Vec::with_capacity(ROOT_BOUND_CHAIN);
+    for index in 0..ROOT_BOUND_CHAIN {
+        let parents: Vec<Oid> = chain.last().copied().into_iter().collect();
+        chain.push(fixture.commit(index as i64, &parents, "deep"));
+    }
+    let deep = chain[ROOT_BOUND_CHAIN - 1];
+    let independent = fixture.commit(ROOT_BOUND_CHAIN as i64 + 2, &[], "independent");
+    let merge = fixture.commit(ROOT_BOUND_CHAIN as i64 + 3, &[deep, independent], "merge");
+    let tip = fixture.commit(ROOT_BOUND_CHAIN as i64 + 4, &[merge], "tip");
+    let first_root = fixture.commit(ROOT_BOUND_CHAIN as i64 + 5, &[], "first root");
+    let positive = vec![tip.to_string(), first_root.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected[..4], [first_root, tip, merge, independent].map(|oid| oid.to_string()));
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    for oid in [first_root, tip, merge] {
+        let mut walk_steps = 0;
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor,
+                    limit: PAGE_LENGTH,
+                },
+                &positive,
+                &LogFilter::default(),
+                false,
+                || {
+                    walk_steps += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(page_shas(&page), vec![oid.to_string()]);
+        if oid == merge {
+            assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
+        }
+        cursor = page.next_cursor;
+        assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+    }
+    let roots = cursor_state(cursor.as_ref().unwrap())["walk"]["dated"]["roots"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let deep_roots =
+        roots.iter().find(|entry| entry[0] == deep.to_string()).unwrap()[1].as_array().unwrap();
+    assert_eq!(deep_roots, &vec![serde_json::Value::String(chain[0].to_string())]);
+    let mut walk_steps = 0;
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: PAGE_LENGTH },
+            &positive,
+            &LogFilter::default(),
+            false,
+            || {
+                walk_steps += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(page_shas(&page), vec![independent.to_string()]);
+    assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
+    assert!(cursor_state(page.next_cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+}
+
+#[test]
 fn root_walk_over_the_commit_budget_uses_replay() {
     const PAGE_LENGTH: u32 = 1;
     let fixture = Fixture::new();
@@ -2582,6 +2659,101 @@ fn rooted_walk_at_the_frontier_tip_limit_stays_resumable() {
         &LogFilter::default(),
         false,
         Some(cursor),
+        PAGE_LENGTH,
+    );
+    assert_eq!(second.nodes.len(), PAGE_LENGTH as usize);
+}
+
+#[test]
+fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let positive = (0..ENCODED_ROOTED_FRONTIER_TIPS)
+        .map(|index| {
+            let root = fixture.commit(index as i64, &[], &format!("root {index}"));
+            fixture
+                .commit((ENCODED_ROOTED_FRONTIER_TIPS + index) as i64, &[root], "tip")
+                .to_string()
+        })
+        .chain(std::iter::once(
+            fixture.commit((2 * ENCODED_ROOTED_FRONTIER_TIPS) as i64, &[], "first").to_string(),
+        ))
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), ENCODED_ROOTED_FRONTIER_TIPS + 1);
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), 2 * ENCODED_ROOTED_FRONTIER_TIPS + 1);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut walk_steps = 0;
+    let first = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: PAGE_LENGTH,
+            },
+            &positive,
+            &LogFilter::default(),
+            false,
+            || {
+                walk_steps += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(walk_steps <= MAX_ENCODED_ROOT_WALK_STEPS, "visited {walk_steps} commits");
+    assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        PAGE_LENGTH,
+    );
+    assert_eq!(page_shas(&second), expected[PAGE_LENGTH as usize..2 * PAGE_LENGTH as usize]);
+}
+
+#[test]
+fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let first_message = "m".repeat(RESPONSE_BOUND_FIRST_MESSAGE_BYTES);
+    let positive = (0..RESPONSE_BOUND_ROOTED_FRONTIER_TIPS)
+        .map(|index| {
+            let root = fixture.commit(index as i64, &[], &format!("root {index}"));
+            fixture
+                .commit((RESPONSE_BOUND_ROOTED_FRONTIER_TIPS + index) as i64, &[root], "tip")
+                .to_string()
+        })
+        .chain(std::iter::once(
+            fixture
+                .commit((2 * RESPONSE_BOUND_ROOTED_FRONTIER_TIPS) as i64, &[], &first_message)
+                .to_string(),
+        ))
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), RESPONSE_BOUND_ROOTED_FRONTIER_TIPS + 1);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
+    assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
+    assert_eq!(first.nodes[0].summary.len(), RESPONSE_BOUND_FIRST_MESSAGE_BYTES);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
+    assert!(serde_json::to_vec(&first).unwrap().len() <= CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
         PAGE_LENGTH,
     );
     assert_eq!(second.nodes.len(), PAGE_LENGTH as usize);

@@ -78,6 +78,7 @@ pub enum PullRequestSyncState {
     Open,
     Merged,
     Closed,
+    Locked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -190,6 +190,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         "opened" => PullRequestSyncState::Open,
         "merged" => PullRequestSyncState::Merged,
         "closed" => PullRequestSyncState::Closed,
+        "locked" => PullRequestSyncState::Locked,
         _ => return Err(wire::rejected("state")),
     };
     let head_oid = wire::commit_oid_field(value, "sha")?;

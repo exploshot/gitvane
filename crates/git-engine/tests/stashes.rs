@@ -343,12 +343,12 @@ fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
 
     match error {
         Error::StashMutationRefused {
-            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            reason: StashMutationRefusal::LocalChangesWouldBeOverwritten { paths },
             ..
         } => {
-            assert!(paths.iter().any(|path| path == README_FILE), "paths were {paths:?}");
+            assert_eq!(paths, vec![README_FILE.to_owned()]);
         }
-        other => panic!("expected ConflictsOnApply, got {other:?}"),
+        other => panic!("expected LocalChangesWouldBeOverwritten, got {other:?}"),
     }
 
     assert_eq!(fixture.read_readme(), WORKTREE_BODY, "worktree must be untouched on conflict");

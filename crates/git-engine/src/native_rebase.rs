@@ -42,6 +42,9 @@ pub fn run_native_rebase(
     let upstream = validated_oid(upstream_oid)?;
     let expected_head = validated_oid(expected_head_oid)?;
     let repo = open_repository(repo_path)?;
+    if native_rebase_state(&repo) {
+        return Err(Error::RebaseInProgress);
+    }
     if repo.state() != RepositoryState::Clean {
         return Err(Error::Validation { reason: OPERATION_IN_PROGRESS.to_owned() });
     }
@@ -110,7 +113,7 @@ fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn native_rebase_state(repo: &Repository) -> bool {
+pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
     matches!(
         repo.state(),
         RepositoryState::Rebase

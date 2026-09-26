@@ -5,6 +5,7 @@ use std::process::Command;
 
 const DIRTY_CONTENT: &str = "dirty\n";
 const CLEAN_CONTENT: &str = "one\n";
+const LOCAL_CONTENT: &str = "local\n";
 
 fn configured() -> common::Fixture {
     let fixture = common::repository();
@@ -278,23 +279,40 @@ fn stash_apply_excludes_paths_whose_status_did_not_change() {
     save(&fixture, "two files");
     assert_eq!(stash_count(&fixture), 1);
     dirty(&fixture, DIRTY_CONTENT);
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "stashed content", &tree, &[&parent])
+        .unwrap();
+    drop(parent);
+    drop(tree);
+    drop(index);
+    dirty(&fixture, LOCAL_CONTENT);
+    let before_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
+    assert!(before_status.contains(git2::Status::WT_MODIFIED));
+
     let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
-    assert_eq!(exit, 0);
+    assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stash.apply", "applyStash");
     let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["path"], "second.txt");
     assert_eq!(changed[0]["worktreeStatus"], "modified");
-    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
+    let after_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
+    assert_eq!(after_status, before_status);
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), LOCAL_CONTENT.as_bytes());
     assert_eq!(std::fs::read(fixture.path.join("second.txt")).unwrap(), "changed\n".as_bytes());
 }
 
 #[test]
-fn stash_apply_and_pop_report_content_changes_when_status_stays_modified() {
+fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
     const BASE: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
     const STASHED: &str = "stash\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
     const LOCAL: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
-    const MERGED: &str = "stash\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
 
     for operation in ["apply", "pop"] {
         let fixture = configured();
@@ -318,19 +336,23 @@ fn stash_apply_and_pop_report_content_changes_when_status_stays_modified() {
         dirty(&fixture, LOCAL);
         let before_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
         assert!(before_status.contains(git2::Status::WT_MODIFIED));
+        let stock = Command::new("git")
+            .args(["stash", operation])
+            .current_dir(&fixture.path)
+            .output()
+            .unwrap();
+        assert_ne!(stock.status.code(), Some(0));
+        assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), LOCAL.as_bytes());
+        assert_eq!(stash_count(&fixture), 1);
+
         let (exit, reply) = json_in(&fixture.path, ["stash", operation, "0"]);
-        assert_eq!(exit, 0, "{reply}");
-        let result_operation = if operation == "apply" { "applyStash" } else { "popStash" };
-        assert_success(&reply, &format!("stash.{operation}"), result_operation);
-        let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
-        assert_eq!(changed.len(), 1);
-        assert_eq!(changed[0]["path"], TRACKED);
-        assert_eq!(changed[0]["worktreeStatus"], "modified");
+        assert_eq!(exit, 4, "{reply}");
+        assert_failure(&reply, "stash_mutation_refused", "refused");
+        assert!(reply["message"].as_str().unwrap().contains(TRACKED), "{reply}");
         let after_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
-        assert!(after_status.contains(git2::Status::WT_MODIFIED));
-        assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), MERGED.as_bytes());
-        let expected_stashes = if operation == "apply" { 1 } else { 0 };
-        assert_eq!(stash_count(&fixture), expected_stashes);
+        assert_eq!(after_status, before_status);
+        assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), LOCAL.as_bytes());
+        assert_eq!(stash_count(&fixture), 1);
     }
 }
 
@@ -339,6 +361,9 @@ fn stash_apply_and_pop_report_content_changes_when_status_stays_modified() {
 fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
     use std::os::unix::fs::PermissionsExt;
 
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     for operation in ["apply", "pop"] {
         let fixture = configured();
         dirty(&fixture, DIRTY_CONTENT);
@@ -366,6 +391,9 @@ fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
 fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
     use std::os::unix::fs::PermissionsExt;
 
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = configured();
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");

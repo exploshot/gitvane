@@ -104,7 +104,7 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
     let result =
         git_engine::run_native_rebase(path(&fixture), &upstream.to_string(), &head.to_string());
 
-    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    assert!(matches!(result, Err(Error::RebaseInProgress)), "{result:?}");
     assert_eq!(repo.state(), git2::RepositoryState::RebaseInteractive);
     assert!(git_engine::native_rebase_in_progress(path(&fixture)).unwrap());
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), head);

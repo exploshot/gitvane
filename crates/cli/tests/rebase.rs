@@ -460,15 +460,13 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
         assert_eq!(exit, 4);
         common::assert_failure(&reply, "rebase_in_progress", "refused");
     }
-    let (exit, reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
-    assert_eq!(exit, 0);
-    let entries = reply["result"]["data"]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 1);
+    assert!(git_engine::native_rebase_in_progress(fixture.path.to_str().unwrap()).unwrap());
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
     assert_eq!(abort_exit, 0);
-    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
+    common::assert_success(&abort_reply, "rebase.abort", "abortNativeRebase");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
     assert_eq!(plan_exit, 0);
     common::assert_success(&plan_reply, "rebase.plan", "buildRebase");

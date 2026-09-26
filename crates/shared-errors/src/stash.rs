@@ -10,6 +10,11 @@ pub enum StashMutationRefusal {
     IndexOutOfRange { index: usize, count: usize },
     #[error("stash apply conflicted in {}", render_conflict_paths(paths))]
     ConflictsOnApply { paths: Vec<String> },
+    #[error(
+        "local changes to {} would be overwritten by stash apply",
+        render_conflict_paths(paths)
+    )]
+    LocalChangesWouldBeOverwritten { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // see NGG-296: the stash at `index` was resolved by the caller against

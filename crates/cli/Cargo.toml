@@ -33,4 +33,5 @@ workspace-runtime = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
+libc = { workspace = true }
 tempfile = { workspace = true }

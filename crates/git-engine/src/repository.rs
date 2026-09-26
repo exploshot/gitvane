@@ -84,7 +84,8 @@ pub fn configure_repository_selection(
     root: &Path,
     honor_repository_environment: bool,
 ) -> Result<(), Error> {
-    let git_dir = if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
+    let environment_git_dir = std::env::var_os(GIT_DIR_ENV).is_some();
+    let git_dir = if honor_repository_environment && environment_git_dir {
         let repository =
             Repository::open_from_env().map_err(|error| git_err(SELECT_OPERATION, error))?;
         Some(repository.path().canonicalize().map_err(|error| Error::Repo {
@@ -95,7 +96,12 @@ pub fn configure_repository_selection(
     } else {
         None
     };
-    let index_file = match std::env::var_os(GIT_INDEX_FILE_ENV) {
+    let environment_index_file = if environment_git_dir && git_dir.is_none() {
+        None
+    } else {
+        std::env::var_os(GIT_INDEX_FILE_ENV)
+    };
+    let index_file = match environment_index_file {
         Some(path) => {
             let path = PathBuf::from(path);
             if path.is_absolute() {

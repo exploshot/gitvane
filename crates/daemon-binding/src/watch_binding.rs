@@ -31,18 +31,16 @@ pub struct DaemonWatchHub {
 }
 
 pub struct WatchLease {
-    stop: Cancellation,
+    stop: CancelOnDrop,
     worker: tokio::task::JoinHandle<Result<()>>,
-}
-impl Drop for WatchLease {
-    fn drop(&mut self) {
-        self.stop.request();
-    }
 }
 impl WatchLease {
     pub async fn wait_until_revoked(mut self, repository: &BoundRepository) -> Result<()> {
         tokio::select! {
-            result = &mut self.worker => result.map_err(|_| invalid("remote watcher worker failed"))?,
+            result = &mut self.worker => {
+                self.stop.release();
+                result.map_err(|_| invalid("remote watcher worker failed"))?
+            },
             _ = repository.revoked() => {
                 self.stop.request();
                 (&mut self.worker).await.map_err(|_| invalid("remote watcher worker failed"))?
@@ -55,6 +53,16 @@ impl WatchLease {
     }
 }
 struct CancelOnDrop(Option<Cancellation>);
+impl CancelOnDrop {
+    fn request(&self) {
+        if let Some(stop) = &self.0 {
+            stop.request();
+        }
+    }
+    fn release(&mut self) {
+        self.0 = None;
+    }
+}
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         if let Some(stop) = self.0.take() {
@@ -91,7 +99,7 @@ impl DaemonWatchHub {
             return Ok(None);
         }
         let stop = Cancellation::default();
-        let mut starting = CancelOnDrop(Some(stop.clone()));
+        let starting = CancelOnDrop(Some(stop.clone()));
         let worker_stop = stop.clone();
         let hub = self.clone();
         let authority = repository.clone();
@@ -110,10 +118,7 @@ impl DaemonWatchHub {
             }
             return Err(error);
         }
-        let stop =
-            starting.0.take().ok_or_else(|| invalid("remote watch ownership transfer failed"))?;
-        let lease = WatchLease { stop, worker };
-        Ok(Some(lease))
+        Ok(Some(WatchLease { stop: starting, worker }))
     }
 
     async fn run(
@@ -157,7 +162,6 @@ impl DaemonWatchHub {
             if let Some(ready) = ready.take() {
                 ready.send(Ok(())).map_err(|_| invalid("remote watcher caller closed"))?;
             }
-            // The initial event establishes the epoch even before the first native mutation.
             let initial_queue = Arc::clone(&queue);
             tokio::task::spawn_blocking(move || initial_queue.publish(initial_queue.binding()))
                 .await

@@ -144,6 +144,10 @@ fn stash_refusals_preserve_codes_and_serialize_only_discriminants() {
         (Reason::NoLocalChanges, "noLocalChanges"),
         (Reason::IndexOutOfRange { index: 2, count: 1 }, "indexOutOfRange"),
         (Reason::ConflictsOnApply { paths: vec!["private/path".into()] }, "conflictsOnApply"),
+        (
+            Reason::LocalChangesWouldBeOverwritten { paths: vec!["private/path".into()] },
+            "localChangesWouldBeOverwritten",
+        ),
         (Reason::MissingIdentity, "missingIdentity"),
         (
             Reason::EntryMoved {

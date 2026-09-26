@@ -16,6 +16,7 @@ use tempfile::TempDir;
 
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
+    native_rebase::native_rebase_state,
     repository::open_repository,
     validation::validated_oid,
 };
@@ -549,6 +550,9 @@ fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
 }
 
 fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
+    if native_rebase_state(source) {
+        return Err(Error::RebaseInProgress);
+    }
     let records = recovery_registrations(source)?;
     for record in records {
         match record {

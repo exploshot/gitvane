@@ -777,6 +777,7 @@ pub enum IpcStashRefusal {
     NoLocalChanges,
     IndexOutOfRange,
     ConflictsOnApply,
+    LocalChangesWouldBeOverwritten,
     MissingIdentity,
     EntryMoved,
 }
@@ -787,6 +788,9 @@ impl From<&shared_errors::StashMutationRefusal> for IpcStashRefusal {
             shared_errors::StashMutationRefusal::NoLocalChanges => Self::NoLocalChanges,
             shared_errors::StashMutationRefusal::IndexOutOfRange { .. } => Self::IndexOutOfRange,
             shared_errors::StashMutationRefusal::ConflictsOnApply { .. } => Self::ConflictsOnApply,
+            shared_errors::StashMutationRefusal::LocalChangesWouldBeOverwritten { .. } => {
+                Self::LocalChangesWouldBeOverwritten
+            }
             shared_errors::StashMutationRefusal::MissingIdentity => Self::MissingIdentity,
             shared_errors::StashMutationRefusal::EntryMoved { .. } => Self::EntryMoved,
         }

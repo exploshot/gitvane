@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 
-use super::{FETCH_REF, STDERR_LIMIT, fetch, run};
+use super::{fetch, run, FETCH_REF, STDERR_LIMIT};
 
 const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
@@ -287,7 +287,7 @@ fn scratch_import_refuses_repository_url_rewrite_before_connecting() {
 
 #[test]
 fn observing_child_exit_does_not_reap_before_group_cleanup() {
-    use rustix::process::{WaitId, WaitIdOptions, waitid};
+    use rustix::process::{waitid, WaitId, WaitIdOptions};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut child = Command::new("sh")

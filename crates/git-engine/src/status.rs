@@ -1,4 +1,4 @@
-use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
+use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use git2::{ObjectType, Oid, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;

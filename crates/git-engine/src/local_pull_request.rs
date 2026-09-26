@@ -1528,9 +1528,9 @@ fn require_comparison_commit(
             }));
         }
         Err(_) => {
-            return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::MissingComparisonCommit {
-                object,
-            }));
+            return Err(ReadFailure::Corrupt(
+                LocalPullRequestCorruption::MissingComparisonCommit { object },
+            ));
         }
     }
     repository.find_commit(oid).map_err(|_| {

@@ -4,20 +4,20 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, open, openat, statat, unlinkat};
+use rustix::fs::{open, openat, statat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{kill_process, Pid, Signal};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
     CloneProgressUpdate, CloneStage, CloneUrl,
 };
-use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText};
+use shared_types::remote_protocol::{ProtocolText, MAX_DETAIL_CHARACTERS};
 
 pub const GIT_PROGRAM: &str = "git";
 

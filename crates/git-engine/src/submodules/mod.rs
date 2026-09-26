@@ -21,7 +21,7 @@ use shared_types::{
     SubmoduleUrl,
 };
 
-use crate::remotes::{RemoteEndpoint, classify_remote_url};
+use crate::remotes::{classify_remote_url, RemoteEndpoint};
 use crate::repository::{git_err, open_repository};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
@@ -31,10 +31,10 @@ use crate::submodules::limits::{
     MAX_SUBMODULE_PATH_BYTES, MAX_SUBMODULE_PATH_DEPTH,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
 };
 use crate::submodules::safe_read::{
-    BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded, safe_components,
+    read_bounded, safe_components, BoundedRead, Located, OpenMode, Resolver, PATH_SEPARATOR,
 };
 
 const GIT_DIRECTORY: &str = ".git";
@@ -422,7 +422,11 @@ fn strip_ci_prefix<'a>(input: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
         return None;
     }
     let (head, tail) = input.split_at(prefix.len());
-    if head.eq_ignore_ascii_case(prefix) { Some(tail) } else { None }
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(tail)
+    } else {
+        None
+    }
 }
 
 fn parse_quoted_subsection(input: &[u8]) -> Option<(Vec<u8>, &[u8])> {
@@ -612,7 +616,9 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
             }
         }
         SubmodulePresence::NotARepository => {
-            return Err(Error::Validation { reason: SUBMODULE_WORKTREE_FOREIGN_REASON.to_string() });
+            return Err(Error::Validation {
+                reason: SUBMODULE_WORKTREE_FOREIGN_REASON.to_string(),
+            });
         }
         SubmodulePresence::Refused { reason } => {
             return Err(Error::Validation {

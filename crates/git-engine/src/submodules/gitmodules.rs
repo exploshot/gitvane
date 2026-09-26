@@ -8,7 +8,7 @@ use crate::submodules::limits::{
     MAX_GITMODULES_BYTES, MAX_GITMODULES_LINES, MAX_GITMODULES_STANZAS, MAX_SUBMODULE_NAME_BYTES,
     MAX_URL_BYTES,
 };
-use crate::submodules::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
+use crate::submodules::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
 
 const GITMODULES_FILE: &str = ".gitmodules";
 const SUBMODULE_SECTION: &str = "submodule";

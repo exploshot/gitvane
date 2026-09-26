@@ -12,7 +12,7 @@ use shared_types::{
 };
 
 use crate::stack_graph::rejected;
-use crate::stack_repository::{STACK_ANCESTRY_MAX_COMMITS, StackRepository};
+use crate::stack_repository::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
 
 pub const FOREIGN_STACK_MAX_BRANCHES: usize = 4_096;
 pub const FOREIGN_STACK_MAX_STACKS: usize = 1_024;

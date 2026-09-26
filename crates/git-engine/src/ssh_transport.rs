@@ -12,18 +12,18 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use git2::{Oid, Repository};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{kill_process_group, Pid, Signal};
 use shared_errors::{Error, PushRejection, TransportCause};
 
 use super::{
-    PushTarget, RemoteEndpoint, TransportCheckpointPhase, classify_remote_url, is_fast_forward,
+    classify_remote_url, is_fast_forward, PushTarget, RemoteEndpoint, TransportCheckpointPhase,
 };
 use crate::credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, PORT_SEPARATOR, RemoteIdentity,
-    RemoteIntent, RemoteScheme, SCHEME_SEPARATOR, SSH_SCHEME, SshTransport, USERINFO_SEPARATOR,
-    up_to,
+    up_to, AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity,
+    RemoteIntent, RemoteScheme, SshTransport, PORT_SEPARATOR, SCHEME_SEPARATOR, SSH_SCHEME,
+    USERINFO_SEPARATOR,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 use shared_types::{

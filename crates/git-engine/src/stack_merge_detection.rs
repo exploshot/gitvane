@@ -10,7 +10,7 @@ use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
 
-use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
+use crate::conflicts::{conflicted_index_paths, ConflictPathsError};
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{JoinSecondaryParent, ValidatedStack};
 use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid, validated_oid};

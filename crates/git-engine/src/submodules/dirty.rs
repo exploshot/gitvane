@@ -15,10 +15,10 @@ use crate::submodules::limits::{
     MAX_LINK_TARGET_BYTES, OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
 };
 use crate::submodules::safe_read::{
-    BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded,
+    read_bounded, BoundedRead, Located, OpenMode, Resolver, PATH_SEPARATOR,
 };
 
 const GIT_DIRECTORY: &str = ".git";

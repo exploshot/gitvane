@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::{
-    Error, REBASE_EXECUTE_STEP, RecoveryRecord, SEQUENCER_DIRECTORY_PREFIX, SESSION_OPERATION_LOCK,
     cleanup_rebase_session, ensure_no_active_rebase_in, finish_session, lock_session, rebase_error,
     reclaim_recovery_journal, recovery_registrations, register_recovery, release_session,
-    sequencer_root,
+    sequencer_root, Error, RecoveryRecord, REBASE_EXECUTE_STEP, SEQUENCER_DIRECTORY_PREFIX,
+    SESSION_OPERATION_LOCK,
 };
 use shared_types::{RebaseExecution, RebasePause};
 

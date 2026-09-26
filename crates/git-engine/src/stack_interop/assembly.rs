@@ -5,16 +5,15 @@ use git2::{ErrorCode, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackEdge, StackForeignSnapshot, StackId,
-    StackImportBindingHint, StackImportPreview, StackImportRecord, StackMembershipChoice,
-    StackMembershipKeep, StackNode, StackProvenance, StackUnimportableItem,
-    StackUnimportableReason,
+    ForeignStackTool, Stack, StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint,
+    StackImportPreview, StackImportRecord, StackMembershipChoice, StackMembershipKeep, StackNode,
+    StackProvenance, StackUnimportableItem, StackUnimportableReason, STACK_SCHEMA_VERSION,
 };
 
-use super::{ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan, tool_label};
+use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
-use crate::stack_graph::{CommitAncestry, rejected, validate_stack, validate_stack_membership};
+use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;
 use crate::validation::is_canonical_oid_hex;
 use crate::validation::local_branch_name_is_valid;

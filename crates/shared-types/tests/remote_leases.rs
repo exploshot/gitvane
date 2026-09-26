@@ -1,9 +1,9 @@
 use serde_json::json;
 use shared_types::remote_leases::{
-    LeaseControlOperation, LeaseControlResult, MAX_REMOTE_LEASES, RemoteLeaseId, RemoteLeaseList,
+    LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList, MAX_REMOTE_LEASES,
 };
 use shared_types::remote_protocol::{
-    REMOTE_PROTOCOL_VERSION, RpcFailure, RpcFailureCode, RpcMethod, RpcOperation,
+    RpcFailure, RpcFailureCode, RpcMethod, RpcOperation, REMOTE_PROTOCOL_VERSION,
 };
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -92,8 +92,8 @@ fn occupied_failure_is_typed_and_cannot_be_mislabeled_as_unknown_outcome() {
     assert!(unknown.data.is_none());
 }
 
-fn handshake()
--> (shared_types::remote_protocol::ClientHello, shared_types::remote_protocol::ServerWelcome) {
+fn handshake(
+) -> (shared_types::remote_protocol::ClientHello, shared_types::remote_protocol::ServerWelcome) {
     use shared_types::remote_protocol::*;
     let nonce = HandshakeNonce::try_from("client-nonce-fixture-1".to_owned()).unwrap();
     (

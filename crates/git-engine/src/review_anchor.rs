@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ReviewAnchorRejection};
 use shared_types::{
-    ANCHOR_CONTEXT_LINES, AnchorConfidence, AnchorOrphanReason, AnchorResolution, AnchorSnippet,
-    DiffSide, HeadTransition, ReviewAnchor,
+    AnchorConfidence, AnchorOrphanReason, AnchorResolution, AnchorSnippet, DiffSide,
+    HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
 };
 
 use crate::validation::validated_path;

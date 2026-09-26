@@ -6,7 +6,7 @@ use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::commit_node;
 use crate::repository::{git_err, open_repository};
-use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
+use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 const OPERATION: &str = "stream_commit_history";
 const ID_VERSION: &str = "gitvane-history-kahn-v1";

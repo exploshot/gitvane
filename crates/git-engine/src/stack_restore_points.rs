@@ -7,14 +7,14 @@ use shared_types::{
     StackRestorePointStatus,
 };
 
-use crate::STACK_RESTACK_RESTORE_REF_PREFIX;
-use crate::StackOperationsInFlight;
 use crate::repository::{git_err, open_repository};
-use crate::stack_graph::{ValidatedStack, validated_branch_name};
+use crate::stack_graph::{validated_branch_name, ValidatedStack};
 use crate::stack_restack::{
     require_consumable_restore_point, require_restore_checkouts_present, restore_plan,
     stale_checkouts_refreshable, stale_restore_checkouts, validate_operation_id,
 };
+use crate::StackOperationsInFlight;
+use crate::STACK_RESTACK_RESTORE_REF_PREFIX;
 
 const OPERATION: &str = "list_stack_restore_points";
 const REF_SEGMENT_SEPARATOR: u8 = b'/';

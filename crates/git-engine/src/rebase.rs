@@ -15,7 +15,7 @@ use shared_types::{
 use tempfile::TempDir;
 
 use crate::{
-    conflicts::{ConflictPathsError, conflicted_index_paths},
+    conflicts::{conflicted_index_paths, ConflictPathsError},
     native_rebase::native_rebase_state,
     repository::open_repository,
     validation::validated_oid,

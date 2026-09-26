@@ -19,25 +19,25 @@ use shared_types::{
 };
 
 use crate::repository::{git_err, open_repository};
-use crate::stack_graph::{ValidatedStack, rejected};
+use crate::stack_graph::{rejected, ValidatedStack};
 use crate::structural_replay::DroppedEntity;
 
 use pause::{
-    Resolution, cached_tree, materialize, pause_path, recover_site, resolution_key, resolve,
+    cached_tree, materialize, pause_path, recover_site, resolution_key, resolve, Resolution,
 };
 use refs::{
-    BranchMove, abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip,
-    cancelled_ref, carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
+    abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref,
+    carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
     delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
     refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
     require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
     restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
-    write_backups, write_cancelled_pause, write_restore_point,
+    write_backups, write_cancelled_pause, write_restore_point, BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
-    Carry, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine, SecondaryParent, Seed, Stop,
-    adopted_commits, drive, drive_seeded, restack_lines,
+    adopted_commits, drive, drive_seeded, restack_lines, Carry, Driven, Halt, HaltCause,
+    LineOutcome, Outcome, RestackLine, SecondaryParent, Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
@@ -45,8 +45,8 @@ pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
     STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;

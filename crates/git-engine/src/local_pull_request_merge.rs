@@ -3,13 +3,13 @@ use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
 use crate::local_pull_request::{
-    LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome, local_pull_request_for_merge,
-    mark_local_pull_request_merged,
+    local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
+    MarkLocalPullRequestMergedOutcome,
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::validation::canonical_oid;
-use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
+use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
 pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;

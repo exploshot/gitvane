@@ -150,5 +150,9 @@ fn stash_parent_oids(repository: &Repository, oid: Oid) -> Result<(String, Optio
 fn branch_name_from_message(message: &str) -> Option<String> {
     let rest = message.strip_prefix(WIP_ON_PREFIX).or_else(|| message.strip_prefix(ON_PREFIX))?;
     let (branch, _) = rest.split_once(BRANCH_MESSAGE_SEPARATOR)?;
-    if branch.is_empty() { None } else { Some(branch.to_string()) }
+    if branch.is_empty() {
+        None
+    } else {
+        Some(branch.to_string())
+    }
 }

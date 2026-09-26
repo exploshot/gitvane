@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter, LogPageSelection};
 use git2::{ObjectType, Oid, Repository};
+use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter, LogPageSelection};
 use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
@@ -166,10 +166,8 @@ fn log_order_does_not_seed_an_unused_frontier() {
     let source = include_str!("../src/graph_pages.rs");
     let capture = source.split("fn capture_filtered_pinned<F>(").nth(1).unwrap();
     let capture = capture.split("pub fn snapshot(&self)").next().unwrap();
-    assert!(
-        capture
-            .contains("let mut frontier = if log_exclusions {\n            None\n        } else {")
-    );
+    assert!(capture
+        .contains("let mut frontier = if log_exclusions {\n            None\n        } else {"));
     assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
 }
 
@@ -365,19 +363,17 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
-    assert!(
-        store
-            .page(
-                fixture.path(),
-                &GraphPageRequest {
-                    pinned_sha: None,
-                    seed_filter: None,
-                    cursor: Some(cursor),
-                    limit: 0
-                }
-            )
-            .is_err()
-    );
+    assert!(store
+        .page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: 0
+            }
+        )
+        .is_err());
     store.insert(fixture.session(limits), 1).unwrap();
     assert!(matches!(store.page(fixture.path(), &request), Err(Error::GraphCursorRejected { .. })));
     let expired_limits = GraphPageLimits { max_age: Duration::ZERO, ..GraphPageLimits::default() };

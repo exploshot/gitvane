@@ -6,7 +6,7 @@ use shared_types::{
     StackNavigationPosition, StackNavigationView,
 };
 
-use crate::stack_graph::{JoinMergeGate, ValidatedStack, join_gate_query, observed_tip};
+use crate::stack_graph::{join_gate_query, observed_tip, JoinMergeGate, ValidatedStack};
 
 const POSITION_OUT_OF_RANGE_REASON: &str =
     "stack navigation position does not fit the wire contract";

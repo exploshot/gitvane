@@ -6,17 +6,17 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
-    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNavigationView,
-    StackNode, StackProvenance, StackProviderBinding, StackReconciliation,
+    ObservedBranchTip, Stack, StackEdge, StackId, StackNavigationView, StackNode, StackProvenance,
+    StackProviderBinding, StackReconciliation, STACK_SCHEMA_VERSION,
 };
 
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{
-    BlockedJoin, CommitAncestry, JoinGateQuery, JoinMergeGate, ValidatedStack, reconcile_stack,
-    rejected, validate_stack, validated_branch_name,
+    reconcile_stack, rejected, validate_stack, validated_branch_name, BlockedJoin, CommitAncestry,
+    JoinGateQuery, JoinMergeGate, ValidatedStack,
 };
-use crate::stack_merge_detection::{STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector};
+use crate::stack_merge_detection::{StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS};
 use crate::stack_navigation::stack_navigation_view;
 use crate::validation::validated_oid;
 

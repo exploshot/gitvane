@@ -3,10 +3,10 @@ use std::{fs, path::Path};
 use git2::{Repository, Signature};
 
 use super::{
-    INITIAL_APPLIED_STEP_COUNT, REBASE_REFLOG, RECOVERY_NEW_SUFFIX, RECOVERY_OLD_SUFFIX,
-    RebaseSession, SESSION_VERSION, SessionFailure, SessionPhase, canonical_repository_path,
-    persist_rebase_result, preflight_rebase_checkout, read_rebase_session, recovery_ref,
-    source_branch, validate_rebase_session, write_rebase_session,
+    canonical_repository_path, persist_rebase_result, preflight_rebase_checkout,
+    read_rebase_session, recovery_ref, source_branch, validate_rebase_session,
+    write_rebase_session, RebaseSession, SessionFailure, SessionPhase, INITIAL_APPLIED_STEP_COUNT,
+    REBASE_REFLOG, RECOVERY_NEW_SUFFIX, RECOVERY_OLD_SUFFIX, SESSION_VERSION,
 };
 use shared_types::RebasePlan;
 
@@ -90,10 +90,10 @@ fn assert_checkout_rollback(publication_only: bool) {
         fs::read_to_string(source_directory.path().join(COLLIDER)).unwrap(),
         COLLIDER_CONTENT
     );
-    assert!(
-        source.find_reference(&recovery_ref(&sequencer, RECOVERY_OLD_SUFFIX).unwrap()).is_err()
-    );
-    assert!(
-        source.find_reference(&recovery_ref(&sequencer, RECOVERY_NEW_SUFFIX).unwrap()).is_err()
-    );
+    assert!(source
+        .find_reference(&recovery_ref(&sequencer, RECOVERY_OLD_SUFFIX).unwrap())
+        .is_err());
+    assert!(source
+        .find_reference(&recovery_ref(&sequencer, RECOVERY_NEW_SUFFIX).unwrap())
+        .is_err());
 }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, hash_map::RandomState};
+use std::collections::{hash_map::RandomState, HashMap};
 use std::hash::BuildHasher;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,10 +13,10 @@ use shared_types::{
 };
 
 use crate::commit_graph::{
-    CommitFrontier, capture_commit_graph_refs_for_log, commit_node, order_commit_window,
+    capture_commit_graph_refs_for_log, commit_node, order_commit_window, CommitFrontier,
 };
 use crate::repository::{git_err, open_repository};
-use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
+use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;

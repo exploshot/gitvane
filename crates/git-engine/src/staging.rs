@@ -1,4 +1,4 @@
-use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
+use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -621,7 +621,11 @@ fn partial_sides(
         let target = validated_repo_path(repo, path)?;
         std::fs::read(target).map_err(snapshot_io)?
     };
-    if reverse { Ok((new, old)) } else { Ok((old, new)) }
+    if reverse {
+        Ok((new, old))
+    } else {
+        Ok((old, new))
+    }
 }
 
 fn blob_content(repo: &Repository, file: &DiffFile<'_>) -> Result<Vec<u8>, Error> {

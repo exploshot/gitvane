@@ -7,7 +7,7 @@ use git2::{
     Repository,
 };
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, readlinkat_raw, statat,
+    fstat, open, openat, readlinkat_raw, statat, AtFlags, FileType, Mode, OFlags, Stat,
 };
 use rustix::io::Errno;
 use shared_errors::Error;

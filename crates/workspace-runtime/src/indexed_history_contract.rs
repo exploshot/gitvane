@@ -94,7 +94,11 @@ impl ReadOperation {
                     && !revision.chars().any(char::is_control)
             }
         };
-        if valid { Ok(()) } else { Err(invalid(INVALID_REQUEST)) }
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(INVALID_REQUEST))
+        }
     }
 }
 impl ReadResult {
@@ -186,6 +190,10 @@ impl ReadResult {
             ) => true,
             _ => false,
         };
-        if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(INVALID_RESPONSE))
+        }
     }
 }

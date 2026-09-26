@@ -145,10 +145,10 @@ mod unix {
     use std::os::fd::OwnedFd;
     use std::path::Path;
 
-    use rustix::fs::{Mode, OFlags, open, openat};
+    use rustix::fs::{open, openat, Mode, OFlags};
     use rustix::io::Errno;
 
-    use super::{Located, OpenMode, PATH_SEPARATOR, safe_components};
+    use super::{safe_components, Located, OpenMode, PATH_SEPARATOR};
 
     fn classify(error: Errno) -> Located {
         if error == Errno::NOENT {

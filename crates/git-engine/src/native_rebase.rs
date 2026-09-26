@@ -8,7 +8,7 @@ use shared_errors::Error;
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
-    conflicts::{ConflictPathsError, conflicted_index_paths},
+    conflicts::{conflicted_index_paths, ConflictPathsError},
     git_environment::scrub_repository_location,
     rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,

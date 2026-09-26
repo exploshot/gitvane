@@ -83,16 +83,14 @@ fn two_processes_require_exact_size_coverage_and_success() {
             "cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{output}' ;;\nesac"
         );
         let (directory, executable) = program(&body);
-        assert!(
-            read_with_program(
-                directory.path(),
-                None,
-                &[oid(ID).unwrap()],
-                &mut || Ok(()),
-                &executable
-            )
-            .is_err()
-        );
+        assert!(read_with_program(
+            directory.path(),
+            None,
+            &[oid(ID).unwrap()],
+            &mut || Ok(()),
+            &executable
+        )
+        .is_err());
     }
 }
 
@@ -105,18 +103,16 @@ fn process_rejects_truncated_nonzero_and_excessive_diagnostic_streams() {
         format!("cat >/dev/null; head -c {} /dev/zero", MAX_LINE + 1),
     ] {
         let (directory, executable) = program(&body);
-        assert!(
-            stream(
-                &executable,
-                directory.path(),
-                None,
-                &[],
-                std::iter::empty(),
-                &mut || Ok(()),
-                |_| Ok(())
-            )
-            .is_err()
-        );
+        assert!(stream(
+            &executable,
+            directory.path(),
+            None,
+            &[],
+            std::iter::empty(),
+            &mut || Ok(()),
+            |_| Ok(())
+        )
+        .is_err());
     }
 }
 
@@ -137,7 +133,11 @@ fn cancellation_kills_and_reaps_process_before_returning() {
             if Instant::now() >= deadline {
                 return Err(invalid("fixture child failed to start"));
             }
-            if marker.exists() { Err(invalid("revoked fixture admission")) } else { Ok(()) }
+            if marker.exists() {
+                Err(invalid("revoked fixture admission"))
+            } else {
+                Ok(())
+            }
         },
         |_| Ok(()),
     );
@@ -370,16 +370,14 @@ fn graph_preparation_rejects_oversized_object_before_population_callback() {
     let snapshot =
         crate::capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
             .unwrap();
-    assert!(
-        Command::new("git")
-            .arg("--no-replace-objects")
-            .arg("-C")
-            .arg(directory.path())
-            .args(["commit-graph", "write", "--reachable"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new("git")
+        .arg("--no-replace-objects")
+        .arg("-C")
+        .arg(directory.path())
+        .args(["commit-graph", "write", "--reachable"])
+        .status()
+        .unwrap()
+        .success());
     assert!(eligible(&repo, false).unwrap());
     let result = crate::stream_commit_history_with_progress(
         &snapshot,
@@ -400,20 +398,18 @@ fn executable_discovery_requires_an_existing_regular_executable() {
     let plain = directory.path().join("plain");
     std::fs::write(&plain, b"not executable").unwrap();
     std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(
-        discover_executable(
-            [
-                Path::new(""),
-                Path::new("relative/git"),
-                absent.as_path(),
-                plain.as_path(),
-                directory.path()
-            ]
-            .into_iter()
-        )
-        .unwrap()
-        .is_none()
-    );
+    assert!(discover_executable(
+        [
+            Path::new(""),
+            Path::new("relative/git"),
+            absent.as_path(),
+            plain.as_path(),
+            directory.path()
+        ]
+        .into_iter()
+    )
+    .unwrap()
+    .is_none());
     let (_executable_directory, candidate) = program("exit 0");
     assert_eq!(
         discover_executable([absent.as_path(), candidate.as_path()].into_iter()).unwrap(),

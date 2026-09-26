@@ -4,10 +4,10 @@ use git2::{Commit, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
-use super::StackRestackCancellation;
 use super::synthetic_anchor::{Anchors, Transport};
+use super::StackRestackCancellation;
 use crate::repository::git_err;
-use crate::stack_graph::{ValidatedStack, rejected};
+use crate::stack_graph::{rejected, ValidatedStack};
 use crate::stack_restack::record_dropped_entities;
 use crate::structural_replay as structural;
 

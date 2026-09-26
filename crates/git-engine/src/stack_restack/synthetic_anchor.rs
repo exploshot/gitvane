@@ -7,7 +7,7 @@ use shared_types::{
     StackSyntheticAnchorVerdict,
 };
 
-use super::replay::{FIRST_PARENT, RestackLine, SINGLE_PARENT, line_commits, missing_line};
+use super::replay::{line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT};
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::stack_merge_detection::StackMergeDetector;

@@ -8,7 +8,7 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
-    conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
+    conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
     git_environment::scrub_repository_location,
     rebase::MERGE_PARENT_THRESHOLD,

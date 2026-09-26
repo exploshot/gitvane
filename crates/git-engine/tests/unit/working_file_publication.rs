@@ -5,7 +5,7 @@ use git2::Repository;
 use shared_errors::Error;
 use shared_types::{WorkingFileRead, WorkingFileSaveRequest};
 
-use super::platform::{PublicationPoint, write_with_checkpoint};
+use super::platform::{write_with_checkpoint, PublicationPoint};
 use super::{read_working_file, scope_digest};
 
 const ORIGINAL: &str = "original working text\n";

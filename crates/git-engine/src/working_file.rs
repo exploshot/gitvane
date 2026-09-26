@@ -207,7 +207,7 @@ mod platform {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use rustix::fs::{AtFlags, Mode, OFlags, fstat, open, openat, renameat, statat, unlinkat};
+    use rustix::fs::{fstat, open, openat, renameat, statat, unlinkat, AtFlags, Mode, OFlags};
     use shared_errors::Error;
     use shared_types::{
         WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkingFileUnavailable,
@@ -215,11 +215,11 @@ mod platform {
     };
 
     use super::{
-        GIT_DIRECTORY, MAX_EDIT_READ, NESTED_REPOSITORY_REASON, NO_FILE_NAME_REASON,
-        PERMISSION_BITS, PUBLISHED_CHANGED_DETAIL, PUBLISHED_REPLACED_DETAIL, READ_OPERATION,
-        TEMPORARY_ATTEMPTS, TEMPORARY_NAME_REASON, TEMPORARY_PREFIX, TEMPORARY_REPLACED_REASON,
-        Text, WRITE_OPERATION, decode, digest, published, read_result, unavailable_reason,
-        unsupported, working_file_error,
+        decode, digest, published, read_result, unavailable_reason, unsupported,
+        working_file_error, Text, GIT_DIRECTORY, MAX_EDIT_READ, NESTED_REPOSITORY_REASON,
+        NO_FILE_NAME_REASON, PERMISSION_BITS, PUBLISHED_CHANGED_DETAIL, PUBLISHED_REPLACED_DETAIL,
+        READ_OPERATION, TEMPORARY_ATTEMPTS, TEMPORARY_NAME_REASON, TEMPORARY_PREFIX,
+        TEMPORARY_REPLACED_REASON, WRITE_OPERATION,
     };
 
     static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
@@ -592,7 +592,7 @@ mod platform {
         WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkingFileUnavailable,
     };
 
-    use super::{UNSUPPORTED_PLATFORM_REASON, unsupported};
+    use super::{unsupported, UNSUPPORTED_PLATFORM_REASON};
 
     pub(super) fn read_source(
         _root: &Path,

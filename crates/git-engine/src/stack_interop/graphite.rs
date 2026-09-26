@@ -16,9 +16,10 @@ use super::source::{
     read_bounded, sqlite_err, table_columns, table_present,
 };
 use super::{
-    FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
-    FOREIGN_STACK_MAX_PULL_REQUESTS, FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES, ForeignBranch,
-    ForeignFork, ForeignRead, ForeignStack, ForeignStackDetection, schema_unsupported, tool_busy,
+    schema_unsupported, tool_busy, ForeignBranch, ForeignFork, ForeignRead, ForeignStack,
+    ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_JSON_MAX_BYTES,
+    FOREIGN_STACK_MAX_BRANCHES, FOREIGN_STACK_MAX_PULL_REQUESTS,
+    FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES,
 };
 
 pub(crate) const TOOL_LABEL: &str = "Graphite";

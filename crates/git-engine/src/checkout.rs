@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ErrorCode, Repository, build::CheckoutBuilder,
+    build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorCode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};

@@ -1,4 +1,4 @@
-use super::{CanonicalOidFailure, canonical_oid, parsed_canonical_oid};
+use super::{canonical_oid, parsed_canonical_oid, CanonicalOidFailure};
 use shared_errors::Error;
 
 const REASON: &str = "noncanonical test oid";

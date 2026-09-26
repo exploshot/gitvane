@@ -2,7 +2,7 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::MergeStatus;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -43,7 +43,11 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         _ => return Err(result_mismatch(command_name)),
     };
     if matches!(outcome.status, MergeStatus::Conflicted) {
-        return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
+        if outcome.structurally_resolved_paths.is_empty() {
+            return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
+        }
+        return Ok(Output::new(command_name, &result, views::merge(outcome))?
+            .with_exit_class(ErrorClass::Conflict));
     }
     Output::new(command_name, &result, views::merge(outcome))
 }

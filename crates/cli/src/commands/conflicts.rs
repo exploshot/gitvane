@@ -29,6 +29,7 @@ const BASE64_ENCODING: &str = "base64";
 struct CliConflictResult<'a> {
     operation: &'static str,
     data: Vec<CliMergeConflict<'a>>,
+    structurally_resolved_paths: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -139,10 +140,16 @@ async fn list(target: &Target) -> Result<Output, Failure> {
     let ReadResult::MergeConflicts(conflicts) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };
-    let text = views::conflicts_list(conflicts, &target.path_display()?)?;
+    let paths_result = target.read(ReadOperation::StructuralMergePaths {}).await?;
+    let ReadResult::StructuralMergePaths(paths) = paths_result else {
+        return Err(result_mismatch(LIST_COMMAND));
+    };
+    let display = target.path_display()?;
+    let text = views::conflicts_list(conflicts, &paths, &display)?;
     let rendered = CliConflictResult {
         operation: CONFLICT_OPERATION,
         data: conflicts.iter().map(CliMergeConflict::from).collect(),
+        structurally_resolved_paths: paths,
     };
     Output::new(LIST_COMMAND, &rendered, text)
 }

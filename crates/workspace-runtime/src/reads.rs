@@ -65,6 +65,7 @@ pub enum ReadOperation {
         plan: RebasePlan,
     },
     MergeConflicts {},
+    StructuralMergePaths {},
     RebaseRecoveries {},
     NativeRebaseInProgress {},
 
@@ -159,6 +160,7 @@ pub enum ReadResult {
     BuildRebase(RebasePlan),
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
+    StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
     NativeRebaseInProgress(bool),
 
@@ -210,6 +212,7 @@ impl ReadOperation {
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
+            Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
             Self::Worktrees { .. } => "list_worktrees",
@@ -253,6 +256,7 @@ impl ReadOperation {
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
+            Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
             Self::Worktrees { .. } => GitOperationKind::Read,
@@ -297,6 +301,7 @@ impl ReadResult {
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
+        into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_native_rebase_in_progress => NativeRebaseInProgress: bool,
         into_list_worktrees => Worktrees: Vec<Worktree>,
@@ -337,6 +342,7 @@ impl ReadResult {
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
+                | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
                 | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
                 | (Self::Worktrees(_), ReadOperation::Worktrees { .. })
@@ -573,6 +579,10 @@ fn dispatch_read(
         }
         ReadOperation::MergeConflicts {} => {
             git_engine::get_merge_conflicts(path).map(ReadResult::MergeConflicts)
+        }
+        ReadOperation::StructuralMergePaths {} => {
+            git_engine::structurally_resolved_merge_paths(path)
+                .map(ReadResult::StructuralMergePaths)
         }
         ReadOperation::RebaseRecoveries {} => {
             git_engine::list_rebase_recoveries(path).map(ReadResult::RebaseRecoveries)

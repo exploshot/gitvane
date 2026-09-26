@@ -12,6 +12,66 @@ const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
+const STRUCTURAL_PATH: &str = "sample.rs";
+const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+
+fn structural_source(side: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../git-engine/tests/fixtures/stack_restack_source/rs_adjacent_functions")
+        .join(format!("{side}.rs"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn commit_structural_file(repo: &Repository, content: &str) {
+    std::fs::write(repo.workdir().unwrap().join(STRUCTURAL_PATH), content).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(STRUCTURAL_PATH)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "structural", &tree, &[&parent]).unwrap();
+}
+
+#[test]
+fn gv_merge_reports_structural_paths_and_leaves_other_conflicts() {
+    let fixture = common::repository();
+    commit_structural_file(&fixture.repo, &structural_source("base"));
+    let original_head = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    commit_structural_file(&fixture.repo, &structural_source("ours"));
+    commit_file(&fixture.repo, &fixture.path, OURS_CONTENT, OURS);
+    fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_structural_file(&fixture.repo, &structural_source("theirs"));
+    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_head).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    fixture.repo.config().unwrap().set_bool(STRUCTURAL_ENABLEMENT_KEY, true).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 5, "{reply}");
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(
+        reply["result"]["data"]["structurallyResolvedPaths"],
+        serde_json::json!([STRUCTURAL_PATH])
+    );
+    let index = refreshed_index(&fixture.repo);
+    let conflicts = index.conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].our.as_ref().unwrap().path, TRACKED.as_bytes());
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(STRUCTURAL_PATH)).unwrap(),
+        structural_source("expected")
+    );
+    let (exit, listed) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(listed["result"]["structurallyResolvedPaths"], serde_json::json!([STRUCTURAL_PATH]));
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+    let rendered = common::gv_in(&fixture.path, ["conflicts", "list"]);
+    assert!(rendered.status.success());
+    assert!(String::from_utf8_lossy(&rendered.stdout).contains("Structurally resolved\nsample.rs"));
+}
 
 fn commit_file(repo: &Repository, path: &Path, content: &str, message: &str) -> git2::Oid {
     std::fs::write(path.join(TRACKED), content).unwrap();

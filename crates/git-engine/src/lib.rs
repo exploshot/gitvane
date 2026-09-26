@@ -138,7 +138,10 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES,
 };
-pub use merge::{abort_merge, continue_merge, start_merge, MergeOutcome, MergeStatus};
+pub use merge::{
+    abort_merge, continue_merge, start_merge, structurally_resolved_merge_paths, MergeOutcome,
+    MergeStatus,
+};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     skip_native_rebase,

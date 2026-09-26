@@ -60,6 +60,7 @@ impl ReadOperation {
             | Self::BuildRebase { .. }
             | Self::ParseRebase { .. }
             | Self::MergeConflicts { .. }
+            | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
             | Self::NativeRebaseInProgress { .. }
             | Self::Worktrees { .. }
@@ -159,6 +160,7 @@ impl ReadResult {
                 | Self::BuildRebase(_)
                 | Self::ParseRebase(_)
                 | Self::MergeConflicts(_)
+                | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)
                 | Self::NativeRebaseInProgress(_)
                 | Self::Worktrees(_)

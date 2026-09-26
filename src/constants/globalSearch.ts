@@ -5,6 +5,7 @@ export const GLOBAL_SEARCH_COPY = {
     repositories: 'Repositories',
     refs: 'Branches and tags',
     pullRequests: 'Pull requests',
+    actions: 'Actions',
   },
 } as const
 

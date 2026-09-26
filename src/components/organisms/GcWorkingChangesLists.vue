@@ -17,6 +17,7 @@ import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
@@ -24,6 +25,7 @@ import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
 import type { DiffFileSummary } from '@/types/generated/bindings'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 
 const props = defineProps<{
   repoPath: string
@@ -39,6 +41,7 @@ const props = defineProps<{
   stagingEnabled?: boolean
   mutateFile?: (path: string, verb: 'stage' | 'unstage') => Promise<boolean>
 }>()
+const historyPurge = useHistoryPurgeStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = ref(false)
 const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
@@ -127,6 +130,7 @@ function fileActions(comparison: WorkingComparison, path: string): ContextMenuAc
   return [
     menuItem('inspect', labels.openDiff),
     menuItem('copy-path', labels.copyFilePath),
+    menuItem('purge-history', HISTORY_PURGE_COPY.action, true),
     conditionalItem(staging, verb, verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, unavailable.historyReadOnly),
     menuSeparator('separator-files'),
     conditionalItem(staging, 'ignore', labels.ignoreFile, unavailable.historyReadOnly),
@@ -145,6 +149,7 @@ function fileActions(comparison: WorkingComparison, path: string): ContextMenuAc
 async function chooseFileAction(action: string, path: string, comparison: WorkingComparison): Promise<void> {
   if (action === 'inspect') emit('select', path, comparison)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'purge-history') historyPurge.open(props.repoPath, [path])
   else if (action === 'stage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'stage') ?? Promise.resolve(emit('mutateFile', path, 'stage')))
   else if (action === 'unstage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'unstage') ?? Promise.resolve(emit('mutateFile', path, 'unstage')))
   else if (action === 'ignore' && props.stagingEnabled === true) emit('ignoreFile', path)

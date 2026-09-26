@@ -21,6 +21,9 @@ const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_TAG: &str = "tag";
 const GIT_DELETE: &str = "-d";
+const GIT_CONFIG: &str = "config";
+const GIT_GET: &str = "--get";
+const GIT_BOOL: &str = "--bool";
 const GIT_SIGN: &str = "-s";
 const GIT_MESSAGE: &str = "-m";
 const GIT_END_OPTIONS: &str = "--";
@@ -30,6 +33,10 @@ const CREATE_TAG: &str = "create_tag";
 const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
 const SIGNED_TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
 const TAG_GPG_SIGN: &str = "tag.gpgSign";
+const GIT_CONFIG_MISSING_EXIT_CODE: i32 = 1;
+const GIT_CONFIG_TRUE: &[u8] = b"true\n";
+const GIT_CONFIG_FALSE: &[u8] = b"false\n";
+const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
@@ -83,7 +90,7 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
 
     match &request.annotation {
         None => {
-            if configured_tag_signing(&repo)? {
+            if configured_tag_signing(repo_path, &repo)? {
                 return create_signed_tag(
                     repo_path,
                     &repo,
@@ -104,7 +111,7 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
         }
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
-            if request.sign || configured_tag_signing(&repo)? {
+            if request.sign || configured_tag_signing(repo_path, &repo)? {
                 return create_signed_tag(
                     repo_path,
                     &repo,
@@ -127,12 +134,25 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
     }
 }
 
-fn configured_tag_signing(repo: &Repository) -> Result<bool, Error> {
-    let config = repo.config().map_err(|err| git_err(CREATE_TAG, err))?;
-    match config.get_bool(TAG_GPG_SIGN) {
-        Ok(sign) => Ok(sign),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
-        Err(err) => Err(git_err(CREATE_TAG, err)),
+fn configured_tag_signing(repo_path: &str, repo: &Repository) -> Result<bool, Error> {
+    let output = git_command(repo_path, repo)?
+        .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
+        .output()
+        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+    if output.status.code() == Some(GIT_CONFIG_MISSING_EXIT_CODE)
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+    {
+        return Ok(false);
+    }
+    successful_output(&output, CREATE_TAG)?;
+    match output.stdout.as_slice() {
+        GIT_CONFIG_TRUE => Ok(true),
+        GIT_CONFIG_FALSE => Ok(false),
+        _ => Err(Error::Git {
+            operation: CREATE_TAG,
+            detail: INVALID_TAG_SIGNING_CONFIG.to_string(),
+        }),
     }
 }
 

@@ -19,6 +19,8 @@ const CONFIG_SIGNED_TAG: &str = "v-config-signed";
 const CONFIG_AUTO_SIGNED_TAG: &str = "v-config-auto-signed";
 #[cfg(unix)]
 const CONFIG_EDITOR: &str = "sh -c 'echo configured-release > \"$1\"' -";
+#[cfg(unix)]
+const COMMAND_SCOPED_TAG: &str = "v-command-scoped-signed";
 
 #[test]
 fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
@@ -294,6 +296,75 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         std::fs::read(gv.path.join(".git/trace")).unwrap(),
         std::fs::read(stock.path.join(".git/trace")).unwrap()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn tag_create_honors_git_config_count_signing_like_git() {
+    assert_command_scoped_signing_like_git(&[
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "tag.gpgSign"),
+        ("GIT_CONFIG_VALUE_0", "true"),
+    ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn tag_create_honors_git_config_parameters_signing_like_git() {
+    assert_command_scoped_signing_like_git(&[("GIT_CONFIG_PARAMETERS", "'tag.gpgSign=true'")]);
+}
+
+#[cfg(unix)]
+fn assert_command_scoped_signing_like_git(overrides: &[(&str, &str)]) {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let signer = fixture.path.join("signer");
+        std::fs::write(
+            &signer,
+            "#!/bin/sh\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = fixture.repo.config().unwrap();
+        config.set_str("user.name", common::AUTHOR).unwrap();
+        config.set_str("user.email", common::EMAIL).unwrap();
+        config.set_str("user.signingkey", SIGNING_KEY).unwrap();
+        config.set_str("gpg.format", "openpgp").unwrap();
+        config.set_str("gpg.program", signer.to_str().unwrap()).unwrap();
+        config.set_str("core.editor", CONFIG_EDITOR).unwrap();
+        config.set_bool("tag.gpgSign", false).unwrap();
+    }
+
+    let stock_result = Command::new("git")
+        .args(["tag", "--", COMMAND_SCOPED_TAG])
+        .current_dir(&stock.path)
+        .envs(overrides.iter().copied())
+        .output()
+        .unwrap();
+    assert!(stock_result.status.success(), "{}", String::from_utf8_lossy(&stock_result.stderr));
+
+    let gv_result = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&gv.path)
+        .arg("--json")
+        .args(["tag", "create", COMMAND_SCOPED_TAG])
+        .envs(overrides.iter().copied())
+        .output()
+        .unwrap();
+    assert!(gv_result.stderr.is_empty(), "{}", String::from_utf8_lossy(&gv_result.stderr));
+    assert_eq!(gv_result.status.code(), stock_result.status.code());
+    let reply: serde_json::Value = serde_json::from_slice(&gv_result.stdout).unwrap();
+    assert_success(&reply, "tag.create", "createTag");
+    assert_eq!(reply["result"]["data"]["annotated"], true);
+
+    let stock_tag = stock.repo.find_reference(&format!("refs/tags/{COMMAND_SCOPED_TAG}")).unwrap();
+    let gv_tag = gv.repo.find_reference(&format!("refs/tags/{COMMAND_SCOPED_TAG}")).unwrap();
+    let stock_object = stock_tag.peel_to_tag().unwrap();
+    let gv_object = gv_tag.peel_to_tag().unwrap();
+    assert_eq!(gv_object.message().unwrap(), stock_object.message().unwrap());
+    assert_eq!(gv_object.target_id(), gv.head);
+    assert_eq!(reply["result"]["data"]["tagOid"], gv_object.id().to_string());
 }
 
 #[test]

@@ -120,7 +120,6 @@ const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
 const RUST_MODULE_PREFIX: &str = "mod ";
-const RUST_PUBLIC_MODULE_PREFIX: &str = "pub mod ";
 const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
@@ -328,20 +327,123 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
 }
 
 fn inline_module_import(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim_start();
-    let remainder = trimmed
-        .strip_prefix(RUST_MODULE_PREFIX)
-        .or_else(|| trimmed.strip_prefix(RUST_PUBLIC_MODULE_PREFIX))?;
-    let (name, body) = remainder.split_once('{')?;
-    let name = name.trim();
-    if name.is_empty()
-        || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
-    {
-        return None;
-    }
+    let mut state = RustLexState::Code;
+    let code = rust_code_line(line, &mut state);
+    let (name, body) = rust_inline_module_declaration(&code)?;
     let (specifier, module_declaration) =
         import_specifier(LanguageFamily::Rust, body.trim_start())?;
     (!module_declaration).then(|| (specifier, name.to_string()))
+}
+
+#[derive(Clone, Copy)]
+enum RustLexState {
+    Code,
+    BlockComment(usize),
+    String(bool),
+    RawString(usize),
+}
+
+fn rust_raw_string_start(bytes: &[u8], index: usize) -> Option<(usize, usize)> {
+    if index > 0 && (bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_') {
+        return None;
+    }
+    let start = if bytes.get(index..index + 2) == Some(&b"br"[..]) {
+        index + 2
+    } else if bytes.get(index) == Some(&b'r') {
+        index + 1
+    } else {
+        return None;
+    };
+    let hashes = bytes[start..].iter().take_while(|byte| **byte == b'#').count();
+    (bytes.get(start + hashes) == Some(&b'"')).then_some((start + hashes + 1, hashes))
+}
+
+fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
+    let bytes = line.as_bytes();
+    let mut code = vec![b' '; bytes.len()];
+    let mut index = 0;
+    while index < bytes.len() {
+        match *state {
+            RustLexState::BlockComment(depth) => {
+                if bytes.get(index..index + 2) == Some(&b"/*"[..]) {
+                    *state = RustLexState::BlockComment(depth + 1);
+                    index += 2;
+                } else if bytes.get(index..index + 2) == Some(&b"*/"[..]) {
+                    *state = if depth == 1 {
+                        RustLexState::Code
+                    } else {
+                        RustLexState::BlockComment(depth - 1)
+                    };
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            RustLexState::String(escaped) => {
+                *state = match bytes[index] {
+                    b'"' if !escaped => RustLexState::Code,
+                    b'\\' if !escaped => RustLexState::String(true),
+                    _ => RustLexState::String(false),
+                };
+                index += 1;
+            }
+            RustLexState::RawString(hashes) => {
+                if bytes[index] == b'"'
+                    && bytes
+                        .get(index + 1..index + 1 + hashes)
+                        .is_some_and(|suffix| suffix.iter().all(|byte| *byte == b'#'))
+                {
+                    *state = RustLexState::Code;
+                    index += 1 + hashes;
+                } else {
+                    index += 1;
+                }
+            }
+            RustLexState::Code => {
+                if bytes.get(index..index + 2) == Some(&b"//"[..]) {
+                    break;
+                }
+                if bytes.get(index..index + 2) == Some(&b"/*"[..]) {
+                    *state = RustLexState::BlockComment(1);
+                    index += 2;
+                } else if let Some((next, hashes)) = rust_raw_string_start(bytes, index) {
+                    *state = RustLexState::RawString(hashes);
+                    index = next;
+                } else if bytes[index] == b'"' {
+                    *state = RustLexState::String(false);
+                    index += 1;
+                } else {
+                    code[index] = bytes[index];
+                    index += 1;
+                }
+            }
+        }
+    }
+    line.char_indices()
+        .map(|(index, character)| if code[index] == b' ' { ' ' } else { character })
+        .collect()
+}
+
+fn rust_inline_module_declaration(line: &str) -> Option<(&str, &str)> {
+    let mut remainder = line.trim_start();
+    if let Some(public) = remainder.strip_prefix("pub") {
+        remainder = if let Some(restricted) = public.strip_prefix('(') {
+            restricted.split_once(')')?.1.trim_start()
+        } else if public.chars().next().is_some_and(char::is_whitespace) {
+            public.trim_start()
+        } else {
+            return None;
+        };
+    }
+    let remainder = remainder.strip_prefix(RUST_MODULE_PREFIX)?;
+    let name = remainder
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .next()?;
+    if name.is_empty() {
+        return None;
+    }
+    let body = remainder.get(name.len()..)?.trim_start().strip_prefix('{')?;
+    Some((name, body))
 }
 
 pub(crate) fn function_context(header: &str) -> Option<String> {
@@ -361,42 +463,28 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
     let mut scopes = Vec::new();
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
+    let mut state = RustLexState::Code;
     for line in source.lines() {
         scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
-        let trimmed = line.trim_start();
-        let mut declaration = trimmed
-            .strip_prefix(RUST_MODULE_PREFIX)
-            .or_else(|| trimmed.strip_prefix(RUST_PUBLIC_MODULE_PREFIX))
-            .and_then(|remainder| {
-                let name = remainder
-                    .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-                    .next()?;
-                (remainder.contains('{') && !name.is_empty()).then(|| name.to_string())
-            });
-        let mut inside_string = false;
-        let mut escaped = false;
-        for character in line.chars() {
-            if character == '"' && !escaped {
-                inside_string = !inside_string;
-            }
-            if !inside_string {
-                match character {
-                    '{' => {
-                        depth += 1;
-                        if let Some(name) = declaration.take() {
-                            modules.push((depth, name));
-                        }
+        let code = rust_code_line(line, &mut state);
+        let mut declaration =
+            rust_inline_module_declaration(&code).map(|(name, _)| name.to_string());
+        for character in code.chars() {
+            match character {
+                '{' => {
+                    depth += 1;
+                    if let Some(name) = declaration.take() {
+                        modules.push((depth, name));
                     }
-                    '}' => {
-                        if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
-                            modules.pop();
-                        }
-                        depth = depth.saturating_sub(1);
-                    }
-                    _ => {}
                 }
+                '}' => {
+                    if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
+                        modules.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
             }
-            escaped = character == '\\' && !escaped;
         }
     }
     scopes

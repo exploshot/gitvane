@@ -460,6 +460,57 @@ fn rust_inline_module_imports_use_the_enclosing_module() {
 }
 
 #[test]
+fn rust_inline_module_comments_and_strings_do_not_close_the_scope() {
+    for source in [
+        "mod nested {\n    // }\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    /* } */\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    let text = \"}\";\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    /* outer /* } */ inner */\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    let text = r#\"}\"#;\n    use self::engine::new_nested;\n}\n",
+    ] {
+        let files = [
+            ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+            ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", source),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert_eq!(
+            import_sources(&analysis, "src/lib.rs"),
+            BTreeSet::from(["src/nested/engine.rs".to_string()]),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn rust_inline_module_visibility_keeps_import_in_the_module() {
+    for visibility in ["pub", "pub(crate)", "pub(super)", "pub(in crate::outer)"] {
+        for same_line in [false, true] {
+            let source = if same_line {
+                format!("{visibility} mod nested {{ use self::engine::new_nested; }}\n")
+            } else {
+                format!("{visibility} mod nested {{\n    use self::engine::new_nested;\n}}\n")
+            };
+            let files = [
+                ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+                ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+                ("src/lib.rs", "pub fn old_lib() {}\n", source.as_str()),
+            ];
+            let fixture = rust_import_fixture(&files);
+            let analysis = analyze(&fixture);
+            assert_eq!(analysis.files.len(), files.len());
+            assert_eq!(
+                import_sources(&analysis, "src/lib.rs"),
+                BTreeSet::from(["src/nested/engine.rs".to_string()]),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn rust_inline_module_import_on_the_declaration_line_uses_that_module() {
     let files = [
         ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),

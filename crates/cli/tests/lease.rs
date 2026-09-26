@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
+const BACKGROUND_CHILD_SLEEP_SECONDS: u64 = 5;
+const CHILD_REPLY_DEADLINE_SECONDS: u64 = 2;
 
 const OWNER: &str = "marc";
 const TASK: &str = "ngg-507";
@@ -168,6 +170,58 @@ fn child_failure_has_one_json_reply_and_its_exit_status() {
     assert_eq!(replies[0]["result"]["data"]["state"], "released");
     assert_eq!(replies[0]["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
     assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child output");
+}
+
+#[test]
+fn json_child_exits_before_background_process_closes_stdout() {
+    let fixture = common::repository();
+    let script = format!("sleep {BACKGROUND_CHILD_SLEEP_SECONDS} & printf child-output");
+    let mut process = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--repo",
+            fixture.path.to_str().unwrap(),
+            "--json",
+            "lease",
+            "take",
+            "--owner",
+            OWNER,
+            "--task",
+            TASK,
+            "--",
+            "sh",
+            "-c",
+            &script,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(CHILD_REPLY_DEADLINE_SECONDS);
+    let status = loop {
+        if let Some(status) = process.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            process.kill().unwrap();
+            process.wait().unwrap();
+            panic!("gv waited for a background process to close child stdout");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status:?}");
+    let output = process.wait_with_output().unwrap();
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_success(&replies[0], "lease.release", "lease");
+    assert_eq!(replies[0]["result"]["data"]["state"], "released");
+    assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child-output");
+    let (exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"][0]["state"], "released");
 }
 
 #[test]

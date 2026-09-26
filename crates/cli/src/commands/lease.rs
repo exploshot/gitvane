@@ -11,7 +11,8 @@ use std::future::Future;
 use std::io::{Read, Write};
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
     break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
@@ -34,6 +35,8 @@ const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
 pub const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
+const CHILD_OUTPUT_READ_BYTES: usize = 8_192;
+const CHILD_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 #[cfg(unix)]
 const SIGNAL_EXIT_BASE: i32 = 128;
 
@@ -78,6 +81,12 @@ struct ChildRecord {
     stderr: String,
     stdout_truncated: bool,
     stderr_truncated: bool,
+}
+
+#[derive(Clone, Default)]
+struct ChildOutput {
+    bytes: Vec<u8>,
+    truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -274,19 +283,38 @@ fn run_child(
             path: None,
             detail: "child stderr pipe is missing".to_owned(),
         })?;
-        let stdout_reader = std::thread::spawn(move || read_child_output(stdout));
-        let stderr_reader = std::thread::spawn(move || read_child_output(stderr));
+        let stdout_output = Arc::new(Mutex::new(ChildOutput::default()));
+        let stderr_output = Arc::new(Mutex::new(ChildOutput::default()));
+        let (completion, completed) = mpsc::channel();
+        let stdout_capture = Arc::clone(&stdout_output);
+        let stdout_completion = completion.clone();
+        std::thread::spawn(move || {
+            let result = read_child_output(stdout, stdout_capture);
+            let _ = stdout_completion.send(result);
+        });
+        let stderr_capture = Arc::clone(&stderr_output);
+        std::thread::spawn(move || {
+            let result = read_child_output(stderr, stderr_capture);
+            let _ = completion.send(result);
+        });
         let status = process.wait().map_err(child_io_error)?;
-        let (stdout, stdout_truncated) =
-            stdout_reader.join().map_err(|_| child_thread_error())?.map_err(child_io_error)?;
-        let (stderr, stderr_truncated) =
-            stderr_reader.join().map_err(|_| child_thread_error())?.map_err(child_io_error)?;
+        let deadline = Instant::now() + CHILD_DRAIN_TIMEOUT;
+        for _ in 0..2 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match completed.recv_timeout(remaining) {
+                Ok(result) => result.map_err(child_io_error)?,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(child_thread_error()),
+            }
+        }
+        let stdout = stdout_output.lock().map_err(|_| child_thread_error())?.clone();
+        let stderr = stderr_output.lock().map_err(|_| child_thread_error())?.clone();
         Ok(ChildRecord {
             exit_code: child_exit_code(status)?,
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            stdout_truncated,
-            stderr_truncated,
+            stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
+            stdout_truncated: stdout.truncated,
+            stderr_truncated: stderr.truncated,
         })
     } else {
         let status = child.status().map_err(|error| Error::Repo {
@@ -304,13 +332,19 @@ fn run_child(
     }
 }
 
-fn read_child_output(mut pipe: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::new();
-    pipe.by_ref().take((MAX_CHILD_OUTPUT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-    let truncated = bytes.len() > MAX_CHILD_OUTPUT_BYTES;
-    bytes.truncate(MAX_CHILD_OUTPUT_BYTES);
-    std::io::copy(&mut pipe, &mut std::io::sink())?;
-    Ok((bytes, truncated))
+fn read_child_output(mut pipe: impl Read, output: Arc<Mutex<ChildOutput>>) -> std::io::Result<()> {
+    let mut chunk = [0; CHILD_OUTPUT_READ_BYTES];
+    loop {
+        let count = pipe.read(&mut chunk)?;
+        if count == 0 {
+            return Ok(());
+        }
+        let mut capture = output.lock().map_err(|_| std::io::Error::other(CHILD_FAILED))?;
+        let available = MAX_CHILD_OUTPUT_BYTES.saturating_sub(capture.bytes.len());
+        let retained = count.min(available);
+        capture.bytes.extend_from_slice(&chunk[..retained]);
+        capture.truncated |= retained < count;
+    }
 }
 
 fn child_io_error(error: std::io::Error) -> Error {

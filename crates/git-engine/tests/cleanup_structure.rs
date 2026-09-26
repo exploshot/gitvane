@@ -12,9 +12,17 @@ struct Constants {
     branch_prefixes: Vec<String>,
     mode_aliases: Vec<String>,
     prefix_literals: Vec<String>,
+    canonical_oid_functions: usize,
 }
 
 impl<'ast> Visit<'ast> for Constants {
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if item.sig.ident.to_string() == "canonical_oid" {
+            self.canonical_oid_functions += 1;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
     fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
         if literal.value() == LOCAL_BRANCH_REF_PREFIX || literal.value() == REMOTE_BRANCH_REF_PREFIX
         {
@@ -98,12 +106,16 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
     let mut prefixes = Vec::new();
     let mut prefix_literals = Vec::new();
     let mut cited_mode_files = 0;
+    let mut canonical_oid_owners = Vec::new();
     for path in files {
         let relative = path.strip_prefix(&source).expect("source-relative path");
         let text = std::fs::read_to_string(&path).expect("Rust source");
         let syntax = syn::parse_file(&text).expect("parse Rust source");
         let mut constants = Constants::default();
         constants.visit_file(&syntax);
+        for _ in 0..constants.canonical_oid_functions {
+            canonical_oid_owners.push(relative.to_path_buf());
+        }
         for name in constants.branch_prefixes {
             prefixes.push((relative.to_path_buf(), name));
         }
@@ -121,6 +133,7 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
         }
     }
     assert_eq!(cited_mode_files, 4);
+    assert_eq!(canonical_oid_owners, vec![PathBuf::from("validation.rs")]);
     prefixes.sort();
     prefix_literals.sort();
     assert_eq!(

@@ -178,31 +178,18 @@ pub fn is_canonical_oid(value: &str) -> bool {
     validated_oid(value).is_ok()
 }
 
-#[derive(Debug)]
-pub(crate) enum CanonicalOidFailure {
-    Invalid(Error),
-    NonCanonical,
-}
-
-pub(crate) fn parsed_canonical_oid(value: &str) -> Result<Oid, CanonicalOidFailure> {
+pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
     if value.len() == CANONICAL_OID_HEX_LEN
         && value.bytes().all(|byte| byte.is_ascii_hexdigit())
         && !is_canonical_oid_hex(value)
     {
-        return Err(CanonicalOidFailure::NonCanonical);
+        return Err(Error::Validation { reason: reason.to_string() });
     }
-    let oid = validated_oid(value).map_err(CanonicalOidFailure::Invalid)?;
+    let oid = validated_oid(value)?;
     if oid.is_zero() || oid.to_string() != value {
-        return Err(CanonicalOidFailure::NonCanonical);
+        return Err(Error::Validation { reason: reason.to_string() });
     }
     Ok(oid)
-}
-
-pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
-    parsed_canonical_oid(value).map_err(|failure| match failure {
-        CanonicalOidFailure::Invalid(error) => error,
-        CanonicalOidFailure::NonCanonical => Error::Validation { reason: reason.to_string() },
-    })
 }
 
 #[cfg(test)]

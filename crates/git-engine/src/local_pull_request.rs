@@ -10,7 +10,7 @@ use crate::{
     git_environment::scrub_repository_location,
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, observed_ref_target, open_repository},
-    validation::{canonical_oid, parsed_canonical_oid},
+    validation::canonical_oid,
 };
 
 pub const LOCAL_PULL_REQUEST_REF_PREFIX: &str = "refs/local-prs/";
@@ -47,6 +47,7 @@ const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
 const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
 const NON_CANONICAL_REVISION_OID: &str = "local pull request revision oid is not canonical";
+const NON_CANONICAL_MANIFEST_OID: &str = "local pull request manifest oid is not canonical";
 const OBSERVE_REF_OPERATION: &str = "observe_local_pull_request_ref";
 const GIT_PROGRAM: &str = "git";
 const GIT_UPDATE_REF: &str = "update-ref";
@@ -1599,7 +1600,7 @@ fn require_comparison_commit(
 }
 
 fn canonical_manifest_oid(value: &str) -> Result<Oid, ReadFailure> {
-    parsed_canonical_oid(value)
+    canonical_oid(value, NON_CANONICAL_MANIFEST_OID)
         .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))
 }
 

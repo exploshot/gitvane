@@ -18,7 +18,7 @@ use crate::stack_graph::{
 };
 use crate::stack_merge_detection::{StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS};
 use crate::stack_navigation::stack_navigation_view;
-use crate::validation::validated_oid;
+use crate::validation::{canonical_oid, validated_oid};
 
 pub const STACK_ANCESTRY_MAX_COMMITS: usize = 200_000;
 pub const STACK_DISCOVERY_MAX_BRANCHES: usize = 4_096;
@@ -135,8 +135,8 @@ impl StackRepository {
     }
 
     pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {
-        let one = canonical_oid(one_oid)?;
-        let two = canonical_oid(two_oid)?;
+        let one = canonical_oid(one_oid, NON_CANONICAL_OID_REASON)?;
+        let two = canonical_oid(two_oid, NON_CANONICAL_OID_REASON)?;
         match self.repository.merge_base(one, two) {
             Ok(base) => Ok(Some(base.to_string())),
             Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
@@ -261,7 +261,7 @@ impl StackRepository {
         for link in links {
             validated_branch_name(&link.head_branch)?;
             validated_branch_name(&link.binding.target_branch)?;
-            canonical_oid(&link.binding.last_seen_head_oid)?;
+            validated_oid(&link.binding.last_seen_head_oid)?;
             let same_remote = link.binding.provider == first_link.binding.provider
                 && link.binding.remote_repository_id == first_link.binding.remote_repository_id;
             if !same_remote {
@@ -456,12 +456,12 @@ impl StackRepository {
     }
 
     fn existing_commit(&self, oid: &str) -> Result<Oid, Error> {
-        let oid = canonical_oid(oid)?;
+        let oid = canonical_oid(oid, NON_CANONICAL_OID_REASON)?;
         Ok(self.repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?.id())
     }
 
     fn stored_commit(&self, oid: &str) -> Result<Option<Oid>, Error> {
-        let oid = canonical_oid(oid)?;
+        let oid = canonical_oid(oid, NON_CANONICAL_OID_REASON)?;
         match self.repository.find_commit(oid) {
             Ok(commit) => Ok(Some(commit.id())),
             Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
@@ -524,14 +524,6 @@ impl StackRepository {
         }
         Ok(false)
     }
-}
-
-fn canonical_oid(value: &str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
-    if oid.to_string() != value {
-        return Err(Error::Validation { reason: NON_CANONICAL_OID_REASON.to_string() });
-    }
-    Ok(oid)
 }
 
 fn branch_fork_in<'a>(

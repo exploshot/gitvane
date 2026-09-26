@@ -482,6 +482,29 @@ fn provider_base_chain_is_discovered_from_open_local_change_requests() {
 }
 
 #[test]
+fn provider_discovery_accepts_zero_last_seen_head_oid() {
+    let fixture = BareRemoteFixture::new("stack-provider-zero-head");
+    linear(&fixture.local);
+    let stacks = open(&fixture);
+    let links = [
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+    ];
+    assert!(links.iter().all(|link| link.binding.last_seen_head_oid == Oid::ZERO_SHA1.to_string()));
+
+    let discovered = only_stack(
+        stacks
+            .discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links)
+            .expect("zero is an accepted last-seen head oid"),
+    );
+    assert_eq!(node_names(&discovered), vec![BRANCH_A, BRANCH_B]);
+    assert!(discovered.stack().nodes.iter().all(|node| {
+        node.provider_binding.as_ref().expect("provider binding").last_seen_head_oid
+            == Oid::ZERO_SHA1.to_string()
+    }));
+}
+
+#[test]
 fn closed_change_request_on_a_reused_head_does_not_abort_provider_discovery() {
     let fixture = BareRemoteFixture::new("stack-provider-reused-head");
     let repo = &fixture.local;

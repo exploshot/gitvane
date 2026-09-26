@@ -4,9 +4,10 @@ use crate::views;
 use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
 use shared_errors::Error;
+use shared_errors::ErrorClass;
 use shared_types::{
     BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRequest,
-    RefKind,
+    PullStatus, RefKind,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -116,7 +117,15 @@ pub async fn pull(
     let TransportResult::Pull(outcome) = result else {
         return Err(result_mismatch(PULL_COMMAND));
     };
-    Ok(Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning))
+    let output =
+        Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
+    match outcome.status {
+        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Rebased => Ok(output),
+        PullStatus::Refused | PullStatus::Cancelled => {
+            Ok(output.with_exit_class(ErrorClass::Refused))
+        }
+        PullStatus::Paused => Ok(output.with_exit_class(ErrorClass::Conflict)),
+    }
 }
 
 pub async fn push(

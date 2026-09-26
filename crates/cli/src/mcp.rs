@@ -184,7 +184,7 @@ async fn call(
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
     }
     let (reply, is_error) = match run_tool(&call.name, call.arguments.argv, global, tools).await {
-        Ok(output) => (Reply::success(&output), false),
+        Ok(output) => (Reply::from_output(&output), output.is_error()),
         Err(failure) => (Reply::failure(&failure), true),
     };
     let text = reply.to_json()?;

@@ -16,8 +16,9 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     codes.dedup();
     assert_eq!(codes, (0..=8).collect::<Vec<u64>>());
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
-    assert_eq!(errors.len(), shared_errors::ERROR_CODES.len());
+    assert_eq!(errors.len(), shared_errors::ERROR_CODES.len() + 1);
     assert!(errors.len() >= 88);
+    assert!(errors.iter().any(|code| code == "incomplete_outcome"));
     let commands = reply["result"]["commands"].as_array().unwrap();
     assert!(!commands.is_empty());
     for expected in [

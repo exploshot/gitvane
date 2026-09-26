@@ -28,15 +28,15 @@ async fn main() -> Result<ExitCode, Error> {
     let json = cli.global.json;
     match commands::run(cli.command, &cli.global).await {
         Ok(output) if json => {
-            write_output(std::io::stdout().lock(), &json_line(&Reply::success(&output))?)?;
-            Ok(ExitCode::SUCCESS)
+            write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
+            Ok(ExitCode::from(output.exit_code()))
         }
         Ok(output) => {
             write_output(std::io::stdout().lock(), &output.text)?;
             if let Some(warning) = output.warning() {
                 write_output(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(ExitCode::from(output.exit_code()))
         }
         Err(failure) => {
             if json {

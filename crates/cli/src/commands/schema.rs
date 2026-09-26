@@ -1,4 +1,4 @@
-use crate::reply::{exit_code, Failure, Output, EXIT_SUCCESS, SCHEMA_VERSION};
+use crate::reply::{exit_code, Failure, Output, EXIT_SUCCESS, INCOMPLETE_CODE, SCHEMA_VERSION};
 use clap::CommandFactory;
 use serde::Serialize;
 use shared_errors::{ErrorClass, ERROR_CODES};
@@ -11,7 +11,7 @@ const SUCCESS_CLASS: &str = "success";
 struct Schema {
     schema_version: u32,
     exit_codes: Vec<ExitCodeEntry>,
-    error_codes: &'static [&'static str],
+    error_codes: Vec<&'static str>,
     commands: Vec<String>,
 }
 
@@ -31,8 +31,9 @@ pub fn run() -> Result<Output, Failure> {
     );
     let mut commands = Vec::new();
     collect_commands(&crate::Cli::command(), "", &mut commands);
-    let schema =
-        Schema { schema_version: SCHEMA_VERSION, exit_codes, error_codes: ERROR_CODES, commands };
+    let mut error_codes = ERROR_CODES.to_vec();
+    error_codes.push(INCOMPLETE_CODE);
+    let schema = Schema { schema_version: SCHEMA_VERSION, exit_codes, error_codes, commands };
     let text = render(&schema);
     Output::new(COMMAND, &schema, text)
 }

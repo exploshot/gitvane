@@ -165,9 +165,24 @@ fn rebase_plan_lists_pending_pick_steps() {
     common::assert_success(&reply, "rebase.plan", "buildRebase");
     let steps = reply["result"]["data"]["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 2);
-    for step in steps {
+    for (step, oid) in steps.iter().zip([fixture.topic1, fixture.topic2]) {
         assert_eq!(step["action"], "pick");
+        assert_eq!(step["commitOid"], oid.to_string());
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "-1", "--format=%s", &oid.to_string()])
+            .output()
+            .unwrap();
+        assert!(stock.status.success());
+        let subject = String::from_utf8(stock.stdout).unwrap();
+        assert_eq!(step["message"], subject.trim_end_matches('\n'));
     }
+    let plain = gv_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert!(plain.status.success());
+    let output = String::from_utf8(plain.stdout).unwrap();
+    assert!(output.contains(&format!("{}  {TOPIC1_MESSAGE}", fixture.topic1)));
+    assert!(output.contains(&format!("{}  {TOPIC2_MESSAGE}", fixture.topic2)));
 }
 
 #[test]

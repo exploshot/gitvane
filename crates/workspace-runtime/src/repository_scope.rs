@@ -61,7 +61,7 @@ pub struct ScopeEntry {
 struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
-    linked_common: Option<PathBuf>,
+    granted_common: Option<PathBuf>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
 }
@@ -76,7 +76,8 @@ struct RepositoryScopeState {
 struct AuthorizedGrant {
     identity: RepositoryIdentity,
     generation: u64,
-    linked_common: Option<PathBuf>,
+    granted_common: Option<PathBuf>,
+    source: GrantSource,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
 }
@@ -84,7 +85,8 @@ impl PartialEq for AuthorizedGrant {
     fn eq(&self, other: &Self) -> bool {
         let same = self.identity == other.identity
             && self.generation == other.generation
-            && self.linked_common == other.linked_common;
+            && self.granted_common == other.granted_common
+            && self.source == other.source;
         #[cfg(unix)]
         {
             same && std::sync::Arc::ptr_eq(&self.pin, &other.pin)
@@ -164,7 +166,7 @@ impl RepositoryScope {
         &self,
         identity: RepositoryIdentity,
         entry: ScopeEntry,
-        linked_common: Option<PathBuf>,
+        granted_common: Option<PathBuf>,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
         #[cfg(unix)]
         let pin = {
@@ -187,7 +189,7 @@ impl RepositoryScope {
                 VersionedScopeEntry {
                     entry,
                     generation,
-                    linked_common,
+                    granted_common,
                     #[cfg(unix)]
                     pin,
                 },
@@ -203,7 +205,8 @@ impl RepositoryScope {
         Ok(entries.entries.get(identity).map(|value| AuthorizedGrant {
             identity: identity.clone(),
             generation: value.generation,
-            linked_common: value.linked_common.clone(),
+            granted_common: value.granted_common.clone(),
+            source: value.entry.granted,
             #[cfg(unix)]
             pin: std::sync::Arc::clone(&value.pin),
         }))
@@ -282,8 +285,12 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let endpoint = parse_repository_endpoint(text)?;
+        let granted_common = git_engine::repository_identity(text)?;
         let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
-        self.insert(identity, entry)?;
+        if granted == GrantSource::LinkedWorktree {
+            return Err(refuse_repository(canonical));
+        }
+        self.insert_with_common(identity, entry, Some(granted_common))?;
         Ok(())
     }
 }
@@ -373,7 +380,9 @@ impl RepositoryScope {
             RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
         match self.authorization(&identity)? {
             Some(grant) => {
-                if let Some(common) = &grant.linked_common {
+                if grant.source == GrantSource::LinkedWorktree {
+                    let common =
+                        grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
                     registered_linked_worktree(common, &canonical)
                         .map_err(|_| refuse_repository(path))?;
@@ -419,11 +428,11 @@ impl RepositoryScope {
             if source_common != common {
                 continue;
             }
+            let Some(grant) = self.authorization(&identity)? else { continue };
+            if !matches!(grant.granted_common, Some(ref bound) if bound == &source_common) {
+                continue;
+            }
             if entry.granted == GrantSource::LinkedWorktree {
-                let Some(grant) = self.authorization(&identity)? else { continue };
-                if !matches!(grant.linked_common, Some(ref bound) if bound == &source_common) {
-                    continue;
-                }
                 match registered_linked_worktree(&source_common, &entry.canonical) {
                     Ok(()) => {}
                     Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,

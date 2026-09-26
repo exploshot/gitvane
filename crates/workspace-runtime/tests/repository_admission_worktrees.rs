@@ -2,8 +2,10 @@ use std::path::Path;
 
 use shared_errors::Error;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant,
 };
+
+const EXPECTED_WORKTREES: usize = 2;
 
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("temporary root");
@@ -33,7 +35,6 @@ fn admitted_main_and_linked_checkout_resolve_through_the_gitdir_file() {
     assert!(main.join(".git").is_dir());
     assert!(linked.join(".git").is_file());
     let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("worktrees");
-    const EXPECTED_WORKTREES: usize = 2;
     assert!(listed.len() >= EXPECTED_WORKTREES);
     assert_eq!(listed.len(), EXPECTED_WORKTREES);
 
@@ -41,7 +42,10 @@ fn admitted_main_and_linked_checkout_resolve_through_the_gitdir_file() {
     grant(&scope, &main);
     let nonrepository = root.path().join("nonrepository");
     std::fs::create_dir(&nonrepository).expect("nonrepository directory");
-    grant(&scope, &nonrepository);
+    let identity = repository_identity_from_directory(&nonrepository).expect("directory identity");
+    assert!(scope
+        .grant_repository_identity(identity, &nonrepository, GrantSource::UserDialog)
+        .is_err());
     let main_admission = scope.admit(&main).expect("main admission");
     let linked_admission = scope.admit(&linked).expect("linked admission");
     assert_eq!(main_admission.common(), linked_admission.common());
@@ -87,6 +91,58 @@ fn linked_grant_refuses_a_gitdir_rewritten_to_an_unrelated_repository() {
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert!(scope.admit(&main).is_ok());
+}
+
+fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {
+    let (_original_root, _original_main, source) = fixture();
+    let (_other_root, other_main, other_worktree) = fixture();
+    let scope = RepositoryScope::default();
+    let source_identity = repository_identity_from_directory(&source).expect("source identity");
+    match grant_source {
+        GrantSource::UserDialog => grant(&scope, &source),
+        GrantSource::RestoredGrant => {
+            assert_eq!(
+                scope
+                    .restore_repository_grant(source_identity.as_str(), &source)
+                    .expect("restore source grant"),
+                RestoredGrant::Granted
+            );
+        }
+        _ => unreachable!(),
+    }
+    let expected_grants = 1;
+    assert_eq!(scope.list().expect("grants").len(), expected_grants);
+    std::fs::write(source.join(".git"), format!("gitdir: {}\n", other_main.join(".git").display()))
+        .expect("repoint source repository");
+    assert_eq!(
+        repository_identity_from_directory(&source).expect("source identity after repoint"),
+        source_identity
+    );
+    let source_text = source.to_str().expect("source path");
+    let other_common = git_engine::repository_identity(other_main.to_str().expect("other path"))
+        .expect("other repository");
+    assert_eq!(
+        git_engine::repository_identity(source_text).expect("repointed source"),
+        other_common
+    );
+    let registered = git_engine::list_worktrees(source_text).expect("other registered worktrees");
+    assert!(registered.len() >= EXPECTED_WORKTREES);
+    assert!(registered.iter().any(|worktree| Path::new(&worktree.path) == other_worktree));
+    assert!(matches!(
+        scope.admit(&other_worktree),
+        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == other_worktree
+    ));
+    assert_eq!(scope.list().expect("grants after refusal").len(), expected_grants);
+}
+
+#[test]
+fn repointed_user_dialog_grant_cannot_expand_to_another_repository_worktree() {
+    repointed_source_grant_cannot_expand(GrantSource::UserDialog);
+}
+
+#[test]
+fn repointed_restored_grant_cannot_expand_to_another_repository_worktree() {
+    repointed_source_grant_cannot_expand(GrantSource::RestoredGrant);
 }
 
 #[test]

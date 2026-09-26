@@ -391,8 +391,8 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(len(packages), 2)
         self.assertEqual(set(packages), {'ngg@1.0.0', 'vendor@1.0.0'})
 
-    def test_older_mtime_refusal_change_cleans_shared_types_test(self):
-        refusal = self.root / 'src-tauri' / 'src' / 'error' / 'refusal.rs'
+    def test_older_mtime_ipc_refusal_change_cleans_shared_types(self):
+        refusal = self.source.parent / 'src' / 'ipc_refusal.rs'
         refusal.parent.mkdir(parents=True)
         refusal.write_text('before')
         self.run_cargo()

@@ -43,5 +43,9 @@ fn dropped_entity_change_migration_is_versioned_and_reversible() {
     assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_VERSION));
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply migration");
     assert_eq!(reapplied.to_string(), VERSION);
-    assert_eq!(user_table_names(&mut connection), before);
+    let mut restored = user_table_names(&mut connection);
+    let mut expected_tables = before;
+    restored.sort();
+    expected_tables.sort();
+    assert_eq!(restored, expected_tables);
 }

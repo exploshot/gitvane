@@ -28,10 +28,12 @@ pub enum IpcRefusal {
     Stack {
         reason: IpcStackRefusal,
     },
-    #[serde(rename_all = "camelCase")]
     StackCheckoutRefreshFailed {
+        #[serde(rename = "completedPaths")]
         completed_paths: Vec<String>,
+        #[serde(rename = "failedPath")]
         failed_path: String,
+        #[serde(rename = "untouchedPaths")]
         untouched_paths: Vec<String>,
     },
     BranchHygiene {
@@ -53,6 +55,7 @@ pub enum IpcRefusal {
         reason: IpcPullRequestStartRefusal,
     },
     ReviewOrderRules {
+        #[serde(rename = "tableSource")]
         table_source: IpcReviewOrderRuleSource,
         reason: IpcReviewOrderRulesRefusal,
     },

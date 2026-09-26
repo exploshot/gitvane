@@ -3424,7 +3424,7 @@ fn counted_dated_page_worker() {
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("reads");
-    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" log \"*)\n    output=$(mktemp \"${GV_COUNT_FILE}.XXXXXX\") || exit 1\n    \"$GV_REAL_GIT\" \"$@\" > \"$output\"\n    status=$?\n    wc -l < \"$output\" >> \"$GV_COUNT_FILE\"\n    cat \"$output\"\n    rm \"$output\"\n    exit $status\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" rev-list \"*)\n    output=$(mktemp \"${GV_COUNT_FILE}.XXXXXX\") || exit 1\n    \"$GV_REAL_GIT\" \"$@\" > \"$output\"\n    status=$?\n    wc -l < \"$output\" >> \"$GV_COUNT_FILE\"\n    cat \"$output\"\n    rm \"$output\"\n    exit $status\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
     std::fs::write(&wrapper, script).unwrap();
     let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
     permissions.set_mode(0o700);

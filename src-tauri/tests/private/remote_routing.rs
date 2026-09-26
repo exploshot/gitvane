@@ -1452,6 +1452,18 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("submodule_removal_refused", IpcErrorCode::SubmoduleRemovalRefused),
         ("stash_mutation_refused", IpcErrorCode::StashMutationRefused),
         ("subtree_rollback_failed", IpcErrorCode::SubtreeRollbackFailed),
+        ("repository_scope_busy", IpcErrorCode::RepositoryScopeBusy),
+        ("repository_lease_state_unavailable", IpcErrorCode::RepositoryLeaseStateUnavailable),
+        ("repository_lease_closed", IpcErrorCode::RepositoryLeaseClosed),
+        ("repository_lease_pending", IpcErrorCode::RepositoryLeasePending),
+        ("repository_lease_fenced", IpcErrorCode::RepositoryLeaseFenced),
+        (
+            "repository_lease_malformed_control_record",
+            IpcErrorCode::RepositoryLeaseMalformedControlRecord,
+        ),
+        ("repository_lease_not_found", IpcErrorCode::RepositoryLeaseNotFound),
+        ("git_exit", IpcErrorCode::Git),
+        ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());
     assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());

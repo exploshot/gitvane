@@ -50,7 +50,7 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v12";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v13";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
@@ -75,6 +75,7 @@ const GRAPH_RAIL_CHARACTERS: &str = " |/\\_-.*";
 const GRAPH_COMMIT_MARK: char = '*';
 const MEDIUM_COMMIT_PREFIX: &str = "commit ";
 const GRAPH_BODY_INDENT: &str = "    ";
+const CARRIED_GRAPH_RAILS: usize = 2;
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
@@ -105,8 +106,8 @@ struct StreamedLogPosition {
     index: usize,
     lanes: Vec<Option<String>>,
     text_lanes: Vec<Option<String>>,
-    diagonal_lane: Option<usize>,
     next_graph_parents: Option<usize>,
+    next_graph_new_lane: Option<bool>,
     walk: Option<ResumeWalk>,
 }
 
@@ -235,8 +236,8 @@ struct StreamedPageBody {
     layout: Vec<GraphLayoutRow>,
     lanes: Vec<Option<String>>,
     text_lanes: Vec<Option<String>>,
-    diagonal_lane: Option<usize>,
     next_graph_parents: Option<usize>,
+    next_graph_new_lane: Option<bool>,
     opening_rails: Vec<Option<usize>>,
     truncated: bool,
     has_more: bool,
@@ -311,6 +312,7 @@ pub struct GraphPageSession {
     node_bytes: Vec<usize>,
     layout: Vec<GraphLayoutRow>,
     layout_bytes: Vec<usize>,
+    prior_graph_branch: Vec<bool>,
     resident_bytes: usize,
     truncation: Option<GraphTruncation>,
     limits: GraphPageLimits,
@@ -536,6 +538,9 @@ impl GraphPageSession {
         };
         let mut layout = crate::layout_commits(&nodes, pinned_sha);
         let mut layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
+        if log_graph {
+            resident_bytes += nodes.len() * std::mem::size_of::<bool>();
+        }
         while resident_bytes + layout_bytes.iter().sum::<usize>() > limits.max_session_bytes {
             let excess =
                 resident_bytes + layout_bytes.iter().sum::<usize>() - limits.max_session_bytes;
@@ -547,12 +552,30 @@ impl GraphPageSession {
                     + std::mem::size_of::<CommitNode>()
                     + removed.parents.len() * std::mem::size_of::<String>()
                     + std::mem::size_of::<usize>();
+                if log_graph {
+                    resident_bytes -= std::mem::size_of::<bool>();
+                }
             }
             truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
             layout = crate::layout_commits(&nodes, pinned_sha);
             layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         }
         resident_bytes += layout_bytes.iter().sum::<usize>();
+        let mut seen_branch = false;
+        let prior_graph_branch = if log_graph {
+            nodes
+                .iter()
+                .zip(&layout)
+                .map(|(node, row)| {
+                    let prior = seen_branch;
+                    seen_branch |=
+                        positive_refs.len() > 1 || node.parents.len() > 1 || row.lane > 0;
+                    prior
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let node_bytes = nodes.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             snapshot,
@@ -566,6 +589,7 @@ impl GraphPageSession {
             node_bytes,
             layout,
             layout_bytes,
+            prior_graph_branch,
             resident_bytes,
             truncation,
             limits,
@@ -770,7 +794,7 @@ pub fn render_stock_log(
     {
         return Err(invalid("invalid log rendering selection"));
     }
-    let end = start.checked_add(commits.len()).ok_or_else(|| invalid("log rendering overflow"))?;
+    start.checked_add(commits.len()).ok_or_else(|| invalid("log rendering overflow"))?;
     let repo = open_repository(repo_path)?;
     let mut options = vec!["--no-decorate".to_owned()];
     if oneline {
@@ -781,12 +805,7 @@ pub fn render_stock_log(
         let command = git_log_command(&repo, &options, commits, &[], &LogFilter::default())?;
         return render_log_slice(command, commits, 0, graph, oneline);
     }
-    let window = end.checked_add(1).ok_or_else(|| invalid("log rendering overflow"))?;
-    options.extend([
-        "--graph".to_owned(),
-        TOPO_ORDER_OPTION.to_owned(),
-        format!("--max-count={window}"),
-    ]);
+    options.extend(["--graph".to_owned(), TOPO_ORDER_OPTION.to_owned()]);
     let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
     render_log_slice(command, commits, start, graph, oneline)
 }
@@ -809,18 +828,13 @@ pub fn render_graph_page(
     } else {
         Vec::new()
     };
-    let mut diagonal_lane = if let Some(cursor) = cursor {
-        let key = streamed_cursor_key(&repo)?;
-        decode_streamed_position(cursor, &page.snapshot_id, &key)?.diagonal_lane
-    } else {
-        None
-    };
     let mut text = String::new();
-    let next_graph_parents = if let Some(cursor) = &page.next_cursor {
+    let (next_graph_parents, next_graph_new_lane) = if let Some(cursor) = &page.next_cursor {
         let key = streamed_cursor_key(&repo)?;
-        decode_streamed_position(cursor, &page.snapshot_id, &key)?.next_graph_parents
+        let next = decode_streamed_position(cursor, &page.snapshot_id, &key)?;
+        (next.next_graph_parents, next.next_graph_new_lane)
     } else {
-        None
+        (None, None)
     };
     for (index, node) in page.nodes.iter().enumerate() {
         let parents = visible_graph_parents(&repo, &node.parents, hidden_refs, filter)?;
@@ -835,16 +849,10 @@ pub fn render_graph_page(
             &LogFilter::default(),
         )?;
         let body = render_log_slice(command, std::slice::from_ref(&node.sha), 0, false, oneline)?;
-        let step = advance_text_lanes(&mut lanes, &mut diagonal_lane, &node.sha, &parents);
+        let step = advance_text_lanes(&mut lanes, &node.sha, &parents);
         let mut commit_prefix = String::new();
         for column in 0..step.before_count {
-            commit_prefix.push(if column == step.lane {
-                '*'
-            } else if step.prior_diagonal_lane == Some(column) {
-                '/'
-            } else {
-                '|'
-            });
+            commit_prefix.push(if column == step.lane { '*' } else { '|' });
             commit_prefix.push(' ');
         }
         if step.expansion > 1 {
@@ -855,26 +863,47 @@ pub fn render_graph_page(
         } else {
             commit_prefix.extend(std::iter::repeat_n(' ', step.expansion * 2));
         }
-        let mut transition = String::new();
+        let mut transitions = VecDeque::new();
         if step.expansion > 0 {
+            let mut transition = String::new();
             for column in 0..step.before_count {
-                transition.push('|');
-                transition.push(if column == step.lane { '\\' } else { ' ' });
+                if column > step.lane {
+                    transition.push_str(" \\");
+                } else {
+                    transition.push('|');
+                    transition.push(if column == step.lane { '\\' } else { ' ' });
+                }
             }
             for _ in 1..step.expansion {
                 transition.push(' ');
                 transition.push('\\');
             }
             transition.push_str("  ");
+            transitions.push_back(transition);
         } else if step.contraction {
-            for column in 0..step.before_count {
-                if column == step.lane {
-                    transition.push_str("|/");
-                } else if column != step.lane + 1 {
-                    transition.push_str("| ");
+            let target = step
+                .contraction_target
+                .ok_or_else(|| invalid("graph contraction has no target"))?;
+            let rows =
+                if step.contraction_right { 1 } else { step.lane.saturating_sub(target).max(1) };
+            for offset in 0..rows {
+                let slash = if step.contraction_right {
+                    step.lane
+                } else {
+                    step.lane.saturating_sub(offset + 1)
+                };
+                let mut transition = "| ".repeat(slash);
+                transition.push_str("|/");
+                if slash == target {
+                    transition
+                        .extend(std::iter::repeat_n('|', lanes.len().saturating_sub(target + 1)));
                 }
+                transition.extend(std::iter::repeat_n(
+                    ' ',
+                    (step.before_count * 2).saturating_sub(transition.len()),
+                ));
+                transitions.push_back(transition);
             }
-            transition.push_str("  ");
         }
         let stable = if lanes.is_empty() {
             "  ".to_owned()
@@ -892,23 +921,39 @@ pub fn render_graph_page(
         let first = lines.next().ok_or_else(|| invalid("log rendering has no commit line"))?;
         push_graph_line(&mut text, &commit_prefix, first)?;
         if oneline {
-            if !transition.is_empty() {
+            for transition in transitions {
                 push_graph_line(&mut text, &transition, "")?;
             }
         } else {
             for line in lines {
-                let prefix = if !transition.is_empty() { &transition } else { &body_prefix };
+                let transition = transitions.pop_front();
+                let prefix = match transition.as_deref() {
+                    Some(prefix) => prefix,
+                    None => &body_prefix,
+                };
                 push_graph_line(&mut text, prefix, line)?;
-                transition.clear();
+            }
+            for transition in transitions {
+                push_graph_line(&mut text, &transition, "")?;
             }
             if index + 1 < page.nodes.len() || page.has_more {
-                let following = if let Some(next) = page.nodes.get(index + 1) {
-                    visible_graph_parents(&repo, &next.parents, hidden_refs, filter)?.len()
+                let (following, new_lane) = if let Some(next) = page.nodes.get(index + 1) {
+                    (
+                        visible_graph_parents(&repo, &next.parents, hidden_refs, filter)?.len(),
+                        !lanes
+                            .iter()
+                            .any(|occupant| occupant.as_deref() == Some(next.sha.as_str())),
+                    )
                 } else {
-                    next_graph_parents
-                        .ok_or_else(|| invalid("graph page has no following commit"))?
+                    (
+                        next_graph_parents
+                            .ok_or_else(|| invalid("graph page has no following commit"))?,
+                        next_graph_new_lane
+                            .ok_or_else(|| invalid("graph page has no following lane"))?,
+                    )
                 };
-                let width = (lanes.len() * 2).max(2) + following.saturating_sub(1) * 2;
+                let width = (lanes.len() * 2 + usize::from(new_lane) * 2).max(2)
+                    + following.saturating_sub(1) * 2;
                 let padding = width.saturating_sub(stable.len());
                 let mut separator = stable.clone();
                 separator.extend(std::iter::repeat_n(' ', padding));
@@ -924,12 +969,12 @@ struct TextLaneStep {
     before_count: usize,
     expansion: usize,
     contraction: bool,
-    prior_diagonal_lane: Option<usize>,
+    contraction_target: Option<usize>,
+    contraction_right: bool,
 }
 
 fn advance_text_lanes(
     lanes: &mut Vec<Option<String>>,
-    diagonal_lane: &mut Option<usize>,
     sha: &str,
     parents: &[String],
 ) -> TextLaneStep {
@@ -945,19 +990,21 @@ fn advance_text_lanes(
         }
     };
     let before_count = lanes.len();
-    let prior_diagonal_lane = diagonal_lane.take();
     lanes[lane] = None;
     let mut contraction = false;
+    let mut contraction_target = None;
+    let mut contraction_right = false;
     if let Some(parent) = parents.first() {
-        if lanes.iter().any(|occupant| occupant.as_ref() == Some(parent)) {
+        if let Some(target) = lanes.iter().position(|occupant| occupant.as_ref() == Some(parent)) {
             lanes.remove(lane);
             contraction = true;
+            contraction_right = target > lane;
+            contraction_target = Some(if target > lane { target - 1 } else { target });
         } else {
             lanes[lane] = Some(parent.clone());
         }
     } else {
         lanes.remove(lane);
-        contraction = !lanes.is_empty();
     }
     let mut expansion = 0;
     for parent in parents.iter().skip(1) {
@@ -966,10 +1013,14 @@ fn advance_text_lanes(
             expansion += 1;
         }
     }
-    if contraction && lanes.len() > 1 {
-        *diagonal_lane = Some(lane.min(lanes.len() - 1));
+    TextLaneStep {
+        lane,
+        before_count,
+        expansion,
+        contraction,
+        contraction_target,
+        contraction_right,
     }
-    TextLaneStep { lane, before_count, expansion, contraction, prior_diagonal_lane }
 }
 
 fn visible_graph_parents(
@@ -991,11 +1042,10 @@ fn visible_graph_parents(
             true,
             1,
         )?;
-        if let Some(oid) = selected.first() {
-            let sha = oid.to_string();
-            if !visible.contains(&sha) {
-                visible.push(sha);
-            }
+        if selected.first().is_some_and(|oid| oid.to_string() == *parent)
+            && !visible.contains(parent)
+        {
+            visible.push(parent.clone());
         }
     }
     Ok(visible)
@@ -1254,6 +1304,9 @@ fn well_formed_commits(commits: &[String]) -> bool {
 
 impl PagePlan {
     fn for_position(walk: &LogWalk<'_>, position: &StreamedLogPosition) -> Result<Self, Error> {
+        if walk.filter.until.is_some() {
+            return Ok(Self::Replay);
+        }
         match (position.index, &position.walk, walk.graph) {
             (0, _, false) => {
                 let mut unique = HashSet::new();
@@ -1442,6 +1495,12 @@ impl<'a> DatedScan<'a> {
 
     fn visit(&mut self, oid: Oid, time: i64, parents: Vec<Oid>) -> Result<Scan, Error> {
         if self.seen.contains_key(&oid) {
+            self.queue.remove(&oid);
+            for parent in &parents {
+                if self.known.insert(*parent) {
+                    self.queue.push(*parent);
+                }
+            }
             return Ok(Scan::Continue);
         }
         if !self.queue.remove(&oid) {
@@ -1691,8 +1750,8 @@ fn rooted_cursor_fits_dated(dated: &DatedWalk) -> Result<bool, Error> {
         index: MAX_NODES,
         lanes: Vec::new(),
         text_lanes: Vec::new(),
-        diagonal_lane: None,
         next_graph_parents: None,
+        next_graph_new_lane: None,
         walk: Some(ResumeWalk::Dated(dated.clone())),
     };
     Ok(encoded_size(&position)? <= MAX_STREAMED_CURSOR_PAYLOAD_BYTES)
@@ -2310,8 +2369,8 @@ impl GraphPageStore {
                 index: 0,
                 lanes: Vec::new(),
                 text_lanes: Vec::new(),
-                diagonal_lane: None,
                 next_graph_parents: None,
+                next_graph_new_lane: None,
                 walk: None,
             };
             if self.desktop_sessions.len() >= self.limits.max_sessions {
@@ -2330,7 +2389,7 @@ impl GraphPageStore {
                 .ok_or_else(|| invalid("graph session disappeared"))?;
             (id, session, position)
         };
-        let repo = open_repository(session.snapshot.repository_id())?;
+        let repo = open_captured_repository(session.snapshot.repository_id(), PAGE_OPERATION)?;
         let starts = session
             .snapshot
             .tips()
@@ -2377,8 +2436,8 @@ impl GraphPageStore {
                 index: next_index,
                 lanes: body.lanes,
                 text_lanes: body.text_lanes,
-                diagonal_lane: body.diagonal_lane,
                 next_graph_parents: body.next_graph_parents,
+                next_graph_new_lane: body.next_graph_new_lane,
                 walk: body.walk,
             })
         } else {
@@ -2458,7 +2517,7 @@ impl GraphPageStore {
             filter,
             graph,
         )?;
-        let repo = open_repository(snapshot.repository_id())?;
+        let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
         let cursor_key = streamed_cursor_key(&repo)?;
         let position = if let Some(cursor) = &request.cursor {
             if cursor.snapshot_id != id {
@@ -2470,8 +2529,8 @@ impl GraphPageStore {
                 index: 0,
                 lanes: Vec::new(),
                 text_lanes: Vec::new(),
-                diagonal_lane: None,
                 next_graph_parents: None,
+                next_graph_new_lane: None,
                 walk: None,
             }
         };
@@ -2486,8 +2545,8 @@ impl GraphPageStore {
             layout,
             lanes,
             text_lanes,
-            diagonal_lane,
             next_graph_parents,
+            next_graph_new_lane,
             opening_rails,
             truncated,
             has_more,
@@ -2526,8 +2585,8 @@ impl GraphPageStore {
                     index: next,
                     lanes,
                     text_lanes,
-                    diagonal_lane,
                     next_graph_parents,
+                    next_graph_new_lane,
                     walk: resume,
                 },
                 &cursor_key,
@@ -2735,12 +2794,11 @@ impl GraphPageStore {
         let truncated = end < available || object_truncated;
         nodes.truncate(end);
         let mut text_lanes = position.text_lanes.clone();
-        let mut diagonal_lane = position.diagonal_lane;
         if walk.graph {
             for node in &nodes {
                 let parents =
                     visible_graph_parents(walk.repo, &node.parents, walk.hidden, walk.filter)?;
-                advance_text_lanes(&mut text_lanes, &mut diagonal_lane, &node.sha, &parents);
+                advance_text_lanes(&mut text_lanes, &node.sha, &parents);
             }
         }
         let has_more = end > 0 && end < oids.len();
@@ -2750,6 +2808,13 @@ impl GraphPageStore {
                 walk.repo.find_commit(*next_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             let parents = next_commit.parent_ids().map(|oid| oid.to_string()).collect::<Vec<_>>();
             Some(visible_graph_parents(walk.repo, &parents, walk.hidden, walk.filter)?.len())
+        } else {
+            None
+        };
+        let next_graph_new_lane = if walk.graph && has_more {
+            let next_oid = oids.get(end).ok_or_else(|| invalid("log page has no next commit"))?;
+            let next_sha = next_oid.to_string();
+            Some(!text_lanes.iter().any(|occupant| occupant.as_deref() == Some(next_sha.as_str())))
         } else {
             None
         };
@@ -2788,8 +2853,8 @@ impl GraphPageStore {
             layout,
             lanes,
             text_lanes,
-            diagonal_lane,
             next_graph_parents,
+            next_graph_new_lane,
             opening_rails,
             truncated,
             has_more,
@@ -2828,7 +2893,7 @@ impl GraphPageStore {
             format!("{:016x}{:016x}", token_hash(&secret, sequence), token_hash(&secret, !sequence))
         };
         let portable_key = if self.portable {
-            let repo = open_repository(session.snapshot.repository_id())?;
+            let repo = open_captured_repository(session.snapshot.repository_id(), PAGE_OPERATION)?;
             Some(streamed_cursor_key(&repo)?)
         } else {
             None
@@ -2991,6 +3056,9 @@ impl GraphPageStore {
             if end.is_none_or(|known| edge.parent_row > known) {
                 *end = Some(edge.parent_row);
             }
+        }
+        if session.log_graph && session.prior_graph_branch.get(start) == Some(&true) {
+            opening_rails.resize(opening_rails.len().max(CARRIED_GRAPH_RAILS), None);
         }
         let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&opening_rails)?;
         while end < desired_end {
@@ -3282,7 +3350,7 @@ fn decode_streamed_position(
         || index == 0
         || state.lanes.len() > MAX_SEED_TIPS
         || state.text_lanes.len() > MAX_SEED_TIPS
-        || state.diagonal_lane.is_some_and(|lane| lane >= state.text_lanes.len())
+        || state.next_graph_parents.is_some() != state.next_graph_new_lane.is_some()
         || state.lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
         || state.text_lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
         || state.walk.as_ref().is_some_and(|walk| !walk.is_well_formed())

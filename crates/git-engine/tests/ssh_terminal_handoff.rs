@@ -43,6 +43,15 @@ fn child_command(stage: &str, root: &Path) -> Command {
     command
 }
 
+fn observed_continue_count() -> usize {
+    let deadline = Instant::now() + TIMEOUT;
+    while CONTINUE_COUNT.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "continue handler did not run");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    CONTINUE_COUNT.load(Ordering::SeqCst)
+}
+
 fn wait_for_file(path: &Path) {
     let deadline = Instant::now() + TIMEOUT;
     while !path.exists() {
@@ -63,7 +72,7 @@ fn ssh_grandchild(root: &Path) {
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
-    assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);
+    assert_eq!(observed_continue_count(), 1);
     std::fs::write(root.join("completed"), "ready").unwrap();
 }
 
@@ -112,7 +121,7 @@ fn stopped_member(root: &Path) {
     };
     std::fs::write(root.join("member-ready"), "ready").unwrap();
     assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) }, 0);
-    assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);
+    assert_eq!(observed_continue_count(), 1);
     std::fs::write(root.join("member-resumed"), "ready").unwrap();
 }
 

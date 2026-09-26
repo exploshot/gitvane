@@ -391,7 +391,7 @@ async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors(
         assert_eq!(errors.len(), 9);
         for (name, error) in errors {
             assert_eq!(error, opaque, "{name} disclosed an ungranted path or reached the engine");
-            assert_eq!(serde_json::to_value(error).unwrap()["code"], "repo");
+            assert_eq!(serde_json::to_value(error).unwrap()["code"], "repository_not_in_session");
         }
     }
     let identity = repository_identity_from_directory(&path).unwrap();

@@ -1,4 +1,4 @@
-use git2::{build::CheckoutBuilder, Repository, RepositoryState};
+use git2::{build::CheckoutBuilder, Index, Repository, RepositoryState};
 use git_engine::{get_merge_conflicts, start_merge, MergeStatus};
 use std::path::Path;
 
@@ -7,6 +7,12 @@ const BRANCH: &str = "theirs";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
+
+fn refreshed_index(repo: &Repository) -> Index {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index
+}
 
 fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     let workdir = repo.workdir().unwrap();
@@ -74,7 +80,7 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
         let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
         assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
         assert_eq!(outcome.structurally_resolved_paths, vec![path.to_owned()], "{path}");
-        assert!(!repo.index().unwrap().has_conflicts(), "{path}");
+        assert!(!refreshed_index(&repo).has_conflicts(), "{path}");
         assert_eq!(std::fs::read(directory.path().join(path)).unwrap(), expected, "{path}");
     }
 }
@@ -84,7 +90,7 @@ fn independent_functions_resolve_only_when_enabled() {
     let (enabled_dir, enabled) = scenario("rs_adjacent_functions", true);
     let outcome = start_merge(enabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Paused));
-    assert!(!enabled.index().unwrap().has_conflicts());
+    assert!(!refreshed_index(&enabled).has_conflicts());
     let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(CORPUS)
         .join("rs_adjacent_functions/expected.rs");
@@ -97,7 +103,7 @@ fn independent_functions_resolve_only_when_enabled() {
     let (disabled_dir, disabled) = scenario("rs_adjacent_functions", false);
     let outcome = start_merge(disabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
-    assert!(disabled.index().unwrap().has_conflicts());
+    assert!(refreshed_index(&disabled).has_conflicts());
     let (stock_dir, stock) = scenario("rs_adjacent_functions", false);
     let result = std::process::Command::new("git")
         .arg("-C")
@@ -106,15 +112,16 @@ fn independent_functions_resolve_only_when_enabled() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    let gv_stages = disabled
-        .index()
-        .unwrap()
+    let gv_stages = refreshed_index(&disabled)
         .conflicts()
         .unwrap()
         .map(|entry| entry.unwrap())
         .collect::<Vec<_>>();
-    let stock_stages =
-        stock.index().unwrap().conflicts().unwrap().map(|entry| entry.unwrap()).collect::<Vec<_>>();
+    let stock_stages = refreshed_index(&stock)
+        .conflicts()
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(gv_stages.len(), 1);
     assert_eq!(stock_stages.len(), 1);
     assert_eq!(
@@ -136,7 +143,7 @@ fn same_entity_edit_remains_conflicted() {
     let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert_eq!(get_merge_conflicts(directory.path().to_str().unwrap()).unwrap().len(), 1);
-    assert!(repo.index().unwrap().has_conflicts());
+    assert!(refreshed_index(&repo).has_conflicts());
 }
 
 #[test]
@@ -155,7 +162,7 @@ fn oversized_file_remains_conflicted() {
         scenario_contents(&source("base"), &source("ours"), &source("theirs"), true);
     let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
-    assert!(repo.index().unwrap().has_conflicts());
+    assert!(refreshed_index(&repo).has_conflicts());
 }
 
 #[test]
@@ -172,5 +179,5 @@ fn unparsable_file_remains_conflicted() {
     repo.commit(Some("HEAD"), &signature, &signature, "broken", &tree, &[&parent]).unwrap();
     let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
-    assert!(repo.index().unwrap().has_conflicts());
+    assert!(refreshed_index(&repo).has_conflicts());
 }

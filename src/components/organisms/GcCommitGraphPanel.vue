@@ -47,12 +47,14 @@ import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
+const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
 const shell = useShellStore()
 const remoteConnections = useRemoteConnectionsStore()
@@ -172,12 +174,14 @@ async function openGraphWorktree(request: { path: string; repositoryKey: string 
   if (refActionPending.value || repositoryKey === null || request.repositoryKey !== repositoryKey || request.contextKey !== refContextKey.value) return
   if (request.path === repositoryKey || !store.worktreeRows.some(row => row.worktree.path === request.path)) return
   const epoch = refScopeEpoch
+  const tabId = store.activeTabId
+  const ownsOpenTab = () => epoch === refScopeEpoch && tabId !== null && workspace.tabFor(tabId)?.repoPath === repositoryKey
   refOperationPending.value = true
   try {
     const failure = await navigation.openWorktree(repositoryKey, request.path)
-    if (failure !== null && epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
+    if (failure !== null && ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
   } catch (reason: unknown) {
-    if (epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
+    if (ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }

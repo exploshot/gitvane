@@ -13,6 +13,8 @@ import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { useRebaseStore } from '@/stores/rebase'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { ConsequenceBlocker, OperationConsequence, RebasePlan, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -236,6 +238,27 @@ describe('graph ref actions', () => {
     const request = { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: candidate.fullName, worktreePath: null }
     return { store, wrapper, list, request, candidate }
   }
+
+  it('does not show a pending worktree refusal after its tab closes', async () => {
+    const { store, wrapper } = await ready()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(REPO_PATH)
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, loadState: 'ready', worktreeLoadState: 'ready', status,
+      worktreeRows: [{ worktree: { path: '/linked', branchName: 'candidate', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }, state: null, error: null }] })
+    await nextTick()
+    const list = wrapper.getComponent({ name: INDEXED_NAME })
+    let finish!: (failure: { code: string; message: string }) => void
+    navigation.openWorktree.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+
+    list.vm.$emit('openWorktree', { path: '/linked', repositoryKey: REPO_PATH, contextKey: list.props('contextKey') })
+    expect(navigation.openWorktree).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+    workspace.closeTab(tabId)
+    finish({ code: 'repository_not_in_session', message: 'Repository is not open in this session.' })
+    await flushPromises()
+
+    expect(useToastStore().items).toHaveLength(0)
+  })
 
   it('switches an explicitly requested live ref using the existing guarded action', async () => {
     const { store, wrapper, list, request, candidate } = await ready()

@@ -29,10 +29,16 @@ export function useOpenRepository() {
         error.value = REPOSITORY_COPY.invalidSelection
         return
       }
-      const selectedPath = canonicalRepositoryPath(endpoint.path)
-      if (expectedPath !== undefined && selectedPath !== canonicalRepositoryPath(expectedPath)) {
-        error.value = REPOSITORY_COPY.grantPathMismatch
-        return
+      if (expectedPath !== undefined) {
+        const resolved = await commands.canonicalizeRepositoryPath(expectedPath)
+        if (resolved.status === 'error') {
+          error.value = resolved.error.message
+          return
+        }
+        if (canonicalRepositoryPath(endpoint.path) !== canonicalRepositoryPath(resolved.data)) {
+          error.value = REPOSITORY_COPY.grantPathMismatch
+          return
+        }
       }
       await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
     } catch (reason: unknown) {

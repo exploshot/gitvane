@@ -5,9 +5,9 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositoryEndpoint, Result, IpcError } from '@/types/generated/bindings'
 
-const { openRepository } = vi.hoisted(() => ({ openRepository: vi.fn() }))
+const { openRepository, canonicalizeRepositoryPath } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn() }))
 
-vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath } }))
 
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -21,6 +21,7 @@ function ok(data: RepositoryEndpoint | null): Result<RepositoryEndpoint | null, 
 beforeEach(() => {
   setActivePinia(createPinia())
   openRepository.mockReset()
+  canonicalizeRepositoryPath.mockReset()
 })
 
 afterEach(() => {
@@ -28,6 +29,34 @@ afterEach(() => {
 })
 
 describe('useOpenRepository', () => {
+  it.each([
+    ['/repositories/link', '/repositories/actual'],
+    ['/repositories/other/../actual', '/repositories/actual'],
+  ])('recovers a blocked tab through its canonical selection for %s', async (expectedPath, selectedPath) => {
+    openRepository.mockResolvedValue(ok({ kind: 'local', path: selectedPath }))
+    canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: selectedPath })
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const picker = useOpenRepository()
+
+    await picker.openRepository(expectedPath)
+
+    expect(canonicalizeRepositoryPath).toHaveBeenCalledWith(expectedPath)
+    expect(load).toHaveBeenCalledWith(expectedPath, useWorkspaceStore().repositoryTabFor(expectedPath)?.id)
+    expect(picker.error.value).toBeNull()
+  })
+
+  it('rejects a selection whose filesystem identity differs from the blocked tab', async () => {
+    openRepository.mockResolvedValue(ok({ kind: 'local', path: '/repositories/other' }))
+    canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: '/repositories/expected' })
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const picker = useOpenRepository()
+
+    await picker.openRepository('/repositories/expected')
+
+    expect(load).not.toHaveBeenCalled()
+    expect(picker.error.value).toBe(REPOSITORY_COPY.grantPathMismatch)
+  })
+
   it('loads the exact selected local endpoint path and opens the repository view', async () => {
     const path = '/repositories/selected repo '
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))

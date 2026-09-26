@@ -1493,21 +1493,41 @@ fn read_matching_graph_parents(
             continue;
         }
         for parent in parents {
-            match resolved.get(parent) {
-                Some(None) => {
-                    for (word_index, word) in mask.iter().enumerate() {
-                        let mut bits = *word;
-                        while bits != 0 {
-                            let bit = bits.trailing_zeros() as usize;
-                            root_cutoffs[word_index * usize::BITS as usize + bit].insert(*parent);
-                            bits &= bits - 1;
-                        }
+            let dominated = unique_matches.get(parent).copied().flatten();
+            let mut inherited = vec![0; mask_words];
+            for (word_index, word) in mask.iter().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    let root_index = word_index * usize::BITS as usize + bit;
+                    let dominated_by_root = dominated.is_some_and(|candidate| {
+                        selected.get(&uncertain_ids[root_index]).copied().flatten().is_some_and(
+                            |winner| {
+                                winner != candidate
+                                    && graph_record_reaches(
+                                        winner,
+                                        candidate,
+                                        &records,
+                                        &mut relations,
+                                        &mut relation_visits,
+                                    ) == Some(true)
+                            },
+                        )
+                    });
+                    if dominated_by_root || resolved.get(parent) == Some(&None) {
+                        root_cutoffs[root_index].insert(*parent);
+                    } else {
+                        inherited[word_index] |= 1 << bit;
                     }
+                    bits &= bits - 1;
                 }
+            }
+            match resolved.get(parent) {
+                Some(None) => {}
                 Some(Some(_)) => {
-                    let inherited =
+                    let parent_mask =
                         root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                    for (target, source) in inherited.iter_mut().zip(&mask) {
+                    for (target, source) in parent_mask.iter_mut().zip(&inherited) {
                         *target |= source;
                     }
                 }

@@ -4588,13 +4588,40 @@ fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
 #[cfg(unix)]
 #[test]
 fn ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_UNMATCHED_CHAIN_WORKER", BOB);
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_roots_exclude_the_shared_matching_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "ambiguous_matching_chain_worker", "--nocapture"])
+        .env("GV_MATCHING_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_matching_chain_worker() {
+    ambiguous_shared_chain_worker("GV_MATCHING_CHAIN_WORKER", ALICE);
+}
+
+#[cfg(unix)]
+fn ambiguous_shared_chain_worker(worker: &str, base_author: &str) {
     use std::os::unix::fs::PermissionsExt;
 
-    if std::env::var("GV_UNMATCHED_CHAIN_WORKER").as_deref() != Ok("1") {
+    if std::env::var(worker).as_deref() != Ok("1") {
         return;
     }
     let fixture = Fixture::new();
-    let base = fixture.commit_as(0, &[], "unmatched base", BOB);
+    let base = fixture.commit_as(0, &[], "shared base", base_author);
     let mut chain_tip = base;
     for index in 0..CONVERGED_FILTERED_CHAIN {
         chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);

@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use git2::{
-    build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorCode, Repository,
+    build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorClass, ErrorCode,
+    Repository,
 };
 use shared_errors::Error;
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
@@ -156,9 +157,19 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             detail: UNMERGED_BRANCH.into(),
         });
     }
-    branch.delete().map_err(|err| Error::BranchMutationRefused {
-        branch_name: request.branch_name.clone(),
-        detail: err.message().to_owned(),
+    branch.delete().map_err(|err| {
+        let linked_worktree_refusal = format!(
+            "Cannot delete branch '{LOCAL_BRANCH_REF_PREFIX}{}' as it is the current HEAD of a linked repository.",
+            request.branch_name
+        );
+        if err.class() == ErrorClass::Reference && err.message() == linked_worktree_refusal {
+            Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: err.message().to_owned(),
+            }
+        } else {
+            git_err(DELETE, err)
+        }
     })
 }
 

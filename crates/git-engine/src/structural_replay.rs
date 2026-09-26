@@ -1,8 +1,11 @@
 use git2::{ErrorCode, Index, IndexEntry, Oid, Repository};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::repository::git_err;
 use crate::structural_helper::{resolve_structurally, StructuralBlobs, StructuralResolution};
+use crate::structural_identity::{index_triplet, EntityKey, RegionIndex};
+use crate::structural_parse::{parse_structural_triplet, StructuralParseOutcome};
 
 const OPERATION: &str = "stack_restack_structural";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
@@ -10,6 +13,9 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const NON_UTF8_PATH: &str = "structural conflict path is not valid UTF-8";
 const STRUCTURAL_FILE_TOO_LARGE: &str = "structural result exceeds index entry size";
 const STRUCTURAL_INDEX_INCOMPLETE: &str = "structural result left unresolved index entries";
+const STRUCTURAL_ENTITY_ANALYSIS_FAILED: &str =
+    "structural result could not be inspected for dropped entities";
+const ENTITY_NAME_SEPARATOR: &str = "::";
 const MAX_STRUCTURAL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_STRUCTURAL_STEP_BYTES: usize = 32 * 1024 * 1024;
 
@@ -22,8 +28,98 @@ pub(crate) fn enabled(repository: &Repository) -> Result<bool> {
     }
 }
 
-pub(crate) fn attempt(repository: &Repository, index: &mut Index) -> Result<Option<Oid>> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedEntity {
+    pub entity_kind: String,
+    pub qualified_name: String,
+    pub file_path: String,
+    pub content_sha256: String,
+    pub dropped_text: String,
+}
+
+pub(crate) struct StructuralReplayOutcome {
+    pub tree: Oid,
+    pub dropped_entities: Vec<DroppedEntity>,
+}
+
+fn entity_text<'a>(
+    source: &'a [u8],
+    index: &RegionIndex,
+    base: &RegionIndex,
+    key: &EntityKey,
+) -> Result<Option<&'a [u8]>> {
+    let Some(region) = index.entity(key, base)? else {
+        return Ok(None);
+    };
+    source
+        .get(region.byte_span().range())
+        .map(Some)
+        .ok_or_else(|| Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() })
+}
+
+pub fn inspect_dropped_entities(
+    path: &str,
+    base: &[u8],
+    ours: &[u8],
+    theirs: &[u8],
+    resolved: &[u8],
+) -> Result<Vec<DroppedEntity>> {
+    let StructuralParseOutcome::Parsed(original) =
+        parse_structural_triplet(path, base, ours, theirs)?
+    else {
+        return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
+    };
+    let StructuralParseOutcome::Parsed(result) =
+        parse_structural_triplet(path, base, ours, resolved)?
+    else {
+        return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
+    };
+    let originals = index_triplet(path, &original)?;
+    let results = index_triplet(path, &result)?;
+    let mut dropped = Vec::new();
+    for region in originals.ours().entity_regions(originals.base())? {
+        let Some(key) = region.entity_key() else {
+            continue;
+        };
+        let Some(upstream_text) = ours.get(region.byte_span().range()) else {
+            return Err(Error::Validation {
+                reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+            });
+        };
+        let base_text = entity_text(base, originals.base(), originals.base(), key)?;
+        let result_text = entity_text(resolved, results.theirs(), results.base(), key)?;
+        if base_text == Some(upstream_text) || result_text == Some(upstream_text) {
+            continue;
+        }
+        let dropped_text = std::str::from_utf8(upstream_text)
+            .map_err(|_| Error::Validation {
+                reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+            })?
+            .to_string();
+        let qualified_name = key
+            .scope()
+            .iter()
+            .map(|segment| segment.name())
+            .chain(std::iter::once(key.name()))
+            .collect::<Vec<_>>()
+            .join(ENTITY_NAME_SEPARATOR);
+        dropped.push(DroppedEntity {
+            entity_kind: key.kind().to_string(),
+            qualified_name,
+            file_path: path.to_string(),
+            content_sha256: format!("{:x}", Sha256::digest(upstream_text)),
+            dropped_text,
+        });
+    }
+    Ok(dropped)
+}
+
+pub(crate) fn attempt(
+    repository: &Repository,
+    index: &mut Index,
+) -> Result<Option<StructuralReplayOutcome>> {
     let mut replacements: Vec<(Vec<u8>, IndexEntry, Vec<u8>)> = Vec::new();
+    let mut dropped = Vec::new();
     let mut source_bytes = 0usize;
     for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
         let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
@@ -76,6 +172,13 @@ pub(crate) fn attempt(repository: &Repository, index: &mut Index) -> Result<Opti
                         reason: STRUCTURAL_FILE_TOO_LARGE.to_string(),
                     });
                 }
+                dropped.extend(inspect_dropped_entities(
+                    path,
+                    base.content(),
+                    our_blob.content(),
+                    their_blob.content(),
+                    &bytes,
+                )?);
                 replacements.push((ours.path.clone(), ours, bytes));
             }
             StructuralResolution::Declined(_) => return Ok(None),
@@ -102,7 +205,7 @@ pub(crate) fn attempt(repository: &Repository, index: &mut Index) -> Result<Opti
         return Err(Error::Validation { reason: STRUCTURAL_INDEX_INCOMPLETE.to_string() });
     }
     let tree = index.write_tree_to(repository).map_err(|error| git_err(OPERATION, error))?;
-    Ok(Some(tree))
+    Ok(Some(StructuralReplayOutcome { tree, dropped_entities: dropped }))
 }
 
 fn safe_path(path: &str) -> bool {

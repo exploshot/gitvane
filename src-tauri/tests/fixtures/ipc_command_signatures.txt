@@ -195,6 +195,8 @@ async grantRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Res
 async revokeRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<boolean, IpcError>> {
 async listRemoteDeploymentConsent() : Promise<Result<RemoteDeploymentConsentList, IpcError>> {
 async listStacksForRepository(repoPath: string) : Promise<Result<Stack[], IpcError>> {
+async listDroppedEntityChanges(repoPath: string, stackId: string) : Promise<Result<DroppedEntityChange[], IpcError>> {
+async markDroppedEntityChangeReviewed(repoPath: string, stackId: string, id: number) : Promise<Result<boolean, IpcError>> {
 async getStack(repoPath: string, stackId: string) : Promise<Result<Stack, IpcError>> {
 async previewStackRestack(repoPath: string, stack: Stack) : Promise<Result<StackPreview, IpcError>> {
 async applyStackRestack(repoPath: string, stack: Stack, preview: StackPreview, job: JobId) : Promise<Result<StackOperation, IpcError>> {

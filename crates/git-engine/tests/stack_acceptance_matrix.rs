@@ -307,6 +307,28 @@ struct MatrixJournal {
 }
 
 impl StackOperationJournal for MatrixJournal {
+    fn commit_dropped_entities(&mut self, _: &shared_types::StackOperationId) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn record_dropped_entities(
+        &mut self,
+        _: &shared_types::StackId,
+        _: &shared_types::StackOperationId,
+        _: i64,
+        _: &[git_engine::RestackDroppedEntity],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn delete_dropped_entities(
+        &mut self,
+        _: &shared_types::StackOperationId,
+        _: Option<&str>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn load_resolution(&self, _: &StackResolutionKey) -> Result<Option<String>, Error> {
         Ok(None)
     }

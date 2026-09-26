@@ -16,6 +16,7 @@ use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
     ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
+use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::{
@@ -24,6 +25,7 @@ use crate::secure_fs::{
 use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
+use crate::sql::dropped_entity_change;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
@@ -334,6 +336,82 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    pub async fn insert_dropped_entity_changes(
+        &self,
+        records: Vec<NewDroppedEntityChange>,
+    ) -> Result<()> {
+        self.call(move |connection| dropped_entity_change::insert(connection, &records)).await
+    }
+
+    pub async fn commit_dropped_entity_changes_for_operation(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
+        })
+        .await
+    }
+
+    pub async fn delete_dropped_entity_changes_for_operation(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
+        })
+        .await
+    }
+
+    pub async fn delete_dropped_entity_changes_for_branch(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+        branch_name: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::delete_branch(
+                connection,
+                &repository_identity,
+                &operation_id,
+                &branch_name,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_dropped_entity_changes(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+    ) -> Result<Vec<DroppedEntityChange>> {
+        self.call(move |connection| {
+            dropped_entity_change::list(connection, &repository_identity, &stack_id)
+        })
+        .await
+    }
+
+    pub async fn mark_dropped_entity_change_reviewed(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+        id: i64,
+        reviewed_at_unix_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            dropped_entity_change::mark_reviewed(
+                connection,
+                &repository_identity,
+                &stack_id,
+                id,
+                reviewed_at_unix_ms,
+            )
+        })
+        .await
+    }
+
     pub async fn load_stack_resolution(
         &self,
         repository_identity: String,

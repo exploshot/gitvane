@@ -2,6 +2,7 @@ mod backup;
 pub mod conditional_validators;
 mod connection;
 mod db_models;
+mod dropped_entity_change;
 pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;

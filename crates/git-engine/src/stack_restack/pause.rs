@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CherrypickOptions, ErrorCode, Oid, Repository, WorktreeAddOptions, WorktreePruneOptions,
+    CherrypickOptions, ErrorCode, ObjectType, Oid, Repository, WorktreeAddOptions,
+    WorktreePruneOptions,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
@@ -21,9 +22,14 @@ use super::replay::{
     FIRST_PARENT,
 };
 use super::synthetic_anchor::Anchors;
-use super::{validate_stack_resolution_oid, StackOperationJournal, StackResolutionKey};
+use super::{
+    record_dropped_entities, validate_stack_resolution_oid, StackOperationJournal,
+    StackResolutionKey,
+};
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
+use crate::structural_parse::{parse_structural_triplet, StructuralParseOutcome};
+use crate::structural_replay::{inspect_dropped_entities, DroppedEntity};
 
 const OPERATION: &str = "stack_restack_pause";
 const PAUSE_NAME_PREFIX: &str = "ngg-restack-";
@@ -38,6 +44,85 @@ const PAUSE_SECONDARY_MISMATCH: &str =
     "paused secondary tip does not match the join shape of the branch being restacked";
 const CACHED_TREE_MISMATCH: &str = "recorded resolution checkout did not reproduce its tree";
 const SINGLE_MERGE_BASE: usize = 1;
+const NON_MERGE_MAINLINE: u32 = 0;
+
+fn dropped_from_resolution(
+    repository: &Repository,
+    line: &RestackLine,
+    picked: Oid,
+    base: Oid,
+    secondary_tip: Option<Oid>,
+    resolved_tree: Oid,
+) -> Result<Vec<DroppedEntity>, Error> {
+    let picked_commit =
+        repository.find_commit(picked).map_err(|error| git_err(OPERATION, error))?;
+    let base_commit = repository.find_commit(base).map_err(|error| git_err(OPERATION, error))?;
+    let index = if is_join_merge(line, &picked_commit) {
+        let secondary = secondary_tip.ok_or_else(join_tip_missing)?;
+        let secondary_commit =
+            repository.find_commit(secondary).map_err(|error| git_err(OPERATION, error))?;
+        repository
+            .merge_commits(&base_commit, &secondary_commit, None)
+            .map_err(|error| git_err(OPERATION, error))?
+    } else {
+        repository
+            .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
+            .map_err(|error| git_err(OPERATION, error))?
+    };
+    let resolved =
+        repository.find_tree(resolved_tree).map_err(|error| git_err(OPERATION, error))?;
+    let mut dropped = Vec::new();
+    for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
+        let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
+        let (Some(ancestor), Some(ours), Some(theirs)) =
+            (conflict.ancestor, conflict.our, conflict.their)
+        else {
+            continue;
+        };
+        if ancestor.path != ours.path || ours.path != theirs.path {
+            continue;
+        }
+        let Ok(path) = std::str::from_utf8(&ours.path) else {
+            continue;
+        };
+        let resolved_oid = match resolved.get_path(Path::new(path)) {
+            Ok(entry) if entry.kind() == Some(ObjectType::Blob) => Some(entry.id()),
+            Ok(_) => continue,
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        let base_blob =
+            repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
+        let our_blob = repository.find_blob(ours.id).map_err(|error| git_err(OPERATION, error))?;
+        let their_blob =
+            repository.find_blob(theirs.id).map_err(|error| git_err(OPERATION, error))?;
+        let result_blob = match resolved_oid {
+            Some(oid) => {
+                Some(repository.find_blob(oid).map_err(|error| git_err(OPERATION, error))?)
+            }
+            None => None,
+        };
+        let result_bytes = result_blob.as_ref().map_or(&b""[..], |blob| blob.content());
+        let inputs = (path, base_blob.content(), our_blob.content(), their_blob.content());
+        if !matches!(
+            parse_structural_triplet(inputs.0, inputs.1, inputs.2, inputs.3)?,
+            StructuralParseOutcome::Parsed(_)
+        ) || !matches!(
+            parse_structural_triplet(inputs.0, inputs.1, inputs.2, result_bytes)?,
+            StructuralParseOutcome::Parsed(_)
+        ) {
+            continue;
+        }
+        dropped.extend(inspect_dropped_entities(
+            inputs.0,
+            inputs.1,
+            inputs.2,
+            inputs.3,
+            result_bytes,
+        )?);
+    }
+    Ok(dropped)
+}
 
 pub(super) struct PauseSite {
     name: String,
@@ -311,6 +396,10 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     } else {
         commit_like(repository, &picked_commit, tree, &parent)?
     };
+    if matches!(reason, StackPauseReason::Conflict | StackPauseReason::JoinTreeDiverged) {
+        let dropped = dropped_from_resolution(repository, line, picked, base, secondary_tip, tree)?;
+        record_dropped_entities(&line.branch_name, base, resolved, dropped);
+    }
     let commits = line_commits(repository, lines, line)?;
     let position = commits
         .iter()

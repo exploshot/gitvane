@@ -109,6 +109,7 @@ const GET_STACK_OPERATION_COMMAND: &str = "get_stack_operation";
 const CONTINUE_STACK_RESTACK_COMMAND: &str = "continue_stack_restack";
 const SKIP_STACK_RESTACK_COMMAND: &str = "skip_stack_restack_node";
 const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
+
 const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
 const REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND: &str = "refresh_stack_restore_checkouts";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
@@ -357,6 +358,31 @@ impl<'s> CompletingRestackJournal<'s> {
 }
 
 impl git_engine::StackOperationJournal for CompletingRestackJournal<'_> {
+    fn record_dropped_entities(
+        &mut self,
+        stack_id: &StackId,
+        operation_id: &StackOperationId,
+        recorded_at_unix_ms: i64,
+        entities: &[git_engine::RestackDroppedEntity],
+    ) -> shared_errors::Result<()> {
+        self.inner.record_dropped_entities(stack_id, operation_id, recorded_at_unix_ms, entities)
+    }
+
+    fn commit_dropped_entities(
+        &mut self,
+        operation_id: &StackOperationId,
+    ) -> shared_errors::Result<()> {
+        self.inner.commit_dropped_entities(operation_id)
+    }
+
+    fn delete_dropped_entities(
+        &mut self,
+        operation_id: &StackOperationId,
+        branch_name: Option<&str>,
+    ) -> shared_errors::Result<()> {
+        self.inner.delete_dropped_entities(operation_id, branch_name)
+    }
+
     fn load_resolution(
         &self,
         key: &git_engine::StackResolutionKey,
@@ -617,14 +643,15 @@ pub fn apply_stack_restack_impl(
     };
     let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     let boundary = NodeBoundaryCancellation { job_context, source: cancellation };
-    match git_engine::apply_restack(
+    let result = git_engine::apply_restack_with_drops(
         context,
         &operation_id,
         &validated,
         &preview,
         &boundary,
         &mut journal,
-    ) {
+    );
+    match result.operation {
         Err(error) if restack_cancelled(&error) => {
             job_context.complete_safe_point_cancellation()?;
             Err(error)
@@ -640,7 +667,7 @@ pub fn apply_stack_restack_impl(
             }
             Ok(operation)
         }
-        outcome => outcome,
+        Err(error) => Err(error),
     }
 }
 
@@ -680,8 +707,14 @@ pub fn continue_stack_restack_impl(
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
     let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-    let outcome =
-        git_engine::continue_restack(context, &validated, &operation, &branch_name, &mut journal)?;
+    let result = git_engine::continue_restack_with_drops(
+        context,
+        &validated,
+        &operation,
+        &branch_name,
+        &mut journal,
+    );
+    let outcome = result.operation?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {
@@ -726,8 +759,14 @@ pub fn skip_stack_restack_node_impl(
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
     let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-    let outcome =
-        git_engine::skip_restack_node(context, &validated, &operation, &branch_name, &mut journal)?;
+    let result = git_engine::skip_restack_node_with_drops(
+        context,
+        &validated,
+        &operation,
+        &branch_name,
+        &mut journal,
+    );
+    let outcome = result.operation?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {

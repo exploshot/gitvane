@@ -2,6 +2,26 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    dropped_entity_change (id) {
+        id -> BigInt,
+        repository_identity -> Text,
+        stack_id -> Text,
+        operation_id -> Text,
+        branch_name -> Text,
+        entity_kind -> Text,
+        qualified_name -> Text,
+        file_path -> Text,
+        trunk_commit_oid -> Text,
+        resolved_commit_oid -> Text,
+        content_sha256 -> Text,
+        dropped_text -> Text,
+        state -> Text,
+        recorded_at_unix_ms -> BigInt,
+        reviewed_at_unix_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
     local_check_definitions (repository_identity, name) {
         repository_identity -> Text,
         name -> Text,
@@ -615,6 +635,7 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    dropped_entity_change,
     stack_recorded_resolution,
     local_check_definitions,
     local_check_runs,

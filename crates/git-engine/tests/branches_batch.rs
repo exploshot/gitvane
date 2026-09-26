@@ -4,10 +4,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git_engine::list_branches;
 use git2::{Commit, Repository};
+use git_engine::list_branches;
+use syn::visit::Visit;
+use syn::{ExprMethodCall, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
+const DISTINCT_LOCAL_TIPS: usize = 65;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
@@ -136,4 +139,73 @@ fn listing_stops_at_shared_history_with_missing_deep_ancestor() {
     let ahead = branches.iter().find(|branch| branch.name == "ahead").expect("ahead branch");
     assert_eq!((equal.ahead, equal.behind), (0, 0));
     assert_eq!((ahead.ahead, ahead.behind), (1, 0));
+}
+
+#[test]
+fn batch_counts_distinct_tips_across_mask_words() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let remote = fixture.commit("remote", &[&base]);
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", remote.id(), false, "test upstream")
+        .expect("remote branch must be created");
+
+    for index in 0..DISTINCT_LOCAL_TIPS {
+        let commit = fixture.commit(&format!("local-{index}"), &[&base]);
+        fixture.tracked_branch(&format!("local-{index}"), &commit);
+    }
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    let tracked: Vec<_> = branches
+        .iter()
+        .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
+        .collect();
+    assert_eq!(tracked.len(), DISTINCT_LOCAL_TIPS);
+    for branch in tracked {
+        assert_eq!((branch.ahead, branch.behind), (1, 1), "{}", branch.name);
+    }
+}
+
+#[derive(Default)]
+struct CountCalls {
+    walks: usize,
+    pair_walks: usize,
+}
+
+impl<'ast> Visit<'ast> for CountCalls {
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        match call.method.to_string().as_str() {
+            "revwalk" => self.walks += 1,
+            "graph_ahead_behind" => self.pair_walks += 1,
+            _ => {}
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+#[test]
+fn branch_counts_use_one_walk_for_all_distinct_tips() {
+    let source = include_str!("../src/branches.rs");
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let mut calls = CountCalls::default();
+    calls.visit_file(&file);
+    assert_eq!(calls.pair_walks, 0);
+    let functions: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(function) if function.sig.ident == "batched_ahead_behind" => Some(function),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(functions.len(), 1);
+    let mut batch_calls = CountCalls::default();
+    batch_calls.visit_block(&functions[0].block);
+    assert_eq!(batch_calls.walks, 1);
 }

@@ -34,9 +34,7 @@ const GIT_HARD: &str = "--hard";
 const RESET_TARGET_CHANGED: &str = "reset target no longer resolves to the requested commit";
 const GIT_RESET_FAILED: &str = "git reset failed without diagnostic output";
 const HEAD_REF: &str = "HEAD";
-const HEAD_SHORTHAND: &str = "@";
-const GIT_REFLOG_ACTION_ENV: &str = "GIT_REFLOG_ACTION";
-const RESET_REFLOG_PREFIX: &str = "reset: moving to ";
+const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOutcome, Error> {
@@ -45,72 +43,47 @@ pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOut
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, repo_path, &request.branch_name, &request.target_oid)?;
     let target = resolve_commit(&repo, &request.target_oid, RESET)?;
-    if let Some(expression) = request.target_expression.as_deref() {
-        if expression.is_empty() || expression.starts_with('-') || expression.contains('\0') {
-            return Err(refused(
-                &request.branch_name,
-                &request.target_oid,
-                RESET_TARGET_CHANGED.to_string(),
-            ));
+    let expression = match request.target_expression.as_deref() {
+        Some(expression) => {
+            if expression.is_empty() || expression.starts_with('-') || expression.contains('\0') {
+                return Err(refused(
+                    &request.branch_name,
+                    &request.target_oid,
+                    RESET_TARGET_CHANGED.to_string(),
+                ));
+            }
+            let resolved = repo
+                .revparse_single(expression)
+                .map_err(|err| git_err(RESET, err))?
+                .peel_to_commit()
+                .map_err(|err| git_err(RESET, err))?;
+            if resolved.id() != target.id() {
+                return Err(refused(
+                    &request.branch_name,
+                    &request.target_oid,
+                    RESET_TARGET_CHANGED.to_string(),
+                ));
+            }
+            expression
         }
-        let resolved = repo
-            .revparse_single(expression)
-            .map_err(|err| git_err(RESET, err))?
-            .peel_to_commit()
-            .map_err(|err| git_err(RESET, err))?;
-        if resolved.id() != target.id() {
-            return Err(refused(
-                &request.branch_name,
-                &request.target_oid,
-                RESET_TARGET_CHANGED.to_string(),
-            ));
-        }
-    }
+        None => &request.target_oid,
+    };
     let mut command = Command::new(GIT_PROGRAM);
     scrub_repository_location(&mut command, &repo)?;
     let output = command
         .arg(GIT_RESET)
         .arg(reset_flag(request.mode))
-        .arg(target.id().to_string())
+        .arg(expression)
         .stdin(Stdio::null())
         .output()
         .map_err(|err| Error::Git { operation: RESET, detail: err.to_string() })?;
     require_reset_success(&output)?;
-    if let Some(expression) = request.target_expression.as_deref() {
-        if std::env::var_os(GIT_REFLOG_ACTION_ENV).is_none() {
-            restore_reset_reflog_subject(&repo, &request.branch_name, target.id(), expression)?;
-        }
-    }
-    Ok(CommitOutcome { commit_oid: target.id().to_string() })
-}
-
-fn restore_reset_reflog_subject(
-    repo: &Repository,
-    branch_name: &str,
-    target_oid: Oid,
-    expression: &str,
-) -> Result<(), Error> {
-    let expression = if expression == HEAD_SHORTHAND { HEAD_REF } else { expression };
-    let message = format!("{RESET_REFLOG_PREFIX}{expression}");
-    let branch_ref = format!("refs/heads/{branch_name}");
-    for name in [HEAD_REF, branch_ref.as_str()] {
-        let mut reflog = repo.reflog(name).map_err(|err| git_err(RESET, err))?;
-        let newest = reflog.get(0).ok_or_else(|| Error::Git {
-            operation: RESET,
-            detail: format!("missing reset reflog entry for {name}"),
-        })?;
-        if newest.id_new() != target_oid {
-            return Err(Error::Git {
-                operation: RESET,
-                detail: format!("reset reflog entry changed for {name}"),
-            });
-        }
-        let signature = newest.committer().to_owned();
-        reflog.remove(0, false).map_err(|err| git_err(RESET, err))?;
-        reflog.append(target_oid, &signature, Some(&message)).map_err(|err| git_err(RESET, err))?;
-        reflog.write().map_err(|err| git_err(RESET, err))?;
-    }
-    Ok(())
+    let reflog = repo.reflog(HEAD_REF).map_err(|err| git_err(RESET, err))?;
+    let entry = reflog.get(0).ok_or_else(|| Error::Git {
+        operation: RESET,
+        detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
+    })?;
+    Ok(CommitOutcome { commit_oid: entry.id_new().to_string() })
 }
 
 fn require_reset_success(output: &Output) -> Result<(), Error> {

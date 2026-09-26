@@ -2,14 +2,11 @@ pub mod common;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
-    process::Command,
 };
 
 use common::{
-    bare_remote::{BareRemoteFixture, MAIN_BRANCH, TRACKED_FILE},
+    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     commit_all, write_file,
 };
 use git2::{Oid, Repository};
@@ -30,12 +27,6 @@ const GIT_DIRECTORY: &str = ".git";
 const MINIMUM_DISCARDED_COMMITS: usize = 2;
 const PREVIOUS_COMMIT: &str = "HEAD~1";
 const CURRENT_COMMIT: &str = "HEAD";
-const RACE_REPO_ENV: &str = "NGG_RESET_RACE_REPO";
-const RACE_TARGET_ENV: &str = "NGG_RESET_RACE_TARGET";
-const RACE_REAL_GIT_ENV: &str = "NGG_RESET_RACE_REAL_GIT";
-const RACE_MOVED_OID_ENV: &str = "NGG_RESET_RACE_MOVED_OID";
-const RACE_WRAPPER: &str = "git";
-const RACE_WRAPPER_SCRIPT: &str = "#!/bin/sh\n\"$NGG_RESET_RACE_REAL_GIT\" -C \"$NGG_RESET_RACE_REPO\" update-ref refs/heads/main \"$NGG_RESET_RACE_MOVED_OID\" || exit\nexec \"$NGG_RESET_RACE_REAL_GIT\" \"$@\"\n";
 
 fn repo_path(fixture: &BareRemoteFixture) -> String {
     fixture.local.workdir().unwrap().to_str().unwrap().to_string()
@@ -142,52 +133,23 @@ fn reset_uses_expression_in_head_reflog() {
 }
 
 #[test]
-fn reset_pins_verified_target_when_head_moves_before_git_runs() {
-    if let (Ok(repo_path), Ok(target)) = (env::var(RACE_REPO_ENV), env::var(RACE_TARGET_ENV)) {
-        let target = Oid::from_str(&target).unwrap();
-        let mut request = request(target, ResetMode::Hard);
-        request.target_expression = Some(PREVIOUS_COMMIT.to_string());
-        let outcome = reset_branch(&repo_path, &request).unwrap();
-        assert_eq!(outcome.commit_oid, target.to_string());
-        return;
-    }
+fn reset_preserves_old_oid_when_head_reflog_is_stale() {
+    let fixture = BareRemoteFixture::new("reset-stale-head-reflog");
+    let (base, middle, tip) = three_commit_history(&fixture);
+    fixture.local.find_reference(MAIN_REF).unwrap().set_target(middle, "external move").unwrap();
+    assert_eq!(fixture.local.reflog("HEAD").unwrap().get(0).unwrap().id_new(), tip);
+    let mut request = request(base, ResetMode::Soft);
+    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
 
-    let fixture = BareRemoteFixture::new("reset-expression-race");
-    let (_, _, verified) = three_commit_history(&fixture);
-    advance(&fixture.local, TRACKED_FILE, DIRTY_CONTENT, "race tip");
-    let repo_path = repo_path(&fixture);
-    let wrapper_dir = tempfile::tempdir().unwrap();
-    let wrapper = wrapper_dir.path().join(RACE_WRAPPER);
-    fs::write(&wrapper, RACE_WRAPPER_SCRIPT).unwrap();
-    let mut permissions = fs::metadata(&wrapper).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&wrapper, permissions).unwrap();
-    let real_git = Command::new("which").arg("git").output().unwrap();
-    assert!(real_git.status.success());
-    let real_git = String::from_utf8(real_git.stdout).unwrap().trim().to_string();
-    let path = env::var_os("PATH").unwrap();
-    let path = env::join_paths(
-        std::iter::once(wrapper_dir.path().as_os_str().to_owned())
-            .chain(env::split_paths(&path).map(|part| part.into_os_string())),
-    )
-    .unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("reset_pins_verified_target_when_head_moves_before_git_runs")
-        .env("PATH", path)
-        .env(RACE_REPO_ENV, &repo_path)
-        .env(RACE_TARGET_ENV, verified.to_string())
-        .env(RACE_REAL_GIT_ENV, real_git)
-        .env(RACE_MOVED_OID_ENV, verified.to_string())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+
     let repo = reopen(&fixture);
-    assert_eq!(repo.head().unwrap().target(), Some(verified));
-    for name in ["HEAD", "refs/heads/main"] {
-        let reflog = repo.reflog(name).unwrap();
-        assert_eq!(reflog.get(0).unwrap().message().unwrap(), Some("reset: moving to HEAD~1"));
-    }
+    let reflog = repo.reflog("HEAD").unwrap();
+    let entry = reflog.get(0).unwrap();
+    assert_eq!(entry.id_old(), middle);
+    assert_eq!(entry.id_new(), base);
+    assert_eq!(entry.message().unwrap(), Some("reset: moving to HEAD~1"));
+    assert_eq!(outcome.commit_oid, entry.id_new().to_string());
 }
 
 #[test]

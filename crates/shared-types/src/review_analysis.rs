@@ -7,10 +7,9 @@ use specta::Type;
 
 use crate::review_order::{
     ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
-    ReviewSignalValue, ReviewStackCohesion,
-    MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS, MAX_REVIEW_RELATION_WEIGHT,
-    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT,
-    UNRELATED_STACK_ID,
+    ReviewSignalValue, ReviewStackCohesion, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS,
+    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION,
+    REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
 };
 use crate::{
     provider::ProviderKind, DiffSide, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,

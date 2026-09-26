@@ -12,8 +12,8 @@ fn commit_outcome_bindings_match_the_recorded_contract() {
     let outcomes: Vec<_> =
         text.lines().filter(|line| line.starts_with("export type CommitOutcome =")).collect();
     assert_eq!(outcomes.len(), 1);
-    assert!(outcomes[0].contains("stdout:"), "{}", outcomes[0]);
-    assert!(outcomes[0].contains("stderr:"), "{}", outcomes[0]);
+    assert!(outcomes[0].contains("stdout?: string"), "{}", outcomes[0]);
+    assert!(outcomes[0].contains("stderr?: string"), "{}", outcomes[0]);
 
     let contract: serde_json::Value =
         serde_json::from_str(include_str!("../../tools/ci/contracts/ipc-bindings-v1.json"))

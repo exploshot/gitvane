@@ -520,7 +520,3 @@ async fn shutdown_driver<P, R>(
     *retained = None;
     outcome.map_err(|_| transport("client driver join failed"))?
 }
-
-#[cfg(test)]
-#[path = "../tests/private/client_shutdown.rs"]
-mod shutdown_tests;

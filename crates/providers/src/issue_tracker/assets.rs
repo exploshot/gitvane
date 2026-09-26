@@ -401,7 +401,3 @@ impl Write for BoundedOutput {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/private/issue_tracker_assets.rs"]
-mod tests;

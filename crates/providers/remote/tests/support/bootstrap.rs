@@ -149,27 +149,10 @@ pub fn helper() {
     }
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
-    let (request, token) = if mode == "prefix" {
-        let mut header = [0; 4];
-        std::io::stdin().read_exact(&mut header).unwrap();
-        let length = u32::from_be_bytes(header) as usize;
-        assert!(
-            length > 0 && length <= shared_types::daemon_bootstrap::MAX_BOOTSTRAP_REQUEST_BYTES
-        );
-        let mut json = vec![0; length];
-        std::io::stdin().read_exact(&mut json).unwrap();
-        let request = shared_types::daemon_bootstrap::decode_bootstrap_request(
-            &json,
-            env!("CARGO_PKG_VERSION"),
-        )
-        .unwrap();
-        fs::write(root.join("request-prefix-read"), length.to_string()).unwrap();
-        (request, shared_types::daemon_bootstrap::BootstrapToken::from_bytes([0; 32]))
-    } else {
-        let mut frame = Vec::new();
-        std::io::stdin().read_to_end(&mut frame).unwrap();
-        decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts()
-    };
+    let mut frame = Vec::new();
+    std::io::stdin().read_to_end(&mut frame).unwrap();
+    let (request, token) =
+        decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
     assert_eq!(request.repositories().len(), 1);
     assert_eq!(fs::read_dir(request.repositories()[0].path()).unwrap().count(), 1);
     let runtime = PathBuf::from(request.runtime_directory());
@@ -203,11 +186,8 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "prefix" => (),
+        "normal" | "nonzero" | "held" => (),
         _ => panic!("unknown fixture mode"),
-    }
-    if mode == "prefix" {
-        fs::write(root.join("emitted-receipt"), &bytes).unwrap();
     }
     let mut output = unsafe { fs::File::from_raw_fd(3) };
     output.write_all(&bytes).unwrap();

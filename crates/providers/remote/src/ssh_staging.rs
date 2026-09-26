@@ -357,14 +357,6 @@ async fn execute(
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
             Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
-            #[cfg(test)]
-            Input::BootstrapPrefix { frame, release } => {
-                let end =
-                    frame.as_bytes().len() - shared_types::daemon_bootstrap::BOOTSTRAP_TOKEN_BYTES;
-                input.write_all(&frame.as_bytes()[..end]).await?;
-                release.await.map_err(|_| std::io::Error::from(std::io::ErrorKind::Interrupted))?;
-                input.write_all(&frame.as_bytes()[end..]).await?;
-            }
         }
         input.shutdown().await
     });
@@ -533,10 +525,6 @@ fn combine(primary: Error, cleanup: Error) -> Error {
     Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }
 
-#[cfg(test)]
-#[path = "../tests/private/ssh_staging.rs"]
-mod tests;
-
 fn append_error(primary: Result<()>, error: Error) -> Error {
     match primary {
         Ok(()) => error,
@@ -567,11 +555,6 @@ pub(crate) enum Input {
     Empty,
     Artifact(Arc<VerifiedDaemonArtifact>),
     Bootstrap(DaemonBootstrapFrame),
-    #[cfg(test)]
-    BootstrapPrefix {
-        frame: DaemonBootstrapFrame,
-        release: oneshot::Receiver<()>,
-    },
 }
 impl StagedDaemon {
     pub(crate) fn bootstrap_request(

@@ -886,9 +886,6 @@ impl ReviewAnalysis {
         if self.relations.len() > MAX_REVIEW_RELATIONS {
             return Err(invalid("review analysis relation count exceeds its limit"));
         }
-        if self.relations_truncated && self.relations.len() != MAX_REVIEW_RELATIONS {
-            return Err(invalid("truncated review relations do not reach their limit"));
-        }
         let mut incident = BTreeSet::new();
         let mut previous = None;
         for relation in &self.relations {

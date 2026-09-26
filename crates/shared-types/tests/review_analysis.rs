@@ -1035,6 +1035,15 @@ fn related_analysis() -> (ReviewAnalysis, ReviewAnalysisInventory) {
 }
 
 #[test]
+fn truncated_relations_validate_with_fewer_distinct_relations_than_candidate_limit() {
+    let (mut candidate, expected) = related_analysis();
+    assert!(!candidate.relations.is_empty());
+    assert!(candidate.relations.len() < shared_types::MAX_REVIEW_RELATIONS);
+    candidate.relations_truncated = true;
+    candidate.validated_against(&expected).expect("truncated relation candidate budget");
+}
+
+#[test]
 fn relation_graph_requires_known_endpoints_canonical_order_and_matching_roles() {
     let (valid, expected) = related_analysis();
     assert_eq!(valid.files.len(), RELATED_FILE_COUNT);

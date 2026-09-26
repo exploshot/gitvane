@@ -326,8 +326,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             author: signature(),
             author_date: None,
             committer_date: None,
+            no_verify: false,
         },
-        ["author", "authorDate", "committerDate", "message"]
+        ["author", "authorDate", "committerDate", "message", "noVerify"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
     check!(
@@ -909,6 +910,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             author: signature(),
             author_date: None,
             committer_date: None,
+            no_verify: false,
         }
     );
     check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });

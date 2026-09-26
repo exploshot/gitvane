@@ -34,6 +34,7 @@ fn request() -> CommitRequest {
         },
         author_date: None,
         committer_date: None,
+        no_verify: false,
     }
 }
 

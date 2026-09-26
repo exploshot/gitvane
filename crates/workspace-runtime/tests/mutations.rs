@@ -49,6 +49,7 @@ fn commit(message: &str) -> CommitRequest {
         },
         author_date: None,
         committer_date: None,
+        no_verify: false,
     }
 }
 

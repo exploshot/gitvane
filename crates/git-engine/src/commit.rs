@@ -16,6 +16,7 @@ const GIT: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const COMMIT: &str = "commit";
 const AMEND: &str = "--amend";
+const NO_VERIFY: &str = "--no-verify";
 const MESSAGE_FLAG: &str = "-m";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
@@ -115,6 +116,9 @@ fn write_commit(
         command
             .env(AUTHOR_NAME_ENV, &request.author.name)
             .env(AUTHOR_EMAIL_ENV, &request.author.email);
+    }
+    if request.no_verify {
+        command.arg(NO_VERIFY);
     }
     let output = command
         .arg(MESSAGE_FLAG)

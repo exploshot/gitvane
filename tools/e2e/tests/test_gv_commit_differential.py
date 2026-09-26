@@ -21,6 +21,11 @@ PRIVATE_DIRECTORY_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 MESSAGE = 'dated commit'
 FILE = 'file.txt'
+AUTHOR_FLAG_DATE = '2018-04-05T06:07:08 +0000'
+COMMITTER_FLAG_DATE = '2019-05-06T07:08:09 +0000'
+HOOK_NAMES = ('pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit')
+SKIPPED_HOOKS = ('pre-commit', 'commit-msg')
+FAILING_SIGNER = '/bin/false'
 
 
 def run(repository, *arguments, env=None):
@@ -30,6 +35,85 @@ def run(repository, *arguments, env=None):
 
 
 class CommitDifferential(unittest.TestCase):
+    def paired_repositories(self, root):
+        repositories = (root / 'stock', root / 'gv')
+        for repository in repositories:
+            repository.mkdir()
+            for arguments in (
+                ('git', 'init', '-q'),
+                ('git', 'config', 'user.name', 'Fixture'),
+                ('git', 'config', 'user.email', 'fixture@example.invalid'),
+                ('git', 'config', 'commit.gpgsign', 'false'),
+            ):
+                self.assertEqual(run(repository, *arguments).returncode, 0)
+            (repository / FILE).write_text('content\n')
+            self.assertEqual(run(repository, 'git', 'add', FILE).returncode, 0)
+        return repositories
+
+    def test_no_verify_matches_git_hook_selection_with_configured_hooks_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stock, gv = self.paired_repositories(Path(directory))
+            for repository in (stock, gv):
+                hooks = repository / 'configured-hooks'
+                hooks.mkdir()
+                configured = run(repository, 'git', 'config', 'core.hooksPath', str(hooks))
+                self.assertEqual(configured.returncode, 0, configured.stderr)
+                for name in HOOK_NAMES:
+                    hook = hooks / name
+                    hook.write_text(f'#!/bin/sh\nprintf "%s\\n" {name} >> hook-order\n')
+                    hook.chmod(0o755)
+
+            stock_commit = run(stock, 'git', 'commit', '--no-verify', '-m', MESSAGE)
+            gv_commit = run(gv, GV_BIN, 'commit', '--no-verify', '-m', MESSAGE)
+            self.assertEqual(stock_commit.returncode, 0, stock_commit.stderr)
+            self.assertEqual(gv_commit.returncode, stock_commit.returncode, gv_commit.stderr)
+            stock_hooks = (stock / 'hook-order').read_text().splitlines()
+            gv_hooks = (gv / 'hook-order').read_text().splitlines()
+            self.assertEqual(stock_hooks, [name for name in HOOK_NAMES if name not in SKIPPED_HOOKS])
+            self.assertEqual(gv_hooks, stock_hooks)
+
+    def test_date_flags_match_git_date_and_committer_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stock, gv = self.paired_repositories(Path(directory))
+            environment = os.environ.copy()
+            environment.pop('GIT_AUTHOR_DATE', None)
+            environment['GIT_COMMITTER_DATE'] = COMMITTER_FLAG_DATE
+            stock_commit = run(stock, 'git', 'commit', '--date', AUTHOR_FLAG_DATE, '-m', MESSAGE, env=environment)
+            gv_environment = environment.copy()
+            gv_environment.pop('GIT_COMMITTER_DATE')
+            gv_commit = run(
+                gv, GV_BIN, 'commit', '--date', AUTHOR_FLAG_DATE,
+                '--committer-date', COMMITTER_FLAG_DATE, '-m', MESSAGE, env=gv_environment,
+            )
+            self.assertEqual(stock_commit.returncode, 0, stock_commit.stderr)
+            self.assertEqual(gv_commit.returncode, stock_commit.returncode, gv_commit.stderr)
+            format = '--format=%ad%n%cd'
+            stock_dates = run(stock, 'git', 'show', '-s', '--date=iso-strict', format)
+            gv_dates = run(gv, 'git', 'show', '-s', '--date=iso-strict', format)
+            self.assertEqual(gv_dates.stdout, stock_dates.stdout)
+            stock_head = run(stock, 'git', 'rev-parse', 'HEAD')
+            gv_head = run(gv, 'git', 'rev-parse', 'HEAD')
+            self.assertEqual(gv_head.stdout, stock_head.stdout)
+
+    def test_no_verify_still_honors_commit_signing_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stock, gv = self.paired_repositories(Path(directory))
+            for repository in (stock, gv):
+                for key, value in (
+                    ('commit.gpgsign', 'true'),
+                    ('gpg.format', 'openpgp'),
+                    ('gpg.program', FAILING_SIGNER),
+                ):
+                    configured = run(repository, 'git', 'config', key, value)
+                    self.assertEqual(configured.returncode, 0, configured.stderr)
+            stock_commit = run(stock, 'git', 'commit', '--no-verify', '-m', MESSAGE)
+            gv_commit = run(gv, GV_BIN, 'commit', '--no-verify', '-m', MESSAGE)
+            self.assertNotEqual(stock_commit.returncode, 0)
+            self.assertNotEqual(gv_commit.returncode, 0, gv_commit.stderr)
+            for repository in (stock, gv):
+                head = run(repository, 'git', 'rev-parse', '--verify', 'HEAD')
+                self.assertNotEqual(head.returncode, 0)
+
     def test_remote_commit_uses_caller_dates_and_ignores_daemon_dates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

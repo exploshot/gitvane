@@ -5,7 +5,7 @@ use shared_errors::{Error, Result};
 use crate::repository::git_err;
 use crate::structural_helper::{resolve_structurally, StructuralBlobs, StructuralResolution};
 use crate::structural_identity::{index_triplet, EntityKey, RegionIndex};
-use crate::structural_parse::{parse_structural_triplet, StructuralParseOutcome};
+use crate::structural_parse::{parse_structural_triplet_with_cancel, StructuralParseOutcome};
 
 const OPERATION: &str = "stack_restack_structural";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
@@ -17,7 +17,7 @@ const STRUCTURAL_ENTITY_ANALYSIS_FAILED: &str =
     "structural result could not be inspected for dropped entities";
 const ENTITY_NAME_SEPARATOR: &str = "::";
 const MAX_STRUCTURAL_RESULT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_STRUCTURAL_STEP_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_STRUCTURAL_STEP_BYTES: usize = 32 * 1024 * 1024;
 
 pub(crate) fn enabled(repository: &Repository) -> Result<bool> {
     let config = repository.config().map_err(|error| git_err(OPERATION, error))?;
@@ -64,13 +64,53 @@ pub fn inspect_dropped_entities(
     theirs: &[u8],
     resolved: &[u8],
 ) -> Result<Vec<DroppedEntity>> {
-    let StructuralParseOutcome::Parsed(original) =
-        parse_structural_triplet(path, base, ours, theirs)?
+    inspect_dropped_entities_with_absence(
+        path,
+        Some(base),
+        ours,
+        Some(theirs),
+        Some(resolved),
+        &|| false,
+    )
+}
+
+pub(crate) fn inspect_dropped_entities_with_absence<F: Fn() -> bool>(
+    path: &str,
+    base: Option<&[u8]>,
+    ours: &[u8],
+    theirs: Option<&[u8]>,
+    resolved: Option<&[u8]>,
+    cancelled: &F,
+) -> Result<Vec<DroppedEntity>> {
+    let comparison_base = match base {
+        Some(bytes) => bytes,
+        None => ours,
+    };
+    let comparison_theirs = match theirs {
+        Some(bytes) => bytes,
+        None => ours,
+    };
+    let comparison_resolved = match resolved {
+        Some(bytes) => bytes,
+        None => ours,
+    };
+    let StructuralParseOutcome::Parsed(original) = parse_structural_triplet_with_cancel(
+        path,
+        comparison_base,
+        ours,
+        comparison_theirs,
+        cancelled,
+    )?
     else {
         return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
     };
-    let StructuralParseOutcome::Parsed(result) =
-        parse_structural_triplet(path, base, ours, resolved)?
+    let StructuralParseOutcome::Parsed(result) = parse_structural_triplet_with_cancel(
+        path,
+        comparison_base,
+        ours,
+        comparison_resolved,
+        cancelled,
+    )?
     else {
         return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
     };
@@ -86,8 +126,14 @@ pub fn inspect_dropped_entities(
                 reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
             });
         };
-        let base_text = entity_text(base, originals.base(), originals.base(), key)?;
-        let result_text = entity_text(resolved, results.theirs(), results.base(), key)?;
+        let base_text = match base {
+            Some(source) => entity_text(source, originals.base(), originals.base(), key)?,
+            None => None,
+        };
+        let result_text = match resolved {
+            Some(source) => entity_text(source, results.theirs(), results.base(), key)?,
+            None => None,
+        };
         if base_text == Some(upstream_text) || result_text == Some(upstream_text) {
             continue;
         }

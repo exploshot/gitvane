@@ -8034,6 +8034,91 @@ fn continued_modify_delete_resolution_records_the_removed_upstream_entity() {
 }
 
 #[test]
+fn continued_json_and_vue_deletions_record_upstream_entities() {
+    const CASES: [(&str, &str, &str, &str); 2] = [
+        ("config.json", "{\"value\": 1}\n", "{\"value\": 2}\n", "\"value\": 2"),
+        (
+            "Panel.vue",
+            "<script lang=\"ts\">\nfunction value() { old(); }\n</script>\n",
+            "<script lang=\"ts\">\nfunction value() { upstream(); }\n</script>\n",
+            "function value() { upstream(); }",
+        ),
+    ];
+    assert_eq!(CASES.len(), 2);
+    for (path, base, upstream, dropped_text) in CASES {
+        let scenario = source_conflict_scenario_with_branch(path, path, base, upstream, None);
+        let mut journal = RecordingJournal::default();
+        let operation = apply_conflicted(&scenario, &mut journal);
+        let pauses = paused(&operation);
+        assert_eq!(pauses.len(), ONE_PAUSE, "{path}");
+        let isolated = Repository::open(&pauses[0].worktree_path).unwrap();
+        let mut index = isolated.index().unwrap();
+        index.conflict_remove(Path::new(path)).unwrap();
+        index.write().unwrap();
+        let result = continue_restack_with_drops(
+            context(scenario.repo_path(), &scenario.pause_root()),
+            &scenario.validated,
+            &operation,
+            SOURCE_CORPUS_BRANCH,
+            &mut journal,
+        );
+        assert_eq!(result.operation.unwrap().state, StackOperationState::Completed, "{path}");
+        assert_eq!(result.dropped_entities.len(), 1, "{path}");
+        assert_eq!(result.dropped_entities[0].entity.dropped_text, dropped_text);
+    }
+}
+
+#[test]
+fn continued_pause_records_an_incomplete_inspection_when_file_budget_is_exceeded() {
+    const EXTRA_JSON_FILES: usize = 33;
+    const SOURCE_PATH: &str = "module.rs";
+    const BASE: &str = "fn value() { old(); }\n";
+    const UPSTREAM: &str = "fn value() { upstream(); }\n";
+    let mut scenario = source_conflict_scenario_with_branch(
+        "restack-drop-inspection-budget",
+        SOURCE_PATH,
+        BASE,
+        UPSTREAM,
+        None,
+    );
+    let repo = scenario.repo();
+    let parent = repo.find_commit(scenario.trunk).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    for index in 0..EXTRA_JSON_FILES {
+        let path = format!("extra-{index:02}.json");
+        let blob = repo.blob(b"{\"value\": 1}\n").unwrap();
+        builder.insert(&path, blob, FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let trunk =
+        repo.commit(None, &signature, &signature, TRUNK_MESSAGE, &tree, &[&parent]).unwrap();
+    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    scenario.trunk = trunk;
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    let isolated = Repository::open(&pauses[0].worktree_path).unwrap();
+    let mut index = isolated.index().unwrap();
+    index.conflict_remove(Path::new(SOURCE_PATH)).unwrap();
+    index.write().unwrap();
+    let result = continue_restack_with_drops(
+        context(scenario.repo_path(), &scenario.pause_root()),
+        &scenario.validated,
+        &operation,
+        SOURCE_CORPUS_BRANCH,
+        &mut journal,
+    );
+    assert_eq!(result.operation.unwrap().state, StackOperationState::Completed);
+    assert!(result
+        .dropped_entities
+        .iter()
+        .any(|record| { record.entity.entity_kind == "inspection_not_completed" }));
+    assert_eq!(journal.listed_drops().len(), result.dropped_entities.len());
+}
+
+#[test]
 fn continued_clean_join_divergence_records_the_removed_upstream_entity() {
     const SOURCE_PATH: &str = "module.rs";
     const BASE: &str = "fn value() { old(); }\n";

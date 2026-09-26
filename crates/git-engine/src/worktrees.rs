@@ -1,4 +1,5 @@
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,6 +7,8 @@ use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
     Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
+#[cfg(unix)]
+use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
@@ -15,6 +18,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
+    git_environment::scrub_repository_location_without_selection,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::get_repository_status,
@@ -78,6 +82,19 @@ const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository m
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const CHECKOUT_INDEX: &str = "checkout-index";
+const CHECKOUT_ALL: &str = "--all";
+const CHECKOUT_FORCE: &str = "--force";
+const POST_CHECKOUT_HOOK: &str = "post-checkout";
+const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
+const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
+const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const BRANCH_CHECKOUT_FLAG: &str = "1";
+const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
+const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreePlacement {
@@ -166,6 +183,24 @@ pub fn add_worktree_with_placement(
     branch_name: &str,
     placement: WorktreePlacement,
 ) -> Result<WorktreeState, Error> {
+    add_worktree_with_placement_internal(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        true,
+    )
+}
+
+fn add_worktree_with_placement_internal(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    placement: WorktreePlacement,
+    run_hook: bool,
+) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
@@ -217,6 +252,14 @@ pub fn add_worktree_with_placement(
             return Err(with_rollback(original, rollback_add(&repo, &rollback)));
         }
     };
+    if let Err(original) = checkout_worktree_with_git(&target_path) {
+        return Err(with_rollback(original, rollback_add(&repo, &rollback)));
+    }
+    if run_hook {
+        if let Err(original) = run_post_checkout_hook(&target_path) {
+            return Err(with_rollback(original, rollback_add(&repo, &rollback)));
+        }
+    }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
         Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback))),
@@ -460,12 +503,13 @@ fn add_worktree_detached_at_revision(
     let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     let temp_branch_name = temporary_detach_branch_name()?;
     repo.branch(&temp_branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
-    let state = match add_worktree_with_placement(
+    let state = match add_worktree_with_placement_internal(
         repo_path,
         name,
         worktree_path,
         &temp_branch_name,
         placement,
+        false,
     ) {
         Ok(state) => state,
         Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
@@ -478,7 +522,87 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
+    if let Err(error) = run_post_checkout_hook(Path::new(&state.worktree.path)) {
+        return Err(with_rollback(
+            error,
+            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+        ));
+    }
     get_worktree_state(repo_path, &state.worktree.path)
+}
+
+fn checkout_worktree_with_git(path: &Path) -> Result<(), Error> {
+    run_worktree_git_command(path, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
+}
+
+fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
+    let repo = Repository::open(path).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let hooks_directory = match config.get_path(HOOKS_PATH_CONFIG) {
+        Ok(configured) if configured.is_absolute() => configured,
+        Ok(configured) => path.join(configured),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            repo.commondir().join(DEFAULT_HOOK_DIRECTORY)
+        }
+        Err(err) => return Err(git_err(ADD_OPERATION, err)),
+    };
+    let hook = hooks_directory.join(POST_CHECKOUT_HOOK);
+    #[cfg(unix)]
+    match rustix::fs::access(&hook, Access::EXEC_OK) {
+        Ok(()) => {}
+        Err(Errno::NOENT | Errno::ACCESS) => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
+    #[cfg(not(unix))]
+    match std::fs::metadata(&hook) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(worktree_err(ADD_OPERATION, "post-checkout hook is not a file")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
+    let oid = repo
+        .head()
+        .map_err(|err| git_err(ADD_OPERATION, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(ADD_OPERATION, err))?
+        .id();
+    let old_oid = Oid::zero().to_string();
+    let new_oid = oid.to_string();
+    let mut command = Command::new(&hook);
+    command
+        .arg(&old_oid)
+        .arg(&new_oid)
+        .arg(BRANCH_CHECKOUT_FLAG)
+        .current_dir(path)
+        .stdin(Stdio::null());
+    scrub_repository_location_without_selection(&mut command);
+    command.env(GIT_DIR_ENV, repo.path()).env(GIT_WORK_TREE_ENV, path);
+    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
+}
+
+fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
+    scrub_repository_location_without_selection(&mut command);
+    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
+}
+
+fn git_command_output(output: std::process::Output) -> Result<(), Error> {
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail: String = String::from_utf8_lossy(&output.stderr)
+        .trim()
+        .chars()
+        .take(MAX_GIT_DIAGNOSTIC_CHARS)
+        .collect();
+    if detail.is_empty() {
+        Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))
+    } else {
+        Err(worktree_err(ADD_OPERATION, &detail))
+    }
 }
 
 fn detach_worktree_head(

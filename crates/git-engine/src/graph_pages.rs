@@ -9,7 +9,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use git2::{Oid, Repository};
+use git2::{Oid, Repository, Sort};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -37,6 +37,7 @@ const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPON
     / MAX_JSON_BYTES_PER_TEXT_BYTE;
 const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
+const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
@@ -140,6 +141,55 @@ struct LogWalk<'a> {
     hidden: &'a [String],
     filter: &'a LogFilter,
     graph: bool,
+}
+
+pub fn pin_requires_reserved_lane<F>(
+    repo: &Repository,
+    tips: &[Oid],
+    first: Oid,
+    pin: Oid,
+    page_limit: usize,
+    node_limit: usize,
+    page_oids: &[Oid],
+    mut visit: F,
+) -> Result<bool, Error>
+where
+    F: FnMut(usize) -> Result<(), Error>,
+{
+    let page_boundary = page_limit
+        .checked_add(PAGE_LOOKAHEAD_NODES)
+        .ok_or_else(|| invalid("graph page limit overflow"))?;
+    let walk_limit = page_boundary.min(node_limit);
+    let page_oids = &page_oids[..page_oids.len().min(node_limit)];
+    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.set_sorting(Sort::TIME).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for tip in tips {
+        walk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    let boundary = page_oids.get(page_limit).copied();
+    if let Some(boundary_oid) = boundary {
+        walk.hide(boundary_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    let mut first_parent = Some(first);
+    let steps = std::cell::Cell::new(0);
+    let counted = walk.inspect(|_| {
+        steps.set(steps.get() + 1);
+    });
+    for oid in counted.take(walk_limit) {
+        visit(steps.get() - 1)?;
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if oid == pin && page_oids.contains(&pin) {
+            return Ok(first_parent != Some(pin));
+        }
+        if first_parent == Some(oid) {
+            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            first_parent = commit.parent_ids().next();
+        }
+    }
+    if boundary == Some(pin) {
+        return Ok(first_parent != Some(pin));
+    }
+    Ok(false)
 }
 
 struct StreamedPageBody {
@@ -1942,35 +1992,9 @@ impl GraphPageStore {
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            let repo = open_repository(snapshot.repository_id())?;
-            let mut lanes = Vec::new();
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
-                let pinned = Oid::from_str(pinned_sha)
+                Oid::from_str(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
-                match repo.find_commit(pinned) {
-                    Ok(_) => {
-                        let starts = snapshot
-                            .tips()
-                            .iter()
-                            .map(|tip| tip.target_oid().to_owned())
-                            .collect::<Vec<_>>();
-                        if !starts.is_empty()
-                            && log_commit_order_window(
-                                &repo,
-                                &starts,
-                                &[],
-                                &LogFilter::default(),
-                                true,
-                                self.limits.max_nodes,
-                            )?
-                            .contains(&pinned)
-                        {
-                            lanes.push(Some(pinned.to_string()));
-                        }
-                    }
-                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                    Err(error) => return Err(git_err(PAGE_OPERATION, error)),
-                }
             }
             let session = DesktopGraphSession {
                 snapshot,
@@ -1985,7 +2009,7 @@ impl GraphPageStore {
             };
             let position = StreamedLogPosition {
                 index: 0,
-                lanes,
+                lanes: Vec::new(),
                 text_lanes: Vec::new(),
                 diagonal_lane: None,
                 next_graph_parents: None,
@@ -2035,8 +2059,14 @@ impl GraphPageStore {
         };
         let remaining = self.limits.max_nodes - position.index;
         let limit = request.limit.min(remaining as u32);
-        let body =
-            self.streamed_page_body(&walk, &session.snapshot, &position, limit, &mut checkpoint)?;
+        let body = self.streamed_page_body(
+            &walk,
+            &session.snapshot,
+            &position,
+            limit,
+            session.pinned_sha.as_deref(),
+            &mut checkpoint,
+        )?;
         let next_index = position
             .index
             .checked_add(body.nodes.len())
@@ -2163,7 +2193,14 @@ impl GraphPageStore {
             truncated,
             has_more,
             walk: resume,
-        } = self.streamed_page_body(&walk, &snapshot, &position, request.limit, &mut checkpoint)?;
+        } = self.streamed_page_body(
+            &walk,
+            &snapshot,
+            &position,
+            request.limit,
+            None,
+            &mut checkpoint,
+        )?;
         let next_cursor = if has_more {
             let next = position
                 .index
@@ -2208,6 +2245,7 @@ impl GraphPageStore {
         snapshot: &CommitGraphRefSnapshot,
         position: &StreamedLogPosition,
         limit: u32,
+        pinned_sha: Option<&str>,
         checkpoint: &mut F,
     ) -> Result<StreamedPageBody, Error>
     where
@@ -2215,7 +2253,7 @@ impl GraphPageStore {
     {
         let count = usize::try_from(limit)
             .map_err(|_| invalid("log page limit is not representable"))?
-            .checked_add(1)
+            .checked_add(PAGE_LOOKAHEAD_NODES)
             .ok_or_else(|| invalid("log page limit overflow"))?;
         let plan = PagePlan::for_position(walk, position)?;
         let mut touched = Vec::new();
@@ -2279,6 +2317,42 @@ impl GraphPageStore {
         if position.index > 0 && oids.is_empty() {
             return Err(invalid("log cursor exceeds the revision walk"));
         }
+        let mut opening_lanes = position.lanes.clone();
+        if let Some(pinned_sha) = pinned_sha.filter(|_| position.index == 0) {
+            let pinned_oid = Oid::from_str(pinned_sha)
+                .map_err(|_| invalid("pinned commit is not an object id"))?;
+            let odb = walk.repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
+            if odb.exists(pinned_oid) {
+                let first = oids.first().copied();
+                let tips = snapshot
+                    .tips()
+                    .iter()
+                    .map(|tip| {
+                        Oid::from_str(tip.target_oid())
+                            .map_err(|_| invalid("graph reference is not an object id"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if let Some(first) = first.filter(|first| *first != pinned_oid) {
+                    if pin_requires_reserved_lane(
+                        walk.repo,
+                        &tips,
+                        first,
+                        pinned_oid,
+                        limit as usize,
+                        self.limits.max_nodes,
+                        &oids,
+                        |index| {
+                            if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+                                checkpoint()?;
+                            }
+                            Ok(())
+                        },
+                    )? {
+                        opening_lanes.push(Some(pinned_oid.to_string()));
+                    }
+                }
+            }
+        }
         checkpoint()?;
         let available = oids.len().min(limit as usize);
         let mut nodes = Vec::new();
@@ -2334,9 +2408,9 @@ impl GraphPageStore {
                 &nodes[..end],
                 next_sha.as_deref(),
                 position.index,
-                &position.lanes,
+                &opening_lanes,
             );
-            let rails = streamed_opening_rails(&position.lanes, &nodes[..end], position.index, end);
+            let rails = streamed_opening_rails(&opening_lanes, &nodes[..end], position.index, end);
             let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&rails)?;
             let mut fitting = 0;
             for (node, row) in nodes[..end].iter().zip(&candidate) {

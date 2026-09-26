@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
 use git_engine::{
-    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
-    LogPageSelection, StockLogOptions,
+    pin_requires_reserved_lane, render_stock_log, GraphPageLimits, GraphPageSession,
+    GraphPageStore, LogFilter, LogPageSelection, StockLogOptions,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
@@ -37,6 +37,7 @@ const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 96;
 const FULL_WIDE_PAGE: u32 = 512;
 const FULL_WIDE_FRONTIER: usize = 1_024;
 const SINGLE_REACHABILITY_WALK: usize = 1;
+const PIN_WALK_WINDOW: usize = 48;
 
 struct Fixture {
     directory: TempDir,
@@ -207,7 +208,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
         GraphPageLimits { max_nodes: INCREMENTAL_GRAPH_POPULATION, ..GraphPageLimits::default() };
     let mut store = GraphPageStore::new(limits).unwrap();
     let mut checkpoints = 0;
-    let page = store
+    let mut page = store
         .desktop_graph_page(
             fixture.path(),
             &GraphPageRequest {
@@ -226,7 +227,299 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
     assert!(page.has_more);
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
-    assert_eq!(page.layout[0].lane, 1);
+    assert_eq!(page.layout[0].lane, 0);
+    while let Some(cursor) = page.next_cursor {
+        page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(commits[1].to_string()),
+                    cursor: Some(cursor),
+                    limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        if let Some(index) = page.nodes.iter().position(|node| node.sha == commits[1].to_string()) {
+            assert_eq!(page.layout[index].lane, 0);
+            return;
+        }
+    }
+    panic!("pinned commit was not found in the loaded window");
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_graph_deep_pin_counts_first_page_walk() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "desktop_graph_deep_pin_count_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_graph_deep_pin_count_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_GRAPH_COUNT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
+    assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("walked");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  log|rev-list)\n    output=$(mktemp \"${GV_GRAPH_COUNT_FILE}.XXXXXX\") || exit 1\n    \"$GV_GRAPH_REAL_GIT\" \"$@\" > \"$output\"\n    status=$?\n    wc -l < \"$output\" >> \"$GV_GRAPH_COUNT_FILE\"\n    cat \"$output\"\n    rm \"$output\"\n    exit $status\n    ;;\nesac\nexec \"$GV_GRAPH_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_GRAPH_REAL_GIT", git);
+    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(commits[1].to_string()),
+                cursor: None,
+                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    let reads = std::fs::read_to_string(&counts)
+        .unwrap()
+        .lines()
+        .map(|line| line.trim().parse::<usize>().unwrap())
+        .sum::<usize>();
+    assert!(reads >= page.nodes.len());
+    assert!(reads <= MAX_FIRST_GRAPH_CHECKPOINTS, "read {reads} commits");
+}
+
+#[test]
+fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
+    let source = include_str!("../src/graph_pages.rs");
+    let lookup = source
+        .split("pub fn pin_requires_reserved_lane<F>(")
+        .nth(1)
+        .unwrap()
+        .split("struct StreamedPageBody")
+        .next()
+        .unwrap();
+    assert!(lookup.contains("walk.set_sorting(Sort::TIME)"));
+    assert!(lookup.contains("walk.hide(boundary_oid)"));
+    assert!(lookup.contains("walk.inspect("));
+    let fixture = Fixture::new();
+    let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
+    assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    assert!(commits.len() > PIN_WALK_WINDOW);
+    let limits = GraphPageLimits { max_nodes: PIN_WALK_WINDOW, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(commits[1].to_string()),
+                cursor: None,
+                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert_eq!(page.layout[0].lane, 0);
+    let mut visited = 0;
+    let page_oids = commits
+        .iter()
+        .rev()
+        .take(INCREMENTAL_GRAPH_PAGE_LIMIT as usize + 1)
+        .copied()
+        .collect::<Vec<_>>();
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[*commits.last().unwrap()],
+        *commits.last().unwrap(),
+        commits[1],
+        INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
+        PIN_WALK_WINDOW,
+        &page_oids,
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+}
+
+#[test]
+fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let mut tip = root;
+    let mut main = Vec::new();
+    for index in 0..PIN_WALK_WINDOW {
+        tip = fixture.commit(index as i64 + 3, &[tip], "main");
+        main.push(tip);
+    }
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut page_oids = main.into_iter().rev().collect::<Vec<_>>();
+    page_oids.push(pinned);
+    let mut visited = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[tip, pinned],
+        tip,
+        pinned,
+        PIN_WALK_WINDOW,
+        GraphPageLimits::default().max_nodes,
+        &page_oids,
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(reserve);
+    assert_eq!(visited, PIN_WALK_WINDOW);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: PIN_WALK_WINDOW as u32,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), PIN_WALK_WINDOW);
+    assert_ne!(page.layout[0].lane, 0);
+}
+
+#[test]
+fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut visited = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[third, pinned],
+        third,
+        pinned,
+        1,
+        5,
+        &[third, second],
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(visited, 2);
+    let outside = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[third, pinned],
+        third,
+        pinned,
+        1,
+        3,
+        &[third, second],
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert!(!outside);
+}
+
+#[test]
+fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
+    const NODE_WINDOW: usize = 4;
+    const PAGE_WINDOW: usize = 5;
+    const LONG_BRANCH_LENGTH: usize = 5;
+
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(100, &[root], "short first branch");
+    let mut second = root;
+    for index in 0..LONG_BRANCH_LENGTH {
+        second = fixture.commit(index as i64 + 3, &[second], "long second branch");
+    }
+    fixture.tip("refs/heads/first", first);
+    fixture.tip("refs/heads/second", second);
+    fixture.tip("refs/heads/pinned", pinned);
+
+    let mut visited = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[first, second, pinned],
+        first,
+        pinned,
+        PAGE_WINDOW,
+        NODE_WINDOW,
+        &[first],
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(visited, NODE_WINDOW);
+
+    let limits = GraphPageLimits { max_nodes: NODE_WINDOW, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: PAGE_WINDOW as u32,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), NODE_WINDOW);
+    assert_eq!(page.nodes[0].sha, first.to_string());
+    assert_eq!(page.layout[0].lane, 0);
 }
 
 #[test]
@@ -306,6 +599,174 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
 }
 
 #[test]
+fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_lookahead() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages.len(), 5);
+    assert_eq!(pages[0].nodes[0].sha, third.to_string());
+    assert_eq!(pages[1].nodes[0].sha, second.to_string());
+    assert_eq!(pages[2].nodes[0].sha, first.to_string());
+    assert_eq!(pages[3].nodes[0].sha, pinned.to_string());
+    assert_eq!(pages[0].layout[0].lane, 0);
+    assert_eq!(pages[0].layout[0].edges[0].parent_sha, second.to_string());
+    assert_eq!(pages[0].layout[0].edges[0].parent_lane, pages[1].layout[0].lane);
+    assert_eq!(pages[1].layout[0].edges[0].parent_sha, first.to_string());
+    assert_eq!(pages[1].layout[0].edges[0].parent_lane, pages[2].layout[0].lane);
+}
+
+#[test]
+fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let first_parent = fixture.commit(2, &[root], "first");
+    let pinned = fixture.commit(3, &[root], "pinned");
+    let merge = fixture.commit(4, &[first_parent, pinned], "merge");
+    fixture.tip("refs/heads/main", merge);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let first = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(first.nodes[0].sha, merge.to_string());
+    assert_eq!(first.layout[0].lane, 0);
+    let mut cursor = first.next_cursor;
+    while let Some(next) = cursor {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor: Some(next),
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        if page.nodes[0].sha == pinned.to_string() {
+            return;
+        }
+        cursor = page.next_cursor;
+    }
+    panic!("pinned merge parent was not loaded");
+}
+
+#[test]
+fn desktop_graph_duplicate_tips_do_not_exclude_a_loaded_pin() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let branch = fixture.commit(3, &[root], "branch");
+    let tip = fixture.commit(4, &[branch], "tip");
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/copy", tip);
+    fixture.tip("refs/heads/pinned", pinned);
+    let limits = GraphPageLimits { max_nodes: 4, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages.len(), 4);
+    assert_eq!(pages[0].nodes[0].sha, tip.to_string());
+    assert_eq!(pages[0].layout[0].lane, 0);
+    assert!(pages.iter().any(|page| page.nodes[0].sha == pinned.to_string()));
+}
+
+#[test]
+fn desktop_graph_pins_an_uppercase_full_oid() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let newer = fixture.commit(3, &[root], "newer");
+    fixture.tip("refs/heads/pinned", pinned);
+    fixture.tip("refs/heads/newer", newer);
+    let uppercase_pin = pinned.to_string().to_uppercase();
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let first = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(uppercase_pin.clone()),
+                cursor: None,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(first.nodes[0].sha, newer.to_string());
+    assert_ne!(first.layout[0].lane, 0);
+    let second = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(uppercase_pin),
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(second.nodes[0].sha, pinned.to_string());
+    assert_eq!(second.layout[0].lane, 0);
+}
+
+#[test]
 fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
     let fixture = Fixture::new();
     let commits = fixture.chain(5);
@@ -335,6 +796,46 @@ fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
     }
     assert_eq!(layouts.len(), 3);
     assert!(layouts.iter().all(|row| row.lane == 0));
+}
+
+#[test]
+fn desktop_graph_does_not_reserve_a_deep_branch_pin_beyond_the_node_window() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(3, &[root], "first");
+    let second = fixture.commit(4, &[first], "second");
+    let third = fixture.commit(5, &[second], "third");
+    fixture.tip("refs/heads/main", third);
+    fixture.tip("refs/heads/pinned", pinned);
+    let limits = GraphPageLimits { max_nodes: 3, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(pinned.to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages.len(), 3);
+    assert_eq!(page_shas(&pages[0]), vec![third.to_string()]);
+    assert_eq!(page_shas(&pages[1]), vec![second.to_string()]);
+    assert_eq!(page_shas(&pages[2]), vec![first.to_string()]);
+    assert!(pages.iter().all(|page| page.layout[0].lane == 0));
 }
 
 #[test]

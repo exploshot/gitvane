@@ -102,8 +102,8 @@ pub use diff_context::get_diff_context;
 pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, MAX_STATS_PATHS};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
-    render_graph_page, render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore,
-    LogFilter, LogPageSelection, StockLogOptions,
+    pin_requires_reserved_lane, render_graph_page, render_stock_log, GraphPageLimits,
+    GraphPageSession, GraphPageStore, LogFilter, LogPageSelection, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;

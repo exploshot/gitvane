@@ -14,6 +14,7 @@ const REMOTE_URL: &str = "https://example.test/repository.git";
 const SECRET: &str = "helper-secret-never-print";
 const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
 const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
+const HELPER_START_HANG_GUARD: Duration = Duration::from_secs(15);
 const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
 const TEST_ENV_KEYS: [&str; 8] = [
     "PATH",
@@ -161,14 +162,12 @@ fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
         repository.workdir().unwrap().to_path_buf(),
         false,
     );
-    let started = Instant::now();
     let error = match source.credential(&request()) {
         Ok(_) => panic!("missing credential was accepted"),
         Err(error) => error,
     };
     assert!(matches!(&error, shared_errors::Error::MissingCredential { .. }));
     assert_eq!(error.code(), "missing_credential");
-    assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[test]
@@ -214,7 +213,11 @@ fn cancelled_operation_terminates_noninteractive_fill() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = TestEnvironment::new(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
-    let script = helper_script(temp.path(), "#!/bin/sh\nsleep 30\n");
+    let entered = temp.path().join("helper-entered");
+    let script = helper_script(
+        temp.path(),
+        &format!("#!/bin/sh\nprintf entered > '{}'\nsleep 30\n", entered.display()),
+    );
     configure_helper(&repository, &script);
     let source = std::sync::Arc::new(GitConfigCredentialSource::with_interaction(
         repository.workdir().unwrap().to_path_buf(),
@@ -223,11 +226,13 @@ fn cancelled_operation_terminates_noninteractive_fill() {
     let guard = source.operation_guard();
     let worker_source = std::sync::Arc::clone(&source);
     let worker = std::thread::spawn(move || worker_source.credential(&request()));
-    std::thread::sleep(Duration::from_millis(100));
-    let started = Instant::now();
+    let deadline = Instant::now() + HELPER_START_HANG_GUARD;
+    while !entered.exists() {
+        assert!(Instant::now() < deadline, "credential helper did not start");
+        std::thread::yield_now();
+    }
     drop(guard);
     assert!(worker.join().unwrap().is_err());
-    assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[test]

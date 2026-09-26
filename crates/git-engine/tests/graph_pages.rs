@@ -291,7 +291,12 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
 #[test]
 fn desktop_graph_deep_pin_counts_first_page_walk() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::desktop_graph_deep_pin_count_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::desktop_graph_deep_pin_count_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -301,6 +306,7 @@ fn desktop_graph_deep_pin_counts_first_page_walk() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -3414,7 +3420,12 @@ fn deep_dated_and_topo_pages_match_stock_git_without_reading_emitted_commits() {
 #[test]
 fn dated_page_reads_no_more_than_the_page_and_frontier() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::counted_dated_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_dated_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -3424,13 +3435,19 @@ fn dated_page_reads_no_more_than_the_page_and_frontier() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn filtered_graph_page_batches_git_processes() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .output()
         .unwrap();
@@ -3440,13 +3457,19 @@ fn filtered_graph_page_batches_git_processes() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn hidden_ref_graph_page_batches_git_processes() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_HIDDEN_WORKER", "1")
         .output()
@@ -3457,13 +3480,19 @@ fn hidden_ref_graph_page_batches_git_processes() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn hidden_ref_and_author_graph_page_batches_ancestry_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_HIDDEN_WORKER", "1")
         .env("GV_GRAPH_AUTHOR_WORKER", "1")
@@ -3475,13 +3504,19 @@ fn hidden_ref_and_author_graph_page_batches_ancestry_queries() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
 #[test]
 fn merge_parent_author_graph_page_batches_ancestry_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::counted_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::counted_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_GRAPH_COUNT_WORKER", "1")
         .env("GV_GRAPH_MERGE_WORKER", "1")
         .output()
@@ -3492,6 +3527,7 @@ fn merge_parent_author_graph_page_batches_ancestry_queries() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[test]
@@ -3824,7 +3860,12 @@ fn equal_date_merge_page_resolves_more_than_sixty_four_parents() {
 #[test]
 fn ambiguous_merge_page_uses_batched_ancestry_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::ambiguous_merge_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_merge_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_AMBIGUOUS_MERGE_WORKER", "1")
         .output()
         .unwrap();
@@ -3834,6 +3875,7 @@ fn ambiguous_merge_page_uses_batched_ancestry_queries() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -4030,7 +4072,12 @@ fn distant_filtered_parents_span_more_than_ten_thousand_commits() {
 #[test]
 fn filtered_graph_parent_scan_has_a_time_budget() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::slow_graph_parent_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::slow_graph_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_SLOW_GRAPH_PARENT_WORKER", "1")
         .output()
         .unwrap();
@@ -4040,6 +4087,7 @@ fn filtered_graph_parent_scan_has_a_time_budget() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -4104,7 +4152,12 @@ fn slow_graph_parent_worker() {
 #[test]
 fn first_page_parent_does_not_scan_a_resolved_unrelated_branch() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::delayed_graph_parent_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::delayed_graph_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_DELAYED_PARENT_WORKER", "1")
         .output()
         .unwrap();
@@ -4114,6 +4167,7 @@ fn first_page_parent_does_not_scan_a_resolved_unrelated_branch() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -4573,7 +4627,12 @@ fn ambiguous_root_cutoffs_do_not_restart_ancestry_walks() {
 #[test]
 fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "ambiguous_unmatched_chain_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_unmatched_chain_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_UNMATCHED_CHAIN_WORKER", "1")
         .output()
         .unwrap();
@@ -4583,6 +4642,7 @@ fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -4595,7 +4655,12 @@ fn ambiguous_unmatched_chain_worker() {
 #[test]
 fn ambiguous_roots_exclude_the_shared_matching_chain() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "ambiguous_matching_chain_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_matching_chain_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_MATCHING_CHAIN_WORKER", "1")
         .output()
         .unwrap();
@@ -4605,6 +4670,7 @@ fn ambiguous_roots_exclude_the_shared_matching_chain() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]
@@ -4746,7 +4812,12 @@ fn linear_graph_parent_batch_uses_the_bounded_stream() {
 #[test]
 fn filtered_graph_parent_scan_stops_near_page_boundary() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::bounded_filtered_graph_page_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "graph_pages::bounded_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("GV_BOUNDED_FILTERED_WORKER", "1")
         .output()
         .unwrap();
@@ -4756,6 +4827,7 @@ fn filtered_graph_parent_scan_stops_near_page_boundary() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[cfg(unix)]

@@ -304,9 +304,29 @@ impl RepositoryCredentials for NoNetworkRepositories {
 }
 
 fn git(path: &std::path::Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    let output = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "commit.gpgsign=false", "-C"])
+        .arg(path)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn git_fixture_commits_with_signing_enabled_in_repository_config() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    git(directory.path(), &["config", "user.name", "Fixture"]);
+    git(directory.path(), &["config", "user.email", "fixture@example.test"]);
+    git(directory.path(), &["config", "commit.gpgsign", "true"]);
+    std::fs::write(directory.path().join("signed.txt"), "fixture").unwrap();
+    git(directory.path(), &["add", "signed.txt"]);
+    git(directory.path(), &["commit", "-m", "fixture"]);
+    assert_eq!(git(directory.path(), &["log", "-1", "--format=%s"]), "fixture");
 }
 
 struct BareRemoteFixture {

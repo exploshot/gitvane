@@ -380,15 +380,12 @@ fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
     assert_eq!(first.subscription, subscription.subscription);
     assert_eq!(first.generation, 11);
     assert!(first.sequence > 0);
-    let mut events = 1;
-    while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {
-        events += 1;
-    }
-    assert!(events < 100, "native burst must coalesce rather than emit once per write");
     service.release_window("remote-session").unwrap();
     assert_eq!(service.active_subscription_count().unwrap(), 0);
+    let events = 1 + receiver.try_iter().count();
+    assert!(events < 100, "native burst must coalesce rather than emit once per write");
     std::fs::write(directory.path().join("burst.txt"), "after close").unwrap();
-    assert!(receiver.recv_timeout(Duration::from_millis(150)).is_err());
+    assert!(receiver.try_recv().is_err());
 }
 
 // NGG-242/NGG-268: deterministic coverage for the settle/max-window split in

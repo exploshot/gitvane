@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -29,19 +29,37 @@ const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
 const ID_REUSE_RACE_ATTEMPTS: usize = 128;
 
-static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+static SHIM_DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+const SHIM_WORKER: &str = "GV_CLONE_SHIM_WORKER";
+
+fn run_with_isolated_shim(test: &str) -> bool {
+    if std::env::var(SHIM_WORKER).as_deref() == Ok("1") {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--nocapture", "--test-threads=1"])
+        .env(SHIM_WORKER, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    true
+}
 
 fn ensure_shim_on_path() {
     let shim_directory = SHIM_DIRECTORY.get_or_init(|| {
-        let directory =
-            std::env::temp_dir().join(format!("ngg-291-git-shim-{}", std::process::id()));
-        fs::create_dir_all(&directory).unwrap();
-        let git_path = directory.join("git");
+        let directory = tempfile::tempdir().unwrap();
+        let git_path = directory.path().join("git");
         symlink(CLONE_SHIM, &git_path).unwrap();
         directory
     });
-    assert_eq!(fs::read_link(shim_directory.join("git")).unwrap(), Path::new(CLONE_SHIM));
-    let shim_directory = shim_directory.to_str().unwrap();
+    assert_eq!(fs::read_link(shim_directory.path().join("git")).unwrap(), Path::new(CLONE_SHIM));
+    let shim_directory = shim_directory.path().to_str().unwrap();
     let current = std::env::var("PATH").unwrap_or_default();
     if !current.split(':').any(|segment| segment == shim_directory) {
         std::env::set_var("PATH", format!("{shim_directory}:{current}"));
@@ -292,6 +310,9 @@ fn finishing_job_cannot_remove_a_reused_id() {
 // see NGG-291
 #[test]
 fn start_refuses_a_destination_already_claimed_by_an_active_job() {
+    if run_with_isolated_shim("start_refuses_a_destination_already_claimed_by_an_active_job") {
+        return;
+    }
     ensure_shim_on_path();
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("mode"), "stall").unwrap();
@@ -309,11 +330,14 @@ fn start_refuses_a_destination_already_claimed_by_an_active_job() {
 // see NGG-291
 #[test]
 fn a_destination_whose_parent_is_missing_at_runtime_is_reported_as_destination_refused() {
+    if run_with_isolated_shim(
+        "a_destination_whose_parent_is_missing_at_runtime_is_reported_as_destination_refused",
+    ) {
+        return;
+    }
     ensure_shim_on_path();
-    let missing_parent = std::env::temp_dir()
-        .join(format!("ngg-291-missing-parent-{}", std::process::id()))
-        .join("nested")
-        .join("dest");
+    let root = tempfile::tempdir().unwrap();
+    let missing_parent = root.path().join("missing-parent").join("nested").join("dest");
     let registry = Arc::new(CloneJobRegistry::new());
     let publisher = Arc::new(RecordingPublisher::default());
     let handle: Arc<dyn CloneProgressPublisher> = publisher.clone();
@@ -331,6 +355,9 @@ fn a_destination_whose_parent_is_missing_at_runtime_is_reported_as_destination_r
 // see NGG-291
 #[test]
 fn a_terminal_update_survives_a_bounded_number_of_publish_refusals() {
+    if run_with_isolated_shim("a_terminal_update_survives_a_bounded_number_of_publish_refusals") {
+        return;
+    }
     ensure_shim_on_path();
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("mode"), "success").unwrap();

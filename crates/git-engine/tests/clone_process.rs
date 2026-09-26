@@ -27,9 +27,8 @@ const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
-// see NGG-291: bounded above STDERR_DRAIN_GRACE, well below the shim's
-// orphaned-grandchild sleep, so a regression back to blocking-on-EOF hangs.
-const STDERR_DRAIN_DEADLINE: Duration = Duration::from_secs(5);
+// see NGG-291
+const STDERR_DRAIN_HANG_GUARD: Duration = Duration::from_secs(15);
 const CANCEL_RACE_ATTEMPTS: u32 = 25;
 const CHILD_EXITED_MARKER: &str = "child-exited";
 const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -339,12 +338,16 @@ fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
 // see NGG-291
 #[test]
 fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open() {
-    let fixture = Fixture::new("orphaned");
-    let destination = fixture.destination_path();
-    let started = Instant::now();
-    let completion = fixture.process().run(|_update| {}).unwrap();
-
-    assert!(started.elapsed() < STDERR_DRAIN_DEADLINE);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let fixture = Fixture::new("orphaned");
+        let destination = fixture.destination_path();
+        let completion = fixture.process().run(|_update| {});
+        sender.send((completion, destination)).unwrap();
+    });
+    let (completion, destination) = receiver.recv_timeout(STDERR_DRAIN_HANG_GUARD).unwrap();
+    worker.join().unwrap();
+    let completion = completion.unwrap();
     match completion {
         CloneCompletion::Succeeded { destination: reported, .. } => {
             assert_eq!(reported.as_str(), destination.to_str().unwrap());

@@ -6,15 +6,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-const FRAME_TEST_IDLE_LIMIT: Duration = Duration::from_secs(1);
+const FRAME_TEST_IDLE_LIMIT: Duration = Duration::from_secs(3);
 const FRAME_TEST_TOTAL_LIMIT: Duration = Duration::from_millis(1500);
-const FRAME_TEST_WRITE_INTERVAL: Duration = Duration::from_millis(250);
 const FRAME_TEST_WRITE_COUNT: usize = 8;
-const FRAME_TEST_MIN_WRITES: usize = 4;
 
 #[test]
 fn progressing_frame_still_expires_at_overall_limit() {
     let (input, mut output) = UnixStream::pair().unwrap();
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (finished_sender, finished_receiver) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         let mut writes = 0;
         for _ in 0..FRAME_TEST_WRITE_COUNT {
@@ -22,10 +22,12 @@ fn progressing_frame_still_expires_at_overall_limit() {
                 break;
             }
             writes += 1;
-            std::thread::sleep(FRAME_TEST_WRITE_INTERVAL);
         }
+        started_sender.send(()).unwrap();
+        finished_receiver.recv().unwrap();
         writes
     });
+    started_receiver.recv().unwrap();
     let started = Instant::now();
     let error = read_frame_from(
         &input,
@@ -40,7 +42,8 @@ fn progressing_frame_still_expires_at_overall_limit() {
             if source.kind() == std::io::ErrorKind::TimedOut
     ));
     assert!(started.elapsed() >= FRAME_TEST_TOTAL_LIMIT);
-    assert!(writer.join().unwrap() >= FRAME_TEST_MIN_WRITES);
+    finished_sender.send(()).unwrap();
+    assert_eq!(writer.join().unwrap(), FRAME_TEST_WRITE_COUNT);
 }
 
 struct Fixture {

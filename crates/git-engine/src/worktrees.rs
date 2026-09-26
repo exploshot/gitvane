@@ -433,7 +433,7 @@ fn add_worktree_from_tracking_branch(
     let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
     let mut local =
         repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
-    if let Err(err) = local.set_upstream(Some(&upstream)) {
+    if let Err(err) = local.set_upstream(Some(upstream.as_str())) {
         let original = git_err(ADD_OPERATION, err);
         let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
         return Err(with_rollback(original, cleanup));

@@ -25,6 +25,60 @@ const EVICTED_QUERY: &str = "gitvane:evicted-mutation";
 const EVICTION_QUERY: &str = "gitvane:eviction-trigger";
 const EVICTION_CAPACITY: usize = 1;
 const EVICTION_RESULT_BYTES: usize = 1024;
+const SEQUENCE_MARK_CAPACITY: usize = 256;
+const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
+
+#[tokio::test]
+async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    for index in 1..SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert!(matches!(scheduler.poll(&first), Err(Error::JobNotFound { .. })));
+
+    let executions = Arc::new(AtomicUsize::new(0));
+    let called = Arc::clone(&executions);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first.clone()), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
+
+    let overflow = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
+    let rejected = scheduler.run(GitOperationKind::Read, None, Some(overflow), |_| Ok(())).await;
+    assert!(matches!(
+        rejected,
+        Err(Error::SchedulerSaturated { queued, capacity })
+            if queued as usize == SEQUENCE_MARK_CAPACITY
+                && capacity as usize == SEQUENCE_MARK_CAPACITY
+    ));
+
+    let called = Arc::clone(&executions);
+    scheduler
+        .run(
+            GitOperationKind::Mutation,
+            None,
+            Some(JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE + 1 }),
+            move |_| {
+                called.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+}
 
 #[tokio::test]
 async fn evicted_mutation_sequence_cannot_run_again() {

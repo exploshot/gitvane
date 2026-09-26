@@ -794,8 +794,18 @@ fn page_log(
             } else {
                 case.positive.as_slice()
             };
-            text.push_str(
-                &git_engine::render_stock_log(
+            let rendered = if graph && portable {
+                git_engine::render_graph_page(
+                    fixture.path(),
+                    cursor.as_ref(),
+                    &page,
+                    oneline,
+                    &case.hidden,
+                    &case.filter,
+                )
+                .unwrap()
+            } else {
+                git_engine::render_stock_log(
                     fixture.path(),
                     StockLogOptions {
                         graph,
@@ -807,8 +817,9 @@ fn page_log(
                     &case.hidden,
                     &case.filter,
                 )
-                .unwrap(),
-            );
+                .unwrap()
+            };
+            text.push_str(&rendered);
         }
         shas.extend(page.nodes.iter().map(|node| node.sha.clone()));
         pages += 1;
@@ -1325,12 +1336,8 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
         .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
         .collect::<Vec<_>>();
     assert_eq!(positive.len(), TIP_COUNT);
-    let case = LogCase {
-        positive,
-        hidden: Vec::new(),
-        filter: LogFilter::default(),
-        commits: TIP_COUNT,
-    };
+    let case =
+        LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: TIP_COUNT };
     let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
         .lines()
         .map(str::to_owned)

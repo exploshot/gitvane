@@ -102,8 +102,8 @@ pub use diff_context::get_diff_context;
 pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, MAX_STATS_PATHS};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
-    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
-    LogPageSelection, StockLogOptions,
+    render_graph_page, render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore,
+    LogFilter, LogPageSelection, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;
@@ -178,7 +178,7 @@ pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT,
 };
-pub use revision::resolve_revision;
+pub use revision::{resolve_log_revision_for_resume, resolve_revision};
 pub use stack_push::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
     SubmissionLeasePushOutcome,

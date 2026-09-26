@@ -168,6 +168,56 @@ fn log_graph_and_oneline_render_commit_rows() {
 }
 
 #[test]
+fn graph_log_resumes_after_emitted_commit_objects_are_removed() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let expected = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--graph", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(expected.status.success());
+    let expected = String::from_utf8(expected.stdout).unwrap();
+    let expected_rows = git_log_shas(&fixture.path, &["--topo-order"]);
+    assert_eq!(expected_rows.len(), 3);
+    let mut cursor = None;
+    let mut text = String::new();
+    for (index, sha) in expected_rows.iter().enumerate() {
+        let mut args = vec!["log", "--graph", "--oneline", "--limit", "1"];
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let rendered = gv_in(&fixture.path, &args);
+        assert!(rendered.status.success(), "{}", String::from_utf8_lossy(&rendered.stderr));
+        let rendered = String::from_utf8(rendered.stdout).unwrap();
+        let page_text = rendered.split("next ").next().unwrap();
+        text.push_str(page_text);
+        let (exit, reply) = json_in(&fixture.path, &args);
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        assert_eq!(page["nodes"].as_array().unwrap().len(), 1);
+        assert_eq!(page["nodes"][0]["sha"].as_str(), Some(sha.as_str()));
+        cursor = page["nextCursor"].as_object().map(|value| {
+            format!(
+                "{}:{}",
+                value["snapshotId"].as_str().unwrap(),
+                value["position"].as_str().unwrap()
+            )
+        });
+        if index + 1 < expected_rows.len() {
+            assert!(cursor.is_some());
+        }
+        let object = fixture.repo.path().join("objects").join(&sha[..2]).join(&sha[2..]);
+        std::fs::remove_file(&object).unwrap();
+        assert!(!object.exists());
+    }
+    assert!(cursor.is_none());
+    assert_eq!(text, expected);
+}
+
+#[test]
 fn log_graph_and_oneline_escape_commit_subject_controls() {
     let fixture = common::repository();
     append_commit(&fixture.repo, &fixture.path, "two\n", "subject \x1b[31mred\x1b[0m end");

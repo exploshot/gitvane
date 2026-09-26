@@ -7,10 +7,30 @@ pub async fn resolve_revision(
     command: &'static str,
     revision: &str,
 ) -> Result<String, Failure> {
-    let result =
-        target.read(ReadOperation::ResolveRevision { revision: revision.to_owned() }).await?;
+    let result = target
+        .read(ReadOperation::ResolveRevision {
+            revision: revision.to_owned(),
+            allow_missing_object: false,
+        })
+        .await?;
     match result {
         ReadResult::ResolveRevision(oid) => Ok(oid),
         _ => Err(result_mismatch(command)),
+    }
+}
+
+pub async fn resolve_log_revision_for_resume(
+    target: &Target,
+    revision: &str,
+) -> Result<String, Failure> {
+    let result = target
+        .read(ReadOperation::ResolveRevision {
+            revision: revision.to_owned(),
+            allow_missing_object: true,
+        })
+        .await?;
+    match result {
+        ReadResult::ResolveRevision(oid) => Ok(oid),
+        _ => Err(result_mismatch("log")),
     }
 }

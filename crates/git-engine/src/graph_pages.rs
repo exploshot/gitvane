@@ -18,7 +18,8 @@ use shared_types::{
 };
 
 use crate::commit_graph::{
-    capture_commit_graph_refs_for_log, commit_node, order_commit_window, CommitFrontier,
+    capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume, commit_node,
+    order_commit_window, CommitFrontier,
 };
 use crate::repository::{git_err, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
@@ -46,7 +47,7 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v9";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v10";
 const MAX_FRONTIER_COMMITS: usize = 1_024;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const STREAMED_CURSOR_FIELDS: usize = 3;
@@ -90,6 +91,9 @@ pub struct LogFilter {
 struct StreamedLogPosition {
     index: usize,
     lanes: Vec<Option<String>>,
+    text_lanes: Vec<Option<String>>,
+    diagonal_lane: Option<usize>,
+    next_graph_parents: Option<usize>,
     walk: Option<ResumeWalk>,
 }
 
@@ -140,6 +144,9 @@ struct StreamedPageBody {
     nodes: Vec<CommitNode>,
     layout: Vec<GraphLayoutRow>,
     lanes: Vec<Option<String>>,
+    text_lanes: Vec<Option<String>>,
+    diagonal_lane: Option<usize>,
+    next_graph_parents: Option<usize>,
     opening_rails: Vec<Option<usize>>,
     truncated: bool,
     has_more: bool,
@@ -605,6 +612,226 @@ pub fn render_stock_log(
     ]);
     let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
     render_log_slice(command, commits, start, graph, oneline)
+}
+
+pub fn render_graph_page(
+    repo_path: &str,
+    cursor: Option<&GraphCursor>,
+    page: &GraphPage,
+    oneline: bool,
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut lanes = if let Some(cursor) = cursor {
+        if cursor.snapshot_id != page.snapshot_id {
+            return Err(rejected(cursor, "graph page snapshot changed"));
+        }
+        let key = streamed_cursor_key(&repo)?;
+        decode_streamed_position(cursor, &page.snapshot_id, &key)?.text_lanes
+    } else {
+        Vec::new()
+    };
+    let mut diagonal_lane = if let Some(cursor) = cursor {
+        let key = streamed_cursor_key(&repo)?;
+        decode_streamed_position(cursor, &page.snapshot_id, &key)?.diagonal_lane
+    } else {
+        None
+    };
+    let mut text = String::new();
+    let next_graph_parents = if let Some(cursor) = &page.next_cursor {
+        let key = streamed_cursor_key(&repo)?;
+        decode_streamed_position(cursor, &page.snapshot_id, &key)?.next_graph_parents
+    } else {
+        None
+    };
+    for (index, node) in page.nodes.iter().enumerate() {
+        let parents = visible_graph_parents(&repo, &node.parents, hidden_refs, filter)?;
+        let command = git_log_command(
+            &repo,
+            &["--no-decorate".to_owned(), NO_WALK_OPTION.to_owned()]
+                .into_iter()
+                .chain(oneline.then(|| "--oneline".to_owned()))
+                .collect::<Vec<_>>(),
+            std::slice::from_ref(&node.sha),
+            &[],
+            &LogFilter::default(),
+        )?;
+        let body = render_log_slice(command, std::slice::from_ref(&node.sha), 0, false, oneline)?;
+        let step = advance_text_lanes(&mut lanes, &mut diagonal_lane, &node.sha, &parents);
+        let mut commit_prefix = String::new();
+        for column in 0..step.before_count {
+            commit_prefix.push(if column == step.lane {
+                '*'
+            } else if step.prior_diagonal_lane == Some(column) {
+                '/'
+            } else {
+                '|'
+            });
+            commit_prefix.push(' ');
+        }
+        if step.expansion > 1 {
+            commit_prefix.truncate(step.lane * 2 + 1);
+            commit_prefix.extend(std::iter::repeat_n('-', step.expansion * 2 - 3));
+            commit_prefix.push('.');
+            commit_prefix.push_str("   ");
+        } else {
+            commit_prefix.extend(std::iter::repeat_n(' ', step.expansion * 2));
+        }
+        let mut transition = String::new();
+        if step.expansion > 0 {
+            for column in 0..step.before_count {
+                transition.push('|');
+                transition.push(if column == step.lane { '\\' } else { ' ' });
+            }
+            for _ in 1..step.expansion {
+                transition.push(' ');
+                transition.push('\\');
+            }
+            transition.push_str("  ");
+        } else if step.contraction {
+            for column in 0..step.before_count {
+                if column == step.lane {
+                    transition.push_str("|/");
+                } else if column != step.lane + 1 {
+                    transition.push_str("| ");
+                }
+            }
+            transition.push_str("  ");
+        }
+        let stable = if lanes.is_empty() {
+            "  ".to_owned()
+        } else {
+            lanes
+                .iter()
+                .map(|occupant| if occupant.is_some() { "| " } else { "  " })
+                .collect::<String>()
+        };
+        let mut body_prefix = stable.clone();
+        if step.contraction {
+            body_prefix.push_str("  ");
+        }
+        let mut lines = body.lines();
+        let first = lines.next().ok_or_else(|| invalid("log rendering has no commit line"))?;
+        push_graph_line(&mut text, &commit_prefix, first)?;
+        if oneline {
+            if !transition.is_empty() {
+                push_graph_line(&mut text, &transition, "")?;
+            }
+        } else {
+            for line in lines {
+                let prefix = if !transition.is_empty() { &transition } else { &body_prefix };
+                push_graph_line(&mut text, prefix, line)?;
+                transition.clear();
+            }
+            if index + 1 < page.nodes.len() || page.has_more {
+                let following = if let Some(next) = page.nodes.get(index + 1) {
+                    visible_graph_parents(&repo, &next.parents, hidden_refs, filter)?.len()
+                } else {
+                    next_graph_parents
+                        .ok_or_else(|| invalid("graph page has no following commit"))?
+                };
+                let width = (lanes.len() * 2).max(2) + following.saturating_sub(1) * 2;
+                let padding = width.saturating_sub(stable.len());
+                let mut separator = stable.clone();
+                separator.extend(std::iter::repeat_n(' ', padding));
+                push_graph_line(&mut text, &separator, "")?;
+            }
+        }
+    }
+    Ok(text)
+}
+
+struct TextLaneStep {
+    lane: usize,
+    before_count: usize,
+    expansion: usize,
+    contraction: bool,
+    prior_diagonal_lane: Option<usize>,
+}
+
+fn advance_text_lanes(
+    lanes: &mut Vec<Option<String>>,
+    diagonal_lane: &mut Option<usize>,
+    sha: &str,
+    parents: &[String],
+) -> TextLaneStep {
+    let lane = lanes
+        .iter()
+        .position(|occupant| occupant.as_deref() == Some(sha))
+        .or_else(|| lanes.iter().position(Option::is_none));
+    let lane = match lane {
+        Some(lane) => lane,
+        None => {
+            lanes.push(None);
+            lanes.len() - 1
+        }
+    };
+    let before_count = lanes.len();
+    let prior_diagonal_lane = diagonal_lane.take();
+    lanes[lane] = None;
+    let mut contraction = false;
+    if let Some(parent) = parents.first() {
+        if lanes.iter().any(|occupant| occupant.as_ref() == Some(parent)) {
+            lanes.remove(lane);
+            contraction = true;
+        } else {
+            lanes[lane] = Some(parent.clone());
+        }
+    } else {
+        lanes.remove(lane);
+        contraction = !lanes.is_empty();
+    }
+    let mut expansion = 0;
+    for parent in parents.iter().skip(1) {
+        if !lanes.iter().any(|occupant| occupant.as_ref() == Some(parent)) {
+            lanes.insert((lane + expansion + 1).min(lanes.len()), Some(parent.clone()));
+            expansion += 1;
+        }
+    }
+    if contraction && lanes.len() > 1 {
+        *diagonal_lane = Some(lane.min(lanes.len() - 1));
+    }
+    TextLaneStep { lane, before_count, expansion, contraction, prior_diagonal_lane }
+}
+
+fn visible_graph_parents(
+    repo: &Repository,
+    parents: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<Vec<String>, Error> {
+    if hidden_refs.is_empty() && filter == &LogFilter::default() {
+        return Ok(parents.to_vec());
+    }
+    let mut visible = Vec::new();
+    for parent in parents {
+        let selected = log_commit_order_window(
+            repo,
+            std::slice::from_ref(parent),
+            hidden_refs,
+            filter,
+            true,
+            1,
+        )?;
+        if let Some(oid) = selected.first() {
+            let sha = oid.to_string();
+            if !visible.contains(&sha) {
+                visible.push(sha);
+            }
+        }
+    }
+    Ok(visible)
+}
+
+fn push_graph_line(text: &mut String, prefix: &str, line: &str) -> Result<(), Error> {
+    if text.len() + prefix.len() + line.len() + 1 > MAX_RENDERED_LOG_BYTES {
+        return Err(invalid("rendered log exceeds the remote response budget"));
+    }
+    text.push_str(prefix);
+    text.push_str(line);
+    text.push('\n');
+    Ok(())
 }
 
 fn render_log_slice(
@@ -1351,11 +1578,13 @@ impl GraphPageStore {
         }
         validate_log_hidden_refs(request.seed_filter.as_ref())?;
         checkpoint()?;
-        let snapshot = capture_commit_graph_refs_for_log(
-            repo_path,
-            positive_refs,
-            request.seed_filter.as_ref().is_some_and(|seed| !seed.hidden_refs.is_empty()),
-        )?;
+        let has_hidden_refs =
+            request.seed_filter.as_ref().is_some_and(|seed| !seed.hidden_refs.is_empty());
+        let snapshot = if request.cursor.is_some() {
+            capture_commit_graph_refs_for_log_resume(repo_path, positive_refs, has_hidden_refs)?
+        } else {
+            capture_commit_graph_refs_for_log(repo_path, positive_refs, has_hidden_refs)?
+        };
         if snapshot.tips().len() > MAX_SEED_TIPS {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
@@ -1374,7 +1603,14 @@ impl GraphPageStore {
             }
             decode_streamed_position(cursor, &id, &cursor_key)?
         } else {
-            StreamedLogPosition { index: 0, lanes: Vec::new(), walk: None }
+            StreamedLogPosition {
+                index: 0,
+                lanes: Vec::new(),
+                text_lanes: Vec::new(),
+                diagonal_lane: None,
+                next_graph_parents: None,
+                walk: None,
+            }
         };
         let hidden =
             request.seed_filter.as_ref().map_or(&[][..], |seed| seed.hidden_refs.as_slice());
@@ -1386,6 +1622,9 @@ impl GraphPageStore {
             nodes,
             layout,
             lanes,
+            text_lanes,
+            diagonal_lane,
+            next_graph_parents,
             opening_rails,
             truncated,
             has_more,
@@ -1400,7 +1639,14 @@ impl GraphPageStore {
                 snapshot_id: id.clone(),
                 position: encode_streamed_position(
                     &id,
-                    &StreamedLogPosition { index: next, lanes, walk: resume },
+                    &StreamedLogPosition {
+                        index: next,
+                        lanes,
+                        text_lanes,
+                        diagonal_lane,
+                        next_graph_parents,
+                        walk: resume,
+                    },
                     &cursor_key,
                 )?,
             })
@@ -1574,7 +1820,25 @@ impl GraphPageStore {
         };
         let truncated = end < available || object_truncated;
         nodes.truncate(end);
+        let mut text_lanes = position.text_lanes.clone();
+        let mut diagonal_lane = position.diagonal_lane;
+        if walk.graph {
+            for node in &nodes {
+                let parents =
+                    visible_graph_parents(walk.repo, &node.parents, walk.hidden, walk.filter)?;
+                advance_text_lanes(&mut text_lanes, &mut diagonal_lane, &node.sha, &parents);
+            }
+        }
         let has_more = end > 0 && end < oids.len();
+        let next_graph_parents = if walk.graph && has_more {
+            let next_oid = oids.get(end).ok_or_else(|| invalid("log page has no next commit"))?;
+            let next_commit =
+                walk.repo.find_commit(*next_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            let parents = next_commit.parent_ids().map(|oid| oid.to_string()).collect::<Vec<_>>();
+            Some(visible_graph_parents(walk.repo, &parents, walk.hidden, walk.filter)?.len())
+        } else {
+            None
+        };
         let resumed = position.index > 0;
         let boundary = end.checked_sub(1).and_then(|row| oids.get(row).map(|oid| (row, *oid)));
         let next_walk = match (boundary, &plan) {
@@ -1609,6 +1873,9 @@ impl GraphPageStore {
             nodes,
             layout,
             lanes,
+            text_lanes,
+            diagonal_lane,
+            next_graph_parents,
             opening_rails,
             truncated,
             has_more,
@@ -2080,7 +2347,10 @@ fn decode_streamed_position(
     if state.index != index
         || index == 0
         || state.lanes.len() > MAX_SEED_TIPS
+        || state.text_lanes.len() > MAX_SEED_TIPS
+        || state.diagonal_lane.is_some_and(|lane| lane >= state.text_lanes.len())
         || state.lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
+        || state.text_lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
         || state.walk.as_ref().is_some_and(|walk| !walk.is_well_formed())
     {
         return Err(rejected(cursor, "graph position is invalid for this snapshot"));

@@ -30,3 +30,28 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
     })?;
     Ok(commit.id().to_string())
 }
+
+pub fn resolve_log_revision_for_resume(repo_path: &str, revision: &str) -> Result<String, Error> {
+    if revision.is_empty()
+        || revision.as_bytes().contains(&0)
+        || revision.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
+    }
+    if crate::validation::is_canonical_oid(revision) {
+        return Ok(revision.to_owned());
+    }
+    let repo = open_repository(repo_path)?;
+    let reference = match repo.resolve_reference_from_short_name(revision) {
+        Ok(reference) => reference,
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::InvalidSpec) => {
+            return resolve_revision(repo_path, revision);
+        }
+        Err(error) => return Err(git_err(RESOLVE_REVISION, error)),
+    };
+    let direct = reference.resolve().map_err(|error| git_err(RESOLVE_REVISION, error))?;
+    let target = direct
+        .target()
+        .ok_or_else(|| Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") })?;
+    Ok(target.to_string())
+}

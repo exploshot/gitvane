@@ -1,4 +1,4 @@
-use crate::commands::revision::resolve_revision;
+use crate::commands::revision::{resolve_log_revision_for_resume, resolve_revision};
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
@@ -49,7 +49,7 @@ pub async fn run(
     oneline: bool,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
-    let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
+    let (seed_filter, positive_refs) = seed_filter(target, &refs, cursor.is_some()).await?;
     let request = GraphPageRequest {
         seed_filter: seed_filter.clone(),
         pinned_sha: None,
@@ -101,21 +101,35 @@ pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
 async fn seed_filter(
     target: &Target,
     refs: &[String],
+    resuming: bool,
 ) -> Result<(Option<GraphSeedFilter>, Vec<String>), Failure> {
     let mut hidden = Vec::new();
     let mut positive = Vec::new();
     for reference in refs {
         match reference.strip_prefix(HIDDEN_REF_PREFIX) {
             Some(rest) if !rest.is_empty() => {
-                let resolved = resolve_revision(target, COMMAND, rest).await?;
+                let resolved = if resuming {
+                    resolve_log_revision_for_resume(target, rest).await?
+                } else {
+                    resolve_revision(target, COMMAND, rest).await?
+                };
                 hidden.push(resolved);
             }
             Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
-            None => positive.push(resolve_revision(target, COMMAND, reference).await?),
+            None => positive.push(if resuming {
+                resolve_log_revision_for_resume(target, reference).await?
+            } else {
+                resolve_revision(target, COMMAND, reference).await?
+            }),
         }
     }
     if positive.is_empty() && hidden.is_empty() {
-        return Ok((None, vec![resolve_revision(target, COMMAND, "HEAD").await?]));
+        let head = if resuming {
+            resolve_log_revision_for_resume(target, "HEAD").await?
+        } else {
+            resolve_revision(target, COMMAND, "HEAD").await?
+        };
+        return Ok((None, vec![head]));
     }
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }

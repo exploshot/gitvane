@@ -35,14 +35,12 @@ const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V1";
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
-#[cfg(target_os = "linux")]
-const BOOTSTRAP_PIPE_CAPACITY_BYTES: i32 = 4096;
-
 #[derive(Clone)]
 pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
+    pub bootstrap_pipe_capacity_bytes: Option<i32>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -51,6 +49,7 @@ struct Trust {
     host: String,
     user: Option<String>,
     port: u16,
+    bootstrap_pipe_capacity_bytes: Option<i32>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -349,15 +348,14 @@ async fn execute(
 ) -> Result<Capture> {
     let mut command = command(trust, script, arguments)?;
     #[cfg(target_os = "linux")]
-    if matches!(&payload, Input::Bootstrap(_)) {
+    if let (Input::Bootstrap(_), Some(pipe_capacity_bytes)) =
+        (&payload, trust.bootstrap_pipe_capacity_bytes)
+    {
         unsafe {
-            command.pre_exec(|| {
-                let capacity = libc::fcntl(
-                    libc::STDIN_FILENO,
-                    libc::F_SETPIPE_SZ,
-                    BOOTSTRAP_PIPE_CAPACITY_BYTES,
-                );
-                if capacity != BOOTSTRAP_PIPE_CAPACITY_BYTES {
+            command.pre_exec(move || {
+                let capacity =
+                    libc::fcntl(libc::STDIN_FILENO, libc::F_SETPIPE_SZ, pipe_capacity_bytes);
+                if capacity != pipe_capacity_bytes {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -496,6 +494,7 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
         host: config.intent.host().to_owned(),
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
+        bootstrap_pipe_capacity_bytes: config.bootstrap_pipe_capacity_bytes,
     })
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {

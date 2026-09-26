@@ -14,6 +14,7 @@ use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
@@ -77,7 +78,16 @@ impl Fixture {
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();
-        Self { root, config: SshStagingConfig { ssh_binary, known_hosts, intent }, artifact }
+        Self {
+            root,
+            config: SshStagingConfig {
+                ssh_binary,
+                known_hosts,
+                intent,
+                bootstrap_pipe_capacity_bytes: None,
+            },
+            artifact,
+        }
     }
     fn token(&self) -> DeploymentConsentToken {
         let target = RemoteDeploymentTarget::new(
@@ -147,6 +157,16 @@ impl Fixture {
         PathBuf::from(fs::read_to_string(self.root.path().join("runtime-path")).unwrap())
     }
 }
+pub fn default_pipe_capacity() -> i32 {
+    let mut child =
+        Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let input = child.stdin.take().unwrap();
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert!(capacity > 0);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    capacity
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _release = fs::write(self.root.path().join("release"), b"release");
@@ -188,6 +208,11 @@ pub fn helper() {
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
     let mut frame = Vec::new();
+    if mode == "pipe-default" {
+        let capacity = unsafe { fcntl(std::io::stdin().as_raw_fd(), F_GETPIPE_SZ) };
+        assert!(capacity > 0);
+        fs::write(root.join("bootstrap-pipe-capacity"), capacity.to_string()).unwrap();
+    }
     if mode == "early-blocked" {
         let stdin = std::io::stdin();
         let fd = stdin.as_raw_fd();
@@ -225,6 +250,12 @@ pub fn helper() {
         }
         let remaining = length - request_bytes.len() + BOOTSTRAP_TOKEN_BYTES;
         assert!(remaining > PIPE_CAPACITY_BYTES as usize);
+        fs::write(root.join("writer-blocked"), remaining.to_string()).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while !root.join("send-receipt").exists() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        assert!(root.join("send-receipt").exists());
         std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(format!(
@@ -290,7 +321,7 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "early-blocked" => (),
+        "normal" | "nonzero" | "held" | "early-blocked" | "pipe-default" => (),
         _ => panic!("unknown fixture mode"),
     }
     if mode != "early-blocked" {

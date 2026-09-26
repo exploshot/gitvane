@@ -197,12 +197,34 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
 }
 
 #[tokio::test]
+async fn bootstrap_uses_kernel_default_pipe_capacity() {
+    let expected = support::default_pipe_capacity();
+    let fixture = Fixture::new("pipe-default", HELPER);
+    let staged = fixture.staged().await;
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("bootstrap-pipe-capacity").await;
+    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(actual, expected);
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn early_receipt_with_incomplete_bootstrap_writer_cannot_launch() {
     let mut fixture = Fixture::new("early-blocked", HELPER);
     fixture.long_repository();
+    fixture.config.bootstrap_pipe_capacity_bytes = Some(support::PIPE_CAPACITY_BYTES);
     let staged = fixture.staged().await;
     let intent = fixture.config.intent.clone();
     let task = tokio::spawn(prepare_and_launch(staged, intent));
+    fixture.marker("writer-blocked").await;
+    let blocked_remaining: usize =
+        fs::read_to_string(fixture.root.path().join("writer-blocked")).unwrap().parse().unwrap();
+    assert!(blocked_remaining > support::PIPE_CAPACITY_BYTES as usize);
+    assert!(!task.is_finished());
+    fs::write(fixture.root.path().join("send-receipt"), b"send").unwrap();
     fixture.marker("receipt-while-writer-blocked").await;
     let remaining: usize =
         fs::read_to_string(fixture.root.path().join("receipt-while-writer-blocked"))
@@ -210,6 +232,7 @@ async fn early_receipt_with_incomplete_bootstrap_writer_cannot_launch() {
             .parse()
             .unwrap();
     assert!(remaining > support::PIPE_CAPACITY_BYTES as usize);
+    assert_eq!(remaining, blocked_remaining);
     assert!(!fixture.root.path().join("serving").exists());
     assert!(!fixture.root.path().join("prepared").exists());
     fs::write(fixture.root.path().join("release"), b"release").unwrap();

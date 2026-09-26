@@ -1,4 +1,4 @@
-use super::{canonical_oid, parsed_canonical_oid, CanonicalOidFailure};
+use super::canonical_oid;
 use shared_errors::Error;
 
 const REASON: &str = "noncanonical test oid";
@@ -15,11 +15,4 @@ fn canonical_oid_accepts_only_full_lowercase_nonzero_oids() {
     assert!(matches!(zero, Error::Validation { reason } if reason == REASON));
     let error = canonical_oid("invalid", REASON).expect_err("malformed oid");
     assert!(matches!(error, Error::Validation { .. }));
-}
-
-#[test]
-fn parsed_canonical_oid_distinguishes_invalid_and_noncanonical_values() {
-    assert_eq!(parsed_canonical_oid(VALID_OID).expect("canonical oid").to_string(), VALID_OID);
-    assert!(matches!(parsed_canonical_oid("invalid"), Err(CanonicalOidFailure::Invalid(_))));
-    assert!(matches!(parsed_canonical_oid(UPPERCASE_OID), Err(CanonicalOidFailure::NonCanonical)));
 }

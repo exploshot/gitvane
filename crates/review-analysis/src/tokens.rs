@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use shared_errors::{Error, Result};
 use shared_types::{DiffHunk, DiffLineOrigin};
 
 pub(crate) const MIN_SYMBOL_BYTES: usize = 3;
@@ -118,7 +119,8 @@ const RESERVED_TOKENS: [&str; 74] = [
 const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"];
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
-const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", "mod "];
+const RUST_MODULE_PREFIX: &str = "mod ";
+const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 
@@ -135,7 +137,8 @@ pub(crate) enum LanguageFamily {
 pub(crate) struct HunkTokens {
     pub definitions: BTreeSet<String>,
     pub references: BTreeSet<String>,
-    pub import_specifiers: BTreeSet<String>,
+    pub import_specifiers: BTreeSet<(String, Vec<String>)>,
+    pub module_specifiers: BTreeSet<(String, Vec<String>)>,
     pub public_surface: bool,
     pub function_context: Option<String>,
     pub additions: u64,
@@ -303,7 +306,7 @@ fn quoted_specifier(line: &str) -> Option<String> {
     None
 }
 
-fn import_specifier(family: LanguageFamily, line: &str) -> Option<String> {
+fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)> {
     let trimmed = line.trim();
     match family {
         LanguageFamily::Rust => {
@@ -311,16 +314,136 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<String> {
                 RUST_IMPORT_PREFIXES.iter().find(|prefix| trimmed.starts_with(**prefix))?;
             let remainder = trimmed.get(prefix.len()..)?;
             let path = remainder.split([';', '{', ' ']).next()?.trim_end_matches(':');
-            (!path.is_empty()).then(|| path.to_string())
+            (!path.is_empty()).then(|| (path.to_string(), *prefix == RUST_MODULE_PREFIX))
         }
         LanguageFamily::Script => {
             if !trimmed.contains(SCRIPT_IMPORT_MARKER) && !trimmed.contains(SCRIPT_REQUIRE_MARKER) {
                 return None;
             }
-            quoted_specifier(trimmed)
+            quoted_specifier(trimmed).map(|specifier| (specifier, false))
         }
         LanguageFamily::Python | LanguageFamily::Go | LanguageFamily::Unknown => None,
     }
+}
+
+fn inline_module_import(line: &str) -> Option<(String, String)> {
+    let mut state = RustLexState::Code;
+    let code = rust_code_line(line, &mut state);
+    let (name, body) = rust_inline_module_declaration(&code)?;
+    let (specifier, module_declaration) =
+        import_specifier(LanguageFamily::Rust, body.trim_start())?;
+    (!module_declaration).then(|| (specifier, name.to_string()))
+}
+
+#[derive(Clone, Copy)]
+enum RustLexState {
+    Code,
+    BlockComment(usize),
+    String(bool),
+    RawString(usize),
+}
+
+fn rust_raw_string_start(bytes: &[u8], index: usize) -> Option<(usize, usize)> {
+    if index > 0 && (bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_') {
+        return None;
+    }
+    let start = if bytes.get(index..index + 2) == Some(&b"br"[..]) {
+        index + 2
+    } else if bytes.get(index) == Some(&b'r') {
+        index + 1
+    } else {
+        return None;
+    };
+    let hashes = bytes[start..].iter().take_while(|byte| **byte == b'#').count();
+    (bytes.get(start + hashes) == Some(&b'"')).then_some((start + hashes + 1, hashes))
+}
+
+fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
+    let bytes = line.as_bytes();
+    let mut code = vec![b' '; bytes.len()];
+    let mut index = 0;
+    while index < bytes.len() {
+        match *state {
+            RustLexState::BlockComment(depth) => {
+                if bytes.get(index..index + 2) == Some(&b"/*"[..]) {
+                    *state = RustLexState::BlockComment(depth + 1);
+                    index += 2;
+                } else if bytes.get(index..index + 2) == Some(&b"*/"[..]) {
+                    *state = if depth == 1 {
+                        RustLexState::Code
+                    } else {
+                        RustLexState::BlockComment(depth - 1)
+                    };
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            RustLexState::String(escaped) => {
+                *state = match bytes[index] {
+                    b'"' if !escaped => RustLexState::Code,
+                    b'\\' if !escaped => RustLexState::String(true),
+                    _ => RustLexState::String(false),
+                };
+                index += 1;
+            }
+            RustLexState::RawString(hashes) => {
+                if bytes[index] == b'"'
+                    && bytes
+                        .get(index + 1..index + 1 + hashes)
+                        .is_some_and(|suffix| suffix.iter().all(|byte| *byte == b'#'))
+                {
+                    *state = RustLexState::Code;
+                    index += 1 + hashes;
+                } else {
+                    index += 1;
+                }
+            }
+            RustLexState::Code => {
+                if bytes.get(index..index + 2) == Some(&b"//"[..]) {
+                    break;
+                }
+                if bytes.get(index..index + 2) == Some(&b"/*"[..]) {
+                    *state = RustLexState::BlockComment(1);
+                    index += 2;
+                } else if let Some((next, hashes)) = rust_raw_string_start(bytes, index) {
+                    *state = RustLexState::RawString(hashes);
+                    index = next;
+                } else if bytes[index] == b'"' {
+                    *state = RustLexState::String(false);
+                    index += 1;
+                } else {
+                    code[index] = bytes[index];
+                    index += 1;
+                }
+            }
+        }
+    }
+    line.char_indices()
+        .map(|(index, character)| if code[index] == b' ' { ' ' } else { character })
+        .collect()
+}
+
+fn rust_inline_module_declaration(line: &str) -> Option<(&str, &str)> {
+    let mut remainder = line.trim_start();
+    if let Some(public) = remainder.strip_prefix("pub") {
+        remainder = if let Some(restricted) = public.strip_prefix('(') {
+            restricted.split_once(')')?.1.trim_start()
+        } else if public.chars().next().is_some_and(char::is_whitespace) {
+            public.trim_start()
+        } else {
+            return None;
+        };
+    }
+    let remainder = remainder.strip_prefix(RUST_MODULE_PREFIX)?;
+    let name = remainder
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .next()?;
+    if name.is_empty() {
+        return None;
+    }
+    let body = remainder.get(name.len()..)?.trim_start().strip_prefix('{')?;
+    Some((name, body))
 }
 
 pub(crate) fn function_context(header: &str) -> Option<String> {
@@ -336,7 +459,42 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
+pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
+    let mut scopes = Vec::new();
+    let mut modules = Vec::<(usize, String)>::new();
+    let mut depth = 0usize;
+    let mut state = RustLexState::Code;
+    for line in source.lines() {
+        scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
+        let code = rust_code_line(line, &mut state);
+        let mut declaration =
+            rust_inline_module_declaration(&code).map(|(name, _)| name.to_string());
+        for character in code.chars() {
+            match character {
+                '{' => {
+                    depth += 1;
+                    if let Some(name) = declaration.take() {
+                        modules.push((depth, name));
+                    }
+                }
+                '}' => {
+                    if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
+                        modules.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+    }
+    scopes
+}
+
+pub(crate) fn tokenize_hunk(
+    path: &str,
+    hunk: &DiffHunk,
+    module_scopes: &[Vec<String>],
+) -> Result<HunkTokens> {
     let family = language_family(path);
     let mut tokens =
         HunkTokens { function_context: function_context(&hunk.header), ..HunkTokens::default() };
@@ -350,8 +508,35 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
             }
             DiffLineOrigin::Context => continue,
         }
-        if let Some(specifier) = import_specifier(family, content) {
-            tokens.import_specifiers.insert(specifier);
+        let inline_import =
+            (family == LanguageFamily::Rust).then(|| inline_module_import(content)).flatten();
+        if let Some((specifier, module_declaration)) = inline_import
+            .as_ref()
+            .map(|(specifier, _)| (specifier.clone(), false))
+            .or_else(|| import_specifier(family, content))
+        {
+            let mut scope = if family == LanguageFamily::Rust {
+                let index = line
+                    .new_lineno
+                    .and_then(|number| number.checked_sub(1))
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or_else(|| Error::Validation {
+                        reason: "review Rust import line has no valid source position".to_string(),
+                    })?;
+                module_scopes.get(index).cloned().ok_or_else(|| Error::Validation {
+                    reason: "review Rust import module scope is unavailable".to_string(),
+                })?
+            } else {
+                Vec::new()
+            };
+            if let Some((_, module)) = inline_import {
+                scope.push(module);
+            }
+            if module_declaration {
+                tokens.module_specifiers.insert((specifier, scope));
+            } else {
+                tokens.import_specifiers.insert((specifier, scope));
+            }
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(content);
         let line_tokens = identifiers(content);
@@ -375,5 +560,5 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
             }
         }
     }
-    tokens
+    Ok(tokens)
 }

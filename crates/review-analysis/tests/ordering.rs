@@ -45,6 +45,7 @@ const SHARED_SYMBOL: &str = "compute_total";
 const SHARED_SYMBOL_DEPENDENTS: u32 = 2;
 const ENGINE_OUTGOING_RELATIONS: usize = 5;
 const SPECIFIC_SECTION_TITLES: usize = 3;
+const NESTED_MODULE_REVIEW_FILE_COUNT: usize = 2;
 
 const REPOSITORY_ID: &str = "repository-1";
 const OTHER_REPOSITORY_ID: &str = "repository-2";
@@ -419,6 +420,275 @@ fn relation_extraction_links_definition_import_and_test_edges() {
         previous = Some(current);
     }
     assert_eq!(compared, EXPECTED_RELATION_COUNT - 1);
+}
+
+fn rust_import_fixture(files: &[(&str, &str, &str)]) -> Fixture {
+    let directory = tempfile::tempdir().expect("create import fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize import fixture");
+    for (path, base, _) in files {
+        let target = directory.path().join(path);
+        fs::create_dir_all(target.parent().expect("import fixture file has a parent"))
+            .expect("create import fixture directory");
+        fs::write(target, base).expect("write import fixture base");
+    }
+    let base_oid = commit(&repository, "base");
+    for (path, _, head) in files {
+        fs::write(directory.path().join(path), head).expect("write import fixture head");
+    }
+    let head_oid = commit(&repository, "head");
+    let inventory = ReviewAnalysisInventory {
+        scope: ReviewAnalysisScope {
+            provider_kind: ProviderKind::GitHub,
+            provider_account_id: "account-1".to_string(),
+            provider_repository_id: REPOSITORY_ID.to_string(),
+            pull_request_id: "pull-request-1".to_string(),
+            base_oid,
+            head_oid,
+        },
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: files
+            .iter()
+            .filter(|(_, base, head)| base != head)
+            .enumerate()
+            .map(|(index, (path, _, _))| ReviewInventoryFile {
+                id: format!("import-file-{index:04}"),
+                path: (*path).to_string(),
+                previous_path: None,
+                line_coverage: ReviewFileLineCoverage::Complete,
+            })
+            .collect(),
+    };
+    assert!(!inventory.files.is_empty());
+    Fixture { directory, inventory }
+}
+
+fn import_sources(analysis: &ReviewAnalysis, importer: &str) -> BTreeSet<String> {
+    let importer = file_node(analysis, importer);
+    analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::ModuleImport && relation.to_node_id == importer
+        })
+        .map(|relation| {
+            analysis
+                .files
+                .iter()
+                .find(|file| {
+                    relation.from_node_id == ReviewNodeId::File { file_id: file.id.clone() }
+                })
+                .expect("import source is an analyzed file")
+                .path
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn rust_crate_import_stays_in_the_importing_crate() {
+    let files = [
+        ("crates/b/src/engine.rs", "pub fn old_b() {}\n", "pub fn new_b() {}\n"),
+        ("crates/a/src/engine.rs", "pub fn old_a() {}\n", "pub fn new_a() {}\n"),
+        ("crates/a/src/lib.rs", "pub fn old_lib() {}\n", "use crate::engine::new_a;\n"),
+        ("crates/c/src/lib.rs", "pub fn old_c() {}\n", "use crate::engine::missing;\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "crates/a/src/lib.rs"),
+        BTreeSet::from(["crates/a/src/engine.rs".to_string()])
+    );
+    assert!(import_sources(&analysis, "crates/c/src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_nested_module_declaration_does_not_resolve_to_crate_root() {
+    let files = [
+        ("crates/a/src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        (
+            "crates/a/src/nested/engine.rs",
+            "pub fn local_engine() {}\n",
+            "pub fn local_engine() {}\n",
+        ),
+        ("crates/a/src/nested/mod.rs", "pub fn old_nested() {}\n", "mod engine;\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), NESTED_MODULE_REVIEW_FILE_COUNT);
+    assert!(import_sources(&analysis, "crates/a/src/nested/mod.rs").is_empty());
+}
+
+#[test]
+fn rust_self_and_super_imports_use_the_importing_module() {
+    let files = [
+        ("crates/a/src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("crates/a/src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        (
+            "crates/a/src/nested/child/engine.rs",
+            "pub fn old_child() {}\n",
+            "pub fn new_child() {}\n",
+        ),
+        (
+            "crates/a/src/nested/feature/engine.rs",
+            "pub fn old_feature() {}\n",
+            "pub fn new_feature() {}\n",
+        ),
+        ("crates/a/src/nested/mod.rs", "pub fn old_mod() {}\n", "use self::engine::new_nested;\n"),
+        (
+            "crates/a/src/nested/feature.rs",
+            "pub fn old_feature_mod() {}\n",
+            "use self::engine::new_feature;\n",
+        ),
+        (
+            "crates/a/src/nested/sibling.rs",
+            "pub fn old_sibling() {}\n",
+            "use super::engine::new_nested;\n",
+        ),
+        (
+            "crates/a/src/nested/child/mod.rs",
+            "pub fn old_inner() {}\n",
+            "use super::super::engine::new_root;\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    for (importer, expected) in [
+        ("crates/a/src/nested/mod.rs", "crates/a/src/nested/engine.rs"),
+        ("crates/a/src/nested/feature.rs", "crates/a/src/nested/feature/engine.rs"),
+        ("crates/a/src/nested/sibling.rs", "crates/a/src/nested/engine.rs"),
+        ("crates/a/src/nested/child/mod.rs", "crates/a/src/engine.rs"),
+    ] {
+        assert_eq!(import_sources(&analysis, importer), BTreeSet::from([expected.to_string()]));
+    }
+}
+
+#[test]
+fn rust_inline_module_imports_use_the_enclosing_module() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod nested {\n    use self::engine::new_nested;\n}\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_inline_module_comments_and_strings_do_not_close_the_scope() {
+    for source in [
+        "mod nested {\n    // }\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    /* } */\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    let text = \"}\";\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    /* outer /* } */ inner */\n    use self::engine::new_nested;\n}\n",
+        "mod nested {\n    let text = r#\"}\"#;\n    use self::engine::new_nested;\n}\n",
+    ] {
+        let files = [
+            ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+            ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", source),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert_eq!(
+            import_sources(&analysis, "src/lib.rs"),
+            BTreeSet::from(["src/nested/engine.rs".to_string()]),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn rust_inline_module_visibility_keeps_import_in_the_module() {
+    for visibility in ["pub", "pub(crate)", "pub(super)", "pub(in crate::outer)"] {
+        for same_line in [false, true] {
+            let source = if same_line {
+                format!("{visibility} mod nested {{ use self::engine::new_nested; }}\n")
+            } else {
+                format!("{visibility} mod nested {{\n    use self::engine::new_nested;\n}}\n")
+            };
+            let files = [
+                ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+                ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+                ("src/lib.rs", "pub fn old_lib() {}\n", source.as_str()),
+            ];
+            let fixture = rust_import_fixture(&files);
+            let analysis = analyze(&fixture);
+            assert_eq!(analysis.files.len(), files.len());
+            assert_eq!(
+                import_sources(&analysis, "src/lib.rs"),
+                BTreeSet::from(["src/nested/engine.rs".to_string()]),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rust_inline_module_import_on_the_declaration_line_uses_that_module() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "mod nested { use self::engine::new_nested; }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_inline_module_super_import_uses_the_parent_module() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod nested {\n    mod child {\n        use super::engine::new_nested;\n    }\n}\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_binary_crate_imports_use_the_binary_source_root() {
+    let files = [
+        ("src/engine.rs", "pub fn old_lib() {}\n", "pub fn new_lib() {}\n"),
+        ("src/bin/tool/engine.rs", "pub fn old_tool() {}\n", "pub fn new_tool() {}\n"),
+        ("src/bin/tool.rs", "fn old_main() {}\n", "use crate::engine::new_tool;\n"),
+        ("src/bin/other/engine.rs", "pub fn old_other() {}\n", "pub fn new_other() {}\n"),
+        ("src/bin/other/main.rs", "fn old_main() {}\n", "use crate::engine::new_other;\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    for (importer, expected) in [
+        ("src/bin/tool.rs", "src/bin/tool/engine.rs"),
+        ("src/bin/other/main.rs", "src/bin/other/engine.rs"),
+    ] {
+        assert_eq!(import_sources(&analysis, importer), BTreeSet::from([expected.to_string()]));
+    }
 }
 
 #[test]

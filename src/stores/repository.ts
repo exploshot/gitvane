@@ -14,7 +14,7 @@ import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
 import { commands } from '@/types/generated/bindings'
-import { WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT, WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
@@ -989,8 +989,6 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.worktreeLoadState = 'error'
       }
     },
-    // see NGG-295: fills worktree status for rows the lazy load left null,
-    // bounded and generation-guarded so a repo/worktree switch cancels it.
     async loadLazyWorktreeStatuses(tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -1007,26 +1005,20 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
           && !live.state.worktreeMutationPending ? live : null
       }
-      let nextIndex = 0
-      while (true) {
-        const live = current()
-        if (live === null) return
-        const pending: { index: number; worktree: Worktree }[] = []
-        while (nextIndex < live.state.worktreeRows.length
-          && pending.length < WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT) {
-          const index = nextIndex++
-          const row = live.state.worktreeRows[index]!
-          if (row.state === null && row.error === null) pending.push({ index, worktree: row.worktree })
-        }
-        if (pending.length === 0) return
-        const updates = await fetchWorktreeRows(repoPath, pending.map(item => item.worktree))
-        const settled = current()
-        if (settled === null) return
-        for (const [position, item] of pending.entries()) {
-          const row = settled.state.worktreeRows[item.index]
-          if (row?.state === null && row.error === null) {
-            settled.state.worktreeRows[item.index] = updates[position]!
-          }
+      const live = current()
+      if (live === null) return
+      const pending: { index: number; worktree: Worktree }[] = []
+      for (const [index, row] of live.state.worktreeRows.entries()) {
+        if (row.state === null && row.error === null) pending.push({ index, worktree: row.worktree })
+      }
+      if (pending.length === 0) return
+      const updates = await fetchWorktreeRows(repoPath, pending.map(item => item.worktree))
+      const settled = current()
+      if (settled === null) return
+      for (const [position, item] of pending.entries()) {
+        const row = settled.state.worktreeRows[item.index]
+        if (row?.state === null && row.error === null) {
+          settled.state.worktreeRows[item.index] = updates[position]!
         }
       }
     },

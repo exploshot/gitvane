@@ -627,18 +627,18 @@ fn dispatch_read(
         }
         ReadOperation::WorktreeStates { paths } => {
             let states = git_engine::get_worktree_states(path, &paths)?;
-            for read in &states {
-                if let Some(state) = &read.state {
-                    if !state.worktree.prunable {
-                        let resolved = Path::new(&state.worktree.path);
-                        if resolved != authority.admission.canonical() {
-                            authority
-                                .scope
-                                .grant_linked_worktree(authority.admission.common(), resolved)?;
-                        }
-                    }
-                }
-            }
+            let linked: Vec<&Path> = states
+                .iter()
+                .filter_map(|read| read.state.as_ref())
+                .filter(|state| !state.worktree.prunable)
+                .map(|state| Path::new(&state.worktree.path))
+                .filter(|resolved| *resolved != authority.admission.canonical())
+                .collect();
+            authority.scope.grant_linked_worktrees(
+                authority.admission.canonical(),
+                authority.admission.common(),
+                &linked,
+            )?;
             Ok(ReadResult::WorktreeStates(states))
         }
         ReadOperation::Submodules {} => {

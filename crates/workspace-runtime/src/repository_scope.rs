@@ -1,6 +1,6 @@
 use shared_types::endpoint::parse_repository_endpoint;
 use shared_types::{RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -412,6 +412,52 @@ impl RepositoryScope {
             return Err(refuse_repository(worktree_path));
         }
         registered_worktree(common, worktree_path)?;
+        self.insert_linked_worktree(identity, common, worktree_path, text)
+    }
+
+    pub fn grant_linked_worktrees(
+        &self,
+        source: &Path,
+        common: &Path,
+        paths: &[&Path],
+    ) -> shared_errors::Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
+        let source_common =
+            git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
+        if source_common != common {
+            return Err(refuse_repository(source));
+        }
+        let registered: HashSet<PathBuf> = git_engine::list_worktrees(source_text)?
+            .into_iter()
+            .filter(|worktree| !worktree.prunable)
+            .map(|worktree| PathBuf::from(worktree.path))
+            .collect();
+        for path in paths {
+            if !registered.contains(*path) {
+                return Err(refuse_repository(path));
+            }
+            let identity =
+                RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+            if self.lookup(&identity)?.is_some() {
+                continue;
+            }
+            let text = path.to_str().ok_or_else(|| refuse_repository(path))?;
+            registered_worktree_metadata(common, path)?;
+            self.insert_linked_worktree(identity, common, path, text)?;
+        }
+        Ok(())
+    }
+
+    fn insert_linked_worktree(
+        &self,
+        identity: RepositoryIdentity,
+        common: &Path,
+        worktree_path: &Path,
+        text: &str,
+    ) -> shared_errors::Result<()> {
         let endpoint = parse_repository_endpoint(text)?;
         let entry = ScopeEntry {
             endpoint,
@@ -509,6 +555,20 @@ impl RepositoryScope {
 }
 
 fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
+    registered_worktree_metadata(common, canonical)?;
+    let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
+    let registered =
+        git_engine::list_worktrees(target).map_err(|_| refuse_repository(canonical))?;
+    if !registered
+        .iter()
+        .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
+    {
+        return Err(refuse_repository(canonical));
+    }
+    Ok(())
+}
+
+fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
     let git_metadata = canonical.join(".git");
     if git_metadata.is_dir() {
@@ -522,14 +582,6 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
     let current =
         git_engine::repository_identity(target).map_err(|_| refuse_repository(canonical))?;
     if current != common {
-        return Err(refuse_repository(canonical));
-    }
-    let registered =
-        git_engine::list_worktrees(target).map_err(|_| refuse_repository(canonical))?;
-    if !registered
-        .iter()
-        .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
-    {
         return Err(refuse_repository(canonical));
     }
     Ok(())

@@ -848,12 +848,14 @@ impl WalkState {
         }
         self.group.insert(oid);
         for parent in parents {
+            if self.group.contains(parent) || self.previous_seen.contains(parent) {
+                self.consistent = false;
+            }
             if !self.known.contains(parent) && !self.group.contains(parent) {
                 self.queue.push(*parent);
                 self.known.insert(*parent);
             }
         }
-        self.known.remove(&oid);
     }
 
     fn frontier(&self, time: i64) -> Option<WalkFrontier> {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
@@ -1100,6 +1100,51 @@ fn streamed_linear_cursor_carries_the_walk_frontier_instead_of_an_anchor() {
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
     assert_eq!(page_shas(&second), vec![commits[2].to_string()]);
+}
+
+#[test]
+fn equal_dated_ancestor_and_descendant_tips_match_stock_git_on_every_page() {
+    const PAGE_LIMIT: u32 = 1;
+    const EXPECTED_COMMITS: usize = 4;
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let ancestor = fixture.commit(3, &[root], "ancestor");
+    let descendant = fixture.commit(3, &[ancestor], "descendant");
+    let side = fixture.commit(2, &[root], "side");
+    fixture.tip("refs/heads/ancestor", ancestor);
+    fixture.tip("refs/heads/descendant", descendant);
+    fixture.tip("refs/heads/side", side);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    for tips in [[ancestor, descendant, side], [descendant, ancestor, side]] {
+        let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+        let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+        assert_eq!(expected.len(), EXPECTED_COMMITS);
+        let mut actual = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor = None;
+        loop {
+            let page = streamed_page(
+                &store,
+                &fixture,
+                &positive,
+                &LogFilter::default(),
+                false,
+                cursor,
+                PAGE_LIMIT,
+            );
+            assert!(!page.nodes.is_empty());
+            for sha in page_shas(&page) {
+                assert!(seen.insert(sha.clone()), "repeated commit {sha}");
+                actual.push(sha);
+            }
+            assert_eq!(actual, expected[..actual.len()]);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+    }
 }
 
 #[test]

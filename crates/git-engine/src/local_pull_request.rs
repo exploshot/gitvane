@@ -9,7 +9,7 @@ use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, R
 use crate::{
     git_environment::scrub_repository_location,
     remote_guard::sanitized_rejected_ref_name,
-    repository::{git_err, observed_ref_target, open_repository},
+    repository::{git_err, open_repository},
     validation::{canonical_oid, parsed_canonical_oid},
 };
 

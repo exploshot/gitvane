@@ -649,6 +649,90 @@ fn pull_fast_forwards_the_current_branch() {
     assert_eq!(repo.head().unwrap().target(), Some(advanced));
 }
 
+fn pull_without_policy_in(repository: &Path, global_config: &Path) -> (i32, serde_json::Value) {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .args(["--json", "pull"])
+        .env("GIT_CONFIG_GLOBAL", global_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+#[test]
+fn pull_without_policy_matches_git_for_current_and_fast_forward_upstreams() {
+    for advance_remote in [false, true] {
+        let fixture = common::repository();
+        let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(fixture.temp.path(), "pull-no-policy.git");
+        add_remote(&fixture.repo, "origin", &bare_path);
+        let seeded = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        let stock_path = fixture.temp.path().join("stock-no-policy");
+        let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+        let expected = if advance_remote {
+            commit_in_bare(&bare, &branch, fixture.head)
+        } else {
+            fixture.head
+        };
+        let global_config = fixture.temp.path().join("empty-global-config");
+        std::fs::write(&global_config, "").unwrap();
+        let stock_output = ProcessCommand::new("git")
+            .arg("-C")
+            .arg(&stock_path)
+            .arg("pull")
+            .env("GIT_CONFIG_GLOBAL", &global_config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        let (exit, reply) = pull_without_policy_in(&fixture.path, &global_config);
+        assert_eq!(exit, stock_output.status.code().unwrap(), "{reply}");
+        assert_success(&reply, "pull", "pull");
+        let expected_status = if advance_remote { "fastForwarded" } else { "upToDate" };
+        assert_eq!(reply["result"]["data"]["status"], expected_status);
+        assert_eq!(fixture.repo.head().unwrap().target(), Some(expected));
+        assert_eq!(fixture.repo.head().unwrap().target(), stock.head().unwrap().target());
+        let tracking_ref = format!("refs/remotes/origin/{branch}");
+        assert_eq!(fixture.repo.find_reference(&tracking_ref).unwrap().target(), Some(expected));
+    }
+}
+
+#[test]
+fn pull_without_policy_fetches_divergence_then_requests_a_policy() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "pull-no-policy-diverged.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seeded = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let local_tip = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "local", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let remote_tip = commit_in_bare(&bare, &branch, fixture.head);
+    let global_config = fixture.temp.path().join("empty-global-config");
+    std::fs::write(&global_config, "").unwrap();
+    let (exit, reply) = pull_without_policy_in(&fixture.path, &global_config);
+    assert_failure(&reply, "validation", "invalid_input");
+    assert_ne!(exit, 0);
+    assert!(reply["message"].as_str().unwrap().contains("pull requires --policy"));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
+    let tracking_ref = format!("refs/remotes/origin/{branch}");
+    assert_eq!(fixture.repo.find_reference(&tracking_ref).unwrap().target(), Some(remote_tip));
+}
+
 #[test]
 fn pull_without_policy_uses_explicit_merge_config_like_git() {
     for branch_override in [false, true] {

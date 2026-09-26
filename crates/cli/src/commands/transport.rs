@@ -6,8 +6,8 @@ use providers::token_credentials::EnvFileCredentialSource;
 use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
-    BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRequest,
-    PullStatus, RefKind,
+    BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRefusalReason,
+    PullRequest, PullStatus, RefKind,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -118,16 +118,17 @@ pub async fn pull(
     policy: Option<PullPolicyArg>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let policy = match policy {
-        Some(policy) => policy.into(),
+    let (policy, policy_missing) = match policy {
+        Some(policy) => (policy.into(), false),
         None => {
             let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
             let ReadResult::ConfiguredPullPolicy(configured_policy) = configured else {
                 return Err(result_mismatch(PULL_COMMAND));
             };
-            configured_policy.ok_or_else(|| {
-                Failure::Local(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() })
-            })?
+            match configured_policy {
+                Some(policy) => (policy, false),
+                None => (PullPolicy::FastForwardOnly, true),
+            }
         }
     };
     let request = PullRequest { policy };
@@ -136,6 +137,12 @@ pub async fn pull(
     let TransportResult::Pull(outcome) = result else {
         return Err(result_mismatch(PULL_COMMAND));
     };
+    if policy_missing
+        && outcome.status == PullStatus::Refused
+        && outcome.refusal_reason == Some(PullRefusalReason::Diverged)
+    {
+        return Err(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() }.into());
+    }
     let output =
         Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
     match outcome.status {

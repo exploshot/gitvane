@@ -132,11 +132,12 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 11] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 12] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
     "AddWorktreeFromStart",
+    "AddWorktreeAtRevision",
     "RunNativeRebase",
     "ContinueNativeRebase",
     "AbortNativeRebase",

@@ -1,4 +1,6 @@
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
@@ -11,12 +13,12 @@ use shared_types::{
 };
 
 use crate::{
-    checkout::{branch_is_merged, delete_branch},
+    checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::get_repository_status,
-    validation::{local_branch_name_is_valid, validated_repo_path},
+    validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
 const ADD_OPERATION: &str = "add";
@@ -57,6 +59,8 @@ const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
 const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
 const DETACHED_WORKTREE_SORT_KEY: &str = "";
+const DETACH_BRANCH_PREFIX: &str = "gv-worktree-detach/";
+const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoch";
 const HEAD_FILE: &str = "HEAD";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
@@ -73,12 +77,15 @@ const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a direc
 const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
+const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,
 }
+
+static NEXT_DETACH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct AddRollback<'a> {
     name: &'a str,
@@ -104,7 +111,10 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
 
     if repo.is_worktree() {
         let main = main_repository(repo)?;
-        push_repository_worktree_record(&mut worktrees, &main)?;
+        // NGG-590: a bare main repository has no workdir of its own to record.
+        if main.workdir().is_some() {
+            push_repository_worktree_record(&mut worktrees, &main)?;
+        }
     }
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
@@ -195,6 +205,9 @@ pub fn add_worktree_with_placement(
         }
     };
     rollback.created_branch = created_branch;
+    if let Err(err) = require_worktree_branch_available(&repo, branch_name) {
+        return Err(with_rollback(err, rollback_add(&repo, &rollback)));
+    }
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = match repo.worktree(name, &target_path, Some(&options)) {
@@ -240,15 +253,284 @@ pub fn add_worktree_from_start_with_placement(
     validate_branch_name(branch_name)?;
     resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
-    let request = shared_types::BranchCreateRequest {
-        branch_name: branch_name.to_owned(),
-        start_point: start_point.to_owned(),
-    };
-    crate::checkout::create_branch(repo_path, &request)?;
+    // NGG-590: creates the branch directly, unlike checkout::create_branch, so
+    // a worktree add is never blocked by an unrelated in-progress operation in
+    // the current checkout (a merge/rebase/cherry-pick has no bearing here).
+    create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
     match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(err, delete_created_branch(&repo, branch_name))),
     }
+}
+
+pub fn add_worktree_at_revision(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+) -> Result<WorktreeState, Error> {
+    add_worktree_at_revision_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        start_point,
+        WorktreePlacement::ContainedInRepository,
+    )
+}
+
+// NGG-590: a bare positional start point matches `git worktree add`'s own
+// dispatch: an existing local branch is checked out, anything else resolves
+// to a commit and the worktree lands there with a detached HEAD.
+pub fn add_worktree_at_revision_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let start_is_branch_name =
+        local_branch_name_is_valid(start_point).map_err(|err| git_err(ADD_OPERATION, err))?;
+    if start_is_branch_name {
+        match repo.find_branch(start_point, BranchType::Local) {
+            Ok(_) => {
+                return add_worktree_with_placement(
+                    repo_path,
+                    name,
+                    worktree_path,
+                    start_point,
+                    placement,
+                )
+            }
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(ADD_OPERATION, err)),
+        }
+    }
+    // NGG-590: git resolves the start point as a revision before it ever
+    // guesses a remote-tracking branch (builtin/worktree.c), so a tag or SHA
+    // sharing a name with a remote branch still wins over the DWIM guess.
+    match crate::revision::resolve_revision(repo_path, start_point) {
+        Ok(resolved) => {
+            let commit_oid = validated_oid(&resolved)?;
+            add_worktree_detached_at_revision(
+                repo_path,
+                &repo,
+                name,
+                worktree_path,
+                commit_oid,
+                placement,
+            )
+        }
+        Err(resolution_err) => {
+            if start_is_branch_name {
+                // NGG-590: mirrors unique_tracking_name — no local branch, no
+                // direct revision, but exactly one remote-tracking branch of
+                // this short name: create and track it.
+                if let Some((tracking, upstream)) = unique_tracking_branch(&repo, start_point)? {
+                    return add_worktree_from_tracking_branch(
+                        repo_path,
+                        &repo,
+                        name,
+                        worktree_path,
+                        start_point,
+                        &tracking,
+                        &upstream,
+                        placement,
+                    );
+                }
+            }
+            Err(resolution_err)
+        }
+    }
+}
+
+fn unique_tracking_branch<'repo>(
+    repo: &'repo Repository,
+    short_name: &str,
+) -> Result<Option<(Branch<'repo>, String)>, Error> {
+    let mut matches: Vec<(Branch<'repo>, String, String)> = Vec::new();
+    let branches =
+        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(ADD_OPERATION, err))?;
+    for entry in branches {
+        let (branch, _) = entry.map_err(|err| git_err(ADD_OPERATION, err))?;
+        if branch.get().symbolic_target().map_err(|err| git_err(ADD_OPERATION, err))?.is_some() {
+            continue;
+        }
+        let Some(reference_name) = branch.get().name() else {
+            continue;
+        };
+        let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
+            continue;
+        };
+        // NGG-590: NotFound/Ambiguous are legitimate skips; anything else
+        // (e.g. a config read failure) must propagate, not vanish silently.
+        let remote_buf = match repo.branch_remote_name(reference_name) {
+            Ok(remote_buf) => remote_buf,
+            Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::Ambiguous => {
+                continue;
+            }
+            Err(err) => return Err(git_err(ADD_OPERATION, err)),
+        };
+        let Some(remote) = remote_buf.as_str() else {
+            continue;
+        };
+        let prefix = format!("{remote}/");
+        let Some(local_short) = remote_qualified.strip_prefix(&prefix) else {
+            continue;
+        };
+        if local_short != short_name {
+            continue;
+        }
+        matches.push((branch, remote.to_string(), remote_qualified.to_string()));
+    }
+    select_tracking_branch(repo, matches)
+}
+
+fn select_tracking_branch<'repo>(
+    repo: &'repo Repository,
+    matches: Vec<(Branch<'repo>, String, String)>,
+) -> Result<Option<(Branch<'repo>, String)>, Error> {
+    if matches.len() == 1 {
+        return Ok(matches
+            .into_iter()
+            .next()
+            .map(|(branch, _, remote_qualified)| (branch, remote_qualified)));
+    }
+    if matches.is_empty() {
+        return Ok(None);
+    }
+    // NGG-590: git's unique_tracking_name only gives up on an ambiguous short
+    // name after checkout.defaultRemote fails to break the tie.
+    let Some(default_remote) = checkout_default_remote(repo)? else {
+        return Ok(None);
+    };
+    let mut preferred: Vec<_> =
+        matches.into_iter().filter(|(_, remote, _)| *remote == default_remote).collect();
+    if preferred.len() != 1 {
+        return Ok(None);
+    }
+    Ok(preferred.pop().map(|(branch, _, remote_qualified)| (branch, remote_qualified)))
+}
+
+fn checkout_default_remote(repo: &Repository) -> Result<Option<String>, Error> {
+    let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
+    match config.get_string(CHECKOUT_DEFAULT_REMOTE_KEY) {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(ADD_OPERATION, err)),
+    }
+}
+
+fn add_worktree_from_tracking_branch(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    tracking: &Branch<'_>,
+    upstream: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    ensure_worktree_name_available(repo, name)?;
+    let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let mut local =
+        repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    if let Err(err) = local.set_upstream(Some(upstream)) {
+        let original = git_err(ADD_OPERATION, err);
+        let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
+        return Err(with_rollback(original, cleanup));
+    }
+    match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
+        Ok(state) => Ok(state),
+        Err(err) => Err(with_rollback(err, delete_created_branch(repo, branch_name))),
+    }
+}
+
+fn add_worktree_detached_at_revision(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    commit_oid: Oid,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    // NGG-590: validate before creating anything, so a refused add leaves no
+    // temporary branch or ref behind.
+    validate_worktree_name(name)?;
+    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    ensure_worktree_name_available(repo, name)?;
+    let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let temp_branch_name = temporary_detach_branch_name()?;
+    repo.branch(&temp_branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let state = match add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        &temp_branch_name,
+        placement,
+    ) {
+        Ok(state) => state,
+        Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
+    };
+    if let Err(error) =
+        detach_worktree_head(repo, &state.worktree.path, commit_oid, &temp_branch_name)
+    {
+        return Err(with_rollback(
+            error,
+            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+        ));
+    }
+    get_worktree_state(repo_path, &state.worktree.path)
+}
+
+fn detach_worktree_head(
+    repo: &Repository,
+    worktree_path: &str,
+    commit_oid: Oid,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let worktree_repo =
+        Repository::open(worktree_path).map_err(|err| git_err(ADD_OPERATION, err))?;
+    worktree_repo.set_head_detached(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    delete_created_branch(repo, temp_branch_name)
+}
+
+fn rollback_detached_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let mut failures = Vec::new();
+    if let Err(error) = remove_worktree(repo_path, worktree_path, FORCE_OVERRIDE_LOCKED) {
+        failures.push(error.to_string());
+    }
+    match repo.find_branch(temp_branch_name, BranchType::Local) {
+        Ok(_) => {
+            if let Err(error) = delete_created_branch(&repo, temp_branch_name) {
+                failures.push(error.to_string());
+            }
+        }
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => failures.push(git_err(ADD_OPERATION, err).to_string()),
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
+    }
+}
+
+fn temporary_detach_branch_name() -> Result<String, Error> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| worktree_err(ADD_OPERATION, DETACH_TIMESTAMP_UNAVAILABLE))?;
+    let sequence = NEXT_DETACH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    Ok(format!("{DETACH_BRANCH_PREFIX}{process}-{}-{sequence}", stamp.as_nanos()))
 }
 
 fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
@@ -593,6 +875,21 @@ fn find_or_create_branch<'repo>(
     }
 }
 
+// NGG-590: `worktree add` always targets a brand-new path, so any worktree
+// (including the current/main one) already holding this branch is a genuine
+// conflict — unlike `checkout`, there is no already-current case to exempt.
+fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    for worktree in worktree_records(repo)? {
+        if worktree.branch_name.as_deref() == Some(branch_name) {
+            return Err(Error::WorktreeBranchCheckedOut {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn ensure_worktree_name_available(repo: &Repository, name: &str) -> Result<(), Error> {
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     match std::fs::symlink_metadata(&admin) {
@@ -749,10 +1046,16 @@ fn admin_head_details(
 
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
     match repo.head() {
-        Ok(head) => Ok((
-            Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string()),
-            head.target().map(|oid| oid.to_string()),
-        )),
+        Ok(head) => {
+            let detached = repo.head_detached().map_err(|err| git_err(STATE_OPERATION, err))?;
+            let head_oid = head.target().map(|oid| oid.to_string());
+            let branch_name = if detached {
+                None
+            } else {
+                Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string())
+            };
+            Ok((branch_name, head_oid))
+        }
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
             Ok((None, None))
         }

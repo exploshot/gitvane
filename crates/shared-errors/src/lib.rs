@@ -375,6 +375,9 @@ pub enum Error {
     #[error("'{worktree_path}' is locked; use 'worktree remove -f -f' or unlock it first")]
     WorktreeRemoveLocked { worktree_path: String },
 
+    #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
+    WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },
+
     #[error("revert of {commit_oid} refused: {detail}")]
     RevertRefused { commit_oid: String, detail: String },
 

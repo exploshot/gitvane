@@ -92,6 +92,11 @@ pub enum MutationOperation {
         branch_name: String,
         start_point: String,
     },
+    AddWorktreeAtRevision {
+        name: String,
+        worktree_path: String,
+        start_point: String,
+    },
     RemoveWorktree {
         worktree_path: String,
         #[serde(default)]
@@ -223,6 +228,7 @@ pub enum MutationResult {
 
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),
+    AddWorktreeAtRevision(WorktreeState),
     RemoveWorktree(WorktreeState),
     WorktreeLock(WorktreeState),
     RemoveWorktreeWithBranch(WorktreeState),
@@ -289,6 +295,7 @@ impl MutationOperation {
             Self::AbortMerge { .. } => "abort_merge",
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
+            Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
             Self::RemoveWorktree { .. } => "remove_worktree",
             Self::WorktreeLock { .. } => "set_worktree_lock",
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
@@ -396,6 +403,7 @@ impl MutationResult {
                 | (Self::AbortMerge(_), MutationOperation::AbortMerge { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
+                | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
                 | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
                 | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
                 | (
@@ -594,6 +602,10 @@ fn dispatch_mutation(
             &start_point,
         )
         .map(MutationResult::AddWorktreeFromStart),
+        MutationOperation::AddWorktreeAtRevision { name, worktree_path, start_point } => {
+            git_engine::add_worktree_at_revision(path, &name, &worktree_path, &start_point)
+                .map(MutationResult::AddWorktreeAtRevision)
+        }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
             git_engine::remove_worktree(path, &worktree_path, force)
                 .map(MutationResult::RemoveWorktree)

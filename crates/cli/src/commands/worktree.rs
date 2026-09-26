@@ -41,8 +41,8 @@ pub enum WorktreeCommand {
         branch: Option<String>,
         #[arg(short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
-        #[arg(value_parser = crate::parse_text, default_value = DEFAULT_START)]
-        start: String,
+        #[arg(value_parser = crate::parse_text)]
+        start: Option<String>,
         #[arg(long, value_parser = crate::parse_text)]
         name: Option<String>,
     },
@@ -103,7 +103,7 @@ async fn add(
     path: String,
     branch: Option<String>,
     new_branch: Option<String>,
-    start: String,
+    start: Option<String>,
     name: Option<String>,
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
@@ -111,13 +111,18 @@ async fn add(
         Some(name) => name,
         None => derive_name(&path)?,
     };
-    let branch_name = match branch.or(new_branch.clone()) {
+    if new_branch.is_none() && branch.is_some() && start.is_some() {
+        return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
+    }
+    let at_revision = new_branch.is_none() && branch.is_none() && start.is_some();
+    let start = match start {
+        Some(start) => start,
+        None => DEFAULT_START.to_owned(),
+    };
+    let branch_name = match branch.or_else(|| new_branch.clone()) {
         Some(branch) => branch,
         None => name.clone(),
     };
-    if new_branch.is_none() && start != DEFAULT_START {
-        return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
-    }
     let result = match target {
         Target::Local(local) => {
             local
@@ -135,6 +140,11 @@ async fn add(
                             placement,
                         )
                         .map(MutationResult::AddWorktreeFromStart)
+                    } else if at_revision {
+                        git_engine::add_worktree_at_revision_with_placement(
+                            repo_path, &name, &path, &start, placement,
+                        )
+                        .map(MutationResult::AddWorktreeAtRevision)
                     } else {
                         git_engine::add_worktree_with_placement(
                             repo_path,
@@ -149,20 +159,29 @@ async fn add(
                 .await?
         }
         Target::Remote(_) => {
-            let operation = match new_branch {
-                Some(_) => MutationOperation::AddWorktreeFromStart {
+            let operation = if new_branch.is_some() {
+                MutationOperation::AddWorktreeFromStart {
                     name,
                     worktree_path: path,
                     branch_name,
                     start_point: start,
-                },
-                None => MutationOperation::AddWorktree { name, worktree_path: path, branch_name },
+                }
+            } else if at_revision {
+                MutationOperation::AddWorktreeAtRevision {
+                    name,
+                    worktree_path: path,
+                    start_point: start,
+                }
+            } else {
+                MutationOperation::AddWorktree { name, worktree_path: path, branch_name }
             };
             target.mutate(operation).await?
         }
     };
     let state = match &result {
-        MutationResult::AddWorktree(state) | MutationResult::AddWorktreeFromStart(state) => state,
+        MutationResult::AddWorktree(state)
+        | MutationResult::AddWorktreeFromStart(state)
+        | MutationResult::AddWorktreeAtRevision(state) => state,
         _ => return Err(result_mismatch(ADD_COMMAND)),
     };
     Output::new(ADD_COMMAND, &result, views::worktree_state(state))

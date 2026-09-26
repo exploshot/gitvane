@@ -423,6 +423,9 @@ pub enum Error {
     #[error("review repository rejected: {reason}")]
     ReviewRepository { reason: ReviewRepositoryRejection },
 
+    #[error("local review refused: {reason}")]
+    LocalReviewRefused { reason: String },
+
     #[error("start pull request refused: {reason}")]
     PullRequestStart { reason: PullRequestStartRejection },
 

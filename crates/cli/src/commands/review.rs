@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use serde::de::DeserializeOwned;
@@ -11,6 +12,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
+use crate::views;
 
 const DRAFT_COMMAND: &str = "review.draft";
 const SUBMIT_COMMAND: &str = "review.submit";
@@ -20,6 +22,125 @@ const INVALID_DRAFT: &str = "review draft payload is invalid";
 const INVALID_SUBMISSION: &str = "review submission payload is invalid";
 const DRAFT_SAVED: &str = "review draft saved";
 const REVIEW_SUBMITTED: &str = "review submission completed";
+const CREATE_COMMAND: &str = "review.create";
+const LIST_COMMAND: &str = "review.list";
+const SHOW_COMMAND: &str = "review.show";
+const COMMENT_COMMAND: &str = "review.comment";
+const CREATE_ABOUT: &str = "Create a local review from two Git revisions";
+const LIST_ABOUT: &str = "List local reviews";
+const SHOW_ABOUT: &str = "Show a local review and its threads";
+const COMMENT_ABOUT: &str = "Add a comment to a local review";
+const CREATE_COMPLETE: &str = "local review created";
+const COMMENT_COMPLETE: &str = "local review comment saved";
+const FILE_LINE_REQUIRED: &str = "file and line must be supplied together";
+const REVIEW_REF_TABLE: &str = "local reviews";
+const REVIEW_MISSING: &str = "local review was not found";
+const REVIEW_PATH_INVALID: &str = "repository path is not UTF-8";
+const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
+const REVIEW_TIME_OPERATION: &str = "local_review_comment_time";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalReviewRecord {
+    id: String,
+    title: String,
+    state: &'static str,
+    base_oid: String,
+    head_oid: String,
+    revision: u64,
+    revision_oid: String,
+}
+
+impl From<git_engine::LocalPullRequest> for LocalReviewRecord {
+    fn from(value: git_engine::LocalPullRequest) -> Self {
+        Self {
+            id: value.id.as_str().to_owned(),
+            title: value.title,
+            state: match value.state {
+                git_engine::LocalPullRequestState::Open => "open",
+                git_engine::LocalPullRequestState::Merged => "merged",
+            },
+            base_oid: value.base_oid,
+            head_oid: value.head_oid,
+            revision: value.revision,
+            revision_oid: value.revision_oid,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalReviewDetail {
+    #[serde(flatten)]
+    record: LocalReviewRecord,
+    threads: Vec<git_engine::LocalReviewThread>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase")]
+enum LocalReviewResult {
+    Create(LocalReviewRecord),
+    List(Vec<LocalReviewRecord>),
+    Show(LocalReviewDetail),
+    Comment(LocalReviewDetail),
+}
+
+fn review_path(path: &std::path::Path) -> Result<&str, Error> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: REVIEW_PATH_INVALID.to_owned() })
+}
+
+fn read_refusal(reason: git_engine::LocalPullRequestReadRefusal) -> Error {
+    Error::LocalReviewRefused { reason: format!("{reason:?}") }
+}
+
+fn open_review(
+    path: &str,
+    id: &git_engine::LocalPullRequestId,
+) -> Result<LocalReviewDetail, Error> {
+    let record = match git_engine::open_local_pull_request(path, id)? {
+        git_engine::OpenLocalPullRequestOutcome::Found(value) => LocalReviewRecord::from(value),
+        git_engine::OpenLocalPullRequestOutcome::Missing => {
+            return Err(Error::RecordNotFound {
+                table: REVIEW_REF_TABLE,
+                detail: REVIEW_MISSING.to_owned(),
+            });
+        }
+        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
+            return Err(read_refusal(reason));
+        }
+    };
+    let threads = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
+        git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
+        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
+            return Err(Error::LocalReviewRefused { reason: format!("{reason:?}") });
+        }
+    };
+    Ok(LocalReviewDetail { record, threads })
+}
+
+fn detail_text(detail: &LocalReviewDetail) -> String {
+    let mut lines = vec![
+        format!(
+            "{}\t{}",
+            views::sanitize(&detail.record.id),
+            views::sanitize(&detail.record.title)
+        ),
+        format!("base\t{}", views::sanitize(&detail.record.base_oid)),
+        format!("head\t{}", views::sanitize(&detail.record.head_oid)),
+        format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
+    ];
+    for thread in &detail.threads {
+        lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
+        for comment in &thread.comments {
+            lines.push(format!(
+                "  {}\t{}",
+                views::sanitize(&comment.id),
+                views::sanitize(&comment.body)
+            ));
+        }
+    }
+    lines.join("\n")
+}
 
 fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
     let mut deserializer = serde_json::Deserializer::from_str(payload);
@@ -33,6 +154,43 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, E
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewCommand {
+    #[command(about = CREATE_ABOUT)]
+    Create {
+        #[arg(value_parser = crate::parse_text)]
+        id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        title: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        base: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        head: String,
+    },
+    #[command(about = LIST_ABOUT)]
+    List,
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text)]
+        id: String,
+    },
+    #[command(about = COMMENT_ABOUT)]
+    Comment {
+        #[arg(value_parser = crate::parse_text)]
+        id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        thread: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        comment_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        body: String,
+        #[arg(long, requires = "line", value_parser = crate::parse_text)]
+        file: Option<String>,
+        #[arg(long, requires = "file")]
+        line: Option<u32>,
+        #[arg(long, requires = "file")]
+        old: bool,
+    },
     #[command(about = DRAFT_ABOUT)]
     Draft {
         #[arg(help = "JSON review draft request", long, value_name = "JSON", value_parser = crate::parse_text)]
@@ -49,9 +207,127 @@ pub enum ReviewCommand {
 
 pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
-    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
+        ReviewCommand::Create { id, title, base, head } => {
+            let request = git_engine::CreateLocalPullRequestRequest {
+                id: git_engine::LocalPullRequestId::parse(&id)?,
+                title,
+                base,
+                head,
+            };
+            let created = local
+                .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+                    context.checkpoint()?;
+                    match git_engine::create_local_pull_request(review_path(&canonical)?, &request)?
+                    {
+                        git_engine::CreateLocalPullRequestOutcome::Created(value) => {
+                            Ok(LocalReviewRecord::from(value))
+                        }
+                        git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
+                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                        }
+                    }
+                })
+                .await?;
+            Output::new(
+                CREATE_COMMAND,
+                &LocalReviewResult::Create(created),
+                CREATE_COMPLETE.to_owned(),
+            )
+        }
+        ReviewCommand::List => {
+            let path = review_path(local.path())?;
+            let records = match git_engine::list_local_pull_requests(path)? {
+                git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
+                    values.into_iter().map(LocalReviewRecord::from).collect::<Vec<_>>()
+                }
+                git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
+                    return Err(read_refusal(reason).into())
+                }
+            };
+            let text = records
+                .iter()
+                .map(|record| {
+                    format!("{}\t{}", views::sanitize(&record.id), views::sanitize(&record.title))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::new(LIST_COMMAND, &LocalReviewResult::List(records), text)
+        }
+        ReviewCommand::Show { id } => {
+            let id = git_engine::LocalPullRequestId::parse(&id)?;
+            let detail = open_review(review_path(local.path())?, &id)?;
+            let text = detail_text(&detail);
+            Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
+        }
+        ReviewCommand::Comment { id, revision, thread, comment_id, body, file, line, old } => {
+            let id = git_engine::LocalPullRequestId::parse(&id)?;
+            let created_at =
+                SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| Error::Repo {
+                    operation: REVIEW_TIME_OPERATION,
+                    path: None,
+                    detail: format!("{REVIEW_CLOCK_INVALID}: {error}"),
+                })?;
+            let created_at = i64::try_from(created_at.as_secs()).map_err(|error| Error::Repo {
+                operation: REVIEW_TIME_OPERATION,
+                path: None,
+                detail: format!("{REVIEW_CLOCK_INVALID}: {error}"),
+            })?;
+            let detail = local
+                .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+                    context.checkpoint()?;
+                    let path = review_path(&canonical)?;
+                    let result = match (file, line) {
+                        (Some(file_path), Some(line)) => git_engine::create_local_review_thread(
+                            path,
+                            &git_engine::CreateLocalReviewThreadRequest {
+                                id: id.clone(),
+                                expected_revision_oid: revision,
+                                thread_id: thread,
+                                comment_id,
+                                author: git_engine::LocalReviewAuthor::Human,
+                                body,
+                                created_at,
+                                file_path,
+                                side: if old {
+                                    shared_types::DiffSide::Old
+                                } else {
+                                    shared_types::DiffSide::New
+                                },
+                                line,
+                            },
+                        )?,
+                        (None, None) => git_engine::reply_local_review_thread(
+                            path,
+                            &git_engine::ReplyLocalReviewThreadRequest {
+                                id: id.clone(),
+                                expected_revision_oid: revision,
+                                thread_id: thread,
+                                comment_id,
+                                author: git_engine::LocalReviewAuthor::Human,
+                                body,
+                                created_at,
+                            },
+                        )?,
+                        _ => {
+                            return Err(Error::Validation { reason: FILE_LINE_REQUIRED.to_owned() })
+                        }
+                    };
+                    match result {
+                        git_engine::LocalReviewThreadMutationOutcome::Updated { .. } => {
+                            open_review(path, &id)
+                        }
+                        git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
+                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                        }
+                    }
+                })
+                .await?;
+            let text = format!("{COMMENT_COMPLETE}\n{}", detail_text(&detail));
+            Output::new(COMMENT_COMMAND, &LocalReviewResult::Comment(detail), text)
+        }
         ReviewCommand::Draft { payload } => {
+            let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SaveReviewDraftRequest = parse_payload(&payload, INVALID_DRAFT)?;
             linked_account(&sql, local).await?;
             let common = local.admission()?.common().to_path_buf();
@@ -69,6 +345,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             Output::new(DRAFT_COMMAND, &result, DRAFT_SAVED.to_owned())
         }
         ReviewCommand::Submit { payload, token } => {
+            let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
             let connection = linked.connect(token.provider_token(&linked.profile)?)?;

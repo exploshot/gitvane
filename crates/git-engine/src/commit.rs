@@ -1,6 +1,7 @@
 use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -177,6 +178,14 @@ fn write_commit(
             String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
         return Err(commit_error(if detail.is_empty() { COMMIT_FAILED } else { &detail }));
     }
+    std::io::stdout()
+        .lock()
+        .write_all(&output.stdout)
+        .map_err(|error| commit_error(&error.to_string()))?;
+    std::io::stderr()
+        .lock()
+        .write_all(&output.stderr)
+        .map_err(|error| commit_error(&error.to_string()))?;
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
     Ok(CommitOutcome { commit_oid: commit.id().to_string() })

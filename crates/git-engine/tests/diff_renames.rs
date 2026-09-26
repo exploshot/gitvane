@@ -1,3 +1,4 @@
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use git2::{Oid, Repository, Signature};
@@ -240,4 +241,40 @@ fn path_selection_includes_file_and_new_descendant_in_a_range() {
     assert!(files.iter().any(|file| {
         file.status == DiffFileStatus::Added && file.new_path.as_deref() == Some(CHILD)
     }));
+}
+
+#[test]
+fn directory_selection_preserves_rename_with_non_utf8_filename() {
+    const OLD_DIRECTORY: &str = "old";
+    const NEW_DIRECTORY: &str = "new";
+    const RAW_NAME: &[u8] = b"non-utf8-\xff.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir(temp.path().join(OLD_DIRECTORY)).unwrap();
+    let old_path = Path::new(OLD_DIRECTORY).join(std::ffi::OsStr::from_bytes(RAW_NAME));
+    std::fs::write(temp.path().join(&old_path), ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(&old_path).unwrap();
+    index.write().unwrap();
+    let old = commit(&repo, None);
+
+    std::fs::create_dir(temp.path().join(NEW_DIRECTORY)).unwrap();
+    let new_path = Path::new(NEW_DIRECTORY).join(std::ffi::OsStr::from_bytes(RAW_NAME));
+    std::fs::rename(temp.path().join(&old_path), temp.path().join(&new_path)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(&old_path).unwrap();
+    index.add_path(&new_path).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let files = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        "old/",
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(files.len(), EXPECTED_RENAME_FILES);
+    assert_eq!(files[0].status, DiffFileStatus::Renamed);
 }

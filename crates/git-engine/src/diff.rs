@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 
 use git2::{
@@ -543,7 +544,7 @@ pub fn get_diff_path_with_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    let requested = validated_path(path)?;
+    let requested = validated_diff_path(path)?;
     let repo = open_repository(repo_path)?;
     let staged = matches!(target, DiffTarget::IndexToHead);
     let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
@@ -557,7 +558,9 @@ pub fn get_diff_path_with_checkpoint(
                 continue;
             }
             if let (Some(old), Some(new)) = (file.old_path, file.new_path) {
-                if path_component_matches(&old, path) || path_component_matches(&new, path) {
+                if path_component_matches(&old, &requested, path.ends_with('/'))?
+                    || path_component_matches(&new, &requested, path.ends_with('/'))?
+                {
                     paths.push(old);
                     paths.push(new);
                 }
@@ -617,10 +620,15 @@ pub fn get_diff_path_with_checkpoint(
     Ok(files)
 }
 
-fn path_component_matches(candidate: &str, path: &str) -> bool {
-    let requested = path.trim_end_matches('/');
-    candidate == requested && !path.ends_with('/')
-        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
+fn path_component_matches(
+    candidate: &str,
+    requested: &std::path::Path,
+    directory: bool,
+) -> Result<bool, Error> {
+    let candidate = crate::path_identity::decode(candidate)?;
+    let requested = requested.as_os_str().as_bytes();
+    Ok((!directory && candidate == requested)
+        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.first() == Some(&b'/')))
 }
 
 fn pathspec_diff<'repo>(

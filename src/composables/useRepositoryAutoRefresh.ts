@@ -105,9 +105,8 @@ function createTabController(
         return
       }
       const checking = store.resolveTab(tabId)
-      if (checking !== null) {
+      if (checking !== null && checking.state.refreshState !== 'error') {
         checking.state.refreshState = 'loading'
-        checking.state.refreshError = null
       }
       const result = await commands.getRepositoryChangeToken(path)
       if (!alive || !visible() || current !== generation || path !== repoPath.value) return
@@ -119,6 +118,11 @@ function createTabController(
       if (trigger === 'reconcile' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
         const refreshed = await store.refreshRepository(tabId)
         if (refreshed && alive && current === generation && path === repoPath.value) {
+          const settled = store.resolveTab(tabId)
+          if (settled !== null) {
+            settled.state.refreshError = null
+            settled.state.refreshState = 'ready'
+          }
           accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
         }

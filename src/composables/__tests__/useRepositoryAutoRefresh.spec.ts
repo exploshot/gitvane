@@ -246,6 +246,33 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+  it('keeps a refresh error when staging blocks a token-triggered retry', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    const failure = { code: 'ipc' as const, message: 'Refresh failed' }
+    store.refreshError = failure
+    store.refreshState = 'error'
+    store.stagingPending['file'] = true
+    refresh.mockImplementationOnce(async () => {
+      expect(store.stagingPending['file']).toBe(true)
+      return false
+    })
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError).toEqual(failure)
+
+    delete store.stagingPending['file']
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+  })
   it('skips the duplicate open refresh when loadRepository seeded the same change token', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)

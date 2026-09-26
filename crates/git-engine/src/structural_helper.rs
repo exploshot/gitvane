@@ -1,8 +1,9 @@
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::OnceLock;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -45,6 +46,14 @@ const HELPER_MISSING: &str = "missing";
 const HELPER_NOT_EXECUTABLE: &str = "not executable";
 const HELPER_EXECUTABLE_UNKNOWN: &str = "running executable is unavailable";
 const HELPER_ALREADY_CONFIGURED: &str = "running executable was already configured";
+const CLEANUP_KILL: &str = "kill";
+const CLEANUP_WAIT: &str = "wait";
+const CLEANUP_WRITER: &str = "join writer";
+const CLEANUP_READER: &str = "join reader";
+const CLEANUP_WORKERS: &str = "join workers";
+const HELPER_POLL: &str = "poll structural helper";
+const WORKER_PANICKED: &str = "worker thread panicked";
+const BOTH_WORKERS_PANICKED: &str = "writer and reader threads panicked";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 static HELPER_EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
@@ -86,7 +95,7 @@ struct Request {
 
 pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralResolution> {
     let program = helper_path()?;
-    Ok(resolve_with_program(blobs, &program, HELPER_TIMEOUT))
+    resolve_with_program(blobs, &program, HELPER_TIMEOUT)
 }
 
 #[doc(hidden)]
@@ -94,7 +103,7 @@ pub fn resolve_structurally_with_program_for_tests(
     blobs: &StructuralBlobs<'_>,
     program: &Path,
     timeout: Duration,
-) -> StructuralResolution {
+) -> Result<StructuralResolution> {
     resolve_with_program(blobs, program, timeout)
 }
 
@@ -102,19 +111,19 @@ fn resolve_with_program(
     blobs: &StructuralBlobs<'_>,
     program: &Path,
     timeout: Duration,
-) -> StructuralResolution {
+) -> Result<StructuralResolution> {
     if !valid_path(blobs.path) {
-        return declined(StructuralAttemptDecline::Unsupported);
+        return Ok(declined(StructuralAttemptDecline::Unsupported));
     }
     if [blobs.base, blobs.ours, blobs.theirs]
         .iter()
         .any(|blob| blob.len() > MAX_STRUCTURAL_BLOB_BYTES)
     {
-        return declined(StructuralAttemptDecline::Budget);
+        return Ok(declined(StructuralAttemptDecline::Budget));
     }
     let request = match encode_request(blobs) {
         Some(request) => request,
-        None => return declined(StructuralAttemptDecline::HelperFailed),
+        None => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
     };
     let mut command = Command::new(program);
     let mut child = match command
@@ -126,17 +135,15 @@ fn resolve_with_program(
         .spawn()
     {
         Ok(child) => child,
-        Err(_) => return declined(StructuralAttemptDecline::HelperFailed),
+        Err(_) => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
     };
     let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return declined(StructuralAttemptDecline::HelperFailed);
+        stop_helper(&mut child)?;
+        return Ok(declined(StructuralAttemptDecline::HelperFailed));
     };
     let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return declined(StructuralAttemptDecline::HelperFailed);
+        stop_helper(&mut child)?;
+        return Ok(declined(StructuralAttemptDecline::HelperFailed));
     };
     let (write_tx, write_rx) = mpsc::sync_channel(1);
     let writer = std::thread::spawn(move || {
@@ -159,53 +166,91 @@ fn resolve_with_program(
         if read_result.is_none() {
             match read_rx.try_recv() {
                 Ok(Ok(response)) if response.len() > MAX_RESPONSE_BYTES + FRAME_BYTES => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = writer.join();
-                    let _ = reader.join();
-                    return declined(StructuralAttemptDecline::Budget);
+                    cleanup_helper(&mut child, writer, reader)?;
+                    return Ok(declined(StructuralAttemptDecline::Budget));
                 }
                 Ok(result) => read_result = Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = writer.join();
-                    let _ = reader.join();
-                    return declined(StructuralAttemptDecline::HelperFailed);
+                    cleanup_helper(&mut child, writer, reader)?;
+                    return Ok(declined(StructuralAttemptDecline::HelperFailed));
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Err(_) => break None,
+            Ok(Some(status)) => break status,
+            Err(error) => {
+                cleanup_helper(&mut child, writer, reader)?;
+                return Err(Error::Git {
+                    operation: HELPER_POLL,
+                    detail: error.to_string(),
+                });
+            }
             Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = writer.join();
-                let _ = reader.join();
-                return declined(StructuralAttemptDecline::Timeout);
+                cleanup_helper(&mut child, writer, reader)?;
+                return Ok(declined(StructuralAttemptDecline::Timeout));
             }
             Ok(None) => std::thread::sleep(POLL_INTERVAL),
         }
     };
-    let _ = writer.join();
-    let _ = reader.join();
-    if !status.is_some_and(|status| status.success()) || !matches!(write_rx.try_recv(), Ok(true)) {
-        return declined(StructuralAttemptDecline::HelperFailed);
+    join_helper_threads(writer, reader)?;
+    if !status.success() || !matches!(write_rx.try_recv(), Ok(true)) {
+        return Ok(declined(StructuralAttemptDecline::HelperFailed));
     }
     let response = match read_result {
         Some(Ok(response)) => response,
-        Some(Err(_)) => return declined(StructuralAttemptDecline::HelperFailed),
+        Some(Err(_)) => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
         None => match read_rx.try_recv() {
             Ok(Ok(response)) => response,
-            _ => return declined(StructuralAttemptDecline::HelperFailed),
+            _ => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
         },
     };
     if response.len() > MAX_RESPONSE_BYTES + FRAME_BYTES {
-        return declined(StructuralAttemptDecline::Budget);
+        return Ok(declined(StructuralAttemptDecline::Budget));
     }
-    decode_response(&response, blobs)
+    Ok(decode_response(&response, blobs))
+}
+
+fn cleanup_error(operation: &'static str, detail: String) -> Error {
+    Error::StructuralHelperCleanup { operation, detail }
+}
+
+fn stop_helper(child: &mut Child) -> Result<()> {
+    if let Err(error) = child.kill() {
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => return Err(cleanup_error(CLEANUP_KILL, error.to_string())),
+            Err(status_error) => {
+                return Err(cleanup_error(
+                    CLEANUP_KILL,
+                    format!("{error}; status check failed: {status_error}"),
+                ))
+            }
+        }
+    }
+    child.wait().map_err(|error| cleanup_error(CLEANUP_WAIT, error.to_string()))?;
+    Ok(())
+}
+
+fn join_helper_threads(writer: JoinHandle<()>, reader: JoinHandle<()>) -> Result<()> {
+    let writer_result = writer.join();
+    let reader_result = reader.join();
+    match (writer_result, reader_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(_), Ok(())) => Err(cleanup_error(CLEANUP_WRITER, WORKER_PANICKED.to_string())),
+        (Ok(()), Err(_)) => Err(cleanup_error(CLEANUP_READER, WORKER_PANICKED.to_string())),
+        (Err(_), Err(_)) => Err(cleanup_error(CLEANUP_WORKERS, BOTH_WORKERS_PANICKED.to_string())),
+    }
+}
+
+#[doc(hidden)]
+pub fn cleanup_helper(
+    child: &mut Child,
+    writer: JoinHandle<()>,
+    reader: JoinHandle<()>,
+) -> Result<()> {
+    stop_helper(child)?;
+    join_helper_threads(writer, reader)
 }
 
 pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {

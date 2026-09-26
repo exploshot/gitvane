@@ -6,7 +6,7 @@ use shared_errors::{
     TransportCause, ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 121;
+const EXPECTED_ERROR_CODE_COUNT: usize = 122;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -81,6 +81,11 @@ fn representative_variants_carry_their_code_and_class() {
                 reason: HELPER_MISSING,
             },
             "structural_helper_unavailable",
+            ErrorClass::Internal,
+        ),
+        (
+            Error::StructuralHelperCleanup { operation: "wait", detail: "failure".into() },
+            "structural_helper_cleanup",
             ErrorClass::Internal,
         ),
         (

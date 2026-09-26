@@ -145,6 +145,9 @@ pub enum Error {
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
 
+    #[error("structural merge helper cleanup failed during {operation}: {detail}")]
+    StructuralHelperCleanup { operation: &'static str, detail: String },
+
     #[error("diff parse failed: {detail}")]
     Diff { detail: String },
 

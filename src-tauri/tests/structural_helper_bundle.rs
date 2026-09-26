@@ -23,3 +23,12 @@ fn unavailable_structural_helper_has_a_dedicated_ipc_code() {
     });
     assert_eq!(error.code, IpcErrorCode::StructuralHelperUnavailable);
 }
+
+#[test]
+fn structural_helper_cleanup_failure_has_a_dedicated_ipc_code() {
+    let error = IpcError::from(Error::StructuralHelperCleanup {
+        operation: "join writer",
+        detail: "worker thread panicked".into(),
+    });
+    assert_eq!(error.code, IpcErrorCode::StructuralHelperCleanup);
+}

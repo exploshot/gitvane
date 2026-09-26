@@ -301,6 +301,27 @@ fn staged_and_workdir_rename_use_the_same_detection() {
 }
 
 #[test]
+fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    std::fs::rename(temp.path().join(OLD_PATH), temp.path().join(NEW_PATH)).unwrap();
+    std::fs::write(temp.path().join(NEW_PATH), EDITED).unwrap();
+
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let files = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        NEW_PATH,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_rename(&files);
+}
+
+#[test]
 fn rename_detection_honors_diff_renames_disabled() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();

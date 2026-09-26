@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import re
 import subprocess
@@ -18,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1708),
+    'git-engine': ('git_engine_integration', 1711),
     'store': ('store_integration', 516),
     'ngg': ('ngg_integration', 387),
     'providers': ('providers_integration', 573),
@@ -27,9 +28,26 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 513),
 }
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 243)
+EXPECTED_NAME_DIGESTS = {
+    'git-engine': '6bc677aa24276d4ffbbbbfe348d1a32ae5bcdfc6eeb097783647716ce3343275',
+    'store': '94a71175f9100284651322ca33dbaa01af3b36f0518438f4f385a676a46188af',
+    'ngg': '84e578afb1dbec39e3397fea3d855907d5b34419b0a6a1c1287431c96744c2d8',
+    'providers': 'd05fb2e76436835087f079d841cd511b09a2c0be6080a12460103ddcb86fa9aa',
+    'shared-types': '67c3ca4d398096c7ff93137727ee93cc69788585f72e7e613d29fd85c8014b4f',
+    'workspace-runtime': '63cb1cfce55f128406ca93e0acd0bf971992ff3869396c03e88bb5580245a95d',
+    'workspace-runtime+lease-test-support': 'bb66ff5cdf6588a3254c57ca4a13937e5c2ace3bec8ab40079e088a89196821b',
+    'gitvane-cli': '42f61a258859cf96cf397a33cdffebd3473ccf1ef4d7a1a8743b8c83de1c8445',
+}
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1707),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1710),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 515),
+}
+REQUIRED_TEST_NAMES = {
+    'git-engine': (
+        'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
+        'branches_batch::independent_pairs_stop_at_their_own_shared_history',
+        'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
+    ),
 }
 
 
@@ -150,6 +168,18 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         )
     if len(set(names)) != expected:
         raise ValueError(f'{package}: discovered test names are not unique')
+    missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
+    if missing:
+        raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
+    if skip is None:
+        identity = package if features is None else f'{package}+{features}'
+        expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        if expected_digest is None:
+            raise ValueError(f'{identity}: no approved test inventory')
+        basenames = sorted(name.rsplit('::', 1)[-1] for name in names)
+        actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
+        if actual_digest != expected_digest:
+            raise ValueError(f'{identity}: discovered test names differ from approved inventory')
     print(f'lane population: {package} discovered {expected} tests')
 
 

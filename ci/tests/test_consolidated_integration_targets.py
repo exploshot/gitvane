@@ -77,6 +77,22 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             ['--locked', '-p', 'sample', '--test', 'sample_integration',
              '--', '--list', '--skip', 'hidden'], None)
 
+    def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
+        names = population.REQUIRED_TEST_NAMES['git-engine']
+        self.assertEqual(len(names), 3)
+        output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
+        with patch.object(population, 'cargo', return_value=output):
+            with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
+                with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                    population.assert_discovered('git-engine', 'integration', 1)
+
+    def test_runtime_population_rejects_replaced_names_without_a_count_change(self):
+        output = 'sample::replacement: test\n1 test, 0 benchmarks\n'
+        with patch.object(population, 'cargo', return_value=output):
+            with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
+                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                    population.assert_discovered('sample', 'integration', 1)
+
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)

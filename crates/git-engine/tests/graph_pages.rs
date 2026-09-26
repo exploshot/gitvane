@@ -28,6 +28,8 @@ const DEEP_PAGE_LIMIT: u32 = 2;
 const MIN_DEEP_PAGES: usize = 3;
 const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
+const NEAR_CAP_HIDDEN_REFS: usize = GRAPH_SEED_TIP_BUDGET - 1;
+const HIDDEN_REF_COMPONENT_BYTES: usize = 210;
 
 struct Fixture {
     directory: TempDir,
@@ -1318,6 +1320,43 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
 }
 
 #[test]
+fn streamed_topo_cursor_with_near_cap_negative_refs_matches_stock_git() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let middle = fixture.commit(2, &[root], "middle");
+    let tip = fixture.commit(3, &[middle], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let component = "h".repeat(HIDDEN_REF_COMPONENT_BYTES);
+    let hidden_ref = format!("refs/heads/{component}/{component}");
+    fixture.tip(&hidden_ref, root);
+    let case = LogCase {
+        positive: vec![tip.to_string()],
+        hidden: vec![hidden_ref.clone(); NEAR_CAP_HIDDEN_REFS],
+        filter: LogFilter::default(),
+        commits: 2,
+    };
+    assert_eq!(case.hidden.len(), NEAR_CAP_HIDDEN_REFS);
+    assert!(case.hidden.iter().map(String::len).sum::<usize>() > 4 * CURSOR_INPUT_BOUND);
+    let stock = LogCase {
+        positive: case.positive.clone(),
+        hidden: vec![hidden_ref],
+        filter: case.filter.clone(),
+        commits: case.commits,
+    };
+    let expected = git_log_output(&fixture, &["--format=%H", "--topo-order"], &stock)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(expected, vec![tip.to_string(), middle.to_string()]);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(page_shas(&first), expected[..1]);
+    let second = case_page(&store, &fixture, &case, true, first.next_cursor, 1).unwrap();
+    assert_eq!(page_shas(&second), expected[1..]);
+    assert!(!second.has_more);
+}
+
+#[test]
 fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
     const TIP_COUNT: usize = 1_026;
     let fixture = Fixture::new();
@@ -1325,12 +1364,8 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
         .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
         .collect::<Vec<_>>();
     assert_eq!(positive.len(), TIP_COUNT);
-    let case = LogCase {
-        positive,
-        hidden: Vec::new(),
-        filter: LogFilter::default(),
-        commits: TIP_COUNT,
-    };
+    let case =
+        LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: TIP_COUNT };
     let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
         .lines()
         .map(str::to_owned)

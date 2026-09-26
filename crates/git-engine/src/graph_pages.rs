@@ -67,8 +67,10 @@ const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
-const MERGE_BASE_COMMAND: &str = "merge-base";
-const INDEPENDENT_OPTION: &str = "--independent";
+const REV_LIST_COMMAND: &str = "rev-list";
+const REV_LIST_STDIN_OPTION: &str = "--stdin";
+const NO_COMMIT_HEADER_OPTION: &str = "--no-commit-header";
+const DEFAULT_LOG_REVISION: &str = "HEAD";
 const UNKNOWN_WALK_RECORD: &str = "log walk left the resumable frontier";
 const PHASE_OVERLAP: &str = "topological walk crosses an excluded history";
 const WALK_INCOMPLETE: &str = "log walk ended before the page boundary";
@@ -516,7 +518,7 @@ fn log_commit_order_window_at(
     if graph {
         options.push(TOPO_ORDER_OPTION.to_owned());
     }
-    let mut command = git_log_command(repo, &options, positive_refs, hidden_refs, filter)?;
+    let mut command = git_rev_list_command(repo, &options, positive_refs, hidden_refs, filter)?;
     if positive_refs.is_empty() && !hidden_refs.is_empty() {
         return Ok(Vec::new());
     }
@@ -535,14 +537,10 @@ fn git_log_command(
     hidden_refs: &[String],
     filter: &LogFilter,
 ) -> Result<Command, Error> {
-    for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
-        if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
-            return Err(invalid("log filter is empty or exceeds the input bound"));
-        }
-    }
+    validate_log_filter(filter)?;
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
-    command.arg("log").arg("--no-color").args(options);
+    command.arg("log").arg("--no-color").args(options).stdin(Stdio::null());
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }
@@ -554,6 +552,50 @@ fn git_log_command(
     }
     command.args(positive_refs);
     command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
+    Ok(command)
+}
+
+fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
+    for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
+        if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
+            return Err(invalid("log filter is empty or exceeds the input bound"));
+        }
+    }
+    Ok(())
+}
+
+fn git_rev_list_command(
+    repo: &Repository,
+    options: &[String],
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<Command, Error> {
+    validate_log_filter(filter)?;
+    let mut input = tempfile::tempfile().map_err(git_log_failure)?;
+    if positive_refs.is_empty() && hidden_refs.is_empty() {
+        writeln!(input, "{DEFAULT_LOG_REVISION}").map_err(git_log_failure)?;
+    }
+    for reference in positive_refs {
+        writeln!(input, "{reference}").map_err(git_log_failure)?;
+    }
+    for reference in hidden_refs {
+        writeln!(input, "^{reference}").map_err(git_log_failure)?;
+    }
+    input.rewind().map_err(git_log_failure)?;
+    let mut command = Command::new("git");
+    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
+    command.arg(REV_LIST_COMMAND).args(options);
+    if let Some(author) = &filter.author {
+        command.arg(format!("--author={author}"));
+    }
+    if let Some(since) = &filter.since {
+        command.arg(format!("--since={since}"));
+    }
+    if let Some(until) = &filter.until {
+        command.arg(format!("--until={until}"));
+    }
+    command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
     Ok(command)
 }
 
@@ -724,7 +766,6 @@ impl GitLogStream {
     fn spawn(mut command: Command) -> Result<Self, Error> {
         let stderr = tempfile::tempfile().map_err(git_log_failure)?;
         let mut child = command
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(stderr.try_clone().map_err(git_log_failure)?)
             .spawn()
@@ -936,9 +977,13 @@ where
     if starts.is_empty() && !walk.hidden.is_empty() {
         return Ok(Vec::new());
     }
-    let command = git_log_command(
+    let command = git_rev_list_command(
         walk.repo,
-        &[WALK_RECORD_FORMAT.to_owned(), format!("--max-count={count}")],
+        &[
+            WALK_RECORD_FORMAT.to_owned(),
+            NO_COMMIT_HEADER_OPTION.to_owned(),
+            format!("--max-count={count}"),
+        ],
         starts,
         walk.hidden,
         walk.filter,
@@ -1060,9 +1105,9 @@ where
     F: FnMut() -> Result<(), Error>,
 {
     let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
-    let command = git_log_command(
+    let command = git_rev_list_command(
         walk.repo,
-        &[WALK_RECORD_FORMAT.to_owned()],
+        &[WALK_RECORD_FORMAT.to_owned(), NO_COMMIT_HEADER_OPTION.to_owned()],
         &state.queue,
         walk.hidden,
         &since_filter(walk.filter),
@@ -1098,9 +1143,13 @@ where
     F: FnMut() -> Result<(), Error>,
 {
     let (tips, lower) = phase_bounds(walk.starts, stack, phase)?;
-    let command = git_log_command(
+    let command = git_rev_list_command(
         walk.repo,
-        &[WALK_RECORD_FORMAT.to_owned(), TOPO_ORDER_OPTION.to_owned()],
+        &[
+            WALK_RECORD_FORMAT.to_owned(),
+            NO_COMMIT_HEADER_OPTION.to_owned(),
+            TOPO_ORDER_OPTION.to_owned(),
+        ],
         tips,
         &phase_negatives(walk.hidden, lower),
         &since_filter(walk.filter),
@@ -1129,21 +1178,32 @@ fn redundant_commits(
     if candidates.is_empty() || candidates.len() + context.len() < 2 {
         return Ok(HashSet::new());
     }
-    let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
-    command
-        .arg(MERGE_BASE_COMMAND)
-        .arg(INDEPENDENT_OPTION)
-        .args(candidates.iter().map(Oid::to_string))
-        .args(context)
-        .stdin(Stdio::null());
-    let output = command.output().map_err(git_log_failure)?;
-    if !output.status.success() {
-        return Err(git_log_rejected(&output.stderr));
-    }
-    let text = String::from_utf8(output.stdout).map_err(git_log_failure)?;
-    let independent =
-        text.lines().map(crate::validation::validated_oid).collect::<Result<HashSet<_>, _>>()?;
+    let positive = candidates.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let command = git_rev_list_command(
+        repo,
+        &[
+            WALK_RECORD_FORMAT.to_owned(),
+            NO_COMMIT_HEADER_OPTION.to_owned(),
+            TOPO_ORDER_OPTION.to_owned(),
+        ],
+        &positive,
+        context,
+        &LogFilter::default(),
+    )?;
+    let candidate_set = candidates.iter().copied().collect::<HashSet<_>>();
+    let mut independent = HashSet::new();
+    let mut descendants = HashSet::new();
+    scan_walk_records(command, &mut || Ok(()), |oid, _, parents| {
+        let has_candidate_descendant = descendants.remove(&oid);
+        let is_candidate = candidate_set.contains(&oid);
+        if is_candidate && !has_candidate_descendant {
+            independent.insert(oid);
+        }
+        if has_candidate_descendant || is_candidate {
+            descendants.extend(parents);
+        }
+        Ok(Scan::Continue)
+    })?;
     Ok(candidates.iter().filter(|oid| !independent.contains(oid)).copied().collect())
 }
 

@@ -410,12 +410,9 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
             Err(error) => return session.discard_and_fail(error, &pauses),
         }
     }
-    if let Err(error) = session.move_refs(&moves, &checkouts) {
-        return session.discard_and_fail(error, &pauses);
-    }
     let captured = match captured_dropped_entities() {
         Ok(captured) => captured,
-        Err(error) => return session.fail(error),
+        Err(error) => return session.discard_and_fail(error, &pauses),
     };
     if let Err(error) = session.journal.record_dropped_entities(
         &validated.stack().id,
@@ -423,7 +420,10 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         context.now_unix_ms,
         &captured,
     ) {
-        return session.fail(error);
+        return session.discard_and_fail(error, &pauses);
+    }
+    if let Err(error) = session.move_refs(&moves, &checkouts) {
+        return session.recover_failed_apply_move(error, pauses, &moves, &checkouts);
     }
     let operation = session.conclude(pauses, &stops, None, None, |session| {
         refresh_checkouts(&checkouts)?;
@@ -1335,6 +1335,51 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     ) -> Result<(), Error> {
         require_clean_checkouts(checkouts)?;
         move_branches(&self.repository, moves)
+    }
+
+    fn recover_failed_apply_move(
+        mut self,
+        error: Error,
+        pauses: Vec<StackPause>,
+        moves: &[BranchMove],
+        checkouts: &[refs::CheckedOutBranch],
+    ) -> Result<StackOperation, Error> {
+        let mut restores = Vec::new();
+        for branch_move in moves {
+            let live = match branch_tip(&self.repository, &branch_move.branch_name) {
+                Ok(live) => live,
+                Err(observed_error) => {
+                    self.transition(StackOperationState::Paused { pauses })?;
+                    return Err(observed_error);
+                }
+            };
+            if live == branch_move.target && live != branch_move.expected {
+                restores.push(BranchMove {
+                    branch_name: branch_move.branch_name.clone(),
+                    expected: live,
+                    target: branch_move.expected,
+                });
+            } else if live != branch_move.expected {
+                self.transition(StackOperationState::Paused { pauses })?;
+                return Err(tip_mismatch(&branch_move.branch_name, branch_move.expected, live));
+            }
+        }
+        let rollback = move_branches(&self.repository, &restores).and_then(|()| {
+            for checkout in checkouts {
+                if restores
+                    .iter()
+                    .any(|branch_move| branch_move.branch_name == checkout.branch_name)
+                {
+                    refresh_checkouts(std::slice::from_ref(checkout))?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(restore_error) = rollback {
+            self.transition(StackOperationState::Paused { pauses })?;
+            return Err(restore_error);
+        }
+        self.discard_and_fail(error, &pauses)
     }
 
     fn mark_applied(&mut self, moves: &[BranchMove]) -> Result<(), Error> {

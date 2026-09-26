@@ -8298,8 +8298,33 @@ fn a_failed_ref_move_does_not_persist_dropped_entities() {
         &mut journal,
     );
     assert!(result.operation.is_err());
-    assert_eq!(journal.drop_record_calls, 0);
+    assert_eq!(journal.drop_record_calls, 1);
     assert!(journal.dropped.is_empty());
+}
+
+#[test]
+fn partially_committed_apply_ref_move_restores_moved_branches() {
+    let scenario = linear_scenario("restack-apply-partial-ref-commit");
+    let preview = scenario.preview();
+    let blocked_reflog = scenario.repo().path().join("logs/refs/heads/stack/b");
+    fs::remove_file(&blocked_reflog).unwrap();
+    fs::create_dir(&blocked_reflog).unwrap();
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+    let result = apply_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    );
+    assert!(result.operation.is_err());
+    assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
+    scenario.assert_refs_at_originals();
+    assert!(journal.dropped.is_empty());
+    fs::remove_dir(&blocked_reflog).unwrap();
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 fn seeded_drop(branch_name: &str) -> git_engine::RestackDroppedEntity {

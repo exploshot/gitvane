@@ -46,37 +46,39 @@ defineExpose({ show, close })
 </script>
 
 <template>
-  <button
-    type="button" data-ui="global-search.trigger"
-    class="flex h-gc-34 w-gc-300 items-center gap-gc-9 rounded-gc-9 border border-bd bg-panel px-gc-12 text-tx3 hover:bg-elev"
-    @click="show"
-  >
-    <GcIcon name="search" size="control" />
-    <span class="text-gc-12_5">{{ SHELL_COPY.search }}</span>
-    <kbd class="ml-auto font-mono text-gc-11">{{ SHELL_COPY.shortcut }}</kbd>
-  </button>
-  <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
-    <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">
-      <input
-        v-model="query" type="search" data-ui="global-search.input" autofocus
-        :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
-        class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
-      >
-      <p v-if="flatResults.length === 0" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
-        {{ GLOBAL_SEARCH_COPY.noMatches }}
-      </p>
-      <div v-for="section in sections" :key="section.id" data-ui="global-search.section" :data-section="section.id">
-        <h3 class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>
-        <button
-          v-for="result in section.results" :key="result.id" type="button" data-ui="global-search.result"
-          :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id"
-          class="flex w-full flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev"
-          @click="activate(result.id)" @mouseenter="activeIndex = flatResults.findIndex((entry) => entry.id === result.id)"
+  <div data-ui="global-search">
+    <button
+      type="button" data-ui="global-search.trigger"
+      class="flex h-gc-34 w-gc-300 items-center gap-gc-9 rounded-gc-9 border border-bd bg-panel px-gc-12 text-tx3 hover:bg-elev"
+      @click="show"
+    >
+      <GcIcon name="search" size="control" />
+      <span class="text-gc-12_5">{{ SHELL_COPY.search }}</span>
+      <kbd class="ml-auto font-mono text-gc-11">{{ SHELL_COPY.shortcut }}</kbd>
+    </button>
+    <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
+      <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">
+        <input
+          v-model="query" type="search" data-ui="global-search.input" autofocus
+          :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
+          class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
         >
-          <span class="text-gc-13 text-tx">{{ result.label }}</span>
-          <small class="text-gc-11 text-tx3">{{ result.detail }}</small>
-        </button>
+        <p v-if="flatResults.length === 0" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
+          {{ GLOBAL_SEARCH_COPY.noMatches }}
+        </p>
+        <div v-for="section in sections" :key="section.id" data-ui="global-search.section" :data-section="section.id">
+          <h3 class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>
+          <button
+            v-for="result in section.results" :key="result.id" type="button" data-ui="global-search.result"
+            :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id"
+            class="flex w-full flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev"
+            @click="activate(result.id)" @mouseenter="activeIndex = flatResults.findIndex((entry) => entry.id === result.id)"
+          >
+            <span class="text-gc-13 text-tx">{{ result.label }}</span>
+            <small class="text-gc-11 text-tx3">{{ result.detail }}</small>
+          </button>
+        </div>
       </div>
-    </div>
-  </GcModal>
+    </GcModal>
+  </div>
 </template>

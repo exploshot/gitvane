@@ -43,6 +43,14 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 }
 
 describe('GcGlobalSearch', () => {
+  it('inherits a responsive class onto its root element instead of dropping it', () => {
+    const wrapper = mount(GcGlobalSearch, {
+      attrs: { class: 'hidden lg:flex' },
+      global: { stubs: { teleport: true } },
+    })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['hidden', 'lg:flex']))
+  })
+
   it('opens and focuses the query input on Cmd+K from anywhere', async () => {
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))

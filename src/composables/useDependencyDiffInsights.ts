@@ -27,7 +27,17 @@ export interface DependencyDiffContext {
 }
 
 function isWorkspaceInheritanceField(field: string): boolean {
-  return /^(?:workspace|"workspace"|'workspace')\s*=\s*true$/.test(field)
+  const match = /^(workspace|'workspace'|"(?:[^"\\]|\\.)*")\s*=\s*true$/.exec(field)
+  if (match === null) return false
+  const key = match[1]
+  if (key === 'workspace' || key === "'workspace'") return true
+  if (key === undefined) return false
+  const decoded = key.slice(1, -1).replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))/g, (escape, short: string | undefined, long: string | undefined) => {
+    const codePoint = Number.parseInt(short ?? long ?? '', 16)
+    return codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
+      ? String.fromCodePoint(codePoint) : escape
+  })
+  return decoded === 'workspace'
 }
 
 function hasWorkspaceInheritanceField(declaration: string): boolean {

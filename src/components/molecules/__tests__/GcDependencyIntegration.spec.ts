@@ -78,6 +78,7 @@ describe('dependency integration', () => {
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },
     { line: 'serde = { "workspace" = true }', token: '{ "workspace" = true }' },
+    { line: 'serde = { "\\u0077orkspace" = true }', token: '{ "\\u0077orkspace" = true }' },
     { line: "serde = { 'workspace' = true }", token: "{ 'workspace' = true }" },
     { line: 'serde = { workspace = true, features = ["derive"] }', token: '{ workspace = true, features = ["derive"] }' },
     { line: 'serde.workspace = true', token: 'true' },

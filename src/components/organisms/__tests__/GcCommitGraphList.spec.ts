@@ -118,6 +118,41 @@ function expectCoverage(wrapper: ReturnType<typeof mountList>, top: number, heig
 }
 
 describe('GcCommitGraphList', () => {
+  it('keeps searching older pages and only reports no matches after the snapshot is complete', async () => {
+    const first = [makeCommit(0)]
+    const wrapper = mountList(first)
+    await wrapper.setProps({ query: 'older subject', canLoadMore: true, searchComplete: false })
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Search is incomplete')
+    expect(wrapper.text()).not.toContain('No commits or worktrees match')
+
+    await wrapper.setProps({ loadingMore: true })
+    const second = [...first, makeCommit(1)]
+    await wrapper.setProps({ commits: second, layout: fixtureLayout(second) })
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    await wrapper.setProps({ loadingMore: false })
+    expect(wrapper.emitted('loadMore')).toHaveLength(2)
+
+    const older = { ...makeCommit(2), summary: 'Older subject' }
+    const all = [...second, older]
+    await wrapper.setProps({ loadingMore: true, commits: all, layout: fixtureLayout(all) })
+    await wrapper.setProps({ loadingMore: false, canLoadMore: false, searchComplete: true })
+    expect(wrapper.emitted('loadMore')).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcCommitGraphRow).map(row => row.props('commit').sha)).toEqual([older.sha])
+    expect(wrapper.text()).not.toContain('Search is incomplete')
+    expect(wrapper.text()).not.toContain('No commits or worktrees match')
+
+    await wrapper.setProps({ query: 'missing subject' })
+    expect(wrapper.text()).toContain('No commits or worktrees match')
+  })
+
+  it('keeps partial results visible when the history snapshot ends at its limit', async () => {
+    const wrapper = mountList([makeCommit(0)])
+    await wrapper.setProps({ query: 'missing subject', canLoadMore: false, searchComplete: false })
+    expect(wrapper.text()).toContain('Search is incomplete')
+    expect(wrapper.text()).not.toContain('No commits or worktrees match')
+  })
+
   it('makes commit rows draggable only while Ctrl is held and clears the state on blur', async () => {
     const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
     const wrapper = mountList(commits)
@@ -619,7 +654,7 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.get('[data-worktree-marker]').attributes('title')).toBe('/work/clean')
   })
 
-  it('loads near the end once per population and preserves busy/query guards', async () => {
+  it('loads near the end once per population and resumes paging for a query', async () => {
     const wrapper = mountList()
     await nextTick()
     await wrapper.setProps({ canLoadMore: true })
@@ -632,7 +667,7 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.emitted('loadMore')).toHaveLength(1)
     await wrapper.setProps({ contextKey: 'next', loadingMore: false, query: 'absent' })
     await wrapper.trigger('scroll')
-    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    expect(wrapper.emitted('loadMore')).toHaveLength(2)
   })
 
 })

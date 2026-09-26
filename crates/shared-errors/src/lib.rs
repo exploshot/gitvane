@@ -590,6 +590,6 @@ pub use agent_lease::AgentLeaseAdvisoryError;
 
 mod code;
 pub use code::{
-    error_class_for_code, ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE,
+    canonical_error_code, error_class_for_code, ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE,
     PROVIDER_RESPONSE_FAILURE_CODE,
 };

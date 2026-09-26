@@ -7,7 +7,7 @@ use shared_types::{LocalMergeRefusal, MergeLocalPullRequestOutcome};
 const COMMAND_SOURCE: &str = include_str!("../src/local_merge_commands.rs");
 const REGISTRY_SOURCE: &str = include_str!("../src/lib.rs");
 const COMMAND_NAME: &str = "merge_local_pull_request";
-const MUTATION_HELPER: &str = "run_repository_mutation";
+const MUTATION_HELPER: &str = "run_custom_repository_identity_mutation";
 const THREAD_INTEGRATION: &str = "unresolved_thread_count_for_merge";
 const CHECK_INTEGRATION: &str = "latest_local_check_verdict";
 const REPOSITORY_PATH: &str = "/missing/local-merge-repository";
@@ -31,6 +31,19 @@ fn command_is_registered_through_the_typed_mutation_path() {
     assert!(COMMAND_SOURCE.contains(THREAD_INTEGRATION));
     assert!(COMMAND_SOURCE.contains(CHECK_INTEGRATION));
     assert!(REGISTRY_SOURCE.contains(COMMAND_NAME));
+}
+
+#[test]
+fn merge_gate_is_read_inside_the_guarded_mutation() {
+    let mutation =
+        COMMAND_SOURCE.find("run_custom_repository_identity_mutation(").expect("guarded merge");
+    let gate = COMMAND_SOURCE.rfind("merge_gate_inputs(").expect("merge gate read");
+    let merge = COMMAND_SOURCE
+        .rfind("merge_local_pull_request_mutation(")
+        .expect("local pull request merge");
+    assert!(mutation < gate);
+    assert!(gate < merge);
+    assert_eq!(COMMAND_SOURCE.matches("merge_gate_inputs(").count(), 2);
 }
 
 #[test]

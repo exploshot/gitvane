@@ -376,6 +376,25 @@ where
         + Send
         + 'static,
 {
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        || {},
+        move |path, _, checkpoint| operation(path, checkpoint),
+    )
+    .await
+}
+
+pub async fn run_custom_repository_identity_mutation<T, F>(
+    repo_path: String,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
     custom_repository_mutation_on(scheduler(), repo_path, || {}, operation).await
 }
 
@@ -388,7 +407,7 @@ async fn custom_repository_mutation_on<T, A, F>(
 where
     T: Serialize + Send + 'static,
     A: FnOnce() + Send + 'static,
-    F: FnOnce(PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+    F: FnOnce(PathBuf, PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
         + Send
         + 'static,
 {
@@ -428,7 +447,13 @@ where
                     outcome = Some(git_engine::with_repository_binding(
                         admission.canonical(),
                         admission.metadata(),
-                        || operation(admission.canonical().to_path_buf(), &checkpoint),
+                        || {
+                            operation(
+                                admission.canonical().to_path_buf(),
+                                admission.common().to_path_buf(),
+                                &checkpoint,
+                            )
+                        },
                     )?);
                     Ok(())
                 },

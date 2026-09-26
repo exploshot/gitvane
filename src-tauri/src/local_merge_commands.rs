@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use shared_errors::Error;
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalPullRequestId,
@@ -8,11 +6,9 @@ use shared_types::{
 };
 use tauri::Window;
 
-use workspace_runtime::mutations::MutationOperation;
-
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    run_repository_identity_operation, run_repository_mutation, GitOperationKind,
+    run_custom_repository_identity_mutation, run_repository_identity_operation, GitOperationKind,
 };
 use crate::local_command_support::{repository_path_str, store, unix_timestamp_secs};
 use gitvane_core::stack_journal::block_on;
@@ -21,7 +17,6 @@ const CLOCK_UNAVAILABLE: &str = "local merge projection timestamp is unavailable
 const MERGED_PULL_REQUEST_MISSING: &str = "merged local pull request is missing";
 const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unreadable";
 
-#[derive(serde::Serialize)]
 enum MergeGateInputs {
     Ready { checks: LocalCheckVerdict, unresolved_threads: u64 },
     Refused(LocalMergeRefusal),
@@ -53,18 +48,19 @@ fn latest_local_check_verdict(
 
 fn merge_gate_inputs(
     store: &store::SqlStore,
-    repo: &str,
+    worktree: &str,
+    identity: &str,
     id: &LocalPullRequestId,
     head_oid: &LocalCommitOid,
 ) -> MergeGateInputs {
-    let unresolved_threads = match unresolved_thread_count_for_merge(repo, id) {
+    let unresolved_threads = match unresolved_thread_count_for_merge(worktree, id) {
         Ok(count) => match u64::try_from(count) {
             Ok(count) => count,
             Err(_) => return MergeGateInputs::Refused(LocalMergeRefusal::ThreadStateUnavailable),
         },
         Err(reason) => return MergeGateInputs::Refused(reason),
     };
-    match latest_local_check_verdict(store, repo, id, head_oid) {
+    match latest_local_check_verdict(store, identity, id, head_oid) {
         Ok(checks) => MergeGateInputs::Ready { checks, unresolved_threads },
         Err(reason) => MergeGateInputs::Refused(reason),
     }
@@ -112,28 +108,37 @@ pub async fn merge_local_pull_request(
 ) -> Result<MergeLocalPullRequestOutcome, IpcError> {
     let projection_store = store(&window)?;
     let repo_path = request.repository_path.clone();
-    let gate_store = Arc::clone(&projection_store);
-    let gate_id = request.id.clone();
-    let gate_head_oid = request.expected_head_oid.clone();
-    let gate =
-        run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, move |path| {
-            let path = repository_path_str(&path)?;
-            Ok(merge_gate_inputs(gate_store.as_ref(), path, &gate_id, &gate_head_oid))
-        })
-        .await?;
-    let (checks, unresolved_threads) = match gate {
-        MergeGateInputs::Ready { checks, unresolved_threads } => (checks, unresolved_threads),
-        MergeGateInputs::Refused(reason) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused { reason })
-        }
-    };
     let projection_id = request.id.clone();
-    let operation =
-        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads };
-    let outcome = run_repository_mutation(None, repo_path.clone(), operation, None)
-        .await?
-        .into_merge_local_pull_request()
-        .map_err(IpcError::from)?;
+    let gate_store = projection_store.clone();
+    let outcome = run_custom_repository_identity_mutation(
+        repo_path.clone(),
+        move |path, common, checkpoint| {
+            let repo = repository_path_str(&path)?;
+            let identity = repository_path_str(&common)?;
+            let (checks, unresolved_threads) = match merge_gate_inputs(
+                gate_store.as_ref(),
+                repo,
+                identity,
+                &request.id,
+                &request.expected_head_oid,
+            ) {
+                MergeGateInputs::Ready { checks, unresolved_threads } => {
+                    (checks, unresolved_threads)
+                }
+                MergeGateInputs::Refused(reason) => {
+                    return Ok(MergeLocalPullRequestOutcome::Refused { reason })
+                }
+            };
+            checkpoint()?;
+            workspace_runtime::mutations::merge_local_pull_request_mutation(
+                repo,
+                request,
+                checks,
+                unresolved_threads,
+            )
+        },
+    )
+    .await?;
     if matches!(outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
         run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
             publish_merged_projection(projection_store.as_ref(), &path, &projection_id)

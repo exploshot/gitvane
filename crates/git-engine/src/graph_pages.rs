@@ -342,8 +342,13 @@ impl GraphPageSession {
             nodes.push(node);
         }
         checkpoint()?;
-        let mut nodes = if log_exclusions { nodes } else { order_commit_window(nodes)? };
-        checkpoint()?;
+        let mut nodes = if log_exclusions {
+            nodes
+        } else {
+            let ordered = order_commit_window(nodes)?;
+            checkpoint()?;
+            ordered
+        };
         let mut layout = crate::layout_commits(&nodes, pinned_sha);
         let mut layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         while resident_bytes + layout_bytes.iter().sum::<usize>() > limits.max_session_bytes {
@@ -735,7 +740,8 @@ impl GraphPageStore {
                 *end = Some(edge.parent_row);
             }
         }
-        let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&opening_rails)?;
+        let rail_bytes = if opening_rails.is_empty() { 0 } else { encoded_size(&opening_rails)? };
+        let mut bytes = RESPONSE_ENVELOPE_BYTES + rail_bytes;
         while end < desired_end {
             let size = session
                 .node_bytes

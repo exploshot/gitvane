@@ -8026,6 +8026,25 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     assert_eq!(journal.listed_drops().len(), 1);
 }
 
+fn pending_ref_update(operation: &StackOperation, branch_name: &str, expected: Oid) -> Oid {
+    let targets: Vec<Oid> = operation
+        .steps
+        .iter()
+        .filter(|step| step.branch_name == branch_name && step.state == StackStepState::Pending)
+        .filter_map(|step| match &step.action {
+            StackStepAction::RefUpdate { expected_oid, new_oid, .. }
+                if *expected_oid == expected.to_string() =>
+            {
+                Some(Oid::from_str(new_oid).unwrap())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 1);
+    assert_ne!(targets[0], expected);
+    targets[0]
+}
+
 fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOperation, Oid, Oid) {
     const SOURCE_PATH: &str = "module.rs";
     const DESCENDANT_PATH: &str = "descendant.rs";
@@ -8065,8 +8084,22 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
     );
     assert!(failed.operation.is_err());
     assert!(matches!(journal.recorded().state, StackOperationState::Paused { .. }));
-    assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
+    assert_eq!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_eq!(tip(scenario.repo(), BRANCH_B), descendant);
+    // see NGG-402: libgit2 commits refs/heads/stack/a after stack/b, so the
+    // corpus half of the partial move is replayed from its pending step
+    let moved = pending_ref_update(journal.recorded(), SOURCE_CORPUS_BRANCH, original);
+    scenario
+        .repo()
+        .reference_matching(
+            &format!("{REF_PREFIX}{SOURCE_CORPUS_BRANCH}"),
+            moved,
+            true,
+            original,
+            REF_LOG,
+        )
+        .unwrap();
+    assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.dropped[0].entity.dropped_text, UPSTREAM.trim_end());
     fs::remove_dir_all(&blocked_reflog).unwrap();

@@ -41,6 +41,7 @@ pub fn map_pull_request_state(state: PullRequestSyncState) -> PullRequestState {
         PullRequestSyncState::Open => PullRequestState::Open,
         PullRequestSyncState::Merged => PullRequestState::Merged,
         PullRequestSyncState::Closed => PullRequestState::Closed,
+        PullRequestSyncState::Locked => PullRequestState::Locked,
     }
 }
 

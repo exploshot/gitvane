@@ -1353,6 +1353,30 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
 }
 
 #[tokio::test]
+async fn a_gitlab_page_with_a_locked_merge_request_syncs_all_items() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([
+        make_gitlab_mr_node(900, 7, 42, "Open MR", "opened", None, &[]),
+        make_gitlab_mr_node(901, 8, 42, "Locked MR", "locked", None, &[]),
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].number, 7);
+    assert_eq!(page.items[0].state, PullRequestSyncState::Open);
+    assert_eq!(page.items[1].number, 8);
+    assert_eq!(page.items[1].state, PullRequestSyncState::Locked);
+    assert!(page.next.is_none());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn a_gitlab_merge_request_list_page_without_diff_refs_has_no_base_oid() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);

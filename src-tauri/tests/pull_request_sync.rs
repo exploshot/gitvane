@@ -913,6 +913,7 @@ fn provider_states_map_exhaustively_onto_store_states() {
         (PullRequestSyncState::Open, PullRequestState::Open),
         (PullRequestSyncState::Merged, PullRequestState::Merged),
         (PullRequestSyncState::Closed, PullRequestState::Closed),
+        (PullRequestSyncState::Locked, PullRequestState::Locked),
     ];
     let population = variants.len();
     let source = include_str!("../../crates/providers/src/contract/sync.rs");

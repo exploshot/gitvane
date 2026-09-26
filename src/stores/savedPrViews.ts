@@ -176,19 +176,18 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const accountId = this.providerAccountId
       if (accountId === null || this.mutationPending) return false
       const generation = this.generation
-      const loadGeneration = this.loadGeneration
       this.mutationPending = true
       this.mutationError = null
       let result: T
       try {
         result = await operation(accountId)
       } catch (reason: unknown) {
-        if (generation === this.generation && loadGeneration === this.loadGeneration) this.mutationError = failureMessage(reason)
+        if (generation === this.generation) this.mutationError = failureMessage(reason)
         return false
       } finally {
         if (generation === this.generation) this.mutationPending = false
       }
-      if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
+      if (generation !== this.generation) return false
       apply?.(result)
       await this.load()
       return true

@@ -194,6 +194,29 @@ describe('savedPrViews store', () => {
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
   })
 
+  it('reloads after a save when a same-account load finishes during the save', async () => {
+    const pendingSave = deferred<unknown>()
+    mockCommands.upsertSavedPrView.mockReturnValueOnce(pendingSave.promise)
+    const store = await loadedStore()
+    const saving = store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    expect(store.mutationPending).toBe(true)
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage() })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'custom-3', sortOrder: 6 })], rejected: [] }),
+    })
+    await store.load()
+    expect(store.views.some(view => view.id === 'custom-3')).toBe(false)
+
+    pendingSave.resolve({ status: 'ok', data: customView({ id: 'custom-3', sortOrder: 6 }) })
+    expect(await saving).toBe(true)
+    expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
+    expect(store.views.map(view => view.id)).toEqual(['custom-3'])
+    expect(store.selectedViewId).toBe('custom-3')
+    expect(store.mutationPending).toBe(false)
+  })
+
   it('reports a refused reorder without rewriting the listed order', async () => {
     const store = await loadedStore()
     const before = store.orderedIds

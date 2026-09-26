@@ -407,7 +407,7 @@ fn pinned_lookup_loads_only_the_first_page_with_a_deep_separate_branch() {
     for index in 0..=PIN_WALK_WINDOW {
         main.push(fixture.commit(
             MAIN_TIME_OFFSET + index as i64 + 1,
-            main.last().as_slice(),
+            std::slice::from_ref(main.last().unwrap()),
             "main",
         ));
     }
@@ -2460,7 +2460,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
             .unwrap();
         assert_eq!(page.nodes.len(), ROOT_BOUND_PAGE as usize);
         assert!(page.has_more);
-        cursor = page.next_cursor;
+        cursor = page.next_cursor.clone();
         let next = cursor.as_ref().unwrap();
         assert!(next.position.len() < CURSOR_INPUT_BOUND);
         assert!(cursor_state(next)["walk"].get("dated").is_some());

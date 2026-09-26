@@ -1,3 +1,4 @@
+use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
@@ -46,6 +47,7 @@ pub enum Failure {
     GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
     Settlement { primary: Box<Failure>, cleanup: Error },
+    PushUpstream { source: Box<Failure> },
 }
 
 impl From<Error> for Failure {
@@ -101,6 +103,7 @@ impl Failure {
             Self::GitProcess { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
             Self::Settlement { primary, .. } => primary.code(),
+            Self::PushUpstream { source } => source.code(),
         }
     }
 
@@ -111,6 +114,7 @@ impl Failure {
             Self::GitProcess { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
             Self::Settlement { primary, .. } => primary.class(),
+            Self::PushUpstream { source } => source.class(),
         }
     }
 
@@ -122,6 +126,9 @@ impl Failure {
             Self::Remote { message, .. } => message.clone(),
             Self::Settlement { primary, cleanup } => {
                 format!("{}; lease release failed: {cleanup}", primary.message())
+            }
+            Self::PushUpstream { source } => {
+                format!("push completed; upstream setup failed: {}", source.message())
             }
         }
     }
@@ -136,6 +143,7 @@ impl Failure {
             }
             Self::GitProcess { exit_code, .. } => *exit_code,
             Self::Settlement { primary, .. } => primary.exit_code(),
+            Self::PushUpstream { source } => source.exit_code(),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -152,12 +160,14 @@ impl Failure {
             Self::GitProcess { .. } => None,
             Self::Local(_) | Self::Remote { .. } => None,
             Self::Settlement { primary, .. } => primary.warning(),
+            Self::PushUpstream { source } => source.warning(),
         }
     }
 
     pub fn git_output(&self) -> Option<(&str, &str)> {
         match self {
             Self::GitProcess { stdout, stderr, .. } => Some((stdout, stderr)),
+            Self::PushUpstream { source } => source.git_output(),
             _ => None,
         }
     }
@@ -266,6 +276,8 @@ pub struct Output {
     warning: Option<String>,
     stderr: Option<String>,
     exit_class: Option<ErrorClass>,
+    exit_status: Option<u8>,
+    failure: Option<Failure>,
 }
 
 impl Output {
@@ -281,6 +293,8 @@ impl Output {
             warning: None,
             stderr: None,
             exit_class: None,
+            exit_status: None,
+            failure: None,
         })
     }
 
@@ -295,6 +309,12 @@ impl Output {
     }
 
     pub fn exit_code(&self) -> u8 {
+        if let Some(status) = self.exit_status {
+            return status;
+        }
+        if let Some(failure) = &self.failure {
+            return failure.exit_code();
+        }
         match self.exit_class {
             Some(class) => exit_code(class),
             None => EXIT_SUCCESS,
@@ -302,7 +322,23 @@ impl Output {
     }
 
     pub fn is_error(&self) -> bool {
-        self.exit_class.is_some()
+        self.exit_class.is_some() || self.failure.is_some()
+    }
+
+    pub fn with_partial_failure(mut self, failure: Failure) -> Self {
+        let mut stderr = match self.stderr.take() {
+            Some(stderr) => stderr,
+            None => String::new(),
+        };
+        stderr.push_str(&views::error(&failure.message()));
+        self.stderr = Some(stderr);
+        self.failure = Some(failure);
+        self
+    }
+
+    pub fn with_exit_status(mut self, status: u8) -> Self {
+        self.exit_status = Some(status);
+        self
     }
 
     pub fn with_warning(mut self, warning: Option<String>) -> Self {
@@ -361,10 +397,32 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
+    #[serde(rename = "failure")]
+    PartialFailure {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: String,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
 }
 
 impl Reply {
     pub fn from_output(output: &Output) -> Self {
+        if let Some(failure) = &output.failure {
+            return Self::PartialFailure {
+                schema_version: SCHEMA_VERSION,
+                code: failure.code(),
+                class: failure.class().as_str(),
+                message: failure.message(),
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            };
+        }
         match output.exit_class {
             Some(class) => Self::Incomplete {
                 schema_version: SCHEMA_VERSION,

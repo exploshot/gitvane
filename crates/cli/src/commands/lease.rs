@@ -1,4 +1,4 @@
-use crate::reply::{to_value, Failure, Output, Reply};
+use crate::reply::{to_value, Failure, Output, Reply, EXIT_SUCCESS};
 use crate::target::Target;
 use crate::views;
 use crate::GlobalArgs;
@@ -10,11 +10,12 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io::Write;
 use std::process::Command;
+use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseHold,
-    RepositoryLeaseState, RepositoryLeaseView,
+    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
+    RepositoryLeaseView,
 };
 use workspace_runtime::repository_leases::{
     RepositoryLeaseHandoff, HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV,
@@ -32,6 +33,8 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
+#[cfg(unix)]
+const SIGNAL_EXIT_BASE: i32 = 128;
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum LeaseCommand {
@@ -60,6 +63,16 @@ struct LeaseRecord {
     lease: RepositoryLeaseView,
     #[serde(skip_serializing_if = "Option::is_none")]
     command_reply: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child: Option<ChildRecord>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChildRecord {
+    exit_code: u8,
+    stdout: String,
+    stderr: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,7 +109,8 @@ async fn break_lease(target: &Target, lease_id: &str) -> Result<Output, Failure>
     let local = target.local()?;
     let admission = local.admission()?;
     let view = break_repository_lease(local.scope(), admission, lease_id)?;
-    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
+    let result =
+        LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None, child: None });
     Output::new(BREAK_COMMAND, &result, views::leases(std::slice::from_ref(&view)))
 }
 
@@ -111,11 +125,39 @@ async fn take(
     let admission = local.admission()?;
     let hold = hold_repository_lease(local.scope(), admission, owner, task)?;
     let view = hold.view().clone();
-    let result = LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None });
-    let output = Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
-    let waited = announce_and_wait(&output, global.json, command, &hold).await;
-    Failure::settle(waited.map_err(Failure::from), hold.release())?;
-    released(view, None)
+    if command.is_empty() {
+        let result = LeaseResult::Lease(LeaseRecord {
+            lease: view.clone(),
+            command_reply: None,
+            child: None,
+        });
+        let output =
+            Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
+        let waited = match write_early(&output, global.json) {
+            Ok(()) => wait_for_stdin_eof().await,
+            Err(error) => Err(error),
+        };
+        Failure::settle(waited.map_err(Failure::from), hold.release())?;
+        return released(view, None, None);
+    }
+    let outcome = match hold.handoff() {
+        Ok(handoff) => run_child(command, &handoff, global.json),
+        Err(error) => Err(error),
+    };
+    let child = Failure::settle(outcome.map_err(Failure::from), hold.release())?;
+    let exit_code = child.exit_code;
+    let mut output = released(view, None, Some(child))?;
+    if exit_code != EXIT_SUCCESS {
+        output = output.with_partial_failure(
+            Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: format!("{CHILD_FAILED} with exit status {exit_code}"),
+            }
+            .into(),
+        );
+    }
+    Ok(output.with_exit_status(exit_code))
 }
 
 pub(crate) async fn take_in_process<F, Fut>(
@@ -138,54 +180,82 @@ where
     };
     let output = Failure::settle(outcome, hold.release())?;
     let reply = to_value(&Reply::from_output(&output))?;
-    Ok(released(view, Some(reply))?.inherit_exit_class(&output))
+    Ok(released(view, Some(reply), None)?.inherit_exit_class(&output))
 }
 
-fn released(view: RepositoryLeaseView, command_reply: Option<Value>) -> Result<Output, Failure> {
+fn released(
+    view: RepositoryLeaseView,
+    command_reply: Option<Value>,
+    child: Option<ChildRecord>,
+) -> Result<Output, Failure> {
     let lease = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
     let text = views::leases(std::slice::from_ref(&lease));
-    Output::new(RELEASE_COMMAND, &LeaseResult::Lease(LeaseRecord { lease, command_reply }), text)
+    Output::new(
+        RELEASE_COMMAND,
+        &LeaseResult::Lease(LeaseRecord { lease, command_reply, child }),
+        text,
+    )
 }
 
-async fn announce_and_wait(
-    output: &Output,
-    json: bool,
+fn run_child(
     command: Vec<OsString>,
-    hold: &RepositoryLeaseHold,
-) -> Result<(), Error> {
-    write_early(output, json)?;
-    if command.is_empty() {
-        wait_for_stdin_eof().await
-    } else {
-        let handoff = hold.handoff()?;
-        run_child(command, &handoff)
-    }
-}
-
-fn run_child(command: Vec<OsString>, handoff: &RepositoryLeaseHandoff) -> Result<(), Error> {
+    handoff: &RepositoryLeaseHandoff,
+    json: bool,
+) -> Result<ChildRecord, Error> {
     let mut arguments = command.into_iter();
     let program =
         arguments.next().ok_or_else(|| Error::Validation { reason: CHILD_MISSING.to_owned() })?;
-    let status = Command::new(program)
+    let mut child = Command::new(program);
+    child
         .args(arguments)
         .env(HANDOFF_FD_ENV, handoff.descriptor().to_string())
         .env(HANDOFF_FENCE_ENV, handoff.fence().to_string())
-        .env(HANDOFF_COMMON_ENV, handoff.common())
-        .status()
-        .map_err(|error| Error::Repo {
+        .env(HANDOFF_COMMON_ENV, handoff.common());
+    if json {
+        let output = child.stdin(Stdio::inherit()).output().map_err(|error| Error::Repo {
             operation: CHILD_OPERATION,
             path: None,
             detail: error.to_string(),
         })?;
-    if status.success() {
-        Ok(())
+        Ok(ChildRecord {
+            exit_code: child_exit_code(output.status)?,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
     } else {
-        Err(Error::Repo {
+        let status = child.status().map_err(|error| Error::Repo {
             operation: CHILD_OPERATION,
             path: None,
-            detail: format!("{CHILD_FAILED}: {status}"),
+            detail: error.to_string(),
+        })?;
+        Ok(ChildRecord {
+            exit_code: child_exit_code(status)?,
+            stdout: String::new(),
+            stderr: String::new(),
         })
     }
+}
+
+fn child_exit_code(status: ExitStatus) -> Result<u8, Error> {
+    if let Some(code) = status.code() {
+        return u8::try_from(code).map_err(|error| Error::Repo {
+            operation: CHILD_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return u8::try_from(SIGNAL_EXIT_BASE + signal).map_err(|error| Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            });
+        }
+    }
+    Err(Error::Repo { operation: CHILD_OPERATION, path: None, detail: status.to_string() })
 }
 
 fn write_early(output: &Output, json: bool) -> Result<(), Error> {

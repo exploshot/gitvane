@@ -137,17 +137,34 @@ fn child_branch_mutation_publishes_under_the_holders_fence() {
         ],
     );
     assert_eq!(exit, 0);
-    assert_eq!(replies.len(), 3, "{replies:?}");
-    assert_success(&replies[0], "lease.take", "lease");
-    assert_success(&replies[1], "branch.create", "createBranch");
-    assert_success(&replies[2], "lease.release", "lease");
-    assert_eq!(replies[0]["result"]["data"]["fence"], replies[2]["result"]["data"]["fence"]);
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_success(&replies[0], "lease.release", "lease");
+    let child: Value =
+        serde_json::from_str(replies[0]["result"]["data"]["child"]["stdout"].as_str().unwrap())
+            .unwrap();
+    assert_success(&child, "branch.create", "createBranch");
+    assert_eq!(replies[0]["result"]["data"]["child"]["exitCode"], 0);
     assert!(fixture.repo.find_branch("handoff", git2::BranchType::Local).is_ok());
     let held = spawn_take(&fixture.path, OWNER, TASK);
     let (busy_exit, busy) = json_in(&fixture.path, ["branch", "create", "unrelated"]);
     assert_eq!(busy_exit, 6);
     assert_failure(&busy, "worktree_occupied_by_agent", "busy");
     close_and_wait(held);
+}
+
+#[test]
+fn child_failure_has_one_json_reply_and_its_exit_status() {
+    const CHILD_EXIT: i32 = 23;
+    let fixture = common::repository();
+    let (exit, replies) =
+        child_take(&fixture.path, &["sh", "-c", "printf 'child output'; exit 23"]);
+    assert_eq!(exit, CHILD_EXIT);
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["status"], "failure");
+    assert_eq!(replies[0]["command"], "lease.release");
+    assert_eq!(replies[0]["result"]["data"]["state"], "released");
+    assert_eq!(replies[0]["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
+    assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child output");
 }
 
 #[test]
@@ -161,8 +178,11 @@ fn handoff_rejects_wrong_fence_and_different_repository() {
         &["sh", "-c", wrong_fence, "sh", binary, fixture.path.to_str().unwrap()],
     );
     assert_eq!(exit, 0);
-    assert_eq!(replies.len(), 3, "{replies:?}");
-    assert_failure(&replies[1], "repository_lease_handoff_refused", "refused");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let child: Value =
+        serde_json::from_str(replies[0]["result"]["data"]["child"]["stdout"].as_str().unwrap())
+            .unwrap();
+    assert_failure(&child, "repository_lease_handoff_refused", "refused");
 
     let other_repository = "\"$1\" --repo \"$2\" --json branch create other-repository; true";
     let (exit, replies) = child_take(
@@ -170,8 +190,11 @@ fn handoff_rejects_wrong_fence_and_different_repository() {
         &["sh", "-c", other_repository, "sh", binary, other.path.to_str().unwrap()],
     );
     assert_eq!(exit, 0);
-    assert_eq!(replies.len(), 3, "{replies:?}");
-    assert_failure(&replies[1], "repository_lease_handoff_refused", "refused");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let child: Value =
+        serde_json::from_str(replies[0]["result"]["data"]["child"]["stdout"].as_str().unwrap())
+            .unwrap();
+    assert_failure(&child, "repository_lease_handoff_refused", "refused");
 }
 
 #[test]
@@ -194,7 +217,7 @@ fn forged_and_released_handoff_environment_is_refused() {
     let (exit, replies) =
         child_take(&fixture.path, &["sh", "-c", capture, "sh", handoff_file.to_str().unwrap()]);
     assert_eq!(exit, 0);
-    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies.len(), 1, "{replies:?}");
     let handoff = std::fs::read_to_string(&handoff_file).unwrap();
     let values: Vec<&str> = handoff.lines().collect();
     assert_eq!(values.len(), 3, "{values:?}");

@@ -173,13 +173,29 @@ async fn publish(
     let TransportResult::PushRefspec(outcome) = result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };
-    let upstream_warning = if set_upstream
-        && source_names_a_local_branch(target, &source_branch).await?
-    {
-        set_branch_upstream_after_push(target, &remote, &source_branch, &destination_branch, token)
-            .await?
-    } else {
-        None
+    let upstream_warning = async {
+        if set_upstream && source_names_a_local_branch(target, &source_branch).await? {
+            set_branch_upstream_after_push(
+                target,
+                &remote,
+                &source_branch,
+                &destination_branch,
+                token,
+            )
+            .await
+        } else {
+            Ok(None)
+        }
+    }
+    .await;
+    let output = Output::new(PUSH_COMMAND, result, views::push(outcome))?;
+    let upstream_warning = match upstream_warning {
+        Ok(warning) => warning,
+        Err(failure) => {
+            return Ok(output
+                .with_warning(response.warning)
+                .with_partial_failure(Failure::PushUpstream { source: Box::new(failure) }));
+        }
     };
     let warning = match (response.warning, upstream_warning) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
@@ -187,7 +203,7 @@ async fn publish(
         (None, Some(second)) => Some(second),
         (None, None) => None,
     };
-    Ok(Output::new(PUSH_COMMAND, result, views::push(outcome))?.with_warning(warning))
+    Ok(output.with_warning(warning))
 }
 
 async fn source_names_a_local_branch(

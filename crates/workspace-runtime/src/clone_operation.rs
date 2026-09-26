@@ -13,6 +13,7 @@ use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcMethod, R
 
 const CLONE_REGISTRY_LOCK_POISONED: &str = "clone job registry lock is poisoned";
 const CLONE_JOB_CAPACITY: &str = "remote clone job capacity reached";
+const CLONE_JOB_ID_CONFLICT: &str = "remote clone job id is already active";
 const CLONE_JOB_DESTINATION_CONFLICT: &str = "remote clone destination is already active";
 const CLONE_JOB_THREAD_UNAVAILABLE: &str = "clone job thread failed to start";
 const CLONE_JOB_THREAD_NAME: &str = "gitvane-clone-job";
@@ -69,9 +70,14 @@ struct ActiveCloneJob {
 }
 
 #[derive(Default)]
+struct CloneJobState {
+    jobs: BTreeMap<RemoteCloneJobId, ActiveCloneJob>,
+    threads: HashMap<RemoteCloneJobId, JoinHandle<()>>,
+}
+
+#[derive(Default)]
 pub struct CloneJobRegistry {
-    jobs: Mutex<BTreeMap<RemoteCloneJobId, ActiveCloneJob>>,
-    threads: Mutex<HashMap<RemoteCloneJobId, JoinHandle<()>>>,
+    state: Mutex<CloneJobState>,
 }
 
 impl CloneJobRegistry {
@@ -107,46 +113,41 @@ impl CloneJobRegistry {
         let process = new_clone_process(&request, destination.clone());
         let handle = process.cancel_handle();
         {
-            let mut jobs = lock(&self.jobs)?;
-            if jobs.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
+            let mut state = lock(&self.state)?;
+            if state.jobs.contains_key(&job_id) || state.threads.contains_key(&job_id) {
+                return Err(transport(CLONE_JOB_ID_CONFLICT));
+            }
+            if state.jobs.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                 return Err(transport(CLONE_JOB_CAPACITY));
             }
-            if jobs.values().any(|job| job.destination == destination) {
+            if state.jobs.values().any(|job| job.destination == destination) {
                 return Err(transport(CLONE_JOB_DESTINATION_CONFLICT));
             }
-            jobs.insert(
+            state.jobs.insert(
                 job_id.clone(),
                 ActiveCloneJob { handle, destination: destination.clone() },
             );
-        }
-        let registry = Arc::clone(self);
-        let thread_job_id = job_id.clone();
-        // see NGG-346 (G5): the threads lock is held across spawn and
-        // insert so the worker's own finish() cannot remove a not-yet-
-        // inserted handle; it blocks on this lock until the insert lands.
-        let spawn_failed = {
-            let mut threads = lock(&self.threads)?;
+            let registry = Arc::clone(self);
+            let thread_job_id = job_id.clone();
             let spawned = std::thread::Builder::new()
                 .name(CLONE_JOB_THREAD_NAME.to_owned())
                 .spawn(move || run_clone_job(process, thread_job_id, publisher, registry, run));
             match spawned {
                 Ok(handle) => {
-                    threads.insert(job_id.clone(), handle);
-                    false
+                    state.threads.insert(job_id.clone(), handle);
                 }
-                Err(_) => true,
+                Err(_) => {
+                    state.jobs.remove(&job_id);
+                    return Err(transport(CLONE_JOB_THREAD_UNAVAILABLE));
+                }
             }
-        };
-        if spawn_failed {
-            self.finish(&job_id);
-            return Err(transport(CLONE_JOB_THREAD_UNAVAILABLE));
         }
         Ok(CloneStartOutcome { job_id, destination })
     }
 
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
-        let jobs = lock(&self.jobs)?;
-        let accepted = match jobs.get(job_id) {
+        let state = lock(&self.state)?;
+        let accepted = match state.jobs.get(job_id) {
             Some(job) => {
                 job.handle.cancel();
                 true
@@ -157,7 +158,7 @@ impl CloneJobRegistry {
     }
 
     pub fn cancel_all(&self) {
-        for job in cleanup_lock(&self.jobs).values() {
+        for job in cleanup_lock(&self.state).jobs.values() {
             job.handle.cancel();
         }
     }
@@ -166,9 +167,13 @@ impl CloneJobRegistry {
     // total; a joiner still running past the budget is abandoned to the
     // process exit that follows this call, never blocking it further.
     pub fn cancel_all_and_join(&self) {
-        self.cancel_all();
-        let handles: Vec<JoinHandle<()>> =
-            std::mem::take(&mut *cleanup_lock(&self.threads)).into_values().collect();
+        let handles: Vec<JoinHandle<()>> = {
+            let mut state = cleanup_lock(&self.state);
+            for job in state.jobs.values() {
+                job.handle.cancel();
+            }
+            std::mem::take(&mut state.threads).into_values().collect()
+        };
         if handles.is_empty() {
             return;
         }
@@ -190,12 +195,13 @@ impl CloneJobRegistry {
     }
 
     pub fn active_job_count(&self) -> usize {
-        cleanup_lock(&self.jobs).len()
+        cleanup_lock(&self.state).jobs.len()
     }
 
     fn finish(&self, job_id: &RemoteCloneJobId) {
-        cleanup_lock(&self.jobs).remove(job_id);
-        cleanup_lock(&self.threads).remove(job_id);
+        let mut state = cleanup_lock(&self.state);
+        state.threads.remove(job_id);
+        state.jobs.remove(job_id);
     }
 }
 

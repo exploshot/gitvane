@@ -70,8 +70,7 @@ pub async fn list_remote_directory(
     let mut child =
         command(&config, request)?.spawn().map_err(|source| io("spawn_ssh_directory", source))?;
     let captured = capture(&mut child, config.timeout).await?;
-    let refusal =
-        if captured.stdout_truncated { None } else { failure(captured.status, &captured.stderr) };
+    let refusal = failure(captured.status, &captured.stderr);
     if let Some(error) = refusal {
         return Err(error);
     }

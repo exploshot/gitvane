@@ -454,6 +454,25 @@ async fn an_unbounded_remote_stream_is_capped_and_reported_as_truncated() {
 }
 
 #[tokio::test]
+async fn capped_directory_output_preserves_remote_and_ssh_failures() {
+    let cases = [
+        ("overflow_exit74", "listing-incomplete"),
+        ("overflow_ssh_failure", "host-key-unverified"),
+    ];
+    for (mode, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.mode(mode);
+        let base = fixture.base();
+        let mut config = fixture.config();
+        config.timeout = FLOOD_DEADLINE;
+        let Err(error) = list_remote_directory(config, &request(text(&base))).await else {
+            panic!("{mode} produced a capped listing instead of a failure");
+        };
+        assert_eq!(label(&error), expected, "{mode} produced {error:?}");
+    }
+}
+
+#[tokio::test]
 async fn oversized_listing_with_an_inherited_pipe_finishes_after_child_exit() {
     let fixture = Fixture::new();
     fixture.mode("inherited_overflow");

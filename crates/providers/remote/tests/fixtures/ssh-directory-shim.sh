@@ -41,12 +41,19 @@ stall)
 malformed)
 	printf 'NOT_THE_HEADER\000/tmp\000'
 	;;
-overflow)
+overflow|overflow_exit74|overflow_ssh_failure)
 	eval "set -- $remote"
 	shift 4
 	target=$1
 	printf 'GITVANE_DIR_V1\000%s\000e\000f\000' "$target"
 	yes ffffffffffffffffffffffffffffffffffffffffffffffffff | tr -d '\n' | head -c "$overflow_bytes"
+	case "$mode" in
+	overflow_exit74) exit 74 ;;
+	overflow_ssh_failure)
+		printf 'Host key verification failed.\n' >&2
+		exit 255
+		;;
+	esac
 	;;
 inherited_overflow)
 	sleep "$stall_seconds" &

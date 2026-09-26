@@ -44,6 +44,17 @@ impl ErrorClass {
 macro_rules! define_error_codes {
     ($($pattern:pat => $code:expr, $class:ident,)+) => {
         pub const ERROR_CODES: &[&str] = &[$($code,)+];
+        pub const ERROR_CLASSES: &[ErrorClass] = &[$(ErrorClass::$class,)+];
+
+        pub fn error_class_for_code(code: &str) -> Option<ErrorClass> {
+            ERROR_CODES.iter().zip(ERROR_CLASSES).find_map(|(candidate, class)| {
+                if *candidate == code { Some(class) } else { None }
+            })
+        }
+
+        pub fn canonical_error_code(code: &str) -> Option<&'static str> {
+            ERROR_CODES.iter().copied().find(|candidate| *candidate == code)
+        }
 
         impl Error {
             pub fn code(&self) -> &'static str {

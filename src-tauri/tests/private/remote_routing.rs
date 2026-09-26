@@ -1307,6 +1307,7 @@ fn host_credential_refusals_become_a_static_credential_error() {
             code: RpcFailureCode::HostCredentialUnavailable,
             message: ProtocolText::try_from(HOST_SECRET.to_owned()).unwrap(),
             data: None,
+            typed: None,
         },
     };
     let error = rpc_failure_ipc_error(failure);

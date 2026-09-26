@@ -187,6 +187,7 @@ fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
             code: RpcFailureCode::RevertMainlineRequired,
             message: ProtocolText::try_from(diagnostic.clone()).unwrap(),
             data: None,
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);

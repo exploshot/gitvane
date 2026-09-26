@@ -1,5 +1,5 @@
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteGrantId, RequestId, RpcFailureCode, MAX_DETAIL_CHARACTERS,
+    ProtocolText, RemoteGrantId, RequestId, RpcFailure, RpcFailureCode, MAX_DETAIL_CHARACTERS,
 };
 
 #[test]
@@ -46,4 +46,26 @@ fn failure_codes_are_closed_and_round_trip_as_json_rpc_numbers() {
         assert_eq!(serde_json::from_value::<RpcFailureCode>(value).unwrap(), code);
     }
     assert!(RpcFailureCode::try_from(0).is_err());
+}
+
+#[test]
+fn typed_execution_failures_reject_unknown_and_mismatched_codes() {
+    let valid = serde_json::json!({
+        "code": -32000,
+        "message": "invalid remote input",
+        "typed": {"code": "validation", "class": "invalid_input"}
+    });
+    let parsed: RpcFailure = serde_json::from_value(valid.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), valid);
+    for typed in [
+        serde_json::json!({"code": "unknown", "class": "invalid_input"}),
+        serde_json::json!({"code": "validation", "class": "internal"}),
+    ] {
+        let mut invalid = valid.clone();
+        invalid["typed"] = typed;
+        assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
+    }
+    let mut invalid = valid;
+    invalid["code"] = serde_json::json!(-32002);
+    assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
 }

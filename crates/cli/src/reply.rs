@@ -42,6 +42,7 @@ pub enum Failure {
     LocalWithWarning { error: Box<Error>, warning: String },
     GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
+    Settlement { primary: Box<Failure>, cleanup: Error },
 }
 
 impl From<Error> for Failure {
@@ -88,6 +89,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.code(),
             Self::GitProcess { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
+            Self::Settlement { primary, .. } => primary.code(),
         }
     }
 
@@ -97,6 +99,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.class(),
             Self::GitProcess { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
+            Self::Settlement { primary, .. } => primary.class(),
         }
     }
 
@@ -106,6 +109,9 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
+            Self::Settlement { primary, cleanup } => {
+                format!("{}; lease release failed: {cleanup}", primary.message())
+            }
         }
     }
 
@@ -118,6 +124,7 @@ impl Failure {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
             Self::GitProcess { exit_code, .. } => *exit_code,
+            Self::Settlement { primary, .. } => primary.exit_code(),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -133,6 +140,7 @@ impl Failure {
             Self::LocalWithWarning { warning, .. } => Some(warning),
             Self::GitProcess { .. } => None,
             Self::Local(_) | Self::Remote { .. } => None,
+            Self::Settlement { primary, .. } => primary.warning(),
         }
     }
 
@@ -153,8 +161,32 @@ impl Failure {
                 task_id: refusal.task_id.clone(),
             });
         }
-        let (code, class) = remote_code(error.code);
+        let (code, class) = match error.typed {
+            Some(typed) => match (typed.code(), typed.class()) {
+                (Ok(code), Ok(class)) => (code, class),
+                _ => {
+                    return Self::Local(Error::RemoteProtocol {
+                        reason: shared_errors::RemoteProtocolRefusal::InvalidEnvelope,
+                    })
+                }
+            },
+            None => remote_code(error.code),
+        };
         Self::Remote { code, class, message: error.message.as_str().to_owned() }
+    }
+
+    pub fn settle<T>(
+        outcome: Result<T, Failure>,
+        released: Result<(), Error>,
+    ) -> Result<T, Failure> {
+        match (outcome, released) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(primary), Ok(())) => Err(primary),
+            (Ok(_), Err(cleanup)) => Err(cleanup.into()),
+            (Err(primary), Err(cleanup)) => {
+                Err(Self::Settlement { primary: Box::new(primary), cleanup })
+            }
+        }
     }
 }
 

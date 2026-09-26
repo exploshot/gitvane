@@ -843,6 +843,7 @@ fn daemon_host_credential_refusal_maps_to_typed_cli_json_and_exit() {
             message: ProtocolText::try_from("Remote host credentials are unavailable".to_owned())
                 .unwrap(),
             data: None,
+            typed: None,
         },
     };
     let failure = Failure::from_rpc(response);

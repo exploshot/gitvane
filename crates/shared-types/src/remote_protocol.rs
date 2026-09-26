@@ -1,13 +1,16 @@
 use crate::remote_connect::has_forgeable_character;
 use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_errors::{
+    canonical_error_code, error_class_for_code, Error, ErrorClass, RemoteProtocolRefusal, Result,
+};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 11;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 12;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
 pub const MAX_DETAIL_CHARACTERS: usize = 256;
+const EMPTY_DIAGNOSTIC: &str = "Remote operation failed";
 const MIN_IDENTIFIER_BYTES: usize = 16;
 pub(crate) const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_REQUEST_ID_DIGITS: usize = 20;
@@ -104,6 +107,18 @@ fn valid_protocol_text(value: &str) -> bool {
 }
 
 validated_string!(ProtocolText, valid_protocol_text, refusal(RemoteProtocolRefusal::InvalidText));
+
+impl ProtocolText {
+    pub fn from_diagnostic(value: &str) -> Result<Self> {
+        let bounded: String = value
+            .chars()
+            .filter(|character| !has_forgeable_character(&character.to_string()))
+            .take(MAX_DETAIL_CHARACTERS)
+            .collect();
+        let diagnostic = if bounded.is_empty() { EMPTY_DIAGNOSTIC.to_owned() } else { bounded };
+        Self::try_from(diagnostic)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JsonRpcVersion {
@@ -247,6 +262,53 @@ pub struct RpcFailure {
     pub code: RpcFailureCode,
     pub message: ProtocolText,
     pub data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+    pub typed: Option<RpcTypedFailure>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RpcTypedFailureWire", into = "RpcTypedFailureWire")]
+pub struct RpcTypedFailure {
+    code: String,
+    class: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RpcTypedFailureWire {
+    code: String,
+    class: String,
+}
+impl RpcTypedFailure {
+    pub fn new(code: &str, class: ErrorClass) -> Result<Self> {
+        if error_class_for_code(code) != Some(class) {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Ok(Self { code: code.to_owned(), class: class.as_str().to_owned() })
+    }
+
+    pub fn code(&self) -> Result<&'static str> {
+        canonical_error_code(&self.code)
+            .ok_or_else(|| refusal(RemoteProtocolRefusal::InvalidEnvelope))
+    }
+
+    pub fn class(&self) -> Result<ErrorClass> {
+        error_class_for_code(&self.code)
+            .ok_or_else(|| refusal(RemoteProtocolRefusal::InvalidEnvelope))
+    }
+}
+impl TryFrom<RpcTypedFailureWire> for RpcTypedFailure {
+    type Error = Error;
+    fn try_from(value: RpcTypedFailureWire) -> Result<Self> {
+        let class = error_class_for_code(&value.code)
+            .ok_or_else(|| refusal(RemoteProtocolRefusal::InvalidEnvelope))?;
+        if class.as_str() != value.class {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Self::new(&value.code, class)
+    }
+}
+impl From<RpcTypedFailure> for RpcTypedFailureWire {
+    fn from(value: RpcTypedFailure) -> Self {
+        Self { code: value.code, class: value.class }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,6 +317,8 @@ struct RpcFailureWire {
     message: ProtocolText,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    typed: Option<RpcTypedFailure>,
 }
 impl TryFrom<RpcFailureWire> for RpcFailure {
     type Error = Error;
@@ -262,7 +326,10 @@ impl TryFrom<RpcFailureWire> for RpcFailure {
         if (value.code == RpcFailureCode::WorktreeOccupiedByAgent) != value.data.is_some() {
             return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
         }
-        Ok(Self { code: value.code, message: value.message, data: value.data })
+        if value.typed.is_some() && value.code != RpcFailureCode::ExecutionFailed {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Ok(Self { code: value.code, message: value.message, data: value.data, typed: value.typed })
     }
 }
 impl Serialize for RpcFailure {
@@ -277,7 +344,7 @@ impl Serialize for RpcFailure {
 }
 impl From<RpcFailure> for RpcFailureWire {
     fn from(value: RpcFailure) -> Self {
-        Self { code: value.code, message: value.message, data: value.data }
+        Self { code: value.code, message: value.message, data: value.data, typed: value.typed }
     }
 }
 

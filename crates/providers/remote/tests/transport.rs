@@ -42,15 +42,17 @@ enum Operation {
     Mutation { value: u32 },
     HeldMutation { value: u32 },
     RefusedMutation { value: u32 },
+    InvalidMutation { value: u32 },
     Padded { value: u32, padding: String },
 }
 
 impl RpcOperation for Operation {
     fn method(&self) -> RpcMethod {
         match self {
-            Self::Mutation { .. } | Self::HeldMutation { .. } | Self::RefusedMutation { .. } => {
-                RpcMethod::RepositoryMutation
-            }
+            Self::Mutation { .. }
+            | Self::HeldMutation { .. }
+            | Self::RefusedMutation { .. }
+            | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
             Self::Immediate { .. } | Self::Held { .. } | Self::Padded { .. } => {
                 RpcMethod::RepositoryRead
             }
@@ -92,6 +94,7 @@ impl ReadHandler for Handler {
             | Operation::Mutation { value }
             | Operation::HeldMutation { value }
             | Operation::RefusedMutation { value }
+            | Operation::InvalidMutation { value }
             | Operation::Padded { value, .. } => value == result,
         }
     }
@@ -104,6 +107,9 @@ impl ReadHandler for Handler {
         let value = match request.params {
             Operation::RefusedMutation { value } => {
                 return Err(Error::RevertMainlineRequired { commit_oid: format!("{value:040x}") });
+            }
+            Operation::InvalidMutation { .. } => {
+                return Err(Error::Validation { reason: "invalid remote input".to_owned() });
             }
             Operation::Immediate { value }
             | Operation::Mutation { value }
@@ -1229,6 +1235,24 @@ async fn remote_mutation_preserves_missing_mainline_refusal() -> TestResult {
         failure.error.message.as_str(),
         format!("commit {:040x} is a merge but no -m option was given", 7)
     );
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_preserves_validation_code_and_class() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    let response = client.request(grant()?, Operation::InvalidMutation { value: 7 }).await?;
+    let RpcResponse::Failure(failure) = response else {
+        panic!("invalid mutation must fail");
+    };
+    assert_eq!(failure.error.code, RpcFailureCode::ExecutionFailed);
+    let wire = serde_json::to_value(&failure.error)?;
+    assert_eq!(wire["typed"]["code"], "validation");
+    assert_eq!(wire["typed"]["class"], "invalid_input");
+    assert_eq!(failure.error.message.as_str(), "validation rejected input: invalid remote input");
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())

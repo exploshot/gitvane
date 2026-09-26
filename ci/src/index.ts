@@ -772,7 +772,7 @@ export class Ci {
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
-      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests'); assert suite.countTestCases() >= 8, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
+      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; suite = unittest.TestSuite([loader.discover('tools/e2e/tests', pattern='test_drivers.py'), loader.discover('tools/e2e/tests', pattern='test_run_gv.py')]); assert suite.countTestCases() >= 8, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
   }
 
@@ -797,6 +797,10 @@ export class Ci {
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
+        .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
+        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
+        .withEnvVariable('GITVANE_GV_BIN', `/src/target/debug/${CLI_BINARY}`)
+        .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_tag_differential.py'); assert suite.countTestCases() >= 1, 'missing gv tag differential test'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       mcpRust = rust
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }

@@ -28,6 +28,9 @@ const DEEP_PAGE_LIMIT: u32 = 2;
 const MIN_DEEP_PAGES: usize = 3;
 const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
+const INCREMENTAL_GRAPH_POPULATION: usize = 1_025;
+const INCREMENTAL_GRAPH_PAGE_LIMIT: u32 = 32;
+const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 12;
 
 struct Fixture {
     directory: TempDir,
@@ -97,6 +100,147 @@ fn collect_pages(
             .unwrap();
     }
     nodes
+}
+
+#[test]
+fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
+    assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let mut checkpoints = 0;
+    let mut page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: None,
+                cursor: None,
+                limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+            },
+            || {
+                checkpoints += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert!(page.has_more);
+    assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
+    let new_tip =
+        fixture.commit(INCREMENTAL_GRAPH_POPULATION as i64, commits.last().as_slice(), "new");
+    fixture.tip("refs/heads/main", new_tip);
+    let mut actual = Vec::new();
+    loop {
+        assert_eq!(page.has_more, page.next_cursor.is_some());
+        actual.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        let Some(cursor) = page.next_cursor else { break };
+        page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor: Some(cursor),
+                    limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+    }
+    assert_eq!(actual.len(), commits.len());
+    assert_eq!(actual, commits.iter().rev().map(Oid::to_string).collect::<Vec<_>>());
+}
+
+#[test]
+fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(100, &[], "root");
+    let left = fixture.commit(1, &[root], "left");
+    let right = fixture.commit(200, &[root], "right");
+    let merge = fixture.commit(2, &[left, right], "merge");
+    fixture.tip("refs/heads/main", merge);
+    let output = Command::new("git")
+        .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let expected =
+        String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(expected.len(), 4);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let mut cursor = None;
+    let mut actual = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                || Ok(()),
+            )
+            .unwrap();
+        actual.extend(page.nodes.into_iter().map(|node| node.sha));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let newer = fixture.commit(3, &[root], "newer");
+    fixture.tip("refs/heads/pinned", pinned);
+    fixture.tip("refs/heads/newer", newer);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let first = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    assert_eq!(first.nodes[0].sha, newer.to_string());
+    assert_ne!(first.layout[0].lane, 0);
+    let second = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(second.nodes[0].sha, pinned.to_string());
+    assert_eq!(second.layout[0].lane, 0);
+}
+
+#[test]
+fn desktop_graph_returns_an_empty_page_for_an_unborn_repository() {
+    let fixture = Fixture::new();
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: 1 },
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(page.nodes.is_empty());
+    assert!(!page.has_more);
 }
 
 #[test]
@@ -1325,12 +1469,8 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
         .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
         .collect::<Vec<_>>();
     assert_eq!(positive.len(), TIP_COUNT);
-    let case = LogCase {
-        positive,
-        hidden: Vec::new(),
-        filter: LogFilter::default(),
-        commits: TIP_COUNT,
-    };
+    let case =
+        LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: TIP_COUNT };
     let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
         .lines()
         .map(str::to_owned)

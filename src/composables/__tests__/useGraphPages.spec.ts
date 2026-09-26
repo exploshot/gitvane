@@ -42,6 +42,22 @@ describe('history snapshot paging', () => {
     expect(pages.more.value).toBe(false)
     expect(pages.message.value).toBe(GRAPH_PAGES.complete)
   })
+  it('connects a child to its parent when the parent arrives on a later page', async () => {
+    const { repository, pages } = setup()
+    const child = { ...node(1), parents: [node(3).sha] }
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([child], 'page-2')))
+      .mockResolvedValueOnce(respond(page([node(2)], 'page-3')))
+      .mockResolvedValueOnce(respond(page([node(3)], null)))
+    expect(await pages.loadMore()).toBe(true)
+    expect(repository.commitGraphLayout[0]?.edges).toEqual([])
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(true)
+    expect(repository.commitGraphLayout[0]?.edges).toEqual([{
+      parentSha: node(3).sha,
+      parentLane: 0,
+      parentRow: 2,
+    }])
+  })
   it('locates a commit beyond the initial page and stops once it is present', async () => {
     const { repository, pages } = setup([node(1)])
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))

@@ -1,6 +1,6 @@
 use std::collections::{
     hash_map::{self, RandomState},
-    BTreeMap, HashMap, HashSet,
+    BTreeMap, HashMap, HashSet, VecDeque,
 };
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -85,7 +85,7 @@ pub struct LogFilter {
     pub until: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StreamedLogPosition {
     index: usize,
@@ -1307,8 +1307,20 @@ struct RetainedSession {
     portable_key: Option<[u8; STREAMED_CURSOR_KEY_BYTES]>,
 }
 
+struct DesktopGraphSession {
+    snapshot: CommitGraphRefSnapshot,
+    filter: Option<GraphSeedFilter>,
+    pinned_sha: Option<String>,
+    inserted: Instant,
+    key: [u8; STREAMED_CURSOR_KEY_BYTES],
+    positions: HashMap<usize, StreamedLogPosition>,
+    position_order: VecDeque<usize>,
+    position_bytes: usize,
+}
+
 pub struct GraphPageStore {
     sessions: HashMap<String, RetainedSession>,
+    desktop_sessions: HashMap<String, DesktopGraphSession>,
     limits: GraphPageLimits,
     portable: bool,
 }
@@ -1316,16 +1328,256 @@ pub struct GraphPageStore {
 impl GraphPageStore {
     pub fn new(limits: GraphPageLimits) -> Result<Self, Error> {
         limits.validate()?;
-        Ok(Self { sessions: HashMap::new(), limits, portable: false })
+        Ok(Self {
+            sessions: HashMap::new(),
+            desktop_sessions: HashMap::new(),
+            limits,
+            portable: false,
+        })
     }
 
     pub fn new_portable(limits: GraphPageLimits) -> Result<Self, Error> {
         limits.validate()?;
-        Ok(Self { sessions: HashMap::new(), limits, portable: true })
+        Ok(Self {
+            sessions: HashMap::new(),
+            desktop_sessions: HashMap::new(),
+            limits,
+            portable: true,
+        })
     }
 
     pub fn is_portable(&self) -> bool {
         self.portable
+    }
+
+    pub fn desktop_graph_page<F>(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        mut checkpoint: F,
+    ) -> Result<GraphPage, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        self.validate_limit(request.limit)?;
+        if self.portable {
+            return Err(invalid("desktop graph requires retained cursors"));
+        }
+        checkpoint()?;
+        let now = Instant::now();
+        self.desktop_sessions
+            .retain(|_, session| now.duration_since(session.inserted) < self.limits.max_age);
+        let (id, session, position) = if let Some(cursor) = &request.cursor {
+            let session = self.desktop_sessions.get(&cursor.snapshot_id).ok_or_else(|| {
+                rejected(cursor, "graph snapshot expired or unknown; reload history")
+            })?;
+            if session.filter != request.seed_filter || session.pinned_sha != request.pinned_sha {
+                return Err(rejected(cursor, "graph cursor belongs to another selection"));
+            }
+            let repo = open_repository(repo_path)?;
+            if repo.path().canonicalize().map_err(git_log_failure)?
+                != std::path::Path::new(session.snapshot.repository_id())
+                    .canonicalize()
+                    .map_err(git_log_failure)?
+            {
+                return Err(rejected(cursor, "graph snapshot belongs to another repository"));
+            }
+            let (index, checksum) = cursor
+                .position
+                .split_once(CURSOR_SEPARATOR)
+                .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
+            let index = usize::from_str_radix(index, 16)
+                .map_err(|_| rejected(cursor, "malformed graph position"))?;
+            if cursor.position != portable_position_token(&cursor.snapshot_id, index, &session.key)
+                || checksum.len() != STREAMED_CURSOR_MAC_BYTES * 2
+            {
+                return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+            }
+            let position = session
+                .positions
+                .get(&index)
+                .ok_or_else(|| rejected(cursor, "graph position expired or unknown"))?
+                .clone();
+            if position.index >= self.limits.max_nodes {
+                return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+            }
+            (cursor.snapshot_id.clone(), session, position)
+        } else {
+            let snapshot =
+                capture_commit_graph_refs_filtered(repo_path, request.seed_filter.as_ref())?;
+            if snapshot.tips().len() > MAX_SEED_TIPS {
+                return Err(invalid("repository exceeds the graph reference budget"));
+            }
+            let reference_bytes = snapshot.repository_id().len()
+                + snapshot
+                    .tips()
+                    .iter()
+                    .map(|tip| {
+                        tip.name().len()
+                            + tip.target_oid().len()
+                            + std::mem::size_of::<crate::CommitGraphSeedTip>()
+                    })
+                    .sum::<usize>();
+            if reference_bytes > self.limits.max_session_bytes {
+                return Err(invalid("graph references exceed the session byte budget"));
+            }
+            let mut key = [0; STREAMED_CURSOR_KEY_BYTES];
+            getrandom::fill(&mut key).map_err(git_log_failure)?;
+            let id = key[..SNAPSHOT_TOKEN_LENGTH / 2]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            let repo = open_repository(snapshot.repository_id())?;
+            let mut lanes = Vec::new();
+            if let Some(pinned_sha) = request.pinned_sha.as_deref() {
+                let pinned = Oid::from_str(pinned_sha)
+                    .map_err(|_| invalid("pinned commit is not an object id"))?;
+                let mut included = false;
+                match repo.find_commit(pinned) {
+                    Ok(_) => {
+                        for tip in snapshot.tips() {
+                            let tip_oid = Oid::from_str(tip.target_oid())
+                                .map_err(|_| invalid("graph tip is not an object id"))?;
+                            if tip_oid == pinned
+                                || repo
+                                    .graph_descendant_of(tip_oid, pinned)
+                                    .map_err(|error| git_err(PAGE_OPERATION, error))?
+                            {
+                                included = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+                    Err(error) => return Err(git_err(PAGE_OPERATION, error)),
+                }
+                if included {
+                    lanes.push(Some(pinned_sha.to_owned()));
+                }
+            }
+            let session = DesktopGraphSession {
+                snapshot,
+                filter: request.seed_filter.clone(),
+                pinned_sha: request.pinned_sha.clone(),
+                inserted: now,
+                key,
+                positions: HashMap::new(),
+                position_order: VecDeque::new(),
+                position_bytes: 0,
+            };
+            let position = StreamedLogPosition { index: 0, lanes, walk: None };
+            if self.desktop_sessions.len() >= self.limits.max_sessions {
+                let oldest = self
+                    .desktop_sessions
+                    .iter()
+                    .min_by_key(|(_, session)| session.inserted)
+                    .map(|(key, _)| key.clone())
+                    .ok_or_else(|| invalid("graph store cannot fit session"))?;
+                self.desktop_sessions.remove(&oldest);
+            }
+            self.desktop_sessions.insert(id.clone(), session);
+            let session = self
+                .desktop_sessions
+                .get(&id)
+                .ok_or_else(|| invalid("graph session disappeared"))?;
+            (id, session, position)
+        };
+        let repo = open_repository(session.snapshot.repository_id())?;
+        let starts = session
+            .snapshot
+            .tips()
+            .iter()
+            .map(|tip| tip.target_oid().to_owned())
+            .collect::<Vec<_>>();
+        if starts.is_empty() {
+            return Ok(GraphPage {
+                snapshot_id: id,
+                nodes: Vec::new(),
+                layout: Vec::new(),
+                opening_rails: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+                truncation: None,
+            });
+        }
+        let walk = LogWalk {
+            repo: &repo,
+            snapshot_id: &id,
+            starts: &starts,
+            hidden: &[],
+            filter: &LogFilter::default(),
+            graph: true,
+        };
+        let remaining = self.limits.max_nodes - position.index;
+        let limit = request.limit.min(remaining as u32);
+        let body =
+            self.streamed_page_body(&walk, &session.snapshot, &position, limit, &mut checkpoint)?;
+        let next_index = position
+            .index
+            .checked_add(body.nodes.len())
+            .ok_or_else(|| invalid("graph cursor overflow"))?;
+        let node_budget_exhausted = next_index == self.limits.max_nodes && body.has_more;
+        let has_more = body.has_more && !node_budget_exhausted;
+        let next_position = if has_more {
+            Some(StreamedLogPosition { index: next_index, lanes: body.lanes, walk: body.walk })
+        } else {
+            None
+        };
+        let next_cursor = if has_more {
+            Some(GraphCursor {
+                snapshot_id: id.clone(),
+                position: portable_position_token(&id, next_index, &session.key),
+            })
+        } else {
+            None
+        };
+        let page = GraphPage {
+            snapshot_id: id,
+            nodes: body.nodes,
+            layout: body.layout,
+            opening_rails: body.opening_rails,
+            next_cursor,
+            has_more,
+            truncation: if node_budget_exhausted {
+                Some(GraphTruncation::NodeBudgetExhausted)
+            } else {
+                body.truncated.then_some(GraphTruncation::ResponseSizeBudgetExhausted)
+            },
+        };
+        if encoded_size(&page)? > self.limits.max_response_bytes {
+            return Err(invalid("graph response exceeds its byte budget"));
+        }
+        if let Some(next_position) = next_position {
+            let bytes = encoded_size(&next_position)?;
+            let budget = self
+                .limits
+                .max_session_bytes
+                .min(self.limits.max_store_bytes / self.limits.max_sessions);
+            if bytes > budget {
+                return Err(invalid("graph cursor exceeds the session byte budget"));
+            }
+            let session = self
+                .desktop_sessions
+                .get_mut(&page.snapshot_id)
+                .ok_or_else(|| invalid("graph session disappeared"))?;
+            if !session.positions.contains_key(&next_index) {
+                while session.position_bytes + bytes > budget {
+                    let oldest = session
+                        .position_order
+                        .pop_front()
+                        .ok_or_else(|| invalid("graph cursor budget is inconsistent"))?;
+                    let expired = session
+                        .positions
+                        .remove(&oldest)
+                        .ok_or_else(|| invalid("graph cursor index is inconsistent"))?;
+                    session.position_bytes -= encoded_size(&expired)?;
+                }
+                session.positions.insert(next_index, next_position);
+                session.position_order.push_back(next_index);
+                session.position_bytes += bytes;
+            }
+        }
+        Ok(page)
     }
 
     pub fn streamed_log_page<F>(

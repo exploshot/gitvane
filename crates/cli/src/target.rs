@@ -603,7 +603,7 @@ impl Remote {
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .and_then(|file| file.take((TOKEN_BYTES + 1) as u64).read_to_end(&mut bytes))
         .map_err(|_| daemon_error())?;
     <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
         .map_err(|_| Failure::Local(Error::Validation { reason: TOKEN_INVALID.to_owned() }))

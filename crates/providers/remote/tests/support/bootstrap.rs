@@ -2,8 +2,9 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, decode_bootstrap_request, encode_bootstrap_receipt,
-    BootstrapInstallDisposition, DaemonBootstrapReceipt, BOOTSTRAP_TOKEN_BYTES,
+    decode_bootstrap_frame, encode_bootstrap_frame, encode_bootstrap_receipt,
+    BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapFrame, DaemonBootstrapReceipt,
+    BOOTSTRAP_TOKEN_BYTES, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -20,16 +21,12 @@ use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
-pub const PIPE_CAPACITY_BYTES: i32 = 4096;
+pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
+const FIXTURE_RUNTIME_BASE: &str = "/tmp/gv-1000";
+const FIXTURE_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const F_GETPIPE_SZ: i32 = 1032;
-const FIONREAD: usize = 0x541b;
-const LONG_REPOSITORY_SEGMENTS: usize = 38;
-const REPOSITORY_SEGMENT_BYTES: usize = 100;
-const LONG_REPOSITORY_LABEL_BYTES: usize = 256;
-const REQUEST_REPOSITORIES_KEY: &[u8] = b",\"repositories\":";
 unsafe extern "C" {
     fn fcntl(fd: i32, operation: i32, ...) -> i32;
-    fn ioctl(fd: i32, operation: usize, ...) -> i32;
 }
 pub struct Fixture {
     pub root: tempfile::TempDir,
@@ -114,17 +111,32 @@ impl Fixture {
         assert_eq!(self.stages().len(), 1);
         staged
     }
-    pub fn long_repository(&mut self) {
-        let mut repository = self.root.path().join("repository");
-        for _ in 0..LONG_REPOSITORY_SEGMENTS {
-            repository.push("r".repeat(REPOSITORY_SEGMENT_BYTES));
-        }
-        fs::create_dir_all(&repository).unwrap();
-        fs::write(repository.join("tracked"), b"populated repository intent").unwrap();
-        self.config.intent = decode_remote_connect_intent(
-            &serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"L".repeat(LONG_REPOSITORY_LABEL_BYTES),"path":repository}})).unwrap(),
+    pub fn bootstrap_frame_and_receipt(&self) -> (DaemonBootstrapFrame, Vec<u8>) {
+        let request_bytes = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+            "managedHome": self.root.path().join("home"),
+            "runtimeBase": FIXTURE_RUNTIME_BASE,
+            "sessionId": FIXTURE_SESSION_ID,
+            "artifactManifestJson": serde_json::to_string(self.artifact.manifest()).unwrap(),
+            "repositories": [{"label": self.config.intent.repository().label(), "path": self.config.intent.repository().path()}]
+        }))
+        .unwrap();
+        let request = shared_types::daemon_bootstrap::decode_bootstrap_request(
+            &request_bytes,
+            env!("CARGO_PKG_VERSION"),
         )
         .unwrap();
+        let frame = encode_bootstrap_frame(
+            &request,
+            &BootstrapToken::from_bytes([0; BOOTSTRAP_TOKEN_BYTES]),
+        )
+        .unwrap();
+        let receipt = encode_bootstrap_receipt(&DaemonBootstrapReceipt::prepared(
+            &request,
+            BootstrapInstallDisposition::Installed,
+        ))
+        .unwrap();
+        (frame, receipt)
     }
     pub fn stages(&self) -> Vec<PathBuf> {
         fs::read_dir(self.root.path().join("home"))
@@ -170,7 +182,6 @@ pub fn default_pipe_capacity() -> i32 {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _release = fs::write(self.root.path().join("release"), b"release");
-        let _holder_release = fs::write(self.root.path().join("holder-release"), b"release");
         if let Ok(path) = fs::read_to_string(self.root.path().join("runtime-path")) {
             let _cleanup = fs::remove_dir_all(path);
         }
@@ -213,78 +224,7 @@ pub fn helper() {
         assert!(capacity > 0);
         fs::write(root.join("bootstrap-pipe-capacity"), capacity.to_string()).unwrap();
     }
-    if mode == "early-blocked" {
-        let stdin = std::io::stdin();
-        let fd = stdin.as_raw_fd();
-        assert_eq!(unsafe { fcntl(fd, F_GETPIPE_SZ) }, PIPE_CAPACITY_BYTES);
-        let mut header = [0; 4];
-        std::io::stdin().read_exact(&mut header).unwrap();
-        let length = u32::from_be_bytes(header) as usize;
-        let mut request_bytes = Vec::new();
-        let mut byte = [0];
-        while !request_bytes.ends_with(REQUEST_REPOSITORIES_KEY) {
-            std::io::stdin().read_exact(&mut byte).unwrap();
-            request_bytes.push(byte[0]);
-            assert!(request_bytes.len() < length);
-        }
-        let mut receipt_request = request_bytes.clone();
-        receipt_request.extend_from_slice(
-            serde_json::to_string(
-                &serde_json::json!([{"label":"Fixture","path":root.join("repository")}]),
-            )
-            .unwrap()
-            .as_bytes(),
-        );
-        receipt_request.push(b'}');
-        let request =
-            decode_bootstrap_request(&receipt_request, env!("CARGO_PKG_VERSION")).unwrap();
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let mut available = 0;
-            assert_eq!(unsafe { ioctl(fd, FIONREAD, &mut available) }, 0);
-            if available == PIPE_CAPACITY_BYTES {
-                break;
-            }
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(POLL);
-        }
-        let remaining = length - request_bytes.len() + BOOTSTRAP_TOKEN_BYTES;
-        assert!(remaining > PIPE_CAPACITY_BYTES as usize);
-        fs::write(root.join("writer-blocked"), remaining.to_string()).unwrap();
-        let deadline = Instant::now() + WAIT;
-        while !root.join("send-receipt").exists() && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        assert!(root.join("send-receipt").exists());
-        std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(format!(
-                "exec 3>&-; while [ ! -f \"$1\" ]; do sleep {}; done; printf done > \"$2\"",
-                POLL.as_secs_f64()
-            ))
-            .arg("sh")
-            .arg(root.join("holder-release"))
-            .arg(root.join("holder-done"))
-            .stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let receipt =
-            DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
-        let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(&encode_bootstrap_receipt(&receipt).unwrap()).unwrap();
-        output.flush().unwrap();
-        fs::write(root.join("receipt-while-writer-blocked"), remaining.to_string()).unwrap();
-        let deadline = Instant::now() + WAIT;
-        while !root.join("release").exists() && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        assert!(root.join("release").exists());
-        return;
-    } else {
-        std::io::stdin().read_to_end(&mut frame).unwrap();
-    }
+    std::io::stdin().read_to_end(&mut frame).unwrap();
     let (request, token) =
         decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
     fs::write(root.join("session-id"), request.session_id()).unwrap();
@@ -321,14 +261,12 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "early-blocked" | "pipe-default" => (),
+        "normal" | "nonzero" | "held" | "pipe-default" => (),
         _ => panic!("unknown fixture mode"),
     }
-    if mode != "early-blocked" {
-        let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(&bytes).unwrap();
-        output.flush().unwrap();
-    }
+    let mut output = unsafe { fs::File::from_raw_fd(3) };
+    output.write_all(&bytes).unwrap();
+    output.flush().unwrap();
     if mode == "nonzero" {
         std::process::exit(42);
     }

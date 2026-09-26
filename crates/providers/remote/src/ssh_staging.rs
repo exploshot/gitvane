@@ -338,6 +338,14 @@ async fn drain(
         captured.overflow |= keep != count;
     }
 }
+
+pub async fn write_bootstrap_frame<W: AsyncWrite + Unpin>(
+    input: &mut W,
+    frame: &DaemonBootstrapFrame,
+) -> std::io::Result<()> {
+    input.write_all(frame.as_bytes()).await
+}
+
 async fn execute(
     trust: &Trust,
     script: &str,
@@ -355,7 +363,7 @@ async fn execute(
             command.pre_exec(move || {
                 let capacity =
                     libc::fcntl(libc::STDIN_FILENO, libc::F_SETPIPE_SZ, pipe_capacity_bytes);
-                if capacity != pipe_capacity_bytes {
+                if capacity < pipe_capacity_bytes {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -379,7 +387,7 @@ async fn execute(
         match &mut payload {
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
-            Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
+            Input::Bootstrap(frame) => write_bootstrap_frame(&mut input, frame).await?,
         }
         input.shutdown().await
     });

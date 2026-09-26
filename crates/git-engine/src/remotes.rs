@@ -406,11 +406,8 @@ pub fn capture_remote_tracking_snapshot(
 
 fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
-    let repository = Repository::open(&path).map_err(|error| Error::Repo {
-        operation: OP_REMOTE_TRACKING_SNAPSHOT,
-        path: Some(path.clone()),
-        detail: error.message().to_string(),
-    })?;
+    let repository =
+        crate::repository::open_repository_directory(&path, OP_REMOTE_TRACKING_SNAPSHOT)?;
     let identity = repository.path().canonicalize().map_err(|error| Error::Repo {
         operation: OP_REMOTE_TRACKING_SNAPSHOT,
         path: Some(repository.path().to_path_buf()),

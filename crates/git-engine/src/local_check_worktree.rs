@@ -1,11 +1,11 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Repository, WorktreeAddOptions, WorktreePruneOptions};
+use git2::{Oid, WorktreeAddOptions, WorktreePruneOptions};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, open_repository_directory};
 
 pub const LOCAL_CHECK_WORKTREE_ROOT_PREFIX: &str = "gitvane-local-checks-v1";
 const WORKTREE_PREFIX: &str = "check-";
@@ -36,8 +36,7 @@ impl LocalCheckWorktree {
     }
 
     pub fn remove(self) -> Result<(), Error> {
-        let repository = Repository::open(&self.common_repository_path)
-            .map_err(|error| git_err(REMOVE_OPERATION, error))?;
+        let repository = open_repository_directory(&self.common_repository_path, REMOVE_OPERATION)?;
         let worktree = repository
             .find_worktree(&self.name)
             .map_err(|error| git_err(REMOVE_OPERATION, error))?;
@@ -61,8 +60,7 @@ pub fn create_local_check_worktree(
         return Err(Error::Validation { reason: NON_BARE_REQUIRED.to_owned() });
     }
     let common_repository_path = crate::repository::repository_identity(repo_path)?;
-    let repository = Repository::open(&common_repository_path)
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
+    let repository = open_repository_directory(&common_repository_path, CREATE_OPERATION)?;
     let oid = Oid::from_str(head_oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     repository.find_commit(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     let mut random = [0_u8; RANDOM_BYTES];
@@ -125,8 +123,7 @@ pub fn create_local_check_worktree(
     let worktree = repository
         .worktree(&name, &path, Some(&options))
         .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let isolated = Repository::open_from_worktree(&worktree)
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
+    let isolated = crate::repository::open_repository_from_worktree(&worktree, CREATE_OPERATION)?;
     isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     repository
         .find_reference(&reference_name)

@@ -1,5 +1,5 @@
 use crate::validation::canonical_input_path;
-use git2::{ErrorCode, Repository};
+use git2::{ErrorCode, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -274,6 +274,71 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     Ok(repository)
 }
 
+pub(crate) fn open_repository_directory(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            if path == binding.metadata.gitdir || path == binding.metadata.common {
+                let actual = directory_identity(path)?;
+                let expected = if path == binding.metadata.gitdir {
+                    binding.metadata.gitdir_identity
+                } else {
+                    binding.metadata.common_identity
+                };
+                if actual != expected {
+                    return Err(Error::Validation {
+                        reason: REPOSITORY_METADATA_CHANGED.to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(repository)
+}
+
+pub(crate) fn open_repository_worktree(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    verify_worktree_binding(path, &repository)?;
+    Ok(repository)
+}
+
+pub(crate) fn open_repository_from_worktree(
+    worktree: &Worktree,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository =
+        Repository::open_from_worktree(worktree).map_err(|error| git_err(operation, error))?;
+    verify_worktree_binding(worktree.path(), &repository)?;
+    Ok(repository)
+}
+
+fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), Error> {
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            let requested = path.canonicalize().map_err(|error| Error::Repo {
+                operation: REPOSITORY_METADATA_OPERATION,
+                path: Some(path.to_path_buf()),
+                detail: error.to_string(),
+            })?;
+            if requested == binding.workdir
+                && repository_directories(repository)? != binding.metadata
+            {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
+    })
+}
+
 pub fn status_relative_paths(repo_path: &str) -> Result<bool, Error> {
     let repository = open_repository(repo_path)?;
     let config = repository.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
@@ -363,6 +428,6 @@ pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error>
         path: Some(directory),
         detail: error.to_string(),
     })?;
-    Repository::open(&common).map_err(|error| git_err(OPERATION, error))?;
+    open_repository_directory(&common, OPERATION)?;
     Ok(common)
 }

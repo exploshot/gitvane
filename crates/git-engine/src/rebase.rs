@@ -51,6 +51,7 @@ const MAX_SESSION_BYTES: u64 = 4 * 1024 * 1024;
 const SESSION_PROGRESS_RESERVE_BYTES: u64 = 256;
 const SESSION_SIZE_DETAIL: &str = "rebase session exceeds its recovery storage budget";
 const SESSION_OPERATION_LOCK: &str = "ngg-rebase-operation.lock";
+const OPEN_SEQUENCER_OPERATION: &str = "open_sequencer";
 const ABORTED_DETAIL: &str =
     "rebase was aborted; sequencer edits are retained and the source was not rolled back";
 const PUBLISHING_DETAIL: &str = "publication may have started; inspect recovery references before continuing; abort cannot roll back the source";
@@ -1501,7 +1502,9 @@ fn validate_sequencer_in_root(sequencer_path: &Path, root: &Path) -> Result<Path
     if marker != SEQUENCER_MARKER_CONTENT {
         return Err(invalid_sequencer_path());
     }
-    let repository = Repository::open(&sequencer_path).map_err(|_| invalid_sequencer_path())?;
+    let repository =
+        crate::repository::open_repository_worktree(&sequencer_path, OPEN_SEQUENCER_OPERATION)
+            .map_err(|_| invalid_sequencer_path())?;
     if canonical_repository_path(&repository)? != git_directory {
         return Err(invalid_sequencer_path());
     }

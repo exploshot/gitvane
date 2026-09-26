@@ -216,8 +216,7 @@ impl GraphPageSession {
         if snapshot.tips().len() > MAX_SEED_TIPS {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
-        let repo = Repository::open(snapshot.repository_id())
-            .map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let repo = open_repository(snapshot.repository_id())?;
         let excluded = if log_exclusions {
             excluded_ancestry(&repo, seed_filter, !snapshot.tips().is_empty(), &mut checkpoint)?
         } else {

@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::commit_node;
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 const OPERATION: &str = "stream_commit_history";
@@ -145,8 +145,7 @@ where
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
     checkpoint()?;
-    let repo = Repository::open(snapshot.repository_id())
-        .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+    let repo = open_repository(snapshot.repository_id())?;
     let odb = repo.odb().map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
     let mut count = 0u64;
     loop {
@@ -279,8 +278,7 @@ where
         return Err(invalid(INVALID_BATCH));
     }
     checkpoint()?;
-    let repository =
-        Repository::open(snapshot.repository_id()).map_err(|error| git_err(OPERATION, error))?;
+    let repository = open_repository(snapshot.repository_id())?;
     let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
     let shallow = snapshot
         .selected

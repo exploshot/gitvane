@@ -26,6 +26,7 @@ diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 rusqlite = { workspace = true }
 getrandom = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 
 [target.'cfg(unix)'.dependencies]

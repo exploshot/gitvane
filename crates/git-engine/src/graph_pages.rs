@@ -52,20 +52,15 @@ const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v11";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
-const SHA1_OID_HEX_BYTES: usize = 40;
-const JSON_OID_BYTES: usize = SHA1_OID_HEX_BYTES + 2;
-const JSON_LIST_SEPARATOR_BYTES: usize = 1;
-const MAX_I64_DECIMAL_BYTES: usize = 20;
-const JSON_ROOT_ENTRY_BYTES: usize = 2 * JSON_OID_BYTES + 5;
-const JSON_SEEN_ENTRY_BYTES: usize = JSON_OID_BYTES + MAX_I64_DECIMAL_BYTES + 3;
-const MAX_ROOTED_WALK_BYTES: usize = b"{\"queue\":[],\"seen\":[],\"roots\":[]}".len()
-    + MAX_FRONTIER_COMMITS
-        * (JSON_OID_BYTES + JSON_ROOT_ENTRY_BYTES + 2 * JSON_LIST_SEPARATOR_BYTES)
-    + MAX_DATED_SEEN_COMMITS
-        * (JSON_SEEN_ENTRY_BYTES + JSON_ROOT_ENTRY_BYTES + 2 * JSON_LIST_SEPARATOR_BYTES);
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
+const STREAMED_CURSOR_SEPARATOR_COUNT: usize = STREAMED_CURSOR_FIELDS - 1;
+const MAX_STREAMED_CURSOR_PAYLOAD_BYTES: usize = (MAX_RESPONSE_BYTES
+    - TOKEN_PART_LENGTH
+    - STREAMED_CURSOR_SEPARATOR_COUNT
+    - STREAMED_CURSOR_MAC_BYTES * 2)
+    / 2;
 const SHA256_BLOCK_BYTES: usize = 64;
 const HMAC_INNER_PAD: u8 = 0x36;
 const HMAC_OUTER_PAD: u8 = 0x5c;
@@ -1373,7 +1368,7 @@ impl<'a> DatedScan<'a> {
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
         }
-        let inherited_roots = self.roots.get(&oid).cloned();
+        let inherited_roots = if parents.len() == 1 { self.roots.get(&oid).cloned() } else { None };
         for parent in &parents {
             if self.known.insert(*parent) {
                 self.queue.push(*parent);
@@ -1501,14 +1496,6 @@ impl<'a> DatedScan<'a> {
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
             roots: retained_roots,
         };
-        if !dated.roots.is_empty()
-            && serde_json::to_vec(&dated)
-                .map_err(|error| invalid(&format!("dated walk serialization failed: {error}")))?
-                .len()
-                > MAX_ROOTED_WALK_BYTES
-        {
-            return Ok(Some(ResumeWalk::Replay));
-        }
         Ok(Some(ResumeWalk::Dated(dated)))
     }
 }
@@ -2968,8 +2955,19 @@ fn encode_streamed_position(
     state: &StreamedLogPosition,
     key: &[u8; STREAMED_CURSOR_KEY_BYTES],
 ) -> Result<String, Error> {
-    let state_bytes = serde_json::to_vec(state)
+    let mut state_bytes = serde_json::to_vec(state)
         .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
+    if state_bytes.len() > MAX_STREAMED_CURSOR_PAYLOAD_BYTES
+        && matches!(&state.walk, Some(ResumeWalk::Dated(dated)) if !dated.roots.is_empty())
+    {
+        let mut replay = state.clone();
+        replay.walk = Some(ResumeWalk::Replay);
+        state_bytes = serde_json::to_vec(&replay)
+            .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
+    }
+    if state_bytes.len() > MAX_STREAMED_CURSOR_PAYLOAD_BYTES {
+        return Err(invalid("log cursor exceeds the input bound"));
+    }
     let payload: String = state_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let unsigned = format!("{:016x}-{payload}", state.index);
     let checksum = streamed_position_checksum(id, &unsigned, key);

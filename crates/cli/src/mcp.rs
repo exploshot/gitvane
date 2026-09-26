@@ -2,7 +2,7 @@ use crate::commands::lease::{self, LeaseCommand};
 use crate::reply::{Failure, Output, Reply};
 use crate::{commands, Cli, Command, GlobalArgs, Target};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 use shared_errors::Error;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,10 +49,17 @@ const FIRST_POSITIONAL_INDEX: usize = 1;
 struct Request {
     jsonrpc: String,
     method: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_id")]
     id: Option<Value>,
     #[serde(default)]
     params: Option<Value>,
+}
+
+fn deserialize_id<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -371,7 +378,7 @@ async fn process(
 }
 
 fn valid_id(id: &Value) -> bool {
-    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+    id.is_null() || id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
 }
 
 async fn call(

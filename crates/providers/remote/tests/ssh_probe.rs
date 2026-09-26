@@ -224,22 +224,25 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
 #[tokio::test]
 async fn configured_identity_and_proxy_jump_remain_available_to_ssh() {
     let fixture = Fixture::new("ready");
-    let result = probe_daemon(fixture.config(), identity()).await.unwrap();
+    let mut probe_config = fixture.config();
+    probe_config.host = "configured-box".into();
+    let result = probe_daemon(probe_config, identity()).await.unwrap();
     assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
     let args = fixture.arguments();
     assert!(!args.iter().any(|argument| argument == "-F"));
+    let host_index = args.iter().position(|argument| argument == "--").unwrap();
+    assert_eq!(args[host_index + 1], "configured-box");
 
     let config = fixture.root.path().join("ssh_config");
     let identity_file = fixture.root.path().join("required_identity");
     std::fs::write(
         &config,
         format!(
-            "Host fixture.example.test\n  IdentityFile {}\n  ProxyJump jump.example.test\n",
+            "Host configured-box\n  HostName fixture.example.test\n  IdentityFile {}\n  ProxyJump jump.example.test\n",
             identity_file.display()
         ),
     )
     .unwrap();
-    let host_index = args.iter().position(|argument| argument == "--").unwrap();
     let output = std::process::Command::new("ssh")
         .arg("-G")
         .arg("-F")
@@ -250,6 +253,7 @@ async fn configured_identity_and_proxy_jump_remain_available_to_ssh() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let effective = String::from_utf8(output.stdout).unwrap();
+    assert!(effective.lines().any(|line| line == "hostname fixture.example.test"));
     assert!(effective
         .lines()
         .any(|line| line == format!("identityfile {}", identity_file.display())));

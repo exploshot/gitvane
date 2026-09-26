@@ -246,7 +246,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     expect(document.activeElement).toBe(elements[0])
   })
 
-  it('prefills host/user/port from the selected host and asks only for path and label', async () => {
+  it('connects through the selected SSH alias with its configured user and port', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'ok',
@@ -271,7 +271,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'box.example.com', user: 'ada', port: 2222, repository: { label: 'gitvane', path: '/srv/project' },
+      host: 'box', user: 'ada', port: 2222, repository: { label: 'gitvane', path: '/srv/project' },
     }))
   })
 
@@ -300,13 +300,13 @@ describe('GcRemoteConnectDialog host list states', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
     expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'internal-host.example', port: REMOTE_CONNECT_PORT.default,
+      host: 'build-host', port: REMOTE_CONNECT_PORT.default,
     }))
   })
 
-  it('rejects an over-cap value carried in by a prefilled host and never dispatches connect', async () => {
+  it('rejects an over-cap alias carried in by a prefilled host and never dispatches connect', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
-      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'oversized', hostname: 'a'.repeat(300), user: null, port: null }] },
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'a'.repeat(300), hostname: 'host.example.com', user: null, port: null }] },
     })
     const wrapper = mountDialog()
     await openDialog(wrapper)
@@ -400,7 +400,7 @@ describe('GcRemoteConnectDialog directory picker wiring', () => {
     })
     await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box.example.com', user: 'ada', port: 2222, path: '~' }))
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box', user: 'ada', port: 2222, path: '~' }))
   })
 
   it('opens the picker inside the real modal chrome without any overflow-hidden ancestor clipping it', async () => {

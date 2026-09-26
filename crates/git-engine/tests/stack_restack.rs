@@ -8127,6 +8127,13 @@ fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
+    assert!(scenario
+        .repo()
+        .graph_descendant_of(
+            tip(scenario.repo(), BRANCH_B),
+            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+        )
+        .unwrap());
     assert!(journal.dropped.is_empty());
     assert!(journal.listed_drops().is_empty());
 }
@@ -8147,6 +8154,13 @@ fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
+    assert!(scenario
+        .repo()
+        .graph_descendant_of(
+            tip(scenario.repo(), BRANCH_B),
+            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+        )
+        .unwrap());
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.listed_drops().len(), 1);
     assert_eq!(

@@ -181,10 +181,7 @@ fn resolve_with_program(
             Ok(Some(status)) => break status,
             Err(error) => {
                 cleanup_helper(&mut child, writer, reader)?;
-                return Err(Error::Git {
-                    operation: HELPER_POLL,
-                    detail: error.to_string(),
-                });
+                return Err(Error::Git { operation: HELPER_POLL, detail: error.to_string() });
             }
             Ok(None) if started.elapsed() >= timeout => {
                 cleanup_helper(&mut child, writer, reader)?;

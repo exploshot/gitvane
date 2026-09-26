@@ -8,11 +8,8 @@ async fn resolves_symlink_and_parent_segments_to_the_selected_directory() {
     std::fs::create_dir(&repository).expect("repository directory");
     std::fs::create_dir(&nested).expect("nested directory");
     std::os::unix::fs::symlink(&repository, &alias).expect("repository symlink");
-    let selected = repository
-        .canonicalize()
-        .expect("selected repository path")
-        .to_string_lossy()
-        .into_owned();
+    let selected =
+        repository.canonicalize().expect("selected repository path").to_string_lossy().into_owned();
 
     for expected in [alias, nested.join("..").join("repository")] {
         let resolved =

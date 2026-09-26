@@ -2019,9 +2019,8 @@ pub async fn open_repository(
 #[tauri::command]
 #[specta::specta]
 pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcError> {
-    let canonical = std::path::Path::new(&path)
-        .canonicalize()
-        .map_err(|error| shared_errors::Error::Repo {
+    let canonical =
+        std::path::Path::new(&path).canonicalize().map_err(|error| shared_errors::Error::Repo {
             operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
             path: Some(path.into()),
             detail: error.to_string(),

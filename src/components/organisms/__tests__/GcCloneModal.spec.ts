@@ -267,14 +267,14 @@ describe('GcCloneModal', () => {
   it('shows the refusal message mapped from a typed start error code', async () => {
     commands.startRemoteClone.mockResolvedValue({
       status: 'error',
-      error: { code: 'remote_clone', message: 'clone url transport is not supported', remoteClone: { schemaVersion: 1, code: 'unsupportedTransport' } },
+      error: { code: 'remote_clone', message: 'clone url must not contain embedded credentials', remoteClone: { schemaVersion: 1, code: 'embeddedCredentials' } },
     })
     const { wrapper, connections } = mountModal()
     connectSession(connections)
     await openAndFillRemote(wrapper)
     await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text()).toContain('ssh://')
+    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text()).toBe(REMOTE_CLONE_REFUSAL_COPY.embeddedCredentials)
   })
 
   it('falls back to the raw backend message for an unmapped start error', async () => {

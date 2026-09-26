@@ -20,6 +20,7 @@ const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo
 const KNOWN_REFUSAL_CODES = [
   'invalidSchemaVersion',
   'invalidUrl',
+  'embeddedCredentials',
   'unsupportedTransport',
   'invalidDestination',
   'invalidFrame',

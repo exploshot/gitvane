@@ -35,12 +35,12 @@ const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V1";
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
-
 #[derive(Clone)]
 pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
+    pub bootstrap_pipe_capacity_bytes: Option<i32>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -49,6 +49,7 @@ struct Trust {
     host: String,
     user: Option<String>,
     port: u16,
+    bootstrap_pipe_capacity_bytes: Option<i32>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -337,6 +338,14 @@ async fn drain(
         captured.overflow |= keep != count;
     }
 }
+
+pub async fn write_bootstrap_frame<W: AsyncWrite + Unpin>(
+    input: &mut W,
+    frame: &DaemonBootstrapFrame,
+) -> std::io::Result<()> {
+    input.write_all(frame.as_bytes()).await
+}
+
 async fn execute(
     trust: &Trust,
     script: &str,
@@ -345,9 +354,23 @@ async fn execute(
     stop: Cancellation,
     phase: Phase,
 ) -> Result<Capture> {
-    let mut child = command(trust, script, arguments)?
-        .spawn()
-        .map_err(|error| io(phase, "spawn_ssh", error))?;
+    let mut command = command(trust, script, arguments)?;
+    #[cfg(target_os = "linux")]
+    if let (Input::Bootstrap(_), Some(pipe_capacity_bytes)) =
+        (&payload, trust.bootstrap_pipe_capacity_bytes)
+    {
+        unsafe {
+            command.pre_exec(move || {
+                let capacity =
+                    libc::fcntl(libc::STDIN_FILENO, libc::F_SETPIPE_SZ, pipe_capacity_bytes);
+                if capacity < pipe_capacity_bytes {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = command.spawn().map_err(|error| io(phase, "spawn_ssh", error))?;
     let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -364,7 +387,7 @@ async fn execute(
         match &mut payload {
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
-            Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
+            Input::Bootstrap(frame) => write_bootstrap_frame(&mut input, frame).await?,
         }
         input.shutdown().await
     });
@@ -479,6 +502,7 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
         host: config.intent.host().to_owned(),
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
+        bootstrap_pipe_capacity_bytes: config.bootstrap_pipe_capacity_bytes,
     })
 }
 fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {

@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
     daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
-    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
-    SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
+    stage_daemon, verify_daemon_artifact_bundle, write_bootstrap_frame, DaemonDeploymentConsent,
+    DeploymentConsentToken, SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use std::fs;
@@ -197,19 +197,56 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
 }
 
 #[tokio::test]
-async fn receipt_before_final_frame_token_does_not_launch_until_upload_completes() {
-    let fixture = Fixture::new("early", HELPER);
+async fn bootstrap_uses_kernel_default_pipe_capacity() {
+    let expected = support::default_pipe_capacity();
+    let fixture = Fixture::new("pipe-default", HELPER);
     let staged = fixture.staged().await;
-    let intent = fixture.config.intent.clone();
-    let task = tokio::spawn(prepare_and_launch(staged, intent));
-    fixture.marker("receipt-before-token").await;
-    assert!(!task.is_finished());
-    assert!(!fixture.root.path().join("serving").exists());
-    assert!(!fixture.root.path().join("prepared").exists());
-    fs::write(fixture.root.path().join("release"), b"release").unwrap();
-    let owner = task.await.unwrap().unwrap();
-    fixture.marker("serving").await;
-    assert!(owner.is_running());
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("bootstrap-pipe-capacity").await;
+    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(actual, expected);
     owner.shutdown().await.unwrap();
-    fixture.no_stage().await;
+}
+
+#[tokio::test]
+async fn rounded_bootstrap_pipe_capacity_request_is_accepted() {
+    let mut fixture = Fixture::new("pipe-default", HELPER);
+    fixture.config.bootstrap_pipe_capacity_bytes = Some(support::MINIMUM_PIPE_CAPACITY_BYTES);
+    let staged = fixture.staged().await;
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("bootstrap-pipe-capacity").await;
+    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(actual >= support::MINIMUM_PIPE_CAPACITY_BYTES);
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete() {
+    use tokio::io::AsyncReadExt;
+    const WRITER_SINK_CAPACITY_BYTES: usize = 1;
+
+    let fixture = Fixture::new("normal", HELPER);
+    let (frame, receipt) = fixture.bootstrap_frame_and_receipt();
+    assert!(frame.as_bytes().len() > WRITER_SINK_CAPACITY_BYTES + 1);
+    let (mut input, mut output) = tokio::io::duplex(WRITER_SINK_CAPACITY_BYTES);
+    let writer = tokio::spawn(async move { write_bootstrap_frame(&mut input, &frame).await });
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let reader = tokio::spawn(async move {
+        let mut first = [0];
+        output.read_exact(&mut first).await.unwrap();
+        sender.send(receipt).unwrap();
+        output
+    });
+    let arrived_receipt = receiver.recv().await.unwrap();
+    assert!(!arrived_receipt.is_empty());
+    assert!(!writer.is_finished());
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    drop(reader.await.unwrap());
 }

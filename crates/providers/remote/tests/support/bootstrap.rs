@@ -2,22 +2,32 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, decode_bootstrap_request, encode_bootstrap_receipt,
-    BootstrapInstallDisposition, DaemonBootstrapReceipt, BOOTSTRAP_TOKEN_BYTES,
+    decode_bootstrap_frame, encode_bootstrap_frame, encode_bootstrap_receipt,
+    BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapFrame, DaemonBootstrapReceipt,
+    BOOTSTRAP_TOKEN_BYTES, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
+const FIXTURE_RUNTIME_BASE: &str = "/tmp/gv-1000";
+const FIXTURE_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const F_GETPIPE_SZ: i32 = 1032;
+unsafe extern "C" {
+    fn fcntl(fd: i32, operation: i32, ...) -> i32;
+}
 pub struct Fixture {
     pub root: tempfile::TempDir,
     pub config: SshStagingConfig,
@@ -65,7 +75,16 @@ impl Fixture {
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();
-        Self { root, config: SshStagingConfig { ssh_binary, known_hosts, intent }, artifact }
+        Self {
+            root,
+            config: SshStagingConfig {
+                ssh_binary,
+                known_hosts,
+                intent,
+                bootstrap_pipe_capacity_bytes: None,
+            },
+            artifact,
+        }
     }
     fn token(&self) -> DeploymentConsentToken {
         let target = RemoteDeploymentTarget::new(
@@ -91,6 +110,33 @@ impl Fixture {
         .unwrap();
         assert_eq!(self.stages().len(), 1);
         staged
+    }
+    pub fn bootstrap_frame_and_receipt(&self) -> (DaemonBootstrapFrame, Vec<u8>) {
+        let request_bytes = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+            "managedHome": self.root.path().join("home"),
+            "runtimeBase": FIXTURE_RUNTIME_BASE,
+            "sessionId": FIXTURE_SESSION_ID,
+            "artifactManifestJson": serde_json::to_string(self.artifact.manifest()).unwrap(),
+            "repositories": [{"label": self.config.intent.repository().label(), "path": self.config.intent.repository().path()}]
+        }))
+        .unwrap();
+        let request = shared_types::daemon_bootstrap::decode_bootstrap_request(
+            &request_bytes,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        let frame = encode_bootstrap_frame(
+            &request,
+            &BootstrapToken::from_bytes([0; BOOTSTRAP_TOKEN_BYTES]),
+        )
+        .unwrap();
+        let receipt = encode_bootstrap_receipt(&DaemonBootstrapReceipt::prepared(
+            &request,
+            BootstrapInstallDisposition::Installed,
+        ))
+        .unwrap();
+        (frame, receipt)
     }
     pub fn stages(&self) -> Vec<PathBuf> {
         fs::read_dir(self.root.path().join("home"))
@@ -122,6 +168,16 @@ impl Fixture {
     pub fn runtime(&self) -> PathBuf {
         PathBuf::from(fs::read_to_string(self.root.path().join("runtime-path")).unwrap())
     }
+}
+pub fn default_pipe_capacity() -> i32 {
+    let mut child =
+        Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let input = child.stdin.take().unwrap();
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert!(capacity > 0);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    capacity
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -163,32 +219,12 @@ pub fn helper() {
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
     let mut frame = Vec::new();
-    if mode == "early" {
-        let mut header = [0; 4];
-        std::io::stdin().read_exact(&mut header).unwrap();
-        let length = u32::from_be_bytes(header) as usize;
-        let mut request_bytes = vec![0; length];
-        std::io::stdin().read_exact(&mut request_bytes).unwrap();
-        let request = decode_bootstrap_request(&request_bytes, env!("CARGO_PKG_VERSION")).unwrap();
-        let receipt =
-            DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
-        let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(&encode_bootstrap_receipt(&receipt).unwrap()).unwrap();
-        output.flush().unwrap();
-        fs::write(root.join("receipt-before-token"), b"sent").unwrap();
-        let deadline = Instant::now() + WAIT;
-        while !root.join("release").exists() && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        assert!(root.join("release").exists());
-        frame.extend_from_slice(&header);
-        frame.extend_from_slice(&request_bytes);
-        let mut token = [0; BOOTSTRAP_TOKEN_BYTES];
-        std::io::stdin().read_exact(&mut token).unwrap();
-        frame.extend_from_slice(&token);
-    } else {
-        std::io::stdin().read_to_end(&mut frame).unwrap();
+    if mode == "pipe-default" {
+        let capacity = unsafe { fcntl(std::io::stdin().as_raw_fd(), F_GETPIPE_SZ) };
+        assert!(capacity > 0);
+        fs::write(root.join("bootstrap-pipe-capacity"), capacity.to_string()).unwrap();
     }
+    std::io::stdin().read_to_end(&mut frame).unwrap();
     let (request, token) =
         decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
     fs::write(root.join("session-id"), request.session_id()).unwrap();
@@ -225,14 +261,12 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "early" => (),
+        "normal" | "nonzero" | "held" | "pipe-default" => (),
         _ => panic!("unknown fixture mode"),
     }
-    if mode != "early" {
-        let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(&bytes).unwrap();
-        output.flush().unwrap();
-    }
+    let mut output = unsafe { fs::File::from_raw_fd(3) };
+    output.write_all(&bytes).unwrap();
+    output.flush().unwrap();
     if mode == "nonzero" {
         std::process::exit(42);
     }

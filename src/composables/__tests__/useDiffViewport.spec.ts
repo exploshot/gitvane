@@ -85,4 +85,18 @@ describe('diff viewport indexing', () => {
     const spans = [...diffSpans([mixedHunk], 'split', gaps)].filter((span): span is DiffSpan => span !== null && span.count > 0)
     expect(findDiffAnchorIndex(spans, { side: 'new', lineStart: 7, lineEnd: 8 })).toBe(0)
   })
+
+  it.each(['unified', 'split'] as const)('skips preceding source spans when locating a late anchor in %s mode', mode => {
+    const early = { ...mixedHunk, lines: mixedHunk.lines.map(line => ({ ...line, oldLineno: line.oldLineno === null ? null : line.oldLineno - 7, newLineno: line.newLineno === null ? null : line.newLineno - 7 })), oldStart: 1, newStart: 1 }
+    const late = { ...mixedHunk, oldStart: 8, newStart: 8 }
+    const spans = [...diffSpans([early, late], mode)].filter((span): span is DiffSpan => span !== null && span.count > 0)
+    const unreadable = new Proxy(early.lines, { get(target, property) {
+      if (property !== 'length') throw new Error('Earlier source lines must not be read')
+      return target.length
+    } })
+    const indexed = spans.map(span => span.hunk === early ? { ...span, hunk: { ...early, lines: unreadable } } : span)
+    const target = indexed.filter(span => span.hunk === late && span.kind === mode).at(-1)
+    expect(target).toBeDefined()
+    expect(findDiffAnchorIndex(indexed, { side: 'new', lineStart: 10, lineEnd: 10 })).toBe(target!.start + target!.count - 1)
+  })
 })

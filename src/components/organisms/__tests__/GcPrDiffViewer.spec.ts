@@ -494,7 +494,7 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments).toHaveLength(1)
 
-    const remove = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.cancel && button.classes().length === 0)!
+    const remove = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.removeDraftComment)!
     await remove.trigger('click')
     await flushPromises()
 

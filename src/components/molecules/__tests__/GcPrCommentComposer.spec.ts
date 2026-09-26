@@ -1,9 +1,18 @@
 import { mount } from '@vue/test-utils'
+import { defineComponent, ref } from 'vue'
 import { describe, expect, it } from 'vitest'
 
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+
+const StoreBackedHost = defineComponent({
+  components: { GcPrCommentComposer },
+  template: '<GcPrCommentComposer inline :initial-body="body" @update:body="body = $event" />',
+  setup() {
+    return { body: ref('') }
+  },
+})
 
 describe('GcPrCommentComposer', () => {
   it('names the anchored line and file above an inline composer and offers the discard shortcut', () => {
@@ -42,5 +51,18 @@ describe('GcPrCommentComposer', () => {
     expect(actions).toHaveLength(2)
     await actions[1]?.trigger('click')
     expect(edited.emitted('cancel')).toHaveLength(1)
+  })
+
+  it('still confirms discard when a store-backed parent echoes typed text back through initialBody', async () => {
+    const wrapper = mount(StoreBackedHost)
+    await wrapper.get('.rv-composer-input').setValue('a finding')
+    await wrapper.get('.rv-composer').trigger('keydown', { key: 'Escape' })
+    const composer = wrapper.findComponent(GcPrCommentComposer)
+    expect(composer.emitted('cancel')).toBeUndefined()
+    const confirm = wrapper.get('[role="alertdialog"]')
+    expect(confirm.attributes('aria-label')).toBe(REVIEW_DRAFT_COPY.discardTitle)
+    await confirm.findAll('button')[0]!.trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect((wrapper.get('.rv-composer-input').element as HTMLTextAreaElement).value).toBe('a finding')
   })
 })

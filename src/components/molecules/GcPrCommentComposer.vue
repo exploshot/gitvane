@@ -20,11 +20,12 @@ const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean;
 const emit = defineEmits<{ save: [body: string]; cancel: []; 'update:body': [body: string] }>()
 
 const body = ref(props.initialBody)
+const baseline = ref(props.initialBody)
 const mode = ref<'write' | 'preview'>('write')
 const confirmingDiscard = ref(false)
 const textarea = ref<HTMLTextAreaElement | null>(null)
 
-const dirty = computed(() => body.value.trim() !== props.initialBody.trim())
+const dirty = computed(() => body.value.trim() !== baseline.value.trim())
 const preview = computed(() => renderSafeMarkdown(body.value))
 const resolvedSaveLabel = computed(() => props.saveLabel ?? copy.saveDraft)
 const canSubmit = computed(() => !props.saving && !props.disabled && body.value.trim().length > 0)

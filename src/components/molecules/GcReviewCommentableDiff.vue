@@ -256,7 +256,7 @@ function publishedResolved(line: DiffLine): boolean {
                     :disabled="commentActionsDisabled"
                     @click="void removeLineComment(comment.id)"
                   >
-                    {{ draftCopy.cancel }}
+                    {{ draftCopy.removeDraftComment }}
                   </button>
                 </template>
               </li>

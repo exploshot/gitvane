@@ -34,11 +34,11 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
-const LOG_ABOUT: &str = "Show the commit graph as a page";
+const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
-const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
+const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
 const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
 const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
@@ -77,6 +77,7 @@ const OID_VALUE: &str = "OID";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
+const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 
@@ -109,10 +110,9 @@ pub enum Command {
             long,
             value_name = "N",
             help = LOG_LIMIT_HELP,
-            value_parser = log::parse_limit,
-            default_value_t = log::DEFAULT_LIMIT
+            value_parser = log::parse_limit
         )]
-        limit: u32,
+        limit: Option<u32>,
         #[arg(
             long,
             value_name = "SNAPSHOT:POSITION",
@@ -285,6 +285,64 @@ pub enum Command {
         #[command(subcommand)]
         command: stack::StackCommand,
     },
+}
+
+pub async fn stream_log(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
+        command
+    else {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    };
+    let target = Target::open(global).await?;
+    let result = log::stream(
+        &target,
+        graph,
+        git_engine::LogFilter { author, since, until },
+        oneline,
+        refs,
+        emit,
+    )
+    .await;
+    let closed = target.close().await;
+    result?;
+    closed?;
+    Ok(())
+}
+
+pub async fn stream_log_json(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
+        command
+    else {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    };
+    let target = Target::open(global).await?;
+    let result = log::stream_json(
+        &target,
+        graph,
+        git_engine::LogFilter { author, since, until },
+        oneline,
+        refs,
+        emit,
+    )
+    .await;
+    let closed = target.close().await;
+    result?;
+    closed?;
+    Ok(())
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {

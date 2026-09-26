@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
-    BranchRef, GraphCursor, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
+    BranchRef, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
 };
 use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -53,13 +53,82 @@ pub fn parse_cursor(value: &str) -> Result<GraphCursor, Error> {
 
 pub async fn run(
     target: &Target,
-    limit: u32,
+    limit: Option<u32>,
     cursor: Option<GraphCursor>,
     graph: bool,
     filter: git_engine::LogFilter,
     oneline: bool,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
+    let complete_history = limit.is_none() && cursor.is_none();
+    let mut combined: Option<GraphPage> = None;
+    let mut text = String::new();
+    walk(target, limit, cursor, graph, filter, oneline, refs, true, |page, rendered| {
+        text.push_str(&rendered);
+        if complete_history {
+            match &mut combined {
+                Some(all) => {
+                    all.nodes.extend(page.nodes);
+                    all.layout.extend(page.layout);
+                    all.next_cursor = page.next_cursor;
+                    all.has_more = page.has_more;
+                    all.truncation = page.truncation;
+                }
+                None => combined = Some(page),
+            }
+        } else {
+            combined = Some(page);
+        }
+        Ok(())
+    })
+    .await?;
+    let page = combined.ok_or_else(|| result_mismatch(COMMAND))?;
+    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+}
+
+pub async fn stream(
+    target: &Target,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    mut emit: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    walk(target, None, None, graph, filter, oneline, refs, true, |_, rendered| emit(&rendered))
+        .await
+}
+
+pub async fn stream_json(
+    target: &Target,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    mut emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    walk(target, None, None, graph, filter, oneline, refs, false, |page, _| {
+        let output = Output::new(COMMAND, &ReadResult::GraphPage(page), String::new())?;
+        emit(&output)
+    })
+    .await
+}
+
+async fn walk(
+    target: &Target,
+    limit: Option<u32>,
+    cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    render_text: bool,
+    mut emit: impl FnMut(GraphPage, String) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let complete_history = limit.is_none() && cursor.is_none();
+    let limit = match limit {
+        Some(limit) => limit,
+        None => DEFAULT_LIMIT,
+    };
     let (selection, cursor) = if let Some(cursor) = cursor {
         let (selection, cursor) = decode_selection(cursor)?;
         if selection.refs != refs {
@@ -74,51 +143,78 @@ pub async fn run(
         let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
         (LogSelection { refs, seed_filter, positive_refs }, None)
     };
-    let request = GraphPageRequest {
-        seed_filter: selection.seed_filter.clone(),
-        pinned_sha: None,
-        cursor: cursor.clone(),
-        limit,
-    };
-    let result = target
-        .read(ReadOperation::LogPage {
-            request,
-            positive_refs: selection.positive_refs.clone(),
-            filter: filter.clone(),
-            graph,
-            oneline,
-        })
-        .await?;
-    let ReadResult::LogPage { page, text: stock_text } = &result else {
-        return Err(result_mismatch(COMMAND));
-    };
-    let mut page = page.clone();
-    page.next_cursor =
-        page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
-    let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
-    let text = if graph || oneline {
-        let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
-        let mut text = stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n");
-        if let Some(cursor) = next_cursor.as_deref() {
-            text.push_str(NEXT_PREFIX);
-            text.push_str(&views::sanitize(cursor));
-            text.push('\n');
+    let decorations =
+        if !render_text || graph || oneline { None } else { Some(decorations(target).await?) };
+    let mut cursor = cursor;
+    loop {
+        let request = GraphPageRequest {
+            seed_filter: selection.seed_filter.clone(),
+            pinned_sha: None,
+            cursor: cursor.clone(),
+            limit,
+        };
+        let result = target
+            .read(ReadOperation::LogPage {
+                request,
+                positive_refs: selection.positive_refs.clone(),
+                filter: filter.clone(),
+                graph,
+                oneline,
+            })
+            .await?;
+        let ReadResult::LogPage { mut page, text: stock_text } = result else {
+            return Err(result_mismatch(COMMAND));
+        };
+        if complete_history
+            && (page.has_more != page.next_cursor.is_some()
+                || page.has_more && page.nodes.is_empty())
+        {
+            return Err(result_mismatch(COMMAND));
         }
-        text
-    } else {
-        let decorations = decorations(target).await?;
-        views::log(&page, &decorations, next_cursor.as_deref())
-    };
-    let mut text = text;
-    if let Some(reason) = page.truncation {
-        text.push_str(TRUNCATED_PREFIX);
-        text.push_str(match reason {
-            GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
-            GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
-        });
-        text.push('\n');
+        let next = page.next_cursor.clone();
+        page.next_cursor =
+            page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
+        let hint = if complete_history { None } else { page.next_cursor.as_ref().map(cursor_hint) };
+        let mut text = String::new();
+        if render_text {
+            if graph || oneline {
+                let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
+                text.push_str(
+                    &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
+                );
+                if let Some(cursor) = hint.as_deref() {
+                    text.push_str(NEXT_PREFIX);
+                    text.push_str(&views::sanitize(cursor));
+                    text.push('\n');
+                }
+            } else {
+                let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
+                text.push_str(&views::log(&page, decorations, hint.as_deref()));
+            }
+            if let Some(reason) = page.truncation {
+                if !complete_history || next.is_none() {
+                    append_truncation(&mut text, reason);
+                }
+            }
+        }
+        emit(page, text)?;
+        if !complete_history {
+            return Ok(());
+        }
+        match next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(()),
+        }
     }
-    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+}
+
+fn append_truncation(text: &mut String, reason: GraphTruncation) {
+    text.push_str(TRUNCATED_PREFIX);
+    text.push_str(match reason {
+        GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
+        GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
+    });
+    text.push('\n');
 }
 
 fn encode_selection(

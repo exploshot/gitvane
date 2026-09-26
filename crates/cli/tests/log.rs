@@ -1,11 +1,12 @@
 mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
-use gitvane_cli::{GlobalArgs, Target};
+use gitvane_cli::{commands::log, Failure, GlobalArgs, Target};
 use shared_types::{GraphPageRequest, GraphSeedFilter};
 use std::collections::{BTreeSet, HashSet};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const MERGED_HISTORY_COMMITS: usize = 4;
@@ -24,6 +25,194 @@ const LANE_HIDDEN: &str = "^old";
 const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
+const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
+
+#[test]
+fn default_log_includes_history_beyond_the_first_page() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+
+    let expected = git_log_shas(&fixture.path, &[]);
+    assert_eq!(expected.len(), DEFAULT_LOG_HISTORY_COMMITS);
+    let json = gv_in(&fixture.path, ["--json", "log"]);
+    assert!(json.status.success(), "{}", String::from_utf8_lossy(&json.stderr));
+    let replies = serde_json::Deserializer::from_slice(&json.stdout)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(replies.len(), DEFAULT_LOG_HISTORY_COMMITS.div_ceil(log::DEFAULT_LIMIT as usize));
+    for reply in &replies {
+        assert_success(reply, "log", "graphPage");
+    }
+    let actual = replies
+        .iter()
+        .flat_map(|reply| reply["result"]["data"]["nodes"].as_array().unwrap())
+        .map(|node| node["sha"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected.iter().map(String::as_str).collect::<Vec<_>>());
+    let last = &replies[replies.len() - 1]["result"]["data"];
+    assert_eq!(last["hasMore"], false);
+    assert!(last["nextCursor"].is_null());
+
+    let human = gv_in(&fixture.path, ["log"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("fixture\n"));
+    assert!(!text.contains("next "));
+
+    let oneline = gv_in(&fixture.path, ["log", "--oneline"]);
+    let stock = Command::new("git")
+        .current_dir(&fixture.path)
+        .args(["log", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(oneline.status.success());
+    assert!(stock.status.success());
+    assert_eq!(oneline.stdout, stock.stdout);
+}
+
+#[tokio::test]
+async fn complete_log_emits_the_first_page_before_reading_the_rest() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+    let target =
+        Target::open(&GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() })
+            .await
+            .unwrap();
+    let mut chunks = Vec::new();
+    let result =
+        log::stream(&target, false, git_engine::LogFilter::default(), false, Vec::new(), |text| {
+            chunks.push(text.to_owned());
+            Err(Failure::Local(shared_errors::Error::Validation {
+                reason: "stop after first page".to_owned(),
+            }))
+        })
+        .await;
+    assert!(result.is_err());
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].contains("commit 50"));
+    assert!(!chunks[0].contains("fixture\n"));
+    target.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn complete_json_log_emits_the_first_page_before_reading_the_rest() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+    let target =
+        Target::open(&GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() })
+            .await
+            .unwrap();
+    let mut pages = Vec::new();
+    let result = log::stream_json(
+        &target,
+        false,
+        git_engine::LogFilter::default(),
+        false,
+        Vec::new(),
+        |output| {
+            pages.push(output.result.clone());
+            Err(Failure::Local(shared_errors::Error::Validation {
+                reason: "stop after first page".to_owned(),
+            }))
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["data"]["nodes"].as_array().unwrap().len(), log::DEFAULT_LIMIT as usize);
+    assert_eq!(pages[0]["data"]["hasMore"], true);
+    target.close().await.unwrap();
+}
+
+#[test]
+fn complete_log_continues_past_the_graph_node_budget() {
+    let fixture = common::repository();
+    let cap = git_engine::GraphPageLimits::default().max_nodes;
+    assert!(cap > DEFAULT_LOG_HISTORY_COMMITS);
+    let reference = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let mut importer = Command::new("git")
+        .current_dir(&fixture.path)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = importer.stdin.take().unwrap();
+    for index in 0..cap {
+        writeln!(input, "commit {reference}").unwrap();
+        writeln!(input, "committer {AUTHOR} <{EMAIL}> 1700000000 +0000").unwrap();
+        writeln!(input, "data 1\nx").unwrap();
+        if index == 0 {
+            writeln!(input, "from {}", fixture.head).unwrap();
+        }
+        writeln!(input).unwrap();
+    }
+    drop(input);
+    assert!(importer.wait().unwrap().success());
+    let mut output = tempfile::tempfile().unwrap();
+    let sink = output.try_clone().unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["log", "--oneline"])
+        .stdout(Stdio::from(sink))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    output.seek(SeekFrom::Start(0)).unwrap();
+    let mut text = String::new();
+    output.read_to_string(&mut text).unwrap();
+    assert_eq!(text.lines().count(), cap + 1);
+    assert!(!text.contains("truncated: node budget exhausted"));
+}
 
 #[test]
 fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {

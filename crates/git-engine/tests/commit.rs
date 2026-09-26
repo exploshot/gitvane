@@ -105,7 +105,7 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     assert_eq!(head.author().email().unwrap(), EMAIL);
     assert_eq!(head.author().when().seconds(), TIMESTAMP);
     assert_eq!(head.author().when().offset_minutes(), OFFSET);
-    assert_eq!(head.committer().name().unwrap(), AUTHOR);
+    assert_eq!(head.committer().name(), repo.signature().unwrap().name());
     let entry = head.tree().unwrap().get_path(Path::new(TRACKED_FILE)).unwrap();
     assert_eq!(repo.find_blob(entry.id()).unwrap().content(), LOCAL_CONTENT.as_bytes());
     assert_eq!(

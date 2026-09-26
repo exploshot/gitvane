@@ -4,7 +4,7 @@ use crate::repository_leases::{
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
-    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
+    PublicationPermit, RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
     RepositoryLeasePermit, RepositoryLeaseStatus,
 };
 use serde::Serialize;
@@ -40,6 +40,14 @@ pub struct RepositoryLeaseHold {
 impl RepositoryLeaseHold {
     pub fn view(&self) -> &RepositoryLeaseView {
         &self.view
+    }
+
+    pub fn checkpoint(&self) -> Result<(), Error> {
+        let publication = self
+            .permit
+            .enter_publication()
+            .map_err(|error| map_lease_error(&self.admission, error))?;
+        publication.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
     }
 
     pub fn handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {
@@ -98,6 +106,15 @@ pub fn break_repository_lease(
         .map_err(|error| map_lease_error(&admission, error))?
         .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
     Ok(view(&broken))
+}
+
+pub fn retire_broken_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    lease_id: &str,
+) -> Result<(), Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    backend.retire_broken(lease_id).map_err(|error| map_lease_error(&admission, error))
 }
 
 fn view(record: &RepositoryLeaseControlRecord) -> RepositoryLeaseView {

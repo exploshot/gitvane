@@ -41,6 +41,7 @@ fn child_take(repository: &Path, command: &[&str]) -> (i32, Vec<Value>) {
 #[test]
 fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     let fixture = common::repository();
+    fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
 
     let held = spawn_take(&fixture.path, "marc", "ngg-474");
     assert_success(&held.reply, "lease.take", "lease");

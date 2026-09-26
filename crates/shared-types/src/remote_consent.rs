@@ -36,11 +36,10 @@ fn consent_key(
 ) -> String {
     let scheme = CONSENT_KEY_SCHEME;
     let separator = CONSENT_KEY_SEPARATOR;
-    let user = match user {
-        Some(user) => user,
-        None => "",
+    let base = match user {
+        Some(user) => format!("{scheme}{separator}{host}{separator}{user}{separator}{port}"),
+        None => format!("{scheme}{separator}{host}{separator}{separator}{port}"),
     };
-    let base = format!("{scheme}{separator}{host}{separator}{user}{separator}{port}");
     match (proxy_command, proxy_jump) {
         (None, None) => base,
         (command, jump) => {

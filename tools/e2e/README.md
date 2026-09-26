@@ -43,6 +43,29 @@ On a Linux host with a local Incus socket, run `python3 tools/e2e/drivers.py inc
 
 NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecycle probes do not generate or mutate Git repositories. The NGG-280 suites can run the NGG-281 fixture tool after each driver starts its guest.
 
+`make test-e2e-auto-fast-fixtures` runs the eight-commit and 10,000-commit
+generators over a pinned SSH connection inside the Docker fixture. Build the
+binary first with `make build-e2e-fixtures`. The probe enforces a 60-second
+runtime and waits for SSH session processes to exit before auditing the guest.
+
+`make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=debug E2E_APP_BINARY=/path/to/ngg`
+starts a Dagger-built debug QA MCP app and opens a repository containing at
+least one million commits. It checks that a deep seek renders in
+less than 500 ms with a bounded row window and a focused, visible viewport.
+Indexing may take up to 300 seconds; the MCP bridge is polled with short calls.
+The probe rejects any profile other than `debug` because the bridge is
+restricted to debug builds.
+The runner stops the app after the probe. On Linux, it supplies D-Bus and Xvfb.
+`make test-e2e-auto-scale-fixture` creates an ephemeral Incus VM, mounts the
+host's nixpkgs repository and Linux fixture binary read only, snapshots at least
+1,186,094 commits into a bare repository, checks its manifest, audits guest
+processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
+`E2E_INCUS_FIXTURE_BINARY` to absolute paths on the Incus host, alongside the
+Incus endpoint, public key, CA, certificate and key variables above.
+The fixture and UI probes remain separate checks. The full NGG-280 fast and
+scale acceptance targets still require release daemon push event timing,
+actual remote staging operations, and one runner that combines the checks.
+
 ## Guarded forge runs
 
 Run forge E2E commands through `make run-forge-e2e`, which invokes

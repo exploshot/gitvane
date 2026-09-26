@@ -1028,10 +1028,9 @@ fn run_events(
                     lock(&last_error)?.take()
                 };
                 event.ref_changes = match &worker.ref_changes {
-                    Some(ref_changes) => {
-                        std::mem::replace(&mut *lock(ref_changes)?, Some(BTreeSet::new()))
-                            .map(|changes| changes.into_iter().collect())
-                    }
+                    Some(ref_changes) => lock(ref_changes)?
+                        .replace(BTreeSet::new())
+                        .map(|changes| changes.into_iter().collect()),
                     None => None,
                 };
                 emit(event.clone())?;

@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { worktreeError } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -69,6 +70,11 @@ function deferred<T>() {
 }
 
 describe('repository worktree slice', () => {
+  it('keeps rollback failures distinct from ordinary worktree errors', () => {
+    const reason = { code: 'worktree_rollback_failed', message: 'Cleanup failed' }
+    expect(worktreeError(reason)).toEqual(reason)
+  })
+
   it('lists worktrees on open without scanning their status and reuses the active status', async () => {
     const store = useRepositoryStore()
     store.$patch({ repoPath: current.path, loadState: 'ready', status })

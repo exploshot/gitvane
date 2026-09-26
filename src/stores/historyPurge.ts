@@ -67,7 +67,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const repositoryName = computed(() => repoPath.value === null ? null : repositoryPathSegment(repoPath.value))
   const canConfirm = computed(() => step.value === 'confirm' && previewReport.value !== null
     && repositoryName.value !== null && confirmationName.value === repositoryName.value)
-  const validInput = computed(() => lines(pathsText.value).length > 0 && (allRefs.value || lines(refsText.value).length > 0))
+  const validInput = computed(() => (lines(pathsText.value).length > 0 || secretLines(secretsText.value).length > 0)
+    && (allRefs.value || lines(refsText.value).length > 0))
 
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
     if (step.value === 'result') return

@@ -10,7 +10,8 @@ use std::sync::Arc;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
+    break_repository_lease, hold_repository_lease, inspect_repository_lease,
+    retire_broken_repository_lease, RepositoryLeaseState,
 };
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
@@ -119,6 +120,27 @@ fn broken_live_holder_does_not_block_successor_or_reclaim_its_lease() {
     let next = hold_repository_lease(scope, admission, "next", "operation").unwrap();
     assert!(next.view().fence > active.fence);
     next.release().unwrap();
+}
+
+#[test]
+fn retired_broken_lease_releases_its_record_without_overwriting_a_successor() {
+    let (_root, scope, admission) = setup();
+    let first =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let first_id = first.view().lease_id.clone();
+    break_repository_lease(scope.clone(), admission.clone(), &first_id).unwrap();
+    retire_broken_repository_lease(scope.clone(), admission.clone(), &first_id).unwrap();
+    let retired = inspect_repository_lease(scope.clone(), admission.clone()).unwrap().unwrap();
+    assert_eq!(retired.lease_id, first_id);
+    assert_eq!(retired.state, RepositoryLeaseState::Released);
+    let successor =
+        hold_repository_lease(scope.clone(), admission.clone(), "successor", "recovery").unwrap();
+    retire_broken_repository_lease(scope.clone(), admission.clone(), &first_id).unwrap();
+    let current = inspect_repository_lease(scope.clone(), admission.clone()).unwrap().unwrap();
+    assert_eq!(current.lease_id, successor.view().lease_id);
+    assert_eq!(current.state, RepositoryLeaseState::Active);
+    drop(first);
+    successor.release().unwrap();
 }
 
 #[test]

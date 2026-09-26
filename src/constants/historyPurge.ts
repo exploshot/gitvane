@@ -25,7 +25,7 @@ export const HISTORY_PURGE_COPY = {
   cancelling: 'Cancellation requested. The purge will stop before references change if it is still safe to cancel.',
   repoName: 'Type the repository name to confirm',
   confirmHint: (name: string) => `Type ${name} to confirm this history rewrite.`,
-  noPaths: 'Enter at least one path.',
+  noPaths: 'Enter at least one path or literal secret.',
   noRefs: 'Enter at least one reference.',
   scanned: 'Commits scanned',
   rewritten: 'Commits rewritten',

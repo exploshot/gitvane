@@ -45,14 +45,14 @@ fn status_untracked_modes_match_stock_git_in_json_and_table() {
         std::fs::write(fixture.path.join(path), "new\n").unwrap();
     }
 
-    for (mode, expected_paths) in [
-        ("no", vec![TRACKED]),
-        ("normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
-        ("all", vec![TRACKED, NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO]),
-        ("false", vec![TRACKED]),
-        ("true", vec![TRACKED, UNTRACKED_DIRECTORY]),
+    for (mode, stock_mode, expected_paths) in [
+        ("no", "no", vec![TRACKED]),
+        ("normal", "normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
+        ("all", "all", vec![TRACKED, NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO]),
+        ("false", "no", vec![TRACKED]),
+        ("true", "normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
     ] {
-        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
+        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, stock_mode).unwrap();
         let stock = Command::new("git")
             .current_dir(&fixture.path)
             .args(["status", "--porcelain=v1"])
@@ -70,6 +70,7 @@ fn status_untracked_modes_match_stock_git_in_json_and_table() {
         let mut expected_paths = expected_paths;
         expected_paths.sort_unstable();
         assert_eq!(stock_paths, expected_paths, "stock git {mode}");
+        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
 
         let (exit, reply) = json_in(&fixture.path, ["status"]);
         assert_eq!(exit, 0, "gv status {mode}");

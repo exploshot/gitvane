@@ -564,6 +564,39 @@ fn hold_read_as(
     (handle, started, release)
 }
 
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn failed_ledger_write_does_not_cancel_incumbent_read() {
+    let scheduler = GitScheduler::default();
+    let first = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let (observed, cancellation) = mpsc::channel();
+    let incumbent = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .run(GitOperationKind::Read, None, Some(first), move |context| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    observed.send(context.cancellation_requested()?).unwrap();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    scheduler.fail_next_sequence_write().unwrap();
+    let newer = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(newer), |_| Ok(())).await,
+        Err(Error::Store { .. })
+    ));
+    release.send(()).unwrap();
+    assert!(!cancellation.recv_timeout(DEADLINE).unwrap());
+    incumbent.await.unwrap().unwrap();
+}
+
 async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
     let mut future = future;
     poll_fn(|context| {

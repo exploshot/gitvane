@@ -141,7 +141,7 @@ fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
 }
 
 #[test]
-fn pr_list_and_show_render_cached_fields_without_network() {
+fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     use shared_types::provider::{
         ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
     };
@@ -184,6 +184,10 @@ fn pr_list_and_show_render_cached_fields_without_network() {
         full_path: "owner/repo".to_owned(),
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut second_registration = registration.clone();
+    second_registration.remote_repository_id = "43".to_owned();
+    second_registration.display_name = "other/repo".to_owned();
+    second_registration.full_path = "other/repo".to_owned();
     let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
     assert_eq!(registered.repository.provider_account_id, registered.account.id);
     let scope = PullRequestSyncScope {
@@ -265,6 +269,14 @@ fn pr_list_and_show_render_cached_fields_without_network() {
     assert!(text.contains("Labels: bug"));
     assert!(text.contains("Fetched at: 11"));
     assert!(text.contains("Updated at: 11"));
+
+    fixture.repo.remote("secondary", "https://github.com/other/repo.git").unwrap();
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let second = runtime.block_on(sql.register_pull_request_cache(second_registration)).unwrap();
+    assert_ne!(second.repository.id, registered.repository.id);
+    drop(sql);
+    drop(runtime);
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])

@@ -6,11 +6,11 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY } from '@/constants/diff'
-import type { DiffFile } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null }>()
+const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null; target?: DiffTarget }>()
 const dependencyContext = computed<DependencyDiffContext>(() => {
-  const target = props.file.context?.target
+  const target = props.target ?? props.file.context?.target
   return {
     repoPath: props.repoPath ?? null, reviewTabId: null,
     headRevision: target?.kind === 'treeToTree' || target?.kind === 'emptyTreeToTree' ? target.newSha : null,

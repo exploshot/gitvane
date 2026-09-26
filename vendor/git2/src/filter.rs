@@ -13,6 +13,7 @@ impl Drop for FilterList {
 }
 
 impl Repository {
+    /// Apply the worktree filters configured for `path` to `blob`.
     pub fn filter_to_worktree(&self, path: &Path, blob: &Blob<'_>) -> Result<Vec<u8>, Error> {
         let path = path.into_c_string()?;
         let mut filters = FilterList(ptr::null_mut());

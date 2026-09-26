@@ -7,6 +7,7 @@ license.workspace = true
 
 [features]
 lease-test-support = []
+test-support = ["store/test-support"]
 
 [dependencies]
 agents = { workspace = true }
@@ -25,6 +26,7 @@ store = { workspace = true }
 getrandom = { workspace = true }
 
 [dev-dependencies]
+workspace-runtime = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
 store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }

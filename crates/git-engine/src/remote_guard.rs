@@ -335,10 +335,10 @@ pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {
         return Ok(refspec.to_owned());
     };
     validated_refspec_side(source, refspec)?;
-    validated_refspec_side(destination, refspec)?;
     if !destination.starts_with(REF_PREFIX) {
         return Err(fetch_destination_error(refspec));
     }
+    validated_refspec_side(destination, refspec)?;
     Ok(refspec.to_string())
 }
 

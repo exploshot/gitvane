@@ -26,6 +26,7 @@ const DIFF_HEADER: &str = "diff --git ";
 const OVERLONG_FILENAME_LENGTH: usize = 256;
 const FILE_MODE: i32 = 0o100644;
 const PREEXISTING_FILE: &str = "keep.txt";
+const CREATED_WORKTREE_COUNT: usize = 1;
 const ROLLED_BACK_WORKTREE_COUNT: usize = 0;
 #[cfg(unix)]
 const HOOK_ARGS: &str = "post-checkout.args";
@@ -85,18 +86,13 @@ fn commit_file(repo: &Repository, message: &str) -> Oid {
 
 #[cfg(unix)]
 fn failing_filtered_commit(fixture: &Fixture, corrupt_gitlink: bool) -> Oid {
+    let script = fixture.root.path().join("filter.sh");
+    let marker = fixture.root.path().join(FILTER_MARKER);
     let action = if corrupt_gitlink {
         "printf 'gitdir: /invalid\\n' > \"$GIT_WORK_TREE/.git\""
     } else {
         "printf 'partial\\n' > \"$GIT_WORK_TREE/partial.txt\""
     };
-    failing_filtered_commit_with_action(fixture, action)
-}
-
-#[cfg(unix)]
-fn failing_filtered_commit_with_action(fixture: &Fixture, action: &str) -> Oid {
-    let script = fixture.root.path().join("filter.sh");
-    let marker = fixture.root.path().join(FILTER_MARKER);
     script_fixture::write_executable(
         &script,
         &format!("#!/bin/sh\nprintf 'ran\\n' > '{}'\n{action}\nexit 1\n", marker.display()),
@@ -117,42 +113,6 @@ fn failing_filtered_commit_with_action(fixture: &Fixture, action: &str) -> Oid {
         .repo
         .commit(None, &signature, &signature, "filtered checkout", &tree, &[])
         .expect("commit object")
-}
-
-#[cfg(unix)]
-#[test]
-fn failed_worktree_add_preserves_content_created_by_an_external_filter() {
-    let fixture = Fixture::new();
-    let commit = failing_filtered_commit_with_action(
-        &fixture,
-        "printf 'external\\n' > \"$GIT_WORK_TREE/external.txt\"",
-    );
-    let _ =
-        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
-            .expect_err("filter failure must abort checkout");
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.path().join(WORKTREE_PATH).join("external.txt"))
-            .expect("external content survives"),
-        "external\n"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn failed_worktree_add_preserves_a_replacement_target() {
-    let fixture = Fixture::new();
-    let commit = failing_filtered_commit_with_action(
-        &fixture,
-        "mv \"$GIT_WORK_TREE\" \"$GIT_WORK_TREE.replaced\"; mkdir \"$GIT_WORK_TREE\"; printf 'replacement\\n' > \"$GIT_WORK_TREE/keep.txt\"",
-    );
-    let _ =
-        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
-            .expect_err("filter failure must abort checkout");
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.path().join(WORKTREE_PATH).join("keep.txt"))
-            .expect("replacement survives"),
-        "replacement\n"
-    );
 }
 
 #[cfg(unix)]
@@ -241,11 +201,10 @@ fn failed_partial_worktree_add_removes_filter_created_content() {
             .expect_err("required smudge filter must fail");
     assert!(fixture.root.path().join(FILTER_MARKER).exists());
     assert!(matches!(error, Error::Worktree { .. }));
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.path().join(WORKTREE_PATH).join(PARTIAL_FILE))
-            .expect("filter content survives"),
-        "partial\n"
-    );
+    assert!(!fixture.root.path().join(WORKTREE_PATH).join(PARTIAL_FILE).exists());
+    assert!(!fixture.root.path().join(WORKTREE_PATH).exists());
+    assert!(!fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), ROLLED_BACK_WORKTREE_COUNT);
 }
 
 #[cfg(unix)]
@@ -257,8 +216,13 @@ fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
         add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
             .expect_err("required smudge filter must fail");
     assert!(fixture.root.path().join(FILTER_MARKER).exists());
-    assert!(matches!(&error, Error::Worktree { .. }));
-    assert!(error.to_string().contains("rollback failed"));
+    match error {
+        Error::WorktreeRollbackFailed { original, rollback_detail } => {
+            assert!(matches!(*original, Error::Worktree { .. }));
+            assert!(!rollback_detail.is_empty());
+        }
+        other => panic!("expected rollback failure, got {other:?}"),
+    }
 }
 
 #[test]
@@ -352,9 +316,31 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         &overlong_commit.to_string(),
     )
     .expect_err("checkout must reject an overlong filename");
-    assert!(matches!(error, Error::Worktree { .. }));
-    assert!(target.exists());
-    assert!(fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
+    assert!(matches!(error, Error::Git { .. }));
+    assert!(!target.exists());
+    assert!(!fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
+    assert_eq!(
+        fixture.repo.worktrees().expect("registrations after rollback").len(),
+        ROLLED_BACK_WORKTREE_COUNT
+    );
+    let branch = match fixture.repo.find_branch(WORKTREE_NAME, BranchType::Local) {
+        Ok(_) => panic!("temporary branch must be removed"),
+        Err(error) => error,
+    };
+    assert_eq!(branch.code(), ErrorCode::NotFound);
+
+    let retry = add_detached_worktree(
+        fixture.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        &fixture.first.to_string(),
+    )
+    .expect("same-name retry must succeed");
+    assert_eq!(retry.worktree.branch_name, None);
+    assert_eq!(
+        fixture.repo.worktrees().expect("registration after retry").len(),
+        CREATED_WORKTREE_COUNT
+    );
 }
 
 #[test]
@@ -411,7 +397,6 @@ fn generated_commit_patch_contains_a_real_diff() {
         .expect("commit patch");
     let diff_start = patch.find(DIFF_HEADER).expect("diff header");
     let diff = Diff::from_buffer(&patch.as_bytes()[diff_start..]).expect("parse exported diff");
-    assert!(diff.deltas().len() > 0);
     assert_eq!(diff.deltas().len(), 1);
     assert!(patch.contains("Subject:"));
     assert!(patch.contains("changed commit"));

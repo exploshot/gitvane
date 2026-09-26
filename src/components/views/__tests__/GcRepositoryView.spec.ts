@@ -27,6 +27,7 @@ import { SUBMODULE_COPY } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
@@ -70,10 +71,20 @@ function mountView() {
   const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
-  return { store, wrapper }
+  return { store, wrapper, pinia }
 }
 
 describe('GcRepositoryView', () => {
+  it('opens history purge for the selected file', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })
+    await nextTick()
+    await wrapper.get('[data-ui="repo.history.purge"]').trigger('click')
+    const purge = useHistoryPurgeStore(pinia)
+    expect(purge.repoPath).toBe('/repo')
+    expect(purge.pathsText).toBe('.env')
+  })
+
   it('offers a session grant without showing conflict recovery for an ungranted repository', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
@@ -345,6 +356,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     const panel = wrapper.getComponent(GcRepositoryDiffPanel)
     expect(panel.props('comparison')).toBe(DIFF_COPY.emptyTreeToTree)
+    expect(panel.props('target')).toEqual({ kind: 'emptyTreeToTree', newSha: rootCommit.sha })
     expect(panel.props('editable')).toBe(false)
     expect(panel.props('selectable')).toBe(false)
     expect(panel.find('[data-ui="repo.diff.edit"]').exists()).toBe(false)

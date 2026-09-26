@@ -51,6 +51,7 @@ const PATHSPEC_GLOB_CHARS: [char; 4] = ['*', '?', '[', '\\'];
 const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const SKIP_INDEX_ENTRY: i32 = 1;
 
 type IndexEntryStates = BTreeMap<(Vec<u8>, u16), (Oid, u32)>;
 
@@ -223,7 +224,7 @@ pub fn stage_pathspec_with_retry(
                 } else {
                     add_option
                 };
-                stage_matching_paths(&mut index, compiled, option)?
+                stage_matching_paths(&mut index, compiled, *literal, option)?
             };
             if spec_touched.is_empty()
                 && !spec.is_empty()
@@ -250,17 +251,33 @@ pub fn stage_pathspec_with_retry(
 fn stage_matching_paths(
     index: &mut Index,
     compiled: &[u8],
+    literal: bool,
     add_option: IndexAddOption,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut spec_touched = std::collections::BTreeSet::new();
     let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-        spec_touched.insert(crate::path_identity::encode(path.as_os_str().as_bytes()));
+        let bytes = path.as_os_str().as_bytes();
+        if literal && !literal_pathspec_covers(compiled, bytes) {
+            return SKIP_INDEX_ENTRY;
+        }
+        spec_touched.insert(crate::path_identity::encode(bytes));
         0
     };
     index
         .add_all([compiled], add_option, Some(&mut record_touched))
         .map_err(|err| staging_err("index_add_all", err))?;
     Ok(spec_touched)
+}
+
+fn literal_pathspec_covers(spec: &[u8], path: &[u8]) -> bool {
+    let directory = match spec.strip_suffix(&[PATHSPEC_DIRECTORY_MARKER as u8]) {
+        Some(trimmed) => trimmed,
+        None => spec,
+    };
+    path == directory
+        || path
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.first() == Some(&(PATHSPEC_DIRECTORY_MARKER as u8)))
 }
 
 fn stage_whole_repository(

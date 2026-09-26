@@ -145,7 +145,7 @@ fn full_patch_work_does_not_grow_with_hunk_count() {
     let staging = syn::parse_file(STAGING_SOURCE).expect("parse staging source");
     for (source, name) in [
         (&diff, "selectable_diff"),
-        (&diff, "get_diff_path_with_checkpoint"),
+        (&diff, "get_diff_path_validated"),
         (&staging, "find_selection"),
     ] {
         let mut work = PatchWork::new();

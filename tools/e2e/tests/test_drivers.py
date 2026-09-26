@@ -144,6 +144,25 @@ class DriverTests(unittest.TestCase):
         self.assertIn(KEY, payload['config']['cloud-init.user-data'])
         self.assertEqual(connection.calls[1][1], OPERATION + '/wait?project=acceptance&timeout=120')
 
+    def test_incus_create_mounts_scale_sources_read_only(self):
+        responses = [
+            FakeResponse(202, {'type': 'async', 'operation': OPERATION}),
+            FakeResponse(200, {'type': 'sync', 'status_code': 200,
+                               'metadata': {'status_code': 200, 'metadata': {}}}),
+        ]
+        connection = FakeConnection(responses)
+        client = drivers.IncusClient(connection_factory=lambda: connection)
+        client.create(NAME, KEY, mounts={
+            'nixpkgs': ('/srv/nixpkgs', '/nixpkgs'),
+            'fixture': ('/srv/e2e_fixtures', '/e2e_fixtures'),
+        })
+        devices = json.loads(connection.calls[0][2])['devices']
+        self.assertEqual(len(devices), 2)
+        self.assertEqual(devices['nixpkgs']['readonly'], 'true')
+        self.assertEqual(devices['fixture']['path'], '/e2e_fixtures')
+        with self.assertRaises(drivers.DriverError):
+            client.create(NAME, KEY, mounts={'nixpkgs': ('relative/path', '/nixpkgs')})
+
     def test_incus_exec_rejects_nonzero_guest_exit(self):
         responses = [
             FakeResponse(202, {'type': 'async', 'operation': OPERATION}),
@@ -156,6 +175,17 @@ class DriverTests(unittest.TestCase):
             client.exec(NAME, ['/bin/false'])
         self.assertEqual(len(connection.calls), 2)
         self.assertEqual(json.loads(connection.calls[0][2])['command'], ['/bin/false'])
+
+    def test_incus_wait_polls_running_scale_operation_until_completion(self):
+        client = drivers.IncusClient(connection_factory=Mock())
+        client.request = Mock(side_effect=[
+            {'metadata': {'status_code': drivers.RUNNING_OPERATION_STATUS}},
+            {'metadata': {'status_code': 200, 'metadata': {'return': 0}}},
+        ])
+        result = client.wait({'type': 'async', 'operation': OPERATION},
+                             total_timeout=drivers.SCALE_EXEC_TIMEOUT_SECONDS)
+        self.assertEqual(result, {'return': 0})
+        self.assertEqual(client.request.call_count, 2)
 
     def test_incus_rejects_untrusted_operation_path(self):
         client = drivers.IncusClient(connection_factory=Mock())

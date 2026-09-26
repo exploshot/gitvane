@@ -577,6 +577,7 @@ describe('graph commit actions', () => {
     expect(writeText).toHaveBeenCalledWith(patch)
   })
 
+
   it('sends only the annotation message and surfaces engine identity failures', async () => {
     const message = 'configure repository user.name and user.email before creating an annotated tag'
     commands.createTag.mockResolvedValue({ status: 'error', error: { code: 'validation', message } })

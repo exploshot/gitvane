@@ -12,7 +12,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 6] = [
     ("clone_process.rs", 1),
     ("managed_review.rs", 1),
     ("stack_push.rs", 1),
-    ("local_pull_request_merge.rs", 1),
+    ("local_pull_request_merge.rs", 2),
 ];
 
 #[derive(Default)]

@@ -1,6 +1,6 @@
 use std::collections::{
     hash_map::{self, RandomState},
-    BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque,
+    BTreeMap, HashMap, HashSet, VecDeque,
 };
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -27,6 +27,10 @@ use crate::commit_graph::{
 };
 use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
+
+type MatchingParents = HashMap<Oid, Option<Oid>>;
+type LinearParentScan = (MatchingParents, Vec<Oid>);
+type MatchingParentRead = (MatchingParents, Vec<(Oid, Vec<Oid>)>, bool, bool);
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -171,7 +175,7 @@ pub struct PinLaneWindow<'a> {
 
 pub fn pin_requires_reserved_lane<F>(
     repo: &Repository,
-    tips: &[Oid],
+    _tips: &[Oid],
     first: Oid,
     pin: Oid,
     window: PinLaneWindow<'_>,
@@ -186,56 +190,21 @@ where
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
     let page_oids = &page_oids[..page_oids.len().min(walk_limit)];
-    let page_set: HashSet<_> = page_oids.iter().copied().collect();
-    let boundary = page_oids.get(page_limit).copied();
-    let mut queue = BinaryHeap::new();
-    let mut known = HashSet::new();
-    let mut loaded = 0;
-    for oid in tips.iter().copied().chain([first, pin]) {
-        if page_set.contains(&oid) && known.insert(oid) {
-            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            let parents = pin_commit_parents(&commit)?;
-            visit(loaded)?;
-            loaded += 1;
-            queue.push((commit.time().seconds(), oid, parents));
-        }
-    }
     let mut first_parent = Some(first);
-    let mut pin_seen = false;
-    let mut yielded = 0;
-    while yielded < walk_limit {
-        let Some((_, oid, parents)) = queue.pop() else { break };
-        if boundary == Some(oid) {
-            continue;
-        }
-        yielded += 1;
-        if oid == pin {
-            pin_seen = true;
-            if first_parent == Some(pin) {
-                return Ok(false);
-            }
+    let mut reserved = false;
+    for (index, oid) in page_oids.iter().copied().enumerate() {
+        visit(index)?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let parents = pin_commit_parents(&commit)?;
+        if oid == pin && first_parent != Some(pin) {
+            reserved = true;
+            break;
         }
         if first_parent == Some(oid) {
             first_parent = parents.first().copied();
         }
-        if yielded == walk_limit {
-            break;
-        }
-        for parent in parents {
-            if page_set.contains(&parent) && known.insert(parent) {
-                let parent_commit =
-                    repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
-                let parent_parents = pin_commit_parents(&parent_commit)?;
-                visit(loaded)?;
-                loaded += 1;
-                queue.push((parent_commit.time().seconds(), parent, parent_parents));
-            }
-        }
     }
-    if pin_seen || boundary == Some(pin) {
-        return Ok(first_parent != Some(pin));
-    }
-    Ok(false)
+    Ok(reserved)
 }
 
 fn pin_commit_parents(commit: &Commit<'_>) -> Result<Vec<Oid>, Error> {
@@ -1046,11 +1015,16 @@ fn visible_graph_parents_batch(
         if let [parent] = row.as_slice() {
             let oid = crate::validation::validated_oid(parent)?;
             let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
-            let selected = exact_graph_parent(repo, oid, hidden_refs, filter, deadline)?;
+            let selected = exact_graph_parent(repo, oid, hidden_refs, &[], filter, deadline)?;
             return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
         }
     }
-    let parents = parent_rows.iter().flatten().cloned().collect::<Vec<_>>();
+    let mut parents = Vec::new();
+    for parent in parent_rows.iter().flatten() {
+        if !parents.contains(parent) {
+            parents.push(parent.clone());
+        }
+    }
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
@@ -1081,7 +1055,7 @@ fn first_matching_graph_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-) -> Result<HashMap<Oid, Option<Oid>>, Error> {
+) -> Result<MatchingParents, Error> {
     let mut seen = HashSet::new();
     let roots = roots.iter().copied().filter(|root| seen.insert(*root)).collect::<Vec<_>>();
     if roots.len() > MAX_GRAPH_PARENT_RECORDS {
@@ -1108,7 +1082,7 @@ fn first_matching_linear_parents(
     repo: &Repository,
     roots: &[Oid],
     filter: &LogFilter,
-) -> Result<(HashMap<Oid, Option<Oid>>, Vec<Oid>), Error> {
+) -> Result<LinearParentScan, Error> {
     let mut active = roots.iter().map(|root| (*root, *root)).collect::<HashMap<_, _>>();
     let mut selected = HashMap::new();
     let mut merged = Vec::new();
@@ -1257,7 +1231,7 @@ fn first_matching_merged_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-) -> Result<HashMap<Oid, Option<Oid>>, Error> {
+) -> Result<MatchingParents, Error> {
     let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
     let options = [
         WALK_RECORD_FORMAT.to_owned(),
@@ -1282,16 +1256,10 @@ fn first_matching_merged_parents(
             let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
             matching_result?;
             ancestry_result?;
-            for root in uncertain {
+            for (root, cutoffs) in uncertain {
                 selected.insert(
                     root,
-                    exact_graph_parent(
-                        repo,
-                        root,
-                        hidden_refs,
-                        filter,
-                        Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,
-                    )?,
+                    exact_graph_parent(repo, root, hidden_refs, &cutoffs, filter, deadline)?,
                 );
             }
             Ok(selected)
@@ -1310,6 +1278,7 @@ fn exact_graph_parent(
     repo: &Repository,
     root: Oid,
     hidden_refs: &[String],
+    cutoffs: &[Oid],
     filter: &LogFilter,
     deadline: Instant,
 ) -> Result<Option<Oid>, Error> {
@@ -1319,7 +1288,9 @@ fn exact_graph_parent(
         TOPO_ORDER_OPTION.to_owned(),
         format!("--max-count={FIRST_FILTERED_PARENT_COUNT}"),
     ];
-    let command = git_rev_list_command(repo, &options, &[root.to_string()], hidden_refs, filter)?;
+    let exclusions =
+        hidden_refs.iter().cloned().chain(cutoffs.iter().map(Oid::to_string)).collect::<Vec<_>>();
+    let command = git_rev_list_command(repo, &options, &[root.to_string()], &exclusions, filter)?;
     let mut stream = GitLogStream::spawn(command)?;
     let mut line = Vec::new();
     let result = stream.read_line_before(&mut line, deadline);
@@ -1347,7 +1318,7 @@ fn read_matching_graph_parents(
     ancestry: &mut GitLogStream,
     roots: &[Oid],
     deadline: Instant,
-) -> Result<(HashMap<Oid, Option<Oid>>, Vec<Oid>, bool, bool), Error> {
+) -> Result<MatchingParentRead, Error> {
     let mut selected = HashMap::new();
     let mut resolved = HashMap::new();
     let mut candidates = HashMap::<Oid, Oid>::new();
@@ -1468,68 +1439,68 @@ fn read_matching_graph_parents(
     if ancestry_done && next_match.is_some() {
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
-    let mut owners = HashMap::<Oid, Option<Oid>>::new();
-    for root in roots {
-        owners
-            .entry(*root)
-            .and_modify(|owner| {
-                if *owner != Some(*root) {
-                    *owner = None;
-                }
-            })
-            .or_insert(Some(*root));
+    if !roots.iter().any(|root| uncertain.contains(root)) {
+        return Ok((selected, Vec::new(), next_match.is_none(), ancestry_done));
     }
-    for (index, oid) in record_order.iter().enumerate() {
+    let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
+    for (index, oid) in record_order.iter().rev().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
-        let Some(owner) = owners.get(oid).copied() else {
-            continue;
-        };
-        let (parents, _) =
+        let (parents, matched) =
             records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        for parent in parents {
-            owners
-                .entry(*parent)
-                .and_modify(|existing| {
-                    if *existing != owner {
-                        *existing = None;
-                    }
-                })
-                .or_insert(owner);
-        }
-    }
-    let mut uncertain_roots = Vec::new();
-    for root in roots.iter().filter(|root| uncertain.contains(root)) {
-        let mut pending = vec![*root];
-        let mut visited = HashSet::new();
-        let mut needs_exact = false;
-        while let Some(oid) = pending.pop() {
-            if !visited.insert(oid) {
-                continue;
-            }
-            if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-                && Instant::now() >= deadline
-            {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
-            }
-            match records.get(&oid) {
-                Some((_, true)) => {
-                    if owners.get(&oid) == Some(&None) {
-                        needs_exact = true;
+        let unique = if *matched {
+            Some(*oid)
+        } else {
+            let mut unique = None;
+            for parent in parents {
+                let Some(Some(candidate)) = unique_matches.get(parent) else {
+                    unique = None;
+                    break;
+                };
+                match unique {
+                    None => unique = Some(*candidate),
+                    Some(current) if current == *candidate => {}
+                    Some(_) => {
+                        unique = None;
                         break;
                     }
                 }
-                Some((parents, false)) => pending.extend(parents.iter().copied()),
-                None => {
-                    needs_exact = true;
-                    break;
-                }
+            }
+            unique
+        };
+        unique_matches.insert(*oid, unique);
+    }
+    let mut uncertain_roots = Vec::new();
+    for root in roots.iter().filter(|root| uncertain.contains(root)) {
+        let (parents, _) =
+            records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
+        let mut cutoffs = Vec::new();
+        for parent in parents {
+            if resolved.get(parent) == Some(&None) {
+                cutoffs.push(*parent);
+                continue;
+            }
+            let Some(Some(candidate)) = unique_matches.get(parent) else {
+                continue;
+            };
+            if parents.iter().any(|other| {
+                other != parent
+                    && resolved.get(other).copied().flatten().is_some_and(|winner| {
+                        winner != *candidate
+                            && graph_record_reaches(
+                                winner,
+                                *candidate,
+                                &records,
+                                &mut relations,
+                                &mut relation_visits,
+                            ) == Some(true)
+                    })
+            }) {
+                cutoffs.push(*parent);
             }
         }
-        if needs_exact {
-            uncertain_roots.push(*root);
-        }
+        uncertain_roots.push((*root, cutoffs));
     }
     Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))
 }
@@ -2192,6 +2163,7 @@ impl<'a> DatedScan<'a> {
             .iter()
             .map(|oid| crate::validation::validated_oid(oid))
             .collect::<Result<Vec<_>, _>>()?;
+        let frontier_members = frontier.iter().copied().collect::<HashSet<_>>();
         let mut children: HashMap<Oid, Vec<Oid>> = HashMap::new();
         for (oid, _, parents) in &self.popped {
             for parent in parents {
@@ -2213,7 +2185,7 @@ impl<'a> DatedScan<'a> {
             .seen
             .into_iter()
             .chain(self.popped.iter().map(|(oid, time, _)| (*oid, *time)))
-            .filter(|(oid, _)| !descendants.contains(oid))
+            .filter(|(oid, _)| frontier_members.contains(oid) || !descendants.contains(oid))
             .collect::<Vec<_>>();
         let mut roots = self.roots;
         let mut root_cache = roots
@@ -2822,6 +2794,9 @@ impl GraphPageStore {
     }
 
     pub fn detached_desktop_graph_store(&self, request: &GraphPageRequest) -> Result<Self, Error> {
+        if self.portable {
+            return Self::new_portable(self.limits.clone());
+        }
         let mut worker = Self::new(self.limits.clone())?;
         if let Some(cursor) = &request.cursor {
             let session = self.desktop_sessions.get(&cursor.snapshot_id).ok_or_else(|| {
@@ -2863,6 +2838,9 @@ impl GraphPageStore {
         request: &GraphPageRequest,
         page: &GraphPage,
     ) -> Result<(), Error> {
+        if self.portable {
+            return Ok(());
+        }
         let worker_session = worker
             .desktop_sessions
             .remove(&page.snapshot_id)
@@ -2931,6 +2909,30 @@ impl GraphPageStore {
         Ok(())
     }
 
+    fn portable_graph_page<F>(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        mut checkpoint: F,
+    ) -> Result<GraphPage, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if request.cursor.is_some() {
+            checkpoint()?;
+            return self.page(repo_path, request);
+        }
+        let session = GraphPageSession::capture_for_page_pinned(
+            repo_path,
+            self.limits.clone(),
+            request.limit,
+            request.seed_filter.as_ref(),
+            request.pinned_sha.as_deref(),
+            checkpoint,
+        )?;
+        self.insert(session, request.limit)
+    }
+
     pub fn desktop_graph_page<F>(
         &mut self,
         repo_path: &str,
@@ -2942,7 +2944,7 @@ impl GraphPageStore {
     {
         self.validate_limit(request.limit)?;
         if self.portable {
-            return Err(invalid("desktop graph requires retained cursors"));
+            return self.portable_graph_page(repo_path, request, checkpoint);
         }
         checkpoint()?;
         let now = Instant::now();

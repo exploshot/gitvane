@@ -668,32 +668,15 @@ fn branchy_log_pages_follow_git_skip_order_and_text() {
             let nodes = page["nodes"].as_array().unwrap();
             assert_eq!(nodes.len(), 1);
             actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
-            let stock = Command::new("git")
-                .arg("-C")
-                .arg(&fixture.path)
-                .args(["log", "--no-decorate"])
-                .args(&flags)
-                .arg("--max-count=1")
-                .arg(format!("--skip={}", actual.len() - 1))
-                .output()
-                .unwrap();
-            assert!(stock.status.success());
-            let expected_text = String::from_utf8(stock.stdout).unwrap();
-            assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
-            text.push_str(&rendered[..expected_text.len()]);
-            cursor = page["nextCursor"].as_object().map(|value| {
-                format!(
-                    "{}:{}",
-                    value["snapshotId"].as_str().unwrap(),
-                    value["position"].as_str().unwrap()
-                )
-            });
+            cursor = next_cursor(page);
+            text.push_str(&page_text(&rendered, cursor.as_deref()));
             if cursor.is_none() {
                 break;
             }
         }
         assert_eq!(actual, expected);
         assert!(!text.is_empty());
+        assert_eq!(text, stock_log_text(&fixture.path, &flags), "{flags:?}");
     }
 }
 
@@ -1512,33 +1495,12 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
         let page = &reply["result"]["data"];
         let nodes = page["nodes"].as_array().unwrap();
         assert!(!nodes.is_empty());
-        let skip = format!("--skip={}", actual.len());
         actual.extend(nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()));
         pages += 1;
         assert!(pages <= LANE_COMMITS);
         assert_eq!(actual, expected[..actual.len()], "page {pages}");
-        let count = format!("--max-count={}", nodes.len());
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
-            .args(["log", "--no-decorate"])
-            .args(flags)
-            .args([count.as_str(), skip.as_str()])
-            .args(selection)
-            .output()
-            .unwrap();
-        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
-        let expected_text = String::from_utf8(stock.stdout).unwrap();
         cursor = next_cursor(page);
-        assert!(
-            matches_stock_page_bytes(
-                rendered.as_bytes(),
-                expected_text.as_bytes(),
-                cursor.as_deref()
-            ),
-            "{rendered:?} vs {expected_text:?} with {cursor:?}"
-        );
-        text.push_str(&rendered[..expected_text.len()]);
+        text.push_str(&page_text(&rendered, cursor.as_deref()));
         if cursor.is_none() {
             break;
         }
@@ -1546,6 +1508,9 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
     assert_eq!(actual, expected);
     assert!(pages >= MIN_LANE_PAGES);
     assert!(!text.is_empty());
+    let mut stock_args = flags.to_vec();
+    stock_args.extend(selection);
+    assert_eq!(text, stock_log_text(&fixture.path, &stock_args));
 }
 
 #[test]
@@ -1557,6 +1522,7 @@ fn graph_log_with_until_resumes_and_matches_git() {
         git_log_shas(&fixture.path, &["--topo-order", LANE_UNTIL, lanes.branch.as_str()]);
     assert!(expected.len() > 1);
     let mut actual = Vec::new();
+    let mut text = String::new();
     let mut cursor = None;
     loop {
         let mut page_args = args.to_vec();
@@ -1569,25 +1535,38 @@ fn graph_log_with_until_resumes_and_matches_git() {
         let page = &reply["result"]["data"];
         let nodes = page["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), 1);
-        let skip = format!("--skip={}", actual.len());
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
-            .args(["log", "--no-decorate", "--graph", LANE_UNTIL, "--max-count=1"])
-            .arg(&skip)
-            .arg(lanes.branch.as_str())
-            .output()
-            .unwrap();
-        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
         let rendered = gv_in(&fixture.path, &page_args);
         assert!(rendered.status.success(), "{}", String::from_utf8_lossy(&rendered.stderr));
-        assert!(rendered.stdout.starts_with(&stock.stdout));
         actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
         assert_eq!(actual, expected[..actual.len()]);
         cursor = next_cursor(page);
+        text.push_str(&page_text(&String::from_utf8(rendered.stdout).unwrap(), cursor.as_deref()));
         if cursor.is_none() {
             break;
         }
     }
     assert_eq!(actual, expected);
+    assert_eq!(
+        text,
+        stock_log_text(&fixture.path, &["--graph", LANE_UNTIL, lanes.branch.as_str()])
+    );
+}
+
+fn page_text(rendered: &str, cursor: Option<&str>) -> String {
+    let trailer = cursor.map(|cursor| format!("next {cursor}\n")).unwrap_or_default();
+    let text = rendered.strip_suffix(trailer.as_str()).unwrap();
+    assert!(matches_stock_page_bytes(rendered.as_bytes(), text.as_bytes(), cursor));
+    text.to_owned()
+}
+
+fn stock_log_text(directory: &Path, args: &[&str]) -> String {
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["log", "--no-decorate"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    String::from_utf8(stock.stdout).unwrap()
 }

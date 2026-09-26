@@ -728,7 +728,14 @@ async fn raster_normalization_removes_trailing_payload_and_enforces_dimensions_a
 
 #[tokio::test]
 async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
-    let replies = (0..257).map(|_| Reply::json(200, metadata_with_icon())).collect();
+    let evicting: Vec<String> = (0..256).map(|index| format!("NGG-{}", index + 1000)).collect();
+    assert_eq!(evicting.len(), 256);
+    let mut replies = vec![Reply::json(200, metadata_with_icon())];
+    replies.extend(evicting.iter().map(|issue_id| {
+        let mut value = metadata_with_icon();
+        value["idReadable"] = json!(issue_id);
+        Reply::json(200, value)
+    }));
     let server = Server::new(replies);
     let assets = Arc::new(TrackerAssets::default());
     let client = server.client(true).with_assets(Arc::clone(&assets)).unwrap();
@@ -751,9 +758,9 @@ async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
         .with_assets(assets)
         .unwrap();
     assert!(other.asset("NGG-303", &id).await.is_err());
-    for _ in 1..257 {
+    for issue_id in &evicting {
         assert!(matches!(
-            client.issue_preview("NGG-303").await.unwrap(),
+            client.issue_preview(issue_id).await.unwrap(),
             TrackerIssueOutcome::Found { .. }
         ));
     }

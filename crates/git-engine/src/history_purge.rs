@@ -186,10 +186,12 @@ fn purge_history_inner(
         .as_secs();
     let timestamp_unix_seconds =
         i64::try_from(timestamp).map_err(|error| refused(error.to_string()))?;
+    let mut recorded_request = request.clone();
+    recorded_request.replace_text.clear();
     let manifest = PurgeManifest {
         purge_id: id,
         refs: refs_updated.clone(),
-        request: request.clone(),
+        request: recorded_request,
         timestamp_unix_seconds,
         signed_commit_count: rewrite.unsigned,
     };
@@ -490,15 +492,16 @@ fn history_contains_purge(
                     || blob_contains_secret(repo, target, request, regexes, &mut blob_cache)?);
             }
             Some(ObjectType::Tree) => {
-                return tree_contains(
-                    repo,
-                    target,
-                    b"",
-                    request,
-                    regexes,
-                    &mut HashMap::new(),
-                    &mut HashMap::new(),
-                );
+                return Ok(tree_contains_oid(repo, target, purged_blobs, &mut HashMap::new())?
+                    || tree_contains(
+                        repo,
+                        target,
+                        b"",
+                        request,
+                        regexes,
+                        &mut HashMap::new(),
+                        &mut HashMap::new(),
+                    )?);
             }
             Some(ObjectType::Commit) => break,
             _ => return Err(refused("unsupported ref target")),
@@ -508,18 +511,21 @@ fn history_contains_purge(
     walk.push(target).map_err(|error| git_err(OPERATION, error))?;
     let mut tree_cache = HashMap::new();
     let mut blob_cache = HashMap::new();
+    let mut oid_cache = HashMap::new();
     for item in walk {
         let oid = item.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-        if tree_contains(
-            repo,
-            commit.tree_id(),
-            b"",
-            request,
-            regexes,
-            &mut tree_cache,
-            &mut blob_cache,
-        )? {
+        if tree_contains_oid(repo, commit.tree_id(), purged_blobs, &mut oid_cache)?
+            || tree_contains(
+                repo,
+                commit.tree_id(),
+                b"",
+                request,
+                regexes,
+                &mut tree_cache,
+                &mut blob_cache,
+            )?
+        {
             return Ok(true);
         }
     }
@@ -528,6 +534,15 @@ fn history_contains_purge(
 
 fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<HashSet<Oid>, Error> {
     let mut blobs = HashSet::new();
+    let mut old_blobs = HashSet::new();
+    let mut new_blobs = HashSet::new();
+    for change in &manifest.refs {
+        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let new = Oid::from_str(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
+        collect_history_blobs(repo, old, &mut old_blobs)?;
+        collect_history_blobs(repo, new, &mut new_blobs)?;
+    }
+    blobs.extend(old_blobs.difference(&new_blobs).copied());
     if manifest.request.paths.is_empty() {
         return Ok(blobs);
     }
@@ -553,6 +568,78 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
         )?;
     }
     Ok(blobs)
+}
+
+fn collect_history_blobs(
+    repo: &Repository,
+    oid: Oid,
+    blobs: &mut HashSet<Oid>,
+) -> Result<(), Error> {
+    let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
+    match object.kind() {
+        Some(ObjectType::Blob) => {
+            blobs.insert(oid);
+        }
+        Some(ObjectType::Tree) => collect_tree_blobs(repo, oid, blobs)?,
+        Some(ObjectType::Tag) => {
+            let target = repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
+            collect_history_blobs(repo, target, blobs)?;
+        }
+        Some(ObjectType::Commit) => {
+            let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+            walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
+            let mut trees = HashSet::new();
+            for item in walk {
+                let commit = repo
+                    .find_commit(item.map_err(|error| git_err(OPERATION, error))?)
+                    .map_err(|error| git_err(OPERATION, error))?;
+                if trees.insert(commit.tree_id()) {
+                    collect_tree_blobs(repo, commit.tree_id(), blobs)?;
+                }
+            }
+        }
+        _ => return Err(refused("unsupported ref target")),
+    }
+    Ok(())
+}
+
+fn collect_tree_blobs(repo: &Repository, oid: Oid, blobs: &mut HashSet<Oid>) -> Result<(), Error> {
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        match entry.kind() {
+            Some(ObjectType::Blob) => {
+                blobs.insert(entry.id());
+            }
+            Some(ObjectType::Tree) => collect_tree_blobs(repo, entry.id(), blobs)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn tree_contains_oid(
+    repo: &Repository,
+    oid: Oid,
+    blobs: &HashSet<Oid>,
+    cache: &mut HashMap<Oid, bool>,
+) -> Result<bool, Error> {
+    if let Some(found) = cache.get(&oid) {
+        return Ok(*found);
+    }
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        let found = match entry.kind() {
+            Some(ObjectType::Blob) => blobs.contains(&entry.id()),
+            Some(ObjectType::Tree) => tree_contains_oid(repo, entry.id(), blobs, cache)?,
+            _ => false,
+        };
+        if found {
+            cache.insert(oid, true);
+            return Ok(true);
+        }
+    }
+    cache.insert(oid, false);
+    Ok(false)
 }
 
 fn collect_purged_path_blobs(
@@ -604,20 +691,31 @@ fn reflogs_requiring_expiry(
         if name == "refs/stash" {
             continue;
         }
-        let changed = manifest.refs.iter().any(|change| change.ref_name == name);
-        let reflog = repo.reflog(name).map_err(|error| git_err(OPERATION, error))?;
-        let mut affected = changed;
-        for entry in reflog.iter() {
-            for oid in [entry.id_old(), entry.id_new()] {
-                if oid != Oid::ZERO_SHA1
-                    && history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)?
-                {
-                    affected = true;
+        let reflog = match repo.reflog(name) {
+            Ok(reflog) => Some(reflog),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if let Some(reflog) = reflog {
+            let mut affected = manifest.refs.iter().any(|change| change.ref_name == name);
+            for entry in reflog.iter() {
+                for oid in [entry.id_old(), entry.id_new()] {
+                    if oid != Oid::ZERO_SHA1
+                        && history_contains_purge(
+                            repo,
+                            oid,
+                            &manifest.request,
+                            &regexes,
+                            purged_blobs,
+                        )?
+                    {
+                        affected = true;
+                    }
                 }
             }
-        }
-        if affected {
-            names.push(name.to_owned());
+            if affected {
+                names.push(name.to_owned());
+            }
         }
     }
     Ok(names)
@@ -933,8 +1031,11 @@ impl Rewrite<'_> {
         let tree = self.tree(commit.tree_id(), b"")?;
         let mut parents = Vec::new();
         for original in commit.parent_ids() {
-            if let Some(mapped) = self.commit(original)? {
-                parents.push(mapped);
+            let mapped = self.commits.get(&original).ok_or_else(|| {
+                refused(format!("parent {original} is absent from the rewrite walk"))
+            })?;
+            if let Some(mapped) = mapped {
+                parents.push(*mapped);
             }
         }
         let original_parents: Vec<Oid> = commit.parent_ids().collect();

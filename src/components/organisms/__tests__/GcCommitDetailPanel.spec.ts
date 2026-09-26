@@ -244,6 +244,7 @@ describe('GcCommitDetailPanel', () => {
     expect(preview.exists()).toBe(true)
     expect(preview.props('path')).toBe(SECOND_PATH)
     expect(preview.props('file')).toEqual(secondFile)
+    expect(preview.props('target')).toEqual({ kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha })
     expect(rows[1]!.props('selected')).toBe(true)
     expect(rows[0]!.props('selected')).toBe(false)
   })

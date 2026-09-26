@@ -1811,6 +1811,19 @@ static int update_ref(
 	return 0;
 }
 
+static bool excluded_by_negative_refspec(const git_remote *remote, const char *refname)
+{
+	git_refspec *spec;
+	size_t i;
+
+	git_vector_foreach(&remote->active_refspecs, i, spec) {
+		if (!spec->push && git_refspec_src_matches_negative(spec, refname))
+			return true;
+	}
+
+	return false;
+}
+
 static int update_one_tip(
 	git_vector *update_heads,
 	git_remote *remote,
@@ -1839,7 +1852,8 @@ static int update_one_tip(
 	if ((error = git_reference_name_is_valid(&valid, head->name)) < 0)
 		goto done;
 
-	if (!valid)
+	if (!valid || git_refspec_is_negative(spec) ||
+	    excluded_by_negative_refspec(remote, head->name))
 		goto done;
 
 	/* If we have a tag, see if the auto-follow rules say to update it */
@@ -2030,7 +2044,7 @@ static int next_head(const git_remote *remote, git_vector *refs,
 		if (git_reference_name_is_valid(&valid, head->name) < 0)
 			return -1;
 
-		if (!valid)
+		if (!valid || excluded_by_negative_refspec(remote, head->name))
 			continue;
 
 		for (; j < active->length; j++) {

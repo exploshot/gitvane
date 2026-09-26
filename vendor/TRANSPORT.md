@@ -13,6 +13,9 @@ remains scheme, host and port; no exception accepting same-host ports is taken.
 NGG-145: certificate, ref-update and push-status callbacks reject malformed UTF-8
 without dependency panics. The certificate callback preserves normal TLS validation.
 NGG-146: external TLS integration tests exercise the actual patched transport.
+NGG-807: fetch tip updates, FETCH_HEAD and opportunistic updates skip heads a
+negative refspec excludes, as git does. `RemoteHead::name_bytes` exposes names
+without the UTF-8 panic in `RemoteHead::name`.
 
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these patches only

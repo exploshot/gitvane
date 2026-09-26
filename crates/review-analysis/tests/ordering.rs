@@ -717,13 +717,16 @@ fn rust_macro_definition_with_later_opening_delimiter_does_not_declare_external_
         assert!(import_sources(&analysis, "src/lib.rs").is_empty(), "{definition}");
         let nested = file_node(&analysis, "src/nested.rs");
         let root = file_node(&analysis, "src/lib.rs");
-        assert!(
-            analysis.relations.iter().all(|relation| {
-                !((relation.from_node_id == nested && relation.to_node_id == root)
-                    || (relation.from_node_id == root && relation.to_node_id == nested))
-            }),
-            "{definition}"
-        );
+        let pair_kinds = analysis
+            .relations
+            .iter()
+            .filter(|relation| {
+                (relation.from_node_id == nested && relation.to_node_id == root)
+                    || (relation.from_node_id == root && relation.to_node_id == nested)
+            })
+            .map(|relation| relation.kind)
+            .collect::<Vec<_>>();
+        assert_eq!(pair_kinds, vec![ReviewRelationKind::SiblingPath], "{definition}");
     }
 }
 

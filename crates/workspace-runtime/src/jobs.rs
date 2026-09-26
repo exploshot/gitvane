@@ -296,6 +296,17 @@ impl GitScheduler {
         Ok(lock(&self.inner.state)?.latest_sequences.len())
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_sequence_write(&self) -> Result<(), Error> {
+        let mut state = lock(&self.inner.state)?;
+        state
+            .sequence_ledger
+            .as_mut()
+            .ok_or_else(|| invalid("job sequence ledger is missing"))?
+            .fail_next_write();
+        Ok(())
+    }
+
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
         validate_job(job)?;
         lock(&self.inner.state)?.records.get(job).cloned().ok_or_else(|| Error::JobNotFound {
@@ -518,15 +529,6 @@ impl GitScheduler {
             if ledger.get(&job.query_key)?.is_some_and(|sequence| sequence >= job.sequence) {
                 return Err(invalid("job sequence must increase"));
             }
-            for (id, old) in &state.records {
-                if id.query_key == job.query_key {
-                    request_cancellation(
-                        old,
-                        JobCancellationReason::SupersededByNewerRequest,
-                        RunningMutationPolicy::Leave,
-                    )?;
-                }
-            }
         }
         let removable = if state.records.len() >= self.inner.limits.records {
             let mut removable = None;
@@ -551,6 +553,15 @@ impl GitScheduler {
                 .as_mut()
                 .ok_or_else(|| invalid("job sequence ledger is missing"))?
                 .put(&job.query_key, job.sequence)?;
+            for (id, old) in &state.records {
+                if id.query_key == job.query_key {
+                    request_cancellation(
+                        old,
+                        JobCancellationReason::SupersededByNewerRequest,
+                        RunningMutationPolicy::Leave,
+                    )?;
+                }
+            }
         }
         if let Some(index) = removable {
             let id = state
@@ -581,10 +592,8 @@ impl GitScheduler {
             }),
         });
         state.order.push_back(job.clone());
-        if explicit {
-            if state.latest_sequences.insert(job.query_key.clone()) {
-                state.sequence_order.push_back(job.query_key.clone());
-            }
+        if explicit && state.latest_sequences.insert(job.query_key.clone()) {
+            state.sequence_order.push_back(job.query_key.clone());
         }
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);

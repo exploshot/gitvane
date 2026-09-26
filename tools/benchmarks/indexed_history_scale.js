@@ -15,6 +15,7 @@
   const seekToleranceRows = 100
   const frame = () => new Promise(requestAnimationFrame)
   const results = { userAgent: navigator.userAgent, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, runs: [] }
+  const opening = { kind: 'idle' }
 
   async function waitForIndex(path) {
     const started = performance.now()
@@ -34,6 +35,18 @@
 
   window.gitvaneScaleBenchmark = {
     results,
+    startOpen(path, profile) {
+      if (opening.kind !== 'idle') throw Error('History benchmark already started')
+      opening.kind = 'pending'
+      this.open(path, profile).then(
+        result => Object.assign(opening, result),
+        error => Object.assign(opening, { kind: 'failed', error: String(error) }),
+      )
+      return { kind: opening.kind }
+    },
+    openStatus() {
+      return { ...opening }
+    },
     async open(path, profile) {
       if (typeof path !== 'string' || !path || typeof profile !== 'string' || !profile) {
         throw Error('A repository path and build profile are required')
@@ -66,7 +79,7 @@
       while (performance.now() - started < seekBudgetMs) {
         await frame()
         if (!document.hasFocus() || document.visibilityState !== 'visible') throw Error('History viewport lost focus or visibility during the seek')
-        const rendered = [...container.querySelectorAll('[data-index-row][data-commit-sha]')]
+        const rendered = [...container.querySelectorAll('[data-index-row][data-index-commit-sha]')]
         const reached = rendered.some(row => Math.abs(Number(row.getAttribute('data-index-row')) - target) <= seekToleranceRows)
         if (!reached) continue
         const milliseconds = performance.now() - started

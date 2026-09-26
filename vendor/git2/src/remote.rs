@@ -551,6 +551,11 @@ impl<'remote> RemoteHead<'remote> {
         str::from_utf8(b).unwrap()
     }
 
+    /// Advertised reference name bytes, absent when libgit2 reports none.
+    pub fn name_bytes(&self) -> Option<&[u8]> {
+        unsafe { crate::opt_bytes(self, (*self.raw).name) }
+    }
+
     pub fn symref_target(&self) -> Option<&str> {
         let b = unsafe { crate::opt_bytes(self, (*self.raw).symref_target) };
         b.map(|b| str::from_utf8(b).unwrap())

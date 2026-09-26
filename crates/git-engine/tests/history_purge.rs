@@ -1,5 +1,7 @@
 use std::{fs, path::Path, process::Command};
 
+use git2::{ObjectType, Repository};
+
 use git_engine::history_purge::{
     finalize_history_purge, purge_history, purge_history_with_checkpoint,
     purge_history_with_visit_observer, undo_history_purge,
@@ -11,6 +13,58 @@ fn git(path: &Path, args: &[&str]) -> String {
     let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+const DEEP_LINEAR_HISTORY: usize = 8_192;
+const DEEP_PURGE_STACK_BYTES: &str = "262144";
+
+#[test]
+fn deep_linear_history_rewrites_without_recursive_parent_calls() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "deep_linear_history_worker", "--nocapture"])
+        .env("GV_DEEP_PURGE_WORKER", "1")
+        .env("RUST_MIN_STACK", DEEP_PURGE_STACK_BYTES)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn deep_linear_history_worker() {
+    if std::env::var("GV_DEEP_PURGE_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let tree = repo.treebuilder(None).unwrap().write().unwrap();
+    let odb = repo.odb().unwrap();
+    let mut parent = None;
+    for index in 0..DEEP_LINEAR_HISTORY {
+        let parent_line = parent.map_or(String::new(), |oid| format!("parent {oid}\n"));
+        let raw = format!(
+            "tree {tree}\n{parent_line}author Fixture <fixture@example.test> {index} +0000\ncommitter Fixture <fixture@example.test> {index} +0000\n\ncommit {index}\n"
+        );
+        parent = Some(odb.write(ObjectType::Commit, raw.as_bytes()).unwrap());
+    }
+    let tip = parent.unwrap();
+    repo.reference("refs/heads/main", tip, true, "fixture").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"absent".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: true,
+        add_to_gitignore: false,
+    };
+    let report = purge_history(directory.path(), &request).unwrap();
+    assert_eq!(report.commits_scanned, DEEP_LINEAR_HISTORY);
+    assert_eq!(report.commits_rewritten, 0);
 }
 
 #[test]
@@ -82,6 +136,36 @@ fn dry_run_and_cancel_leave_refs_unchanged_and_literal_redaction_removes_secret(
     assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
     let report = purge_history(path, &request).unwrap();
     assert_eq!(report.blobs_redacted, 1);
+    assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
+}
+
+#[test]
+fn saved_manifest_omits_literal_and_regex_secret_patterns() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("kept.txt"), b"token=abc123").unwrap();
+    git(path, &["add", "kept.txt"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let request = PurgeRequest {
+        paths: Vec::new(),
+        refs: RefScope::All,
+        replace_text: vec![
+            SecretPattern::Literal { bytes: b"abc123".to_vec() },
+            SecretPattern::Regex { pattern: b"abc[0-9]+".to_vec() },
+        ],
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+    };
+
+    let report = purge_history(path, &request).unwrap();
+    let manifest_path = path.join(".git/gitvane/purges").join(format!("{}.json", report.purge_id));
+    let manifest: shared_types::history_purge::PurgeManifest =
+        serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();
+    assert!(manifest.request.replace_text.is_empty());
     assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
 }
 

@@ -269,8 +269,8 @@ fn non_fresh_or_failed_evidence_never_becomes_clear() {
 
 #[test]
 fn npm_osv_boundaries_include_prereleases_and_ignore_build_metadata() {
-    let manifest = br#"{"dependencies":{"example":"*"}}"#;
-    let lock = br#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"example":"*"}},"node_modules/example":{"version":"1.0.0-beta.2+build","resolved":"https://registry.npmjs.org/example/-/example-1.0.0.tgz"}}}"#;
+    let manifest = br#"{"dependencies":{"example":"^1.0.0-beta.1"}}"#;
+    let lock = br#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"example":"^1.0.0-beta.1"}},"node_modules/example":{"version":"1.0.0-beta.2+build","resolved":"https://registry.npmjs.org/example/-/example-1.0.0.tgz"}}}"#;
     let registry =
         RegistryContext { default: RegistryProvenance::PublicNpm, ..RegistryContext::default() };
     let rows = parse_manifest(

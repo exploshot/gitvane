@@ -133,6 +133,10 @@ fn single_path_diff_resolves_from_the_invocation_directory() {
     let nested = fixture.path.join("docs");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(nested.join("nested.txt"), "nested\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("docs/nested.txt")).unwrap();
+    index.write().unwrap();
+    std::fs::write(nested.join("nested.txt"), "changed\n").unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .current_dir(&nested)
         .args(["diff", "nested.txt", "--json"])

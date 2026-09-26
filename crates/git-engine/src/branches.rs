@@ -290,6 +290,18 @@ fn collect_reachability(
                 operation: "branches_reachability",
                 detail: format!("missing ready commit {oid}"),
             })?;
+            let (active_mask, _) = reachability_masks(&state.mask, connections);
+            if active_mask.iter().all(|word| *word == 0) {
+                if !state.loaded {
+                    match repo.find_commit(oid) {
+                        Ok(commit) => state.parents = commit.parent_ids().collect(),
+                        Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
+                        Err(err) => return Err(git_err("branches_find_commit", err)),
+                    }
+                    state.loaded = true;
+                }
+                continue;
+            }
             if !state.loaded {
                 match repo.find_commit(oid) {
                     Ok(commit) => state.parents = commit.parent_ids().collect(),
@@ -298,13 +310,8 @@ fn collect_reachability(
                 }
                 state.loaded = true;
             }
-            let mask = state.mask.clone();
             let parents = state.parents.clone();
-            let (active, _) = reachability_masks(&mask, connections);
             for parent in parents {
-                if !states.contains_key(&parent) && active.iter().all(|word| *word == 0) {
-                    continue;
-                }
                 let state = states.entry(parent).or_insert_with(|| Reachability {
                     mask: vec![0_u64; word_count],
                     parents: Vec::new(),
@@ -312,7 +319,7 @@ fn collect_reachability(
                     loaded: false,
                 });
                 let mut changed = false;
-                for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
+                for (parent_word, word) in state.mask.iter_mut().zip(&active_mask) {
                     changed |= *parent_word & *word != *word;
                     *parent_word |= *word;
                 }
@@ -322,26 +329,20 @@ fn collect_reachability(
             }
         }
 
-        let mut shared: Vec<_> = states
-            .iter()
-            .filter_map(|(oid, state)| {
-                (!reachability_masks(&state.mask, connections).1.iter().all(|word| *word == 0))
-                    .then_some(*oid)
-            })
-            .collect();
+        let mut shared: Vec<_> = states.keys().copied().collect();
         while let Some(oid) = shared.pop() {
             let state = states.get(&oid).ok_or_else(|| Error::Git {
                 operation: "branches_reachability",
                 detail: format!("missing shared commit {oid}"),
             })?;
-            let parents = state.parents.clone();
             let (_, shared_mask) = reachability_masks(&state.mask, connections);
+            let parents = state.parents.clone();
             for parent in parents {
                 if let Some(state) = states.get_mut(&parent) {
                     let mut changed = false;
-                    for (parent_word, word) in state.mask.iter_mut().zip(&shared_mask) {
-                        changed |= *parent_word & *word != *word;
-                        *parent_word |= *word;
+                    for (word, shared_word) in state.mask.iter_mut().zip(&shared_mask) {
+                        changed |= *word & *shared_word != *shared_word;
+                        *word |= *shared_word;
                     }
                     if changed {
                         shared.push(parent);
@@ -365,20 +366,20 @@ fn reachability_masks(
     connections: &[Vec<(usize, usize, bool)>],
 ) -> (Vec<u64>, Vec<u64>) {
     let word_bits = u64::BITS as usize;
-    let mut active = vec![0_u64; mask.len()];
-    let mut shared = vec![0_u64; mask.len()];
+    let mut active = vec![0; mask.len()];
+    let mut shared = vec![0; mask.len()];
     for (word_index, &bits) in mask.iter().enumerate() {
         let mut remaining = bits;
         while remaining != 0 {
-            let bit_index = remaining.trailing_zeros() as usize;
+            let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
-            let tip_index = word_index * word_bits + bit_index;
             for &(_, opposite, _) in &connections[tip_index] {
-                let bit = 1_u64 << bit_index;
-                if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) == 0 {
-                    active[word_index] |= bit;
+                let opposite_bit = 1_u64 << (opposite % word_bits);
+                if mask[opposite / word_bits] & opposite_bit == 0 {
+                    active[word_index] |= 1_u64 << (tip_index % word_bits);
                 } else {
-                    shared[word_index] |= bit;
+                    shared[word_index] |= 1_u64 << (tip_index % word_bits);
+                    shared[opposite / word_bits] |= opposite_bit;
                 }
             }
         }

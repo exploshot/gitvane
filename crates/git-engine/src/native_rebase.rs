@@ -132,7 +132,7 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
     let diff = repo
         .diff_tree_to_index(Some(&tree), Some(&index), None)
         .map_err(|error| rebase_error(error.to_string()))?;
-    if diff.deltas().is_empty() {
+    if diff.deltas().next().is_none() {
         return Ok(None);
     }
     let staged_tree = index.write_tree().map_err(|error| rebase_error(error.to_string()))?;
@@ -154,7 +154,7 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
         .map_err(|error| rebase_error(error.to_string()))?;
     let staged_tree =
         repo.find_tree(staged.tree).map_err(|error| rebase_error(error.to_string()))?;
-    let merged = repo
+    let mut merged = repo
         .merge_trees(&old_tree, &rebased_tree, &staged_tree, None)
         .map_err(|error| rebase_error(error.to_string()))?;
     if merged.has_conflicts() {

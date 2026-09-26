@@ -313,10 +313,7 @@ fn tree_path_entry(
         let Component::Normal(name) = component else {
             return Err(context_error(PATH_REASON));
         };
-        let Some(name) = name.to_str() else {
-            return Err(context_error(PATH_REASON));
-        };
-        let Some(entry) = current.get_name(name) else {
+        let Some(entry) = current.get_name_bytes(name.as_encoded_bytes()) else {
             return Ok(None);
         };
         if components.peek().is_none() {

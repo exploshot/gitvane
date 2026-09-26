@@ -67,11 +67,13 @@ const DETACHED_WORKTREE_SORT_KEY: &str = "";
 const DETACH_BRANCH_PREFIX: &str = "gv-worktree-detach/";
 const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoch";
 const HEAD_FILE: &str = "HEAD";
+const GITDIR_FILE: &str = "gitdir";
+const GITLINK_FILE: &str = ".git";
+const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
-const ROLLBACK_FAILED: &str = "rollback failed";
 const INVALID_WORKTREE_NAME: &str = "worktree name is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
@@ -245,41 +247,43 @@ fn add_worktree_with_placement_internal(
     let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
         Ok(branch) => branch,
         Err(err) => {
-            return Err(with_rollback(err, rollback_add(&repo, &rollback)));
+            return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
         }
     };
     rollback.created_branch = created_branch;
     if let Err(err) = require_worktree_branch_available(&repo, branch_name) {
-        return Err(with_rollback(err, rollback_add(&repo, &rollback)));
+        return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
     }
+    let new_oid = match branch.get().peel_to_commit() {
+        Ok(commit) => commit.id(),
+        Err(err) => {
+            return Err(with_rollback(
+                git_err(ADD_OPERATION, err),
+                rollback_add(&repo, &rollback, true),
+            ));
+        }
+    };
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = match repo.worktree(name, &target_path, Some(&options)) {
         Ok(worktree) => worktree,
         Err(err) => {
+            let preserve_paths = err.code() == ErrorCode::Exists;
             let original = git_err(ADD_OPERATION, err);
-            return Err(with_rollback(original, rollback_add(&repo, &rollback)));
+            return Err(with_rollback(original, rollback_add(&repo, &rollback, preserve_paths)));
         }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir) {
-        return Err(with_rollback(original, rollback_add(&repo, &rollback)));
+        return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
-        run_post_checkout_hook(
-            &target_path,
-            &git_dir,
-            Oid::ZERO_SHA1,
-            branch
-                .get()
-                .target()
-                .ok_or_else(|| worktree_err(ADD_OPERATION, MALFORMED_WORKTREE_HEAD))?,
-        )?;
+        run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid)?;
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
         Err(original) if run_hook => Err(original),
-        Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback))),
+        Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback, false))),
     }
 }
 
@@ -347,13 +351,14 @@ pub fn add_detached_worktree(
     worktree_path: &str,
     commit_oid: &str,
 ) -> Result<WorktreeState, Error> {
+    let oid = validated_oid(commit_oid)?;
     let repo = open_repository(repo_path)?;
     add_worktree_detached_at_revision(
         repo_path,
         &repo,
         name,
         worktree_path,
-        validated_oid(commit_oid)?,
+        oid,
         WorktreePlacement::ContainedInRepository,
     )
 }
@@ -689,25 +694,38 @@ fn temporary_detach_branch_name() -> Result<String, Error> {
 fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
     match rollback {
         Ok(()) => original,
-        Err(error) => {
-            worktree_err(ADD_OPERATION, &format!("{original}; {ROLLBACK_FAILED}: {error}"))
-        }
+        Err(error) => Error::WorktreeRollbackFailed {
+            original: Box::new(original),
+            rollback_detail: error.to_string(),
+        },
     }
 }
 
-fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Error> {
+fn rollback_add(
+    repo: &Repository,
+    rollback: &AddRollback<'_>,
+    preserve_paths: bool,
+) -> Result<(), Error> {
     let mut failures = Vec::new();
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(rollback.name);
-    match directory_missing(&admin, ADD_OPERATION) {
-        Ok(false) => {
-            if let Err(error) = std::fs::remove_dir(&admin) {
-                failures.push(error.to_string());
+    if !preserve_paths {
+        match worktree_links_match(&admin, rollback.target) {
+            Ok(true) => {
+                for path in [&admin, rollback.target] {
+                    if let Err(error) = remove_created_directory(path) {
+                        failures.push(error.to_string());
+                    }
+                }
             }
+            Ok(false) => {
+                if let Err(error) = remove_unlinked_partial_add(&admin, rollback.target) {
+                    failures.push(error.to_string());
+                }
+            }
+            Err(error) => failures.push(error.to_string()),
         }
-        Ok(true) => {}
-        Err(error) => failures.push(error.to_string()),
     }
-    if !rollback.admin_root_existed {
+    if !preserve_paths && !rollback.admin_root_existed {
         let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
         match directory_missing(&admin_root, ADD_OPERATION) {
             Ok(false) => {
@@ -719,18 +737,15 @@ fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Err
             Err(error) => failures.push(error.to_string()),
         }
     }
-    match directory_missing(rollback.target, ADD_OPERATION) {
-        Ok(false) => {
-            if let Err(error) = std::fs::remove_dir(rollback.target) {
-                failures.push(error.to_string());
-            }
-        }
-        Ok(true) => {}
-        Err(error) => failures.push(error.to_string()),
-    }
     if rollback.existed {
-        if let Err(error) = std::fs::create_dir(rollback.target) {
-            failures.push(error.to_string());
+        match directory_missing(rollback.target, ADD_OPERATION) {
+            Ok(true) => {
+                if let Err(error) = std::fs::create_dir(rollback.target) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(false) => {}
+            Err(error) => failures.push(error.to_string()),
         }
     }
     if rollback.created_branch {
@@ -746,6 +761,76 @@ fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Err
     } else {
         Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
     }
+}
+
+fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
+    let admin_gitdir = read_worktree_link(&admin.join(GITDIR_FILE))?;
+    let target_gitlink = read_worktree_link(&target.join(GITLINK_FILE))?;
+    let admin_matches = match admin_gitdir {
+        Some(link) => Path::new(&link) == target.join(GITLINK_FILE),
+        None => true,
+    };
+    Ok(admin_matches
+        && matches!(target_gitlink, Some(ref link) if link.strip_prefix(GITDIR_PREFIX)
+            .is_some_and(|path| Path::new(path) == admin)))
+}
+
+fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(path) {
+        Ok(value) => Ok(Some(value.trim_end_matches('\n').to_string())),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+}
+
+fn remove_created_directory(path: &Path) -> Result<(), Error> {
+    if directory_missing(path, PRUNE_OPERATION)? {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(path).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
+}
+
+fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
+    if directory_missing(admin, PRUNE_OPERATION)? {
+        return Ok(());
+    }
+    let target_link = read_worktree_link(&target.join(GITLINK_FILE))?;
+    if target_link.is_some() {
+        return Ok(());
+    }
+    let mut entries = std::fs::read_dir(admin)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if let Some(entry) = entries.next() {
+        entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+        return Ok(());
+    }
+    let target_exists = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            false
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    if target_exists {
+        match std::fs::remove_dir(target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => return Ok(()),
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        }
+    }
+    std::fs::remove_dir(admin).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
 }
 
 fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Error> {

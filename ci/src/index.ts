@@ -74,7 +74,8 @@ const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
 const RUST_TEST_GIT_EMAIL = 'rust-test@example.invalid'
-const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_HOME} XDG_CONFIG_HOME=${RUST_TEST_HOME}/.config XDG_DATA_HOME=${RUST_TEST_HOME}/.local/share CARGO_TARGET_TMPDIR=/tmp`
+const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_HOME} XDG_CONFIG_HOME=${RUST_TEST_HOME}/.config XDG_DATA_HOME=${RUST_TEST_HOME}/.local/share`
+const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const RUST_TEST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
 const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']
@@ -402,6 +403,8 @@ export class Ci {
   private rustTestContainer(container: Container): Container {
     let tests = container.withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])
       .withExec(['chown', RUST_TEST_USER, CARGO_TARGET_PATH])
+      .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
+      .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_TMP_PATH])
       .withExec(['runuser', '-u', RUST_TEST_USER, '--', 'env', `HOME=${RUST_TEST_HOME}`, 'git', 'config', '--global', 'user.name', RUST_TEST_GIT_NAME])
       .withExec(['runuser', '-u', RUST_TEST_USER, '--', 'env', `HOME=${RUST_TEST_HOME}`, 'git', 'config', '--global', 'user.email', RUST_TEST_GIT_EMAIL])
     for (const target of RUST_TEST_TARGETS) {

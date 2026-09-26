@@ -317,7 +317,7 @@ fn desktop_graph_deep_pin_count_worker() {
 }
 
 #[test]
-fn deep_pin_lookup_walks_at_most_the_node_window() {
+fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
     let fixture = Fixture::new();
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
@@ -401,7 +401,7 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
 }
 
 #[test]
-fn deep_branch_pin_reserves_lane_with_a_bounded_revwalk() {
+fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");
     let pinned = fixture.commit(2, &[root], "pinned");
@@ -417,7 +417,7 @@ fn deep_branch_pin_reserves_lane_with_a_bounded_revwalk() {
             Ok(())
         })
         .unwrap();
-    assert!(reserve);
+    assert!(!reserve);
     assert_eq!(visited, 2);
     let outside = pin_requires_reserved_lane(
         &fixture.repo,
@@ -430,6 +430,60 @@ fn deep_branch_pin_reserves_lane_with_a_bounded_revwalk() {
     )
     .unwrap();
     assert!(!outside);
+}
+
+#[test]
+fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
+    const NODE_WINDOW: usize = 4;
+    const PAGE_WINDOW: usize = 5;
+    const LONG_BRANCH_LENGTH: usize = 5;
+
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let first = fixture.commit(100, &[root], "short first branch");
+    let mut second = root;
+    for index in 0..LONG_BRANCH_LENGTH {
+        second = fixture.commit(index as i64 + 3, &[second], "long second branch");
+    }
+    fixture.tip("refs/heads/first", first);
+    fixture.tip("refs/heads/second", second);
+    fixture.tip("refs/heads/pinned", pinned);
+
+    let mut visited = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[first, second, pinned],
+        first,
+        pinned,
+        PAGE_WINDOW,
+        NODE_WINDOW,
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(visited, NODE_WINDOW);
+
+    let limits = GraphPageLimits { max_nodes: NODE_WINDOW, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: PAGE_WINDOW as u32,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), NODE_WINDOW);
+    assert_eq!(page.nodes[0].sha, first.to_string());
+    assert_eq!(page.layout[0].lane, 0);
 }
 
 #[test]
@@ -509,7 +563,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
 }
 
 #[test]
-fn desktop_graph_reserves_lane_zero_when_a_deep_branch_pin_enters_lookahead() {
+fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_lookahead() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");
     let pinned = fixture.commit(2, &[root], "pinned");
@@ -545,8 +599,7 @@ fn desktop_graph_reserves_lane_zero_when_a_deep_branch_pin_enters_lookahead() {
     assert_eq!(pages[1].nodes[0].sha, second.to_string());
     assert_eq!(pages[2].nodes[0].sha, first.to_string());
     assert_eq!(pages[3].nodes[0].sha, pinned.to_string());
-    assert_eq!(pages[3].layout[0].lane, 0);
-    assert_eq!(pages[0].layout[0].lane, 1);
+    assert_eq!(pages[0].layout[0].lane, 0);
     assert_eq!(pages[0].layout[0].edges[0].parent_sha, second.to_string());
     assert_eq!(pages[0].layout[0].edges[0].parent_lane, pages[1].layout[0].lane);
     assert_eq!(pages[1].layout[0].edges[0].parent_sha, first.to_string());
@@ -554,7 +607,7 @@ fn desktop_graph_reserves_lane_zero_when_a_deep_branch_pin_enters_lookahead() {
 }
 
 #[test]
-fn desktop_graph_reserves_lane_zero_for_a_merge_second_parent_pin() {
+fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");
     let first_parent = fixture.commit(2, &[root], "first");
@@ -575,7 +628,7 @@ fn desktop_graph_reserves_lane_zero_for_a_merge_second_parent_pin() {
         )
         .unwrap();
     assert_eq!(first.nodes[0].sha, merge.to_string());
-    assert_ne!(first.layout[0].lane, 0);
+    assert_eq!(first.layout[0].lane, 0);
     let mut cursor = first.next_cursor;
     while let Some(next) = cursor {
         let page = store
@@ -591,7 +644,6 @@ fn desktop_graph_reserves_lane_zero_for_a_merge_second_parent_pin() {
             )
             .unwrap();
         if page.nodes[0].sha == pinned.to_string() {
-            assert_eq!(page.layout[0].lane, 0);
             return;
         }
         cursor = page.next_cursor;
@@ -634,9 +686,8 @@ fn desktop_graph_duplicate_tips_do_not_exclude_a_loaded_pin() {
     }
     assert_eq!(pages.len(), 4);
     assert_eq!(pages[0].nodes[0].sha, tip.to_string());
-    assert_ne!(pages[0].layout[0].lane, 0);
-    let pinned_page = pages.iter().find(|page| page.nodes[0].sha == pinned.to_string()).unwrap();
-    assert_eq!(pinned_page.layout[0].lane, 0);
+    assert_eq!(pages[0].layout[0].lane, 0);
+    assert!(pages.iter().any(|page| page.nodes[0].sha == pinned.to_string()));
 }
 
 #[test]

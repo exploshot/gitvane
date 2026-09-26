@@ -155,9 +155,10 @@ pub fn pin_requires_reserved_lane<F>(
 where
     F: FnMut(usize) -> Result<(), Error>,
 {
-    let walk_limit = page_limit
+    let page_boundary = page_limit
         .checked_add(PAGE_LOOKAHEAD_NODES)
         .ok_or_else(|| invalid("graph page limit overflow"))?;
+    let walk_limit = page_boundary.min(node_limit);
     let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|error| git_err(PAGE_OPERATION, error))?;
@@ -175,11 +176,6 @@ where
             let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             first_parent = commit.parent_ids().next();
         }
-    }
-    if tips.contains(&pin) {
-        let (ahead, behind) =
-            repo.graph_ahead_behind(first, pin).map_err(|error| git_err(PAGE_OPERATION, error))?;
-        return Ok(behind > 0 && ahead < node_limit);
     }
     Ok(false)
 }

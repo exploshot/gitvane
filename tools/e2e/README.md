@@ -43,6 +43,19 @@ On a Linux host with a local Incus socket, run `python3 tools/e2e/drivers.py inc
 
 NGG-281 owns repository generation under `tools/e2e/run-fixtures`. These lifecycle probes do not generate or mutate Git repositories. The NGG-280 suites can run the NGG-281 fixture tool after each driver starts its guest.
 
+`make test-e2e-auto-fast-fixtures` runs the eight-commit and 10,000-commit
+generators over a pinned SSH connection inside the Docker fixture. Build the
+binary first with `make build-e2e-fixtures`. The probe enforces a 60-second
+runtime and waits for SSH session processes to exit before auditing the guest.
+
+`make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=release`
+uses an already running debug app with the MCP bridge and an indexed repository
+containing at least one million commits. It checks that a deep seek renders in
+less than 500 ms with a bounded row window and a focused, visible viewport.
+The fixture probe and UI probe are separate checks. The full NGG-280 fast and
+scale acceptance targets still require automated app startup, the Incus scale
+fixture, release daemon push timing, and remote staging and process audits.
+
 ## Guarded forge runs
 
 Run forge E2E commands through `make run-forge-e2e`, which invokes

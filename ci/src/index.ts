@@ -171,9 +171,23 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 @object()
 export class Ci {
 
+  private e2eDockerContainer(source: Directory): Container {
+    return source.directory(E2E_SOURCE).dockerBuild()
+  }
+
+  @func()
+  async e2eAutoFastFixtures(@argument({ ignore: SOURCE_IGNORE }) source: Directory, fixtureBin: File): Promise<string> {
+    return this.e2eDockerContainer(source)
+      .withFile(`/usr/local/bin/${E2E_FIXTURE_BINARY}`, fixtureBin)
+      .withFile('/auto_fast.py', source.file(`${E2E_SOURCE}/auto_fast.py`))
+      .withFile('/ssh_smoke.py', source.file(`${E2E_SOURCE}/ssh_smoke.py`))
+      .withExec(['python3', '/auto_fast.py'])
+      .stdout()
+  }
+
   @func()
   async e2eDockerDriver(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return source.directory(E2E_SOURCE).dockerBuild()
+    return this.e2eDockerContainer(source)
       .withFile('/ssh_smoke.py', source.file(`${E2E_SOURCE}/ssh_smoke.py`))
       .withExec(['python3', '/ssh_smoke.py'])
       .stdout()
@@ -820,7 +834,7 @@ export class Ci {
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
-      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; suite = unittest.TestSuite([loader.discover('tools/e2e/tests', pattern='test_drivers.py'), loader.discover('tools/e2e/tests', pattern='test_run_gv.py')]); assert suite.countTestCases() >= 8, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
+      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 16, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
   }
 

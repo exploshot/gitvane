@@ -279,6 +279,16 @@ test-cargo-snapshot: gate-lock-acquire
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
+.PHONY: test-e2e-auto-fast-fixtures
+test-e2e-auto-fast-fixtures: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
+	$(DAGGER_RUN) e2e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
+
+.PHONY: test-e2e-auto-scale-ui
+test-e2e-auto-scale-ui:
+	python3 tools/e2e/auto_scale_ui.py
+
 .PHONY: test-e2e-driver-fast test-e2e-driver-incus
 test-e2e-driver-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

@@ -211,6 +211,27 @@ class LaneWiring(unittest.TestCase):
     def setUp(self):
         self.text = CI_SOURCE.read_text()
 
+    def test_ci_lane_runs_fast_and_scale_e2e_tests(self):
+        mounted = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
+        lane = re.search(r'async ciTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(mounted)
+        self.assertIsNotNone(lane)
+        self.assertIn("'tools/e2e/**'", mounted.group(1))
+        self.assertIn("'test_auto_fast.py'", lane.group(1))
+        self.assertIn("'test_auto_scale_ui.py'", lane.group(1))
+        self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
+        suite = unittest.defaultTestLoader.discover(str(ROOT / 'tools/e2e/tests'))
+        pending = [suite]
+        discovered = set()
+        while pending:
+            item = pending.pop()
+            if isinstance(item, unittest.TestSuite):
+                pending.extend(item)
+            else:
+                discovered.add(item.id().split('.', 1)[0])
+        self.assertGreater(suite.countTestCases(), 0)
+        self.assertTrue({'test_auto_fast', 'test_auto_scale_ui'}.issubset(discovered))
+
     def test_cache_bust_lanes_take_an_optional_run_id(self):
         lanes = sorted(set(re.findall(
             r"async (\w+)\(@argument\(\{ ignore: SOURCE_IGNORE \}\) source: Directory, runId: string = ''\)",

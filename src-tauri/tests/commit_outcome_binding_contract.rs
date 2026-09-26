@@ -14,7 +14,7 @@ fn commit_outcome_bindings_match_the_recorded_contract() {
     assert_eq!(outcomes.len(), 1);
     assert_eq!(
         outcomes[0],
-        "export type CommitOutcome = { commitOid: string; stdout?: string; stderr?: string }"
+        "export type CommitOutcome = { commitOid: string; stdout?: string | null; stderr?: string | null }"
     );
 
     let contract: serde_json::Value =

@@ -32,12 +32,7 @@ impl Repository {
         }
         let output = Buf::new();
         unsafe {
-            try_call!(raw::git_filter_list_apply_to_buffer(
-                output.raw(),
-                filters.0,
-                blob.content().as_ptr().cast(),
-                blob.content().len()
-            ));
+            try_call!(raw::git_filter_list_apply_to_blob(output.raw(), filters.0, blob.raw()));
         }
         Ok(output.to_vec())
     }

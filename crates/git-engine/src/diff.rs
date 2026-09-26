@@ -710,6 +710,7 @@ fn path_component_matches(
     directory: bool,
 ) -> Result<bool, Error> {
     let candidate = crate::path_identity::decode(candidate)?;
+    let requested: std::path::PathBuf = requested.components().collect();
     let requested = requested.as_os_str().as_bytes();
     Ok((!directory && candidate == requested)
         || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.first() == Some(&b'/')))

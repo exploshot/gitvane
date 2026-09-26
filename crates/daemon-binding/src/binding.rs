@@ -943,7 +943,8 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         Ok(_) => Ok(()),
         Err(error) => Err(error),
     };
-    let failed = worker_completion_failed(terminal.as_ref(), &waited) || released.is_err();
+    let failed = worker_completion_failed(terminal.as_ref(), &waited)
+        || repository_lease_release_failed(&released);
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
     }
@@ -976,6 +977,10 @@ fn worker_completion_failed(
         Err(error) if error.outcome.is_some() && advisory_release_failure(&error.error) => false,
         Err(error) => !agents::cancellation_refusal(&error.error),
     }
+}
+
+fn repository_lease_release_failed(released: &Result<()>) -> bool {
+    !matches!(released, Ok(()) | Err(Error::RepositoryLeaseFenced { .. }))
 }
 
 fn advisory_release_failure(error: &WorkerError) -> bool {

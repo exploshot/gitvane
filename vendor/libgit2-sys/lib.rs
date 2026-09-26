@@ -3167,6 +3167,11 @@ extern "C" {
         input: *const c_char,
         input_len: size_t,
     ) -> c_int;
+    pub fn git_filter_list_apply_to_blob(
+        out: *mut git_buf,
+        filters: *mut git_filter_list,
+        blob: *mut git_blob,
+    ) -> c_int;
     pub fn git_filter_list_free(filters: *mut git_filter_list);
 
     // commit

@@ -144,7 +144,7 @@ fn commit_prints_human_readable_text() {
 }
 
 #[test]
-fn commit_prints_successful_hook_output_on_both_streams() {
+fn commit_prints_successful_hook_output_on_stderr_like_git() {
     use std::os::unix::fs::PermissionsExt;
 
     const HOOK_STDOUT: &str = "hook stdout marker";
@@ -161,6 +161,9 @@ fn commit_prints_successful_hook_output_on_both_streams() {
 
     let output = gv_in(&fixture.path, ["commit", "-m", MESSAGE]);
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains(HOOK_STDOUT));
-    assert!(String::from_utf8_lossy(&output.stderr).contains(HOOK_STDERR));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stdout.contains(HOOK_STDOUT), "{stdout}");
+    assert!(stderr.contains(HOOK_STDOUT), "{stderr}");
+    assert!(stderr.contains(HOOK_STDERR), "{stderr}");
 }

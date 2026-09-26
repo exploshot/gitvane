@@ -19,6 +19,14 @@ const MANY_RECENT_BRANCHES: usize = 24;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
+fn corrupt_loose_object(repo: &Repository, oid: git2::Oid) {
+    let name = oid.to_string();
+    let (prefix, suffix) = name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    let object_path = repo.path().join("objects").join(prefix).join(suffix);
+    std::fs::remove_file(&object_path).expect("read-only deep ancestor must be replaceable");
+    std::fs::write(object_path, b"invalid git object").expect("deep ancestor must be corruptible");
+}
+
 struct Fixture {
     path: PathBuf,
     repo: Repository,
@@ -292,10 +300,7 @@ fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
         })
         .collect();
 
-    let root_name = root.id().to_string();
-    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    let object_path = fixture.repo.path().join("objects").join(object_prefix).join(object_suffix);
-    std::fs::write(object_path, b"invalid git object").expect("deep ancestor must be corruptible");
+    corrupt_loose_object(&fixture.repo, root.id());
 
     let branches = list_branches(path).expect("earlier fork must remain bounded");
     let tracked: Vec<_> = branches
@@ -337,13 +342,7 @@ fn independent_pairs_stop_at_their_own_shared_history() {
         fixture.repo.branch("second", &second_local, false).expect("branch must exist");
     second.set_upstream(Some("origin/other")).expect("upstream must be set");
 
-    let root_name = first_root.id().to_string();
-    let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    std::fs::write(
-        fixture.repo.path().join("objects").join(prefix).join(suffix),
-        b"invalid git object",
-    )
-    .expect("deep ancestor must be corruptible");
+    corrupt_loose_object(&fixture.repo, first_root.id());
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
     let branches = list_branches(path).expect("independent pairs must stop at their own bases");
@@ -374,13 +373,7 @@ fn unequal_paths_do_not_fail_on_a_corrupt_deep_ancestor() {
         .expect("remote branch must be created");
     fixture.tracked_branch("local", &local);
 
-    let root_name = root.id().to_string();
-    let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    std::fs::write(
-        fixture.repo.path().join("objects").join(prefix).join(suffix),
-        b"invalid git object",
-    )
-    .expect("deep ancestor must be corruptible");
+    corrupt_loose_object(&fixture.repo, root.id());
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
     let branches = list_branches(path).expect("shared history must hide corrupt deep ancestry");

@@ -111,26 +111,21 @@ fn successful_commit_hook_output_reaches_cli_like_git() {
     let gv_output = gv_in(&gv.path, ["commit", "-m", SECOND_MESSAGE]);
     assert!(stock_output.status.success(), "{stock_output:?}");
     assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
-    assert!(String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
+    assert!(!String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
+    assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDOUT));
     assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDERR));
-    assert!(String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
-    assert!(String::from_utf8_lossy(&gv_output.stderr).contains(HOOK_STDERR), "{gv_output:?}");
-    assert_eq!(
-        gv_output
-            .stdout
-            .windows(HOOK_STDOUT.len())
-            .filter(|part| *part == HOOK_STDOUT.as_bytes())
-            .count(),
-        EXPECTED_HOOK_OUTPUT_COUNT
-    );
-    assert_eq!(
-        gv_output
-            .stderr
-            .windows(HOOK_STDERR.len())
-            .filter(|part| *part == HOOK_STDERR.as_bytes())
-            .count(),
-        EXPECTED_HOOK_OUTPUT_COUNT
-    );
+    assert!(!String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
+    for marker in [HOOK_STDOUT, HOOK_STDERR] {
+        assert_eq!(
+            gv_output
+                .stderr
+                .windows(marker.len())
+                .filter(|part| *part == marker.as_bytes())
+                .count(),
+            EXPECTED_HOOK_OUTPUT_COUNT,
+            "{gv_output:?}"
+        );
+    }
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {
@@ -394,12 +389,11 @@ fn successful_commit_hook_output_reaches_cli_streams_like_git() {
         let gv_output = gv_in(&gv.path, args);
         assert!(stock_output.status.success(), "{stock_output:?}");
         assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
-        assert!(stock_output.stdout.starts_with(HOOK_STDOUT.as_bytes()), "{stock_output:?}");
-        assert!(gv_output.stdout.starts_with(HOOK_STDOUT.as_bytes()), "{gv_output:?}");
         let rendered = String::from_utf8(gv_output.stdout).unwrap();
+        assert!(!rendered.contains(HOOK_STDOUT), "{rendered}");
         let summary = if amend { "Amended commit " } else { "Created commit " };
         assert_eq!(rendered.matches(summary).count(), 1);
-        assert_eq!(stock_output.stderr, HOOK_STDERR.as_bytes());
+        assert_eq!(stock_output.stderr, [HOOK_STDOUT, HOOK_STDERR].concat().as_bytes());
         assert_eq!(gv_output.stderr, stock_output.stderr);
     }
 }

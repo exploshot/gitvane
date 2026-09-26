@@ -39,8 +39,8 @@ fn successful_hook_output_matches_stock_git() {
         .output()
         .expect("stock git commit");
     assert!(stock.status.success(), "{stock:?}");
-    assert!(stock.stdout.starts_with(HOOK_STDOUT.as_bytes()));
-    assert!(stock.stderr.starts_with(HOOK_STDERR.as_bytes()));
+    assert!(stock.stdout.is_empty(), "{stock:?}");
+    assert_eq!(stock.stderr, [HOOK_STDOUT, HOOK_STDERR].concat().as_bytes());
 
     let (gui_directory, _) = repository();
     let request = CommitRequest {

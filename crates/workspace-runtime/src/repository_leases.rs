@@ -248,6 +248,9 @@ pub struct RepositoryLocalLeasePermit {
 impl RepositoryLocalLeasePermit {
     fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
         flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
+        if lock_rotated(&self.control, &self.instance, self.lock_id)? {
+            return Err(fenced(&self.grant));
+        }
         let old = frame(&self.control, &self.instance, self.lock_id)?;
         if old.record != *self.grant.record()
             || old.record.status() != RepositoryLeaseStatus::Active
@@ -921,6 +924,13 @@ fn lock(file: &File) -> LeaseResult<LockState> {
     } else {
         Err(malformed())
     }
+}
+fn lock_rotated(file: &File, instance: &str, lock: Id) -> LeaseResult<bool> {
+    let header: ControlHeader = get(file, 0, HEADER)?;
+    Ok(header.format == CONTROL_FORMAT
+        && header.version == CONTROL_FORMAT
+        && header.instance == instance
+        && header.lock != lock)
 }
 fn frame(file: &File, instance: &str, lock: Id) -> LeaseResult<Frame> {
     let header: ControlHeader = get(file, 0, HEADER)?;

@@ -1336,7 +1336,7 @@ fn agent_policy_preserves_required_host_configuration() {
     let resolved = temp.path().join("host-config-resolved");
     script(
         &temp.path().join("ssh"),
-        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", resolved.display(), resolved.display(), key.display(), resolved.display(), resolved.display(), used.display(), fixture.remote.path().display()),
+        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G -F '{}' \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", config.display(), resolved.display(), resolved.display(), key.display(), resolved.display(), resolved.display(), used.display(), fixture.remote.path().display()),
     );
     let result = fetch_remote(fixture_path(&fixture), &request(), &AgentCredential);
     assert!(result.is_ok(), "{result:?}");

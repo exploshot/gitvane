@@ -26,7 +26,7 @@ const MANAGED_FACTORY: &str = "GitConfigCredentials";
 const FACTORY_TRAIT: &str = "RepositoryCredentials";
 const PER_OPERATION_SOURCE: &str = "CredentialSource";
 const TAURI_STATE: &str = "State";
-const EXPECTED_CREDENTIAL_COMMANDS: usize = 7;
+const EXPECTED_CREDENTIAL_COMMANDS: usize = 8;
 const TEST_ENV_KEYS: [&str; 7] = [
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",

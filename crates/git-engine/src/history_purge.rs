@@ -16,7 +16,9 @@ use shared_types::history_purge::{
 };
 
 use crate::{
-    git_environment::scrub_repository_location_with_optional_worktree, repository::git_err,
+    git_environment::scrub_repository_location_with_optional_worktree,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    repository::{git_err, open_repository_directory, open_repository_from_worktree},
 };
 
 const OPERATION: &str = "history_purge";
@@ -56,7 +58,7 @@ fn refused(reason: impl Into<String>) -> Error {
 }
 
 fn opened(path: &Path) -> Result<Repository, Error> {
-    Repository::open(path).map_err(|error| git_err(OPERATION, error))
+    open_repository_directory(path, OPERATION)
 }
 
 fn object_error(oid: Oid, error: git2::Error) -> Error {
@@ -345,8 +347,7 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
             .map_err(|error| git_err(OPERATION, error))?
             .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        let linked =
-            Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         run_git(
             &linked,
             &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--", "HEAD"],
@@ -751,7 +752,7 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
     if repo.state() != RepositoryState::Clean {
         return Err(refused("repository operation in progress"));
     }
-    let main = Repository::open(repo.commondir()).map_err(|error| git_err(OPERATION, error))?;
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if main.state() != RepositoryState::Clean {
         return Err(refused("operation in progress in main worktree"));
     }
@@ -762,8 +763,7 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
             .map_err(|error| git_err(OPERATION, error))?
             .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        let linked =
-            Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         if linked.state() != RepositoryState::Clean {
             return Err(refused(format!("operation in progress in {}", worktree.path().display())));
         }
@@ -794,7 +794,7 @@ fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid
             for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
                 let reference = reference.map_err(|error| git_err(OPERATION, error))?;
                 let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-                if name.starts_with("refs/heads/")
+                if name.starts_with(LOCAL_BRANCH_REF_PREFIX)
                     || name.starts_with("refs/tags/")
                     || name.starts_with("refs/notes/")
                     || name == "refs/stash"
@@ -830,7 +830,7 @@ fn selected_detached_heads(
     repo: &Repository,
     selected: &mut Vec<(String, Oid)>,
 ) -> Result<(), Error> {
-    let main = Repository::open(repo.commondir()).map_err(|error| git_err(OPERATION, error))?;
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if !main.is_bare() {
         let head = main.head().map_err(|error| git_err(OPERATION, error))?;
         if !head.is_branch() {
@@ -844,8 +844,7 @@ fn selected_detached_heads(
             .map_err(|error| git_err(OPERATION, error))?
             .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        let linked =
-            Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         let head = linked.head().map_err(|error| git_err(OPERATION, error))?;
         if !head.is_branch() {
             let oid =
@@ -859,7 +858,7 @@ fn selected_detached_heads(
 fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
     let moved = || Error::HistoryPurgeRefMoved { ref_name: name.to_owned() };
     if name == "main-worktree/HEAD" {
-        let main = Repository::open(repo.commondir()).map_err(|error| git_err(OPERATION, error))?;
+        let main = open_repository_directory(repo.commondir(), OPERATION)?;
         return main
             .head()
             .map_err(|error| {
@@ -882,8 +881,7 @@ fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
                 git_err(OPERATION, error)
             }
         })?;
-        let linked =
-            Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         return linked
             .head()
             .map_err(|error| {
@@ -1543,7 +1541,7 @@ fn run_git(repo: &Repository, args: &[&str]) -> Result<(), Error> {
 }
 
 fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
-    let main = Repository::open(repo.commondir()).map_err(|error| git_err(OPERATION, error))?;
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if !main.is_bare() {
         run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"])?;
     }
@@ -1553,8 +1551,7 @@ fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
             .map_err(|error| git_err(OPERATION, error))?
             .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        let linked =
-            Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"])?;
     }
     Ok(())
@@ -1631,7 +1628,7 @@ fn remote_refs_containing(
     {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        let Some(remainder) = name.strip_prefix("refs/remotes/") else {
+        let Some(remainder) = name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
             continue;
         };
         let Some((remote, branch)) = remainder.split_once('/') else {

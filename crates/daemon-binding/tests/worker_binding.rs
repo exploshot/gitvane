@@ -412,16 +412,24 @@ async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> T
     let agent = daemon.agent(0)?;
     let lease = daemon.launched(&agent, RELEASE, "task-shared", "input").await?;
     assert_eq!(daemon.ready().await?, lease);
+    let listed = daemon.listed(&agent).await?;
+    assert_eq!(listed.len(), 1);
+    let worker_owner = listed[0].owner.clone();
+    assert!(worker_owner.starts_with("remote:"));
     let desktop_leases =
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
     let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
     let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
     let refused = gate.acquire(Arc::clone(&admission));
-    assert!(matches!(
-        refused,
-        Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
-            if owner.contains("worker") && task_id == "task-shared"
-    ));
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+                if *owner == worker_owner && task_id == "task-shared"
+        ),
+        "desktop mutation admission: {:?}",
+        refused.as_ref().err()
+    );
     std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });

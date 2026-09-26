@@ -74,7 +74,19 @@ fn history_purges_has_structured_result() {
 #[test]
 fn preview_reports_lfs_storage_limit_and_secret_rotation() {
     let fixture = repository();
-    let output = gv_in(&fixture.path, ["history", "purge", "tracked.txt", "--dry-run"]);
+    std::fs::write(fixture.path.join(".env"), "TOKEN=fixture\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(".env")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "secret", &tree, &[&parent]).unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+
+    let output = gv_in(&fixture.path, ["history", "purge", ".env", "--dry-run"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("LFS object storage is untouched"));

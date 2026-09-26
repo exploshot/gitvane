@@ -615,6 +615,7 @@ fn divergent_rebase_reapplies_disjoint_edit_to_remote_changed_file_like_git() {
         let before = repository.head().unwrap().target().unwrap();
         write_file(repository.workdir().unwrap(), LOCAL_FILE, "committed local\n");
         let mut index = repository.index().unwrap();
+        index.read(true).unwrap();
         index.add_path(Path::new(LOCAL_FILE)).unwrap();
         index.write().unwrap();
         drop(index);
@@ -650,7 +651,9 @@ fn divergent_rebase_reapplies_disjoint_edit_to_remote_changed_file_like_git() {
             std::fs::read_to_string(repository.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
             MERGED_CONTENT
         );
-        let indexed = repository.index().unwrap().get_path(Path::new(TRACKED_FILE), 0).unwrap();
+        let mut index = repository.index().unwrap();
+        index.read(true).unwrap();
+        let indexed = index.get_path(Path::new(TRACKED_FILE), 0).unwrap();
         assert_eq!(repository.find_blob(indexed.id).unwrap().content(), REMOTE_CONTENT.as_bytes());
     }
 }
@@ -679,12 +682,14 @@ fn divergent_rebase_stages_disjoint_edit_without_reversing_remote_change() {
     let before = fixture.local.head().unwrap().target().unwrap();
     write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, "committed local\n");
     let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     index.add_path(Path::new(LOCAL_FILE)).unwrap();
     index.write().unwrap();
     drop(index);
     commit_all(&fixture.local, "local commit", Some(before));
     write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
     let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     index.add_path(Path::new(TRACKED_FILE)).unwrap();
     index.write().unwrap();
     drop(index);
@@ -709,7 +714,9 @@ fn divergent_rebase_stages_disjoint_edit_without_reversing_remote_change() {
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         MERGED_CONTENT
     );
-    let indexed = fixture.local.index().unwrap().get_path(Path::new(TRACKED_FILE), 0).unwrap();
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
+    let indexed = index.get_path(Path::new(TRACKED_FILE), 0).unwrap();
     assert_eq!(fixture.local.find_blob(indexed.id).unwrap().content(), MERGED_CONTENT.as_bytes());
     assert_ne!(fixture.local.find_blob(indexed.id).unwrap().content(), LOCAL_CONTENT.as_bytes());
 }
@@ -738,12 +745,14 @@ fn divergent_rebase_stages_edit_at_remote_renamed_path() {
     let before = fixture.local.head().unwrap().target().unwrap();
     write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, "local commit\n");
     let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     index.add_path(Path::new(LOCAL_FILE)).unwrap();
     index.write().unwrap();
     drop(index);
     commit_all(&fixture.local, "local", Some(before));
     write_file(fixture.local.workdir().unwrap(), OLD_FILE, STAGED_CONTENT);
     let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     index.add_path(Path::new(OLD_FILE)).unwrap();
     index.write().unwrap();
     drop(index);
@@ -764,7 +773,8 @@ fn divergent_rebase_stages_edit_at_remote_renamed_path() {
         fixture.local.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap(),
         target
     );
-    let index = fixture.local.index().unwrap();
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
     assert!(index.get_path(Path::new(OLD_FILE), 0).is_none());
     let staged = index.get_path(Path::new(NEW_FILE), 0).unwrap();
     assert_eq!(fixture.local.find_blob(staged.id).unwrap().content(), STAGED_CONTENT.as_bytes());

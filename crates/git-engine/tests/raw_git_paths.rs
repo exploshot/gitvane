@@ -233,7 +233,8 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
     )
     .unwrap();
     assert_eq!(touched, [glob_identity]);
-    let index = repo.index().unwrap();
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
     assert!(index.get_path(glob, 0).is_some());
     assert!(index.get_path(neighbor, 0).is_none());
 }

@@ -4,11 +4,15 @@ use rusqlite::{params, Connection, OptionalExtension};
 use shared_errors::Error;
 use tempfile::TempDir;
 
+use crate::error::store_err;
+
 const TABLE: &str = "job_sequences";
 const OPEN: &str = "open";
 const CREATE: &str = "create";
 const READ: &str = "read";
 const WRITE: &str = "write";
+#[cfg(feature = "test-support")]
+const INJECTED_WRITE_FAILURE: &str = "injected ledger failure";
 const DATABASE_FILE: &str = "sequences.sqlite";
 const MARK_CAPACITY: usize = 131_072;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
@@ -47,27 +51,25 @@ impl JobSequenceLedger {
                 reason: "job sequence capacity must be positive".to_owned(),
             });
         }
-        let capacity = i64::try_from(capacity).map_err(|error| failure(CREATE, error))?;
-        let directory = tempfile::tempdir().map_err(|error| failure(OPEN, error))?;
+        let capacity = i64::try_from(capacity).map_err(store_err(CREATE, TABLE))?;
+        let directory = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
         let connection = Connection::open(directory.path().join(DATABASE_FILE))
-            .map_err(|error| failure(OPEN, error))?;
-        connection
-            .execute_batch(TEMPORARY_LEDGER_PRAGMAS)
-            .map_err(|error| failure(CREATE, error))?;
+            .map_err(store_err(OPEN, TABLE))?;
+        connection.execute_batch(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
         connection
             .pragma_update(None, PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
-            .map_err(|error| failure(CREATE, error))?;
+            .map_err(store_err(CREATE, TABLE))?;
         let pages: i64 = connection
             .pragma_update_and_check(None, MAX_PAGE_COUNT_PRAGMA, MAX_DATABASE_PAGES, |row| {
                 row.get(0)
             })
-            .map_err(|error| failure(CREATE, error))?;
+            .map_err(store_err(CREATE, TABLE))?;
         if pages != MAX_DATABASE_PAGES {
             return Err(Error::Validation {
                 reason: "job sequence database page limit was not applied".to_owned(),
             });
         }
-        connection.execute_batch(CREATE_TABLE).map_err(|error| failure(CREATE, error))?;
+        connection.execute_batch(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
         Ok(Self {
             connection,
             capacity,
@@ -84,11 +86,9 @@ impl JobSequenceLedger {
             .connection
             .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
             .optional()
-            .map_err(|error| failure(READ, error))?;
+            .map_err(store_err(READ, TABLE))?;
         match sequence {
-            Some(sequence) => {
-                u32::try_from(sequence).map(Some).map_err(|error| failure(READ, error))
-            }
+            Some(sequence) => u32::try_from(sequence).map(Some).map_err(store_err(READ, TABLE)),
             None => Ok(self.evicted.get(query_key).copied()),
         }
     }
@@ -96,13 +96,13 @@ impl JobSequenceLedger {
     pub fn put(&mut self, query_key: &str, sequence: u32) -> Result<(), Error> {
         #[cfg(feature = "test-support")]
         if std::mem::take(&mut self.fail_next_write) {
-            return Err(failure(WRITE, "injected ledger failure"));
+            return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
         }
-        let transaction = self.connection.transaction().map_err(|error| failure(WRITE, error))?;
+        let transaction = self.connection.transaction().map_err(store_err(WRITE, TABLE))?;
         let existing: Option<i64> = transaction
             .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
             .optional()
-            .map_err(|error| failure(WRITE, error))?;
+            .map_err(store_err(WRITE, TABLE))?;
         let new_mark = existing.is_none();
         let evict = new_mark && self.marks >= self.capacity;
         let removed_mark = if evict {
@@ -111,15 +111,14 @@ impl JobSequenceLedger {
                     .query_row(READ_OLDEST_MARK, [], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
                     })
-                    .map_err(|error| failure(WRITE, error))?,
+                    .map_err(store_err(WRITE, TABLE))?,
             )
         } else {
             None
         };
         if evict {
-            let removed = transaction
-                .execute(DELETE_OLDEST_MARK, [])
-                .map_err(|error| failure(WRITE, error))?;
+            let removed =
+                transaction.execute(DELETE_OLDEST_MARK, []).map_err(store_err(WRITE, TABLE))?;
             if removed != 1 {
                 return Err(Error::Validation {
                     reason: "job sequence ledger is inconsistent".to_owned(),
@@ -128,10 +127,10 @@ impl JobSequenceLedger {
         }
         transaction
             .execute(WRITE_SEQUENCE, params![query_key, i64::from(sequence)])
-            .map_err(|error| failure(WRITE, error))?;
-        transaction.commit().map_err(|error| failure(WRITE, error))?;
+            .map_err(store_err(WRITE, TABLE))?;
+        transaction.commit().map_err(store_err(WRITE, TABLE))?;
         if let Some((key, sequence)) = removed_mark {
-            let sequence = u32::try_from(sequence).map_err(|error| failure(WRITE, error))?;
+            let sequence = u32::try_from(sequence).map_err(store_err(WRITE, TABLE))?;
             self.evicted
                 .entry(key)
                 .and_modify(|mark| *mark = (*mark).max(sequence))
@@ -151,11 +150,7 @@ impl JobSequenceLedger {
     #[cfg(feature = "test-fixtures")]
     pub fn allocated_bytes(&self) -> Result<u64, Error> {
         let file = self._directory.path().join(DATABASE_FILE);
-        let metadata = file.metadata().map_err(|error| failure(READ, error))?;
+        let metadata = file.metadata().map_err(store_err(READ, TABLE))?;
         Ok(metadata.len())
     }
-}
-
-fn failure(operation: &'static str, error: impl std::fmt::Display) -> Error {
-    Error::Store { operation, table: TABLE.to_owned(), detail: error.to_string() }
 }

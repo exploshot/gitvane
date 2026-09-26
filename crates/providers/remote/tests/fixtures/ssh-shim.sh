@@ -5,6 +5,8 @@ gate_attempts=1500
 short_upload_payload=partial
 forwarding_flag='-L'
 cleanup_command_pattern='rmdir -- '
+config_query_flag='-G'
+default_port=22
 
 previous=
 remote=
@@ -19,6 +21,33 @@ for argument do
 done
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
+fi
+
+if [ "${1-}" = "$config_query_flag" ]; then
+	host=
+	user=$(id -un)
+	port=$default_port
+	pending=
+	separated=
+	for argument do
+		if [ -n "$separated" ]; then
+			host=$argument
+		elif [ "$pending" = port ]; then
+			port=$argument
+			pending=
+		elif [ "$pending" = user ]; then
+			user=$argument
+			pending=
+		else
+			case "$argument" in
+			-p) pending=port ;;
+			-l) pending=user ;;
+			--) separated=yes ;;
+			esac
+		fi
+	done
+	printf 'hostname %s\nuser %s\nport %s\n' "$host" "$user" "$port"
+	exit 0
 fi
 printf '%s\0' "$@" >"$root/argv"
 printf '%s\n' "$remote" >>"$root/commands"

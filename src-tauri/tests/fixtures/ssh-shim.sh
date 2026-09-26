@@ -27,8 +27,10 @@ if [ -n "$forward" ]; then
 fi
 
 printf '%s\n' "$$" >"$root/launcher-pid"
-cat <&0 >/dev/null &
+exec 3<&0
+cat <&3 >/dev/null 3<&- &
 reader=$!
+exec 3<&-
 trap 'kill "$reader" 2>/dev/null || :; printf done >"$root/launcher-done"; exit 0' TERM
 wait "$reader"
 trap - TERM

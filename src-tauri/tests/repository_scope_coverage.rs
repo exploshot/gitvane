@@ -144,7 +144,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/revision.rs",
         "resolve_revision",
     ),
-    ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "single_file"),
+    ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "selected_files"),
     (
         "NativeRebaseInProgress",
         "native_rebase_in_progress",
@@ -2898,6 +2898,23 @@ impl<'ast> Visit<'ast> for ScheduledReadClosures {
     }
 }
 
+#[derive(Default)]
+struct ScheduledMutationClosures {
+    bodies: Vec<syn::Expr>,
+}
+impl<'ast> Visit<'ast> for ScheduledMutationClosures {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "run_mutation" {
+            for argument in &call.args {
+                if let Expr::Closure(closure) = argument {
+                    self.bodies.push((*closure.body).clone());
+                }
+            }
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
 fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, String> {
     let methods: Vec<_> = file
         .items
@@ -3193,7 +3210,7 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
             assert_eq!(name.as_str(), "execute_admitted_guarded_mutation");
         }
     }
-    let mut guarded = ScheduledReadClosures::default();
+    let mut guarded = ScheduledMutationClosures::default();
     guarded.visit_block(&functions["execute_admitted_guarded_mutation"].block);
     assert_eq!(guarded.bodies.len(), 1);
     let mut guarded_calls = OrderedReadCalls::default();

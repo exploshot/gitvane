@@ -2,7 +2,6 @@ pub mod common;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 
 use common::{
     bare_remote::{
@@ -24,7 +23,6 @@ const AMENDED_CONTENT: &str = "amended content\n";
 const AMENDED_MESSAGE: &str = "corrected commit message";
 const UNSTAGED_CONTENT: &str = "unstaged content\n";
 const FIRST_PARENT: usize = 0;
-const HOOK_OUTPUT_CHILD_ENV: &str = "GITVANE_HOOK_OUTPUT_CHILD";
 const HOOK_STDOUT: &str = "hook stdout marker";
 const HOOK_STDERR: &str = "hook stderr marker";
 
@@ -115,24 +113,7 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
 }
 
 #[test]
-fn successful_commit_forwards_hook_output() {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("hook_output_child")
-        .arg("--nocapture")
-        .env(HOOK_OUTPUT_CHILD_ENV, "1")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(String::from_utf8_lossy(&output.stdout).contains(HOOK_STDOUT));
-    assert!(String::from_utf8_lossy(&output.stderr).contains(HOOK_STDERR));
-}
-
-#[test]
-fn hook_output_child() {
-    if std::env::var_os(HOOK_OUTPUT_CHILD_ENV).is_none() {
-        return;
-    }
+fn successful_commit_returns_hook_output_on_stderr_like_git() {
     let fixture = BareRemoteFixture::new("commit-hook-output");
     let repo = &fixture.local;
     let hook = repo.path().join("hooks/pre-commit");
@@ -143,7 +124,11 @@ fn hook_output_child() {
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     stage(repo, LOCAL_CONTENT);
-    create_commit(repo_path(repo), &request()).unwrap();
+    let outcome = create_commit(repo_path(repo), &request()).unwrap();
+    let stdout = outcome.stdout.unwrap();
+    let stderr = outcome.stderr.unwrap();
+    assert!(!stdout.contains(HOOK_STDOUT), "{stdout:?}");
+    assert!(stderr.contains(&format!("{HOOK_STDOUT}\n{HOOK_STDERR}\n")), "{stderr:?}");
 }
 
 #[test]

@@ -344,6 +344,7 @@ async fn broken_worker_keeps_the_advisory_until_its_job_stops_then_removes_it() 
     let handle =
         service.register_worktree(Arc::new(Authority { worktree, common, advisory })).unwrap();
     let (release, released) = mpsc::channel();
+    let (start, started) = mpsc::channel();
     let worker = start_owned_worker(
         Arc::clone(&service),
         handle,
@@ -351,11 +352,13 @@ async fn broken_worker_keeps_the_advisory_until_its_job_stops_then_removes_it() 
         TASK,
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         move |context| {
+            start.send(()).unwrap();
             released.recv().unwrap();
             context.checkpoint()
         },
     )
     .unwrap();
+    started.recv().unwrap();
     assert_eq!(service.snapshot().unwrap().len(), 1);
     service.break_lease(worker.id()).unwrap();
     assert!(target.is_file());

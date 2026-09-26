@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 
 type Result<T> = std::result::Result<T, Error>;
 const OPERATION_LIMIT: Duration = Duration::from_secs(30);
+const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
 const OUTPUT_LIMIT: usize = 8192;
@@ -369,7 +370,8 @@ async fn execute(
         input.shutdown().await
     });
     let mut writer_done = false;
-    let deadline = tokio::time::sleep(OPERATION_LIMIT);
+    let limit = if phase == Phase::Preparation { PREPARATION_LIMIT } else { OPERATION_LIMIT };
+    let deadline = tokio::time::sleep(limit);
     tokio::pin!(deadline);
     let mut child_observed = false;
     let status = loop {

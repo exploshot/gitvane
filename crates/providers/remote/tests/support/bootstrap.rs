@@ -17,6 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
+const SLOW_FRAME_INTERVAL: Duration = Duration::from_secs(4);
+const SLOW_FRAME_STEPS: usize = 8;
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 pub struct Fixture {
     pub root: tempfile::TempDir,
@@ -186,6 +188,14 @@ pub fn helper() {
         let mut token = [0; BOOTSTRAP_TOKEN_BYTES];
         std::io::stdin().read_exact(&mut token).unwrap();
         frame.extend_from_slice(&token);
+    } else if mode == "slow" {
+        let mut byte = [0; 1];
+        for _ in 0..SLOW_FRAME_STEPS {
+            std::thread::sleep(SLOW_FRAME_INTERVAL);
+            std::io::stdin().read_exact(&mut byte).unwrap();
+            frame.extend_from_slice(&byte);
+        }
+        std::io::stdin().read_to_end(&mut frame).unwrap();
     } else {
         std::io::stdin().read_to_end(&mut frame).unwrap();
     }
@@ -225,7 +235,7 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "early" => (),
+        "normal" | "nonzero" | "held" | "early" | "slow" => (),
         _ => panic!("unknown fixture mode"),
     }
     if mode != "early" {

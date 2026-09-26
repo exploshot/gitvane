@@ -701,7 +701,7 @@ fn remote_ref_report_includes_literal_redaction_only_history() {
 }
 
 #[test]
-fn remote_ref_report_resolves_symbolic_remote_head() {
+fn remote_ref_report_excludes_symbolic_remote_head_from_push_targets() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     git(path, &["init", "-q"]);
@@ -729,12 +729,12 @@ fn remote_ref_report_resolves_symbolic_remote_head() {
         add_to_gitignore: false,
     };
     let report = purge_history(path, &request).unwrap();
-    assert_eq!(report.remotes_containing.len(), population);
-    for name in ["refs/remotes/origin/main", "refs/remotes/origin/HEAD"] {
-        let remote = report.remotes_containing.iter().find(|entry| entry.ref_name == name).unwrap();
-        assert_eq!(remote.remote, "origin");
-        assert_eq!(remote.old_remote_oid, git(path, &["rev-parse", name]));
-    }
+    assert_eq!(report.remotes_containing.len(), 1);
+    let remote = &report.remotes_containing[0];
+    assert_eq!(remote.ref_name, "refs/remotes/origin/main");
+    assert_eq!(remote.remote, "origin");
+    assert_eq!(remote.branch, "main");
+    assert_eq!(remote.old_remote_oid, git(path, &["rev-parse", "refs/remotes/origin/main"]));
 }
 
 #[test]

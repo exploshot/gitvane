@@ -7,7 +7,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{ObjectType, Oid, Repository, RepositoryState, Sort, Status, StatusOptions};
+use git2::{
+    ObjectType, Oid, Reference, ReferenceType, Repository, RepositoryState, Sort, Status,
+    StatusOptions,
+};
 use regex::bytes::Regex;
 use shared_errors::Error;
 use shared_types::history_purge::{
@@ -1613,6 +1616,10 @@ fn gitignore_pattern(path: &[u8]) -> Result<String, Error> {
     Ok(escaped)
 }
 
+fn is_symbolic_remote_alias(reference: &Reference<'_>) -> bool {
+    reference.kind() == Some(ReferenceType::Symbolic)
+}
+
 fn remote_refs_containing(
     repo: &Repository,
     request: &PurgeRequest,
@@ -1632,6 +1639,9 @@ fn remote_refs_containing(
         let (remote, branch) = remainder.split_once('/').ok_or_else(malformed)?;
         if remote.is_empty() || branch.is_empty() {
             return Err(malformed());
+        }
+        if is_symbolic_remote_alias(&reference) {
+            continue;
         }
         let resolved = reference.resolve().map_err(|error| git_err(OPERATION, error))?;
         let oid = resolved.target().ok_or_else(malformed)?;

@@ -129,6 +129,7 @@ fn publish(
     let projection = store::LocalPullRequestProjectionRecord {
         record,
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
+        generation: None,
     };
     block_on(projection_store.upsert_local_pull_request_projection(projection))?;
     Ok(LocalPullRequestProjection::Current)

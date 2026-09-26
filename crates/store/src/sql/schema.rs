@@ -365,7 +365,8 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_pull_request_projection (repository_identity, local_pull_request_id) {
+    local_pull_request_projection (generation) {
+        generation -> BigInt,
         repository_identity -> Text,
         local_pull_request_id -> Text,
         title -> Text,

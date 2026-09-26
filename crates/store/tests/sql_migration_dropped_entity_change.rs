@@ -4,11 +4,13 @@ use diesel::migration::MigrationSource;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
+};
 
 const VERSION: &str = "00000000000039";
 const PREVIOUS_VERSION: &str = "00000000000038";
-const MIGRATION_COUNT: usize = 39;
+const MIGRATION_COUNT: usize = 40;
 const TABLE: &str = "dropped_entity_change";
 
 #[test]
@@ -21,10 +23,11 @@ fn dropped_entity_change_migration_is_versioned_and_reversible() {
     let expected: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected);
-    assert_eq!(versions.last().map(String::as_str), Some(VERSION));
+    assert_eq!(versions[MIGRATION_COUNT - 2], VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, VERSION);
     let before = user_table_names(&mut connection);
     assert!(before.len() > 1);
     assert!(before.iter().any(|name| name == TABLE));
@@ -34,7 +37,7 @@ fn dropped_entity_change_migration_is_versioned_and_reversible() {
     assert_eq!(after.len(), before.len() - 1);
     assert!(after.iter().all(|name| name != TABLE));
     let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.len(), MIGRATION_COUNT - 1);
+    assert_eq!(versions.len(), MIGRATION_COUNT - 2);
     assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_VERSION));
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply migration");
     assert_eq!(reapplied.to_string(), VERSION);

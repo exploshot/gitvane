@@ -141,6 +141,7 @@ fn publish(
     let projection = store::LocalPullRequestProjectionRecord {
         record: value.clone(),
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
+        generation: None,
     };
     match store.upsert(projection) {
         Ok(()) => Ok(LocalPullRequestProjection::Current),
@@ -157,6 +158,7 @@ fn reconcile(
     let projection = store::LocalPullRequestProjectionRecord {
         record: value,
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
+        generation: None,
     };
     store.upsert(projection)
 }

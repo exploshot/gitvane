@@ -337,6 +337,7 @@ fn list_removes_only_the_orphaned_projection_row() {
     block_on(store.upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
         record: orphan.clone(),
         projected_at: 1,
+        generation: None,
     }))
     .unwrap();
     let listed = list_local_pull_requests_impl(path, store.as_ref()).unwrap();

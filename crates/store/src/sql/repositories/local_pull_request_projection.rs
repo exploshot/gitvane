@@ -21,6 +21,7 @@ const UNREPRESENTABLE_REVISION: &str = "local pull request revision is unreprese
 #[diesel(table_name = crate::sql::schema::local_pull_request_projection)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 struct DbLocalPullRequestProjection {
+    generation: i64,
     repository_identity: String,
     local_pull_request_id: String,
     title: String,
@@ -56,19 +57,17 @@ impl LocalPullRequestProjectionRepository {
         use crate::sql::schema::local_pull_request_projection::dsl;
 
         let row = DbNewLocalPullRequestProjection::from_projection(projection)?;
+        diesel::delete(
+            dsl::local_pull_request_projection
+                .filter(dsl::repository_identity.eq(row.repository_identity))
+                .filter(dsl::local_pull_request_id.eq(row.local_pull_request_id)),
+        )
+        .execute(connection)
+        .map_err(|error| {
+            map_backend_error(UPSERT_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+        })?;
         diesel::insert_into(dsl::local_pull_request_projection)
             .values(&row)
-            .on_conflict((dsl::repository_identity, dsl::local_pull_request_id))
-            .do_update()
-            .set((
-                dsl::title.eq(row.title),
-                dsl::state.eq(row.state),
-                dsl::base_oid.eq(row.base_oid),
-                dsl::head_oid.eq(row.head_oid),
-                dsl::revision.eq(row.revision),
-                dsl::revision_oid.eq(row.revision_oid),
-                dsl::projected_at.eq(row.projected_at),
-            ))
             .execute(connection)
             .map_err(|error| {
                 map_backend_error(UPSERT_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
@@ -139,8 +138,12 @@ impl LocalPullRequestProjectionRepository {
         use crate::sql::schema::local_pull_request_projection::dsl;
 
         let row = DbNewLocalPullRequestProjection::from_projection(projection)?;
+        let generation = projection.generation.ok_or_else(|| Error::Validation {
+            reason: "local pull request projection snapshot has no generation".to_owned(),
+        })?;
         let deleted = diesel::delete(
             dsl::local_pull_request_projection
+                .filter(dsl::generation.eq(generation))
                 .filter(dsl::repository_identity.eq(row.repository_identity))
                 .filter(dsl::local_pull_request_id.eq(row.local_pull_request_id))
                 .filter(dsl::title.eq(row.title))
@@ -180,6 +183,7 @@ impl DbLocalPullRequestProjection {
                 revision_oid: LocalPullRequestRevisionOid::new(self.revision_oid),
             },
             projected_at: self.projected_at,
+            generation: Some(self.generation),
         })
     }
 }

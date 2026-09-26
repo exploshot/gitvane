@@ -50,6 +50,7 @@ pub struct RepositoryRecord {
 pub struct LocalPullRequestProjectionRecord {
     pub record: LocalPullRequestRecord,
     pub projected_at: i64,
+    pub generation: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

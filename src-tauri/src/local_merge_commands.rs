@@ -101,6 +101,7 @@ fn publish_merged_projection(
     block_on(store.upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
         record,
         projected_at: unix_timestamp_secs(CLOCK_UNAVAILABLE)?,
+        generation: None,
     }))
 }
 

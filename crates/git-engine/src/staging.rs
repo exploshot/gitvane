@@ -1,6 +1,7 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -41,6 +42,7 @@ const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
 const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
+const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -65,19 +67,19 @@ pub fn stage_file_with_retry(
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let target = validated_index_entry_path(&repo, path)?;
+        let relative = crate::validation::validated_path(path)?;
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
 
         match std::fs::symlink_metadata(target) {
-            Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
+            Ok(_) => index.add_path(&relative).map_err(|err| staging_err("add_path", err))?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let indexed = INDEX_STAGES
-                    .iter()
-                    .any(|stage| index.get_path(Path::new(path), *stage).is_some());
+                let indexed =
+                    INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some());
                 let tracked = match head_commit(&repo)? {
                     Some(commit) => {
                         let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
-                        match tree.get_path(Path::new(path)) {
+                        match tree.get_path(&relative) {
                             Ok(entry) => Some(entry.kind() == Some(git2::ObjectType::Tree)),
                             Err(error) if error.code() == git2::ErrorCode::NotFound => None,
                             Err(error) => return Err(git_err("head_tree_path", error)),
@@ -85,22 +87,21 @@ pub fn stage_file_with_retry(
                     }
                     None => None,
                 };
-                let directory_prefix = format!("{path}/");
+                let mut directory_prefix = relative.as_os_str().as_encoded_bytes().to_vec();
+                directory_prefix.push(b'/');
                 let indexed_directory =
-                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()));
+                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_slice()));
                 if !indexed && tracked.is_none() && !indexed_directory {
                     return Err(Error::StagePathspecUnmatched { path: path.to_owned() });
                 }
                 if tracked == Some(true) || indexed_directory {
                     for stage in INDEX_STAGES {
                         index
-                            .remove_dir(Path::new(path), stage)
+                            .remove_dir(&relative, stage)
                             .map_err(|err| staging_err("remove_dir", err))?;
                     }
                 } else {
-                    index
-                        .remove_path(Path::new(path))
-                        .map_err(|err| staging_err("remove_path", err))?;
+                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
                 }
             }
             Err(err) => return Err(snapshot_io(err)),
@@ -146,21 +147,21 @@ pub fn unstage_paths_with_retry(
         }
         for path in paths {
             validated_index_entry_path(&repo, path)?;
-            if original.get_path(Path::new(path), 0).is_none()
-                && !INDEX_STAGES
-                    .iter()
-                    .any(|stage| index.get_path(Path::new(path), *stage).is_some())
+            let relative = crate::validation::validated_path(path)?;
+            if original.get_path(&relative, 0).is_none()
+                && !INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some())
             {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
         }
         for path in paths {
-            let original_entry = original.get_path(Path::new(path), 0);
+            let relative = crate::validation::validated_path(path)?;
+            let original_entry = original.get_path(&relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
-                None => index
-                    .remove_path(Path::new(path))
-                    .map_err(|err| staging_err("remove_path", err))?,
+                None => {
+                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
+                }
             }
         }
         checkpoint()?;
@@ -182,15 +183,26 @@ pub fn stage_pathspec_with_retry(
     let repo = open_repository(repo_path)?;
     let specs =
         pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
-    let compiled: Vec<String> = specs.iter().map(|spec| escaped_libgit2_pathspec(spec)).collect();
+    let literal_identities: Vec<bool> = pathspecs
+        .iter()
+        .zip(specs.iter())
+        .map(|(raw, spec)| raw.as_bytes() != spec.as_slice())
+        .collect();
+    let compiled: Vec<Vec<u8>> = specs
+        .iter()
+        .zip(literal_identities.iter())
+        .map(|(spec, literal)| if *literal { spec.clone() } else { escaped_libgit2_pathspec(spec) })
+        .collect();
     let add_option = if force { IndexAddOption::FORCE } else { IndexAddOption::DEFAULT };
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         if !force {
             let mut ignored_paths: Vec<String> = Vec::new();
-            for (raw, spec) in pathspecs.iter().zip(specs.iter()) {
-                if ignored_literal_path(&repo, &index, spec)? {
+            for ((raw, spec), literal) in
+                pathspecs.iter().zip(specs.iter()).zip(literal_identities.iter())
+            {
+                if ignored_literal_path(&repo, &index, spec, *literal)? {
                     ignored_paths.push(raw.clone());
                 }
             }
@@ -200,16 +212,23 @@ pub fn stage_pathspec_with_retry(
         }
         let mut touched: Vec<String> = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
+        for (((raw, spec), compiled), literal) in
+            pathspecs.iter().zip(specs.iter()).zip(compiled.iter()).zip(literal_identities.iter())
+        {
             let spec_touched = if spec.is_empty() {
                 stage_whole_repository(&mut index, add_option)?
             } else {
-                stage_matching_paths(&mut index, compiled, add_option)?
+                let option = if *literal {
+                    add_option | IndexAddOption::DISABLE_PATHSPEC_MATCH
+                } else {
+                    add_option
+                };
+                stage_matching_paths(&mut index, compiled, option)?
             };
             if spec_touched.is_empty()
                 && !spec.is_empty()
-                && !pathspec_matches(&repo, &index, compiled, &touched)?
-                && !ignored_glob_matches(&repo, spec, compiled)?
+                && !pathspec_matches(&repo, &index, compiled, &touched, *literal)?
+                && !ignored_glob_matches(&repo, spec, compiled, *literal)?
             {
                 return Err(Error::StagePathspecUnmatched { path: raw.clone() });
             }
@@ -230,12 +249,12 @@ pub fn stage_pathspec_with_retry(
 
 fn stage_matching_paths(
     index: &mut Index,
-    compiled: &str,
+    compiled: &[u8],
     add_option: IndexAddOption,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut spec_touched = std::collections::BTreeSet::new();
     let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-        spec_touched.insert(path.to_string_lossy().into_owned());
+        spec_touched.insert(crate::path_identity::encode(path.as_os_str().as_bytes()));
         0
     };
     index
@@ -257,7 +276,7 @@ fn stage_whole_repository(
         .iter()
         .filter(|(key, state)| after.get(*key) != Some(*state))
         .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
-        .map(|((path, _), _)| String::from_utf8_lossy(path).into_owned())
+        .map(|((path, _), _)| crate::path_identity::encode(path))
         .collect();
     Ok(changed)
 }
@@ -269,16 +288,24 @@ fn index_entry_states(index: &Index) -> IndexEntryStates {
         .collect()
 }
 
-fn is_literal_pathspec(spec: &str) -> bool {
-    !spec.chars().any(|character| PATHSPEC_GLOB_CHARS.contains(&character))
+fn is_literal_pathspec(spec: &[u8]) -> bool {
+    !spec.iter().any(|byte| PATHSPEC_GLOB_CHARS.contains(&char::from(*byte)))
 }
 
-fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<bool, Error> {
-    if spec.is_empty() || !is_literal_pathspec(spec) {
+fn ignored_literal_path(
+    repo: &Repository,
+    index: &Index,
+    spec: &[u8],
+    literal: bool,
+) -> Result<bool, Error> {
+    if spec.is_empty() || (!literal && !is_literal_pathspec(spec)) {
         return Ok(false);
     }
-    let trimmed = spec.trim_end_matches(PATHSPEC_DIRECTORY_MARKER);
-    let relative = Path::new(trimmed);
+    let trimmed = match spec.strip_suffix(&[PATHSPEC_DIRECTORY_MARKER as u8]) {
+        Some(trimmed) => trimmed,
+        None => spec,
+    };
+    let relative = Path::new(std::ffi::OsStr::from_bytes(trimmed));
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
@@ -294,9 +321,9 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
     };
     let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
         || (metadata.is_dir() && {
-            let directory_prefix =
-                format!("{}{PATHSPEC_DIRECTORY_MARKER}", relative.to_string_lossy());
-            index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()))
+            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
+            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
+            index.iter().any(|entry| entry.path.starts_with(&directory_prefix))
         });
     if tracked {
         return Ok(false);
@@ -304,26 +331,28 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
     repo.status_should_ignore(relative).map_err(|err| staging_err("stage_ignore_check", err))
 }
 
-fn escaped_libgit2_pathspec(spec: &str) -> String {
-    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER)
-        || spec.starts_with(PATHSPEC_NEGATION_MARKER)
+fn escaped_libgit2_pathspec(spec: &[u8]) -> Vec<u8> {
+    let commented = if spec.starts_with(&[PATHSPEC_COMMENT_MARKER as u8])
+        || spec.starts_with(&[PATHSPEC_NEGATION_MARKER as u8])
     {
-        format!("{PATHSPEC_ESCAPE}{spec}")
+        let mut escaped = Vec::with_capacity(spec.len() + 1);
+        escaped.push(PATHSPEC_ESCAPE as u8);
+        escaped.extend_from_slice(spec);
+        escaped
     } else {
-        spec.to_owned()
+        spec.to_vec()
     };
     escape_trailing_pathspec_spaces(commented)
 }
 
-fn escape_trailing_pathspec_spaces(spec: String) -> String {
-    let bytes = spec.as_bytes();
-    let mut end = bytes.len();
+fn escape_trailing_pathspec_spaces(spec: Vec<u8>) -> Vec<u8> {
+    let mut end = spec.len();
     let mut trailing_spaces = 0usize;
     loop {
-        if end >= 2 && bytes[end - 2] == PATHSPEC_ESCAPE as u8 && bytes[end - 1] == b' ' {
+        if end >= 2 && spec[end - 2] == PATHSPEC_ESCAPE as u8 && spec[end - 1] == b' ' {
             end -= 2;
             trailing_spaces += 1;
-        } else if end >= 1 && bytes[end - 1] == b' ' {
+        } else if end >= 1 && spec[end - 1] == b' ' {
             end -= 1;
             trailing_spaces += 1;
         } else {
@@ -333,11 +362,11 @@ fn escape_trailing_pathspec_spaces(spec: String) -> String {
     if trailing_spaces == 0 {
         return spec;
     }
-    let mut escaped = String::with_capacity(end + trailing_spaces * 2);
-    escaped.push_str(&spec[..end]);
+    let mut escaped = Vec::with_capacity(end + trailing_spaces * 2);
+    escaped.extend_from_slice(&spec[..end]);
     for _ in 0..trailing_spaces {
-        escaped.push(PATHSPEC_ESCAPE);
-        escaped.push(PATHSPEC_TRAILING_SPACE);
+        escaped.push(PATHSPEC_ESCAPE as u8);
+        escaped.push(PATHSPEC_TRAILING_SPACE as u8);
     }
     escaped
 }
@@ -345,12 +374,34 @@ fn escape_trailing_pathspec_spaces(spec: String) -> String {
 fn pathspec_matches(
     repo: &Repository,
     index: &Index,
-    compiled: &str,
+    compiled: &[u8],
     staged: &[String],
+    literal: bool,
 ) -> Result<bool, Error> {
+    if literal {
+        let relative = Path::new(std::ffi::OsStr::from_bytes(compiled));
+        if index.get_path(relative, 0).is_some() {
+            return Ok(true);
+        }
+        return match std::fs::symlink_metadata(
+            repo.workdir()
+                .ok_or_else(|| Error::Validation {
+                    reason: GITIGNORE_WORKDIR_REQUIRED.to_string(),
+                })?
+                .join(relative),
+        ) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(staging_io_err("pathspec_match_workdir", error)),
+        };
+    }
     let pathspec = Pathspec::new([compiled]).map_err(|err| staging_err("pathspec_compile", err))?;
-    if staged.iter().any(|path| pathspec.matches_path(Path::new(path), PathspecFlags::DEFAULT)) {
-        return Ok(true);
+    for path in staged {
+        let decoded = crate::path_identity::decode(path)?;
+        let relative = Path::new(std::ffi::OsStr::from_bytes(&decoded));
+        if pathspec.matches_path(relative, PathspecFlags::DEFAULT) {
+            return Ok(true);
+        }
     }
     let index_matches = pathspec
         .match_index(index, PathspecFlags::DEFAULT)
@@ -364,8 +415,13 @@ fn pathspec_matches(
     Ok(workdir_matches.entries().next().is_some())
 }
 
-fn ignored_glob_matches(repo: &Repository, spec: &str, compiled: &str) -> Result<bool, Error> {
-    if is_literal_pathspec(spec) {
+fn ignored_glob_matches(
+    repo: &Repository,
+    spec: &[u8],
+    compiled: &[u8],
+    literal: bool,
+) -> Result<bool, Error> {
+    if literal || is_literal_pathspec(spec) {
         return Ok(false);
     }
     let mut options = StatusOptions::new();
@@ -380,28 +436,32 @@ fn ignored_glob_matches(repo: &Repository, spec: &str, compiled: &str) -> Result
     Ok(statuses.iter().any(|entry| entry.status().contains(Status::IGNORED)))
 }
 
-fn gitignore_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len() + GITIGNORE_ANCHOR.len_utf8());
-    pattern.push(GITIGNORE_ANCHOR);
-    for character in path.chars() {
-        if GITIGNORE_ESCAPED.contains(&character) {
-            pattern.push(GITIGNORE_ESCAPE);
+fn gitignore_pattern(path: &[u8]) -> Vec<u8> {
+    let mut pattern = Vec::with_capacity(path.len() + GITIGNORE_ANCHOR.len_utf8());
+    pattern.push(GITIGNORE_ANCHOR as u8);
+    for &byte in path {
+        if GITIGNORE_ESCAPED.contains(&char::from(byte)) {
+            pattern.push(GITIGNORE_ESCAPE as u8);
         }
-        pattern.push(character);
+        pattern.push(byte);
     }
     pattern
 }
 
 pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
+    let relative = crate::validation::validated_path(path)?;
     validated_repo_path(&repo, path)?;
+    if relative.as_os_str().as_bytes().iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
+        return Err(Error::Validation { reason: GITIGNORE_LINE_BREAK_PATH.to_string() });
+    }
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
-    let existing = match std::fs::read_to_string(&gitignore) {
+    let existing = match std::fs::read(&gitignore) {
         Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
             return Err(Error::Repo {
                 operation: READ_GITIGNORE,
@@ -410,16 +470,16 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
             })
         }
     };
-    let pattern = gitignore_pattern(path);
-    if existing.lines().any(|line| line == pattern) {
+    let pattern = gitignore_pattern(relative.as_os_str().as_bytes());
+    if existing.split(|byte| *byte == NEWLINE).any(|line| line == pattern) {
         return Ok(());
     }
     let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
+    if !updated.is_empty() && !updated.ends_with(&[NEWLINE]) {
+        updated.push(NEWLINE);
     }
-    updated.push_str(&pattern);
-    updated.push('\n');
+    updated.extend_from_slice(&pattern);
+    updated.push(NEWLINE);
     std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
         operation: WRITE_GITIGNORE,
         path: Some(gitignore),
@@ -490,13 +550,17 @@ fn apply_selection(
     {
         return Err(unsupported_partial());
     }
-    let path = delta.new_file().path().and_then(Path::to_str).ok_or_else(unsupported_partial)?;
-    validated_repo_path(&repo, path)?;
-    validate_partial_path(&repo, path)?;
+    let path = delta
+        .new_file()
+        .path_bytes()
+        .map(crate::path_identity::encode)
+        .ok_or_else(unsupported_partial)?;
+    validated_repo_path(&repo, &path)?;
+    validate_partial_path(&repo, &path)?;
     let patch = Patch::from_diff(&diff, file_index)
         .map_err(|err| staging_err("selection_patch", err))?
         .ok_or_else(unsupported_partial)?;
-    let context = PartialContext { repo: &repo, path, staged, reverse, location, before };
+    let context = PartialContext { repo: &repo, path: &path, staged, reverse, location, before };
     match &selection.lines {
         HunkLineSelection::WholeHunk => apply_whole_hunk(&context, &delta, &patch, hunk_index),
         HunkLineSelection::Lines { line_indices } => {
@@ -832,8 +896,9 @@ fn append_line(output: &mut Vec<u8>, line: &[u8]) -> Result<(), Error> {
 }
 
 fn write_partial_index(repo: &Repository, path: &str, content: &[u8]) -> Result<(), Error> {
+    let relative = crate::validation::validated_path(path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    let mut entry = index.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let mut entry = index.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     entry.id = repo.blob(content).map_err(|err| staging_err("partial_blob_write", err))?;
     entry.file_size = u32::try_from(content.len()).map_err(|_| unsupported_partial())?;
     entry.ctime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
@@ -865,8 +930,9 @@ fn discard_selected_diff(
 ) -> Result<(), Error> {
     let target = validated_repo_path(repo, path)?;
     let content = std::fs::read(&target).map_err(snapshot_io)?;
+    let relative = crate::validation::validated_path(path)?;
     let index = repo.index().map_err(|err| staging_err("repo_index", err))?;
-    let mut entry = index.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let mut entry = index.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     entry.id = repo.blob(&content).map_err(|err| staging_err("discard_preimage", err))?;
     let mut preimage = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
     preimage.add(&entry).map_err(|err| staging_err("index_add", err))?;
@@ -876,7 +942,7 @@ fn discard_selected_diff(
     let postimage = repo
         .apply_to_tree(&tree, diff, Some(options))
         .map_err(|err| staging_err("apply_selected_hunk", err))?;
-    let entry = postimage.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let entry = postimage.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     let blob = repo.find_blob(entry.id).map_err(|err| staging_err("discard_postimage", err))?;
     if *before != snapshot(repo)? {
         return Err(selection_error());
@@ -1094,9 +1160,9 @@ fn staging_io_err(operation: &'static str, err: std::io::Error) -> Error {
 
 fn validate_partial_path(repo: &Repository, path: &str) -> Result<(), Error> {
     let mut target = repo.workdir().ok_or_else(unsupported_partial)?.to_path_buf();
-    for component in Path::new(path).components() {
-        let name = component.as_os_str().to_str().ok_or_else(unsupported_partial)?;
-        if name.eq_ignore_ascii_case(".git") {
+    let relative = crate::validation::validated_path(path)?;
+    for component in relative.components() {
+        if component.as_os_str().as_encoded_bytes().eq_ignore_ascii_case(b".git") {
             return Err(unsupported_partial());
         }
         target.push(component);

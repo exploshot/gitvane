@@ -319,11 +319,11 @@ pub fn get_diff_file_stats_with_checkpoint(
             bytes = next_bytes;
             let path = delta
                 .new_file()
-                .path()
-                .or_else(|| delta.old_file().path())
+                .path_bytes()
+                .or_else(|| delta.old_file().path_bytes())
                 .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
-                .to_string_lossy()
-                .into_owned();
+                .to_owned();
+            let path = crate::path_identity::encode(&path);
             stats.push(stat_for_delta(&repo, &odb, &diff, index, path, &options)?);
             checkpoint()?;
         }
@@ -347,8 +347,10 @@ pub fn get_diff_file_stats_with_checkpoint(
         }
     };
     let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
-    let mut selected: HashMap<PathBuf, SelectedDelta> =
-        paths.iter().map(|path| (PathBuf::from(path.as_str()), SelectedDelta::Missing)).collect();
+    let mut selected: HashMap<PathBuf, SelectedDelta> = paths
+        .iter()
+        .map(|path| Ok((validated_diff_path(path)?, SelectedDelta::Missing)))
+        .collect::<Result<_, Error>>()?;
     for (index, delta) in diff.deltas().enumerate() {
         if (index + 1) % MAX_STATS_PATHS == 0 {
             checkpoint()?;
@@ -370,7 +372,8 @@ pub fn get_diff_file_stats_with_checkpoint(
         .iter()
         .map(|path| {
             checkpoint()?;
-            let result = match selected.get(Path::new(path.as_str())) {
+            let relative = validated_diff_path(path)?;
+            let result = match selected.get(&relative) {
                 Some(SelectedDelta::One(index)) => {
                     stat_for_delta(&repo, &odb, &diff, *index, path.clone(), &options)
                 }

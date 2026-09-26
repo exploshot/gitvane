@@ -29,17 +29,26 @@ pub(crate) fn validated_diff_path(path: &str) -> Result<PathBuf, Error> {
 }
 
 fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf, Error> {
-    if path.is_empty() || path.as_bytes().contains(&0) {
+    if path.is_empty() {
         return Err(Error::Validation {
             reason: "path must not be empty or contain NUL".to_string(),
         });
     }
-    if reject_controls && path.chars().any(char::is_control) {
+    let decoded = crate::path_identity::decode(path)?;
+    if decoded.contains(&0) {
+        return Err(Error::Validation {
+            reason: "path must not be empty or contain NUL".to_string(),
+        });
+    }
+    if reject_controls
+        && decoded.as_slice() == path.as_bytes()
+        && decoded.iter().any(u8::is_ascii_control)
+    {
         return Err(Error::Validation {
             reason: "path must not contain control characters".to_string(),
         });
     }
-    let candidate = Path::new(path);
+    let candidate = Path::new(std::ffi::OsStr::from_bytes(&decoded));
     if candidate.is_absolute() {
         return Err(Error::Validation {
             reason: format!("path '{path}' must be relative to the repository root"),
@@ -55,12 +64,11 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
     Ok(candidate.to_path_buf())
 }
 
-pub(crate) fn validated_pathspec(pathspec: &str) -> Result<String, Error> {
+pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
     if pathspec.is_empty() {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
-    validated_path(pathspec)?;
-    Ok(pathspec.to_owned())
+    Ok(validated_path(pathspec)?.as_os_str().as_bytes().to_vec())
 }
 
 pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {

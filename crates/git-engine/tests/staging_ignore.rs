@@ -1,5 +1,6 @@
 pub mod common;
 
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
@@ -14,6 +15,12 @@ const GITIGNORE: &str = ".gitignore";
 const DOCUMENT_DIRECTORY: &str = "docs";
 const RAW_BRACKET_PATH: &str = "a[1].txt";
 const ESCAPED_BRACKET_PATTERN: &str = "/a\\[1\\].txt";
+const NON_UTF8_PATH: &[u8] = b"untracked-\xff.txt";
+const NON_UTF8_PATTERN: &[u8] = b"/untracked-\xff.txt\n";
+const NON_UTF8_LINE_BREAK_PATHS: [&[u8]; 2] =
+    [b"untracked-\xff\nvictim", b"untracked-\xff\rvictim"];
+const LINE_BREAK_COMPANION: &str = "victim";
+const EXPECTED_LINE_BREAK_STATUS_ENTRIES: usize = 3;
 
 struct Case {
     target: &'static str,
@@ -158,4 +165,48 @@ fn ignore_file_separates_a_file_without_a_trailing_newline() {
     assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
     assert_eq!(lines[0], SEEDED_PATTERNS[0]);
     assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
+}
+
+#[test]
+fn ignore_file_uses_listed_non_utf8_path_bytes() {
+    let scratch = scratch("ignore-non-utf8");
+    let relative = Path::new(std::ffi::OsStr::from_bytes(NON_UTF8_PATH));
+    std::fs::write(scratch.path.join(relative), b"content").unwrap();
+    let status = git_engine::get_repository_status(repo_argument(&scratch)).unwrap();
+    assert_eq!(status.entries.len(), 1);
+    let identity = &status.entries[0].path;
+    assert!(identity.starts_with("git-raw-path:"));
+
+    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
+
+    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
+    assert!(Repository::open(&scratch.path).unwrap().is_path_ignored(relative).unwrap());
+    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
+    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
+}
+
+#[test]
+fn ignore_file_rejects_listed_line_break_paths_without_changing_rules() {
+    for (index, raw_path) in NON_UTF8_LINE_BREAK_PATHS.iter().enumerate() {
+        let scratch = scratch(&format!("ignore-line-break-{index}"));
+        let relative = Path::new(std::ffi::OsStr::from_bytes(raw_path));
+        let gitignore = scratch.path.join(GITIGNORE);
+        let original_rules = format!("{}\n", SEEDED_PATTERNS[0]);
+        std::fs::write(&gitignore, original_rules.as_bytes()).unwrap();
+        std::fs::write(scratch.path.join(relative), b"target").unwrap();
+        std::fs::write(scratch.path.join(LINE_BREAK_COMPANION), b"companion").unwrap();
+
+        let status = git_engine::get_repository_status(repo_argument(&scratch)).unwrap();
+        assert_eq!(status.entries.len(), EXPECTED_LINE_BREAK_STATUS_ENTRIES);
+        let identities: Vec<_> =
+            status.entries.iter().filter(|entry| entry.path.starts_with("git-raw-path:")).collect();
+        assert_eq!(identities.len(), 1);
+        let result = git_engine::ignore_file(repo_argument(&scratch), &identities[0].path);
+
+        assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+        assert_eq!(std::fs::read(&gitignore).unwrap(), original_rules.as_bytes());
+        let repo = Repository::open(&scratch.path).unwrap();
+        assert!(!repo.is_path_ignored(relative).unwrap());
+        assert!(!repo.is_path_ignored(Path::new(LINE_BREAK_COMPANION)).unwrap());
+    }
 }

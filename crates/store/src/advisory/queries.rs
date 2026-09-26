@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel_migrations::MigrationHarness;
@@ -26,9 +28,8 @@ const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifi
 const INSERT_ALIAS_SQL: &str =
     "INSERT INTO aliases (ecosystem, identifier, alias) VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
 const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json, p.affected_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ? ORDER BY a.identifier LIMIT ?";
-const RANGES_SQL: &str = "SELECT introduced, fixed, kind, last_affected, range_limit FROM affected_ranges WHERE ecosystem = ? AND identifier = ? AND name = ? ORDER BY ordinal LIMIT ?";
-const ALIASES_SQL: &str =
-    "SELECT alias FROM aliases WHERE ecosystem = ? AND identifier = ? ORDER BY alias LIMIT ?";
+const RANGES_SQL: &str = "SELECT identifier, introduced, fixed, kind, last_affected, range_limit FROM (SELECT identifier, introduced, fixed, kind, last_affected, range_limit, row_number() OVER (PARTITION BY identifier ORDER BY ordinal) AS position FROM affected_ranges WHERE ecosystem = ? AND name = ?) WHERE position <= ? ORDER BY identifier, position";
+const ALIASES_SQL: &str = "SELECT identifier, alias FROM (SELECT a.identifier, a.alias, row_number() OVER (PARTITION BY a.identifier ORDER BY a.alias) AS position FROM aliases a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ?) WHERE position <= ? ORDER BY identifier, alias";
 const BYTES_SQL: &str =
     "SELECT page_count * page_size AS value FROM pragma_page_count(), pragma_page_size()";
 const TABLES_SQL: &str =
@@ -81,6 +82,8 @@ struct FindingRow {
 #[derive(QueryableByName)]
 struct RangeRow {
     #[diesel(sql_type = Text)]
+    identifier: String,
+    #[diesel(sql_type = Text)]
     introduced: String,
     #[diesel(sql_type = Nullable<Text>)]
     fixed: Option<String>,
@@ -95,7 +98,14 @@ struct RangeRow {
 #[derive(QueryableByName)]
 struct AliasRow {
     #[diesel(sql_type = Text)]
+    identifier: String,
+    #[diesel(sql_type = Text)]
     alias: String,
+}
+
+struct FindingDetails {
+    ranges: Vec<AdvisoryVersionRange>,
+    aliases: Vec<String>,
 }
 
 pub(super) fn validate_migration_history(connection: &mut SqliteConnection) -> Result<()> {
@@ -277,41 +287,63 @@ pub(super) fn lookup(
     if rows.len() > MAX_ADVISORY_FINDINGS {
         return Err(invalid(records::COUNT_EXCEEDED));
     }
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut details = HashMap::with_capacity(rows.len());
+    for row in &rows {
+        if details
+            .insert(
+                row.identifier.clone(),
+                FindingDetails { ranges: Vec::new(), aliases: Vec::new() },
+            )
+            .is_some()
+        {
+            return Err(invalid(INVALID_STATE));
+        }
+    }
+    let ranges = diesel::sql_query(RANGES_SQL)
+        .bind::<Text, _>(ecosystem.name())
+        .bind::<Text, _>(name)
+        .bind::<BigInt, _>(i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?)
+        .load::<RangeRow>(connection)
+        .map_err(database_error)?;
+    for row in ranges {
+        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
+        if finding.ranges.len() >= MAX_PACKAGE_RANGES {
+            return Err(invalid(records::COUNT_EXCEEDED));
+        }
+        finding.ranges.push(AdvisoryVersionRange {
+            kind: decode(&row.kind)?,
+            introduced: row.introduced,
+            fixed: row.fixed,
+            last_affected: row.last_affected,
+            limit: row.range_limit,
+        });
+    }
+    let aliases = diesel::sql_query(ALIASES_SQL)
+        .bind::<Text, _>(ecosystem.name())
+        .bind::<Text, _>(name)
+        .bind::<BigInt, _>(i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?)
+        .load::<AliasRow>(connection)
+        .map_err(database_error)?;
+    for row in aliases {
+        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
+        if finding.aliases.len() >= MAX_ADVISORY_ALIASES {
+            return Err(invalid(records::COUNT_EXCEEDED));
+        }
+        finding.aliases.push(row.alias);
+    }
     rows.into_iter()
         .map(|row| {
-            let ranges = diesel::sql_query(RANGES_SQL)
-                .bind::<Text, _>(ecosystem.name())
-                .bind::<Text, _>(&row.identifier)
-                .bind::<Text, _>(name)
-                .bind::<BigInt, _>(i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?)
-                .load::<RangeRow>(connection)
-                .map_err(database_error)?;
-            let aliases = diesel::sql_query(ALIASES_SQL)
-                .bind::<Text, _>(ecosystem.name())
-                .bind::<Text, _>(&row.identifier)
-                .bind::<BigInt, _>(i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?)
-                .load::<AliasRow>(connection)
-                .map_err(database_error)?;
-            if ranges.len() > MAX_PACKAGE_RANGES || aliases.len() > MAX_ADVISORY_ALIASES {
-                return Err(invalid(records::COUNT_EXCEEDED));
-            }
+            let finding_details =
+                details.remove(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
             let finding = AdvisoryFinding {
                 identifier: AdvisoryIdentifier {
                     primary: row.identifier,
-                    aliases: aliases.into_iter().map(|row| row.alias).collect(),
+                    aliases: finding_details.aliases,
                 },
-                affected_ranges: ranges
-                    .into_iter()
-                    .map(|row| {
-                        Ok(AdvisoryVersionRange {
-                            kind: decode(&row.kind)?,
-                            introduced: row.introduced,
-                            fixed: row.fixed,
-                            last_affected: row.last_affected,
-                            limit: row.range_limit,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?,
+                affected_ranges: finding_details.ranges,
                 affected_versions: decode(&row.affected_versions_json)?,
                 fixed_versions: decode(&row.fixed_versions_json)?,
                 severity: decode(&row.severity_json)?,

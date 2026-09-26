@@ -88,3 +88,18 @@ fn elapsed_time_assertions_stay_out_of_correctness_tests() {
     }
     assert!(measurement_count >= MIN_MEASUREMENT_TESTS);
 }
+
+#[test]
+fn scale_guard_parser_is_recorded_in_the_lockfile() {
+    let lockfile = include_str!("../../../Cargo.lock");
+    let packages = lockfile.split("\n[[package]]\n").collect::<Vec<_>>();
+    let review_analysis = packages
+        .iter()
+        .filter(|package| package.starts_with("name = \"review-analysis\"\n"))
+        .collect::<Vec<_>>();
+    assert_eq!(review_analysis.len(), 1);
+    assert!(
+        review_analysis[0].lines().any(|line| line == " \"syn 2.0.119\","),
+        "review-analysis must lock its syn dev dependency"
+    );
+}

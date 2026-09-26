@@ -65,26 +65,32 @@ describe('GcCloneModal', () => {
   })
 
   it('selects and focuses both clone tabs with arrow keys', async () => {
-    const { wrapper } = mountModal()
+    const pinia = createPinia()
+    const wrapper = mount(GcCloneModal, { attachTo: document.body, global: { plugins: [pinia] } })
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await flushPromises()
-    const tabs = wrapper.findAll<HTMLElement>('[role="tablist"] [role="tab"]')
+    const liveTabs = () => [...document.body.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')]
+    const tabs = liveTabs()
     expect(tabs).toHaveLength(2)
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
-    const focusRemote = vi.spyOn(tabs[1]!.element, 'focus')
-    const focusLocal = vi.spyOn(tabs[0]!.element, 'focus')
+    const [local, remote] = tabs as [HTMLButtonElement, HTMLButtonElement]
+    expect(tabs.map((tab) => tab.getAttribute('tabindex'))).toEqual(['0', '-1'])
+    local.focus()
 
-    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
-    expect(focusRemote).toHaveBeenCalledOnce()
-    expect(tabs[1]!.attributes('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
-    expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
+    local.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(liveTabs()).toEqual([local, remote])
+    expect(document.activeElement).toBe(remote)
+    expect(remote.getAttribute('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.getAttribute('tabindex'))).toEqual(['-1', '0'])
+    expect(document.body.querySelector('[data-ui="clone-modal.panel-remote"]')).not.toBeNull()
 
-    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
-    expect(focusLocal).toHaveBeenCalledOnce()
-    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
-    expect(wrapper.find('[data-ui="clone-modal.panel-local"]').exists()).toBe(true)
+    remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(liveTabs()).toEqual([local, remote])
+    expect(document.activeElement).toBe(local)
+    expect(local.getAttribute('aria-selected')).toBe('true')
+    expect(document.body.querySelector('[data-ui="clone-modal.panel-local"]')).not.toBeNull()
   })
 
   it('disables the local start action until both fields are valid', async () => {

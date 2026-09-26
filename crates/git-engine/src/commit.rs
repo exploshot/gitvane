@@ -139,8 +139,13 @@ fn write_commit(
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
     scrub_repository_location(&mut command, &repo)?;
     command.stdin(Stdio::null());
-    if let Some(committer_date) = request.committer_date.as_deref() {
-        command.env(COMMITTER_DATE_ENV, committer_date);
+    match request.committer_date.as_deref() {
+        Some(committer_date) => {
+            command.env(COMMITTER_DATE_ENV, committer_date);
+        }
+        None => {
+            command.env_remove(COMMITTER_DATE_ENV);
+        }
     }
     match request.author_date.as_deref() {
         Some(author_date) => {

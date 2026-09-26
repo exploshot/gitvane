@@ -69,11 +69,6 @@ impl PkcePair {
         Ok(Self { verifier, challenge })
     }
 
-    pub fn from_verifier(verifier: OAuthSecret) -> Self {
-        let challenge = base64url(Sha256::digest(verifier.expose().as_bytes()).as_slice());
-        Self { verifier, challenge }
-    }
-
     pub fn verifier(&self) -> &OAuthSecret {
         &self.verifier
     }

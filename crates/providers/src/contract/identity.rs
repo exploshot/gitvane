@@ -155,10 +155,6 @@ impl RepositoryLocator {
         self.namespace.first().map(String::as_str)
     }
 
-    pub fn is_nested(&self) -> bool {
-        self.namespace.len() > 1
-    }
-
     pub fn full_path(&self) -> String {
         let mut segments = self.namespace.clone();
         segments.push(self.name.clone());

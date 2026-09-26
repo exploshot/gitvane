@@ -14,6 +14,8 @@ const HOST: &str = "fixture.example.test";
 const USER: &str = "fixture-user";
 const PORT: u16 = 2222;
 const DEADLINE: Duration = Duration::from_secs(15);
+const FLOOD_DEADLINE: Duration = Duration::from_secs(3);
+const FLOOD_BYTES: usize = 4_000_000;
 const KNOWN_HOSTS: &str = "known_hosts";
 const MODE_FILE: &str = "mode";
 const STDOUT_FILE: &str = "stdout";
@@ -146,6 +148,35 @@ async fn an_extra_trailing_line_is_reported_as_malformed_output() {
     let SshHostSpecsError::MalformedOutput = error else {
         panic!("an extra trailing line collapsed into {error:?}");
     };
+}
+
+#[tokio::test]
+async fn oversized_stdout_is_reported_after_the_child_exits() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.path().join(STDOUT_FILE), vec![b'x'; FLOOD_BYTES])
+        .expect("oversized stdout fixture");
+    fixture.mode("custom");
+    let mut config = fixture.config();
+    config.timeout = FLOOD_DEADLINE;
+    let outcome = probe_host_specs(config, &request()).await;
+    assert!(matches!(&outcome, Err(SshHostSpecsError::OutputTooLarge)), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn oversized_stderr_is_reported_after_the_child_exits() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.root.path().join(STDOUT_FILE),
+        format!(
+            "GITVANE_SPECS_V1\n{FIXTURE_CPU_COUNT}\n{FIXTURE_MEM_TOTAL_KIB}\n{FIXTURE_KERNEL}\n"
+        ),
+    )
+    .expect("valid stdout fixture");
+    fixture.mode("overflow_stderr");
+    let mut config = fixture.config();
+    config.timeout = FLOOD_DEADLINE;
+    let outcome = probe_host_specs(config, &request()).await;
+    assert!(matches!(&outcome, Err(SshHostSpecsError::OutputTooLarge)), "{outcome:?}");
 }
 
 #[tokio::test]

@@ -13,11 +13,16 @@ if [ -z "$root" ] || [ ! -d "$root" ]; then
 fi
 printf '%s\0' "$@" >"$root/argv"
 mode=session
+overflow_bytes=4000000
 if [ -f "$root/mode" ]; then
 	mode=$(cat "$root/mode")
 fi
 case "$mode" in
 custom)
+	cat "$root/stdout"
+	;;
+overflow_stderr)
+	dd if=/dev/zero bs="$overflow_bytes" count=1 2>/dev/null | tr '\000' x >&2
 	cat "$root/stdout"
 	;;
 unreachable)

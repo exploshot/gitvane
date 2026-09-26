@@ -53,6 +53,10 @@ overflow)
 	printf 'GITVANE_DIR_V1\000%s\000e\000f\000' "$target"
 	yes ffffffffffffffffffffffffffffffffffffffffffffffffff | tr -d '\n' | head -c "$overflow_bytes"
 	;;
+overflow_stderr)
+	dd if=/dev/zero bs="$overflow_bytes" count=1 2>/dev/null | tr '\000' x >&2
+	HOME="$root/home" exec /bin/sh -c "$remote"
+	;;
 exit*)
 	exit "${mode#exit}"
 	;;

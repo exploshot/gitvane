@@ -73,16 +73,15 @@ pub(crate) async fn read_bounded(
 ) -> std::io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     let mut chunk = vec![0; chunk_size];
+    let mut truncated = false;
     loop {
         let count = stream.read(&mut chunk).await?;
         if count == 0 {
-            return Ok((bytes, false));
+            return Ok((bytes, truncated));
         }
-        bytes.extend_from_slice(&chunk[..count]);
-        if bytes.len() >= limit {
-            bytes.truncate(limit);
-            return Ok((bytes, true));
-        }
+        let retained = count.min(limit.saturating_sub(bytes.len()));
+        bytes.extend_from_slice(&chunk[..retained]);
+        truncated |= bytes.len() >= limit;
     }
 }
 

@@ -14,6 +14,9 @@ const OVERSIZED_BYTES: u64 = ssh_capture::MAX_KNOWN_HOSTS_BYTES + 1;
 const CAPTURE_LIMIT: usize = 4;
 const CAPTURE_CHUNK: usize = 2;
 const CAPTURE_INPUT: &[u8] = b"abcdef";
+const DRAIN_BYTES: usize = 1024 * 1024;
+const DRAIN_CHUNK: usize = 4096;
+const DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[test]
 fn trust_anchor_checks_paths_types_and_size() {
@@ -88,6 +91,24 @@ async fn bounded_capture_keeps_previous_truncation_rule() {
             .expect("empty capture");
     assert!(bytes.is_empty());
     assert!(!truncated);
+}
+
+#[tokio::test]
+async fn bounded_capture_drains_past_its_limit_until_writer_closes() {
+    let (mut writer, reader) = tokio::io::duplex(DRAIN_CHUNK);
+    let writing = tokio::spawn(async move {
+        writer.write_all(&vec![b'x'; DRAIN_BYTES]).await.expect("write beyond bound");
+    });
+    let captured = tokio::time::timeout(
+        DRAIN_TIMEOUT,
+        ssh_capture::read_bounded(reader, CAPTURE_LIMIT, DRAIN_CHUNK),
+    )
+    .await
+    .expect("reader must drain the entire pipe")
+    .expect("capture");
+    writing.await.expect("writer must finish");
+    assert_eq!(captured.0, vec![b'x'; CAPTURE_LIMIT]);
+    assert!(captured.1);
 }
 
 #[tokio::test]

@@ -287,8 +287,15 @@ export function upstreamMergeReparentOffered(banner: UpstreamMergeBanner | null)
   return banner !== null && banner.detection.kind === 'merged'
 }
 
+const STACK_JOB_SESSION = crypto.randomUUID()
+const MAX_JOB_SEQUENCE = 2 ** 32 - 1
+let stackJobSequence = STACK_FIRST_JOB_SEQUENCE
+
 function newJobId(prefix: string): JobId {
-  return { queryKey: `${prefix}${crypto.randomUUID()}`, sequence: STACK_FIRST_JOB_SEQUENCE + STACK_JOB_SEQUENCE_STEP }
+  const sequence = stackJobSequence + STACK_JOB_SEQUENCE_STEP
+  if (sequence > MAX_JOB_SEQUENCE) throw new Error('stack job sequence exhausted')
+  stackJobSequence = sequence
+  return { queryKey: `${prefix}${STACK_JOB_SESSION}`, sequence }
 }
 
 interface StackStoreState {

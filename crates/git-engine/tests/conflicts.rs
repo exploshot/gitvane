@@ -13,6 +13,8 @@ const INITIAL_CONTENT: &str = "shared\n";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const MERGED_CONTENT: &[u8] = b"merged\n";
+const FILTERED_CONTENT: &[u8] = b"ours\r\n";
+const ATTRIBUTES: &str = "conflict.txt text eol=crlf\n";
 const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
@@ -319,6 +321,25 @@ fn resolve_merge_conflicts_accepts_theirs() {
 }
 
 #[test]
+fn resolve_merge_conflicts_applies_worktree_filters() {
+    let fixture = build_fixture("worktree-filters");
+    std::fs::write(fixture.path.join(".gitattributes"), ATTRIBUTES)
+        .expect("attributes must be writable");
+    let conflict = single_conflict(&fixture);
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("filtered resolution must succeed");
+
+    assert_resolved(&fixture, FILTERED_CONTENT);
+    let index = fixture.repo.index().expect("index must be readable");
+    let entry = index.get_path(Path::new(CONFLICT_FILE), 0).expect("resolved path must be staged");
+    let blob = fixture.repo.find_blob(entry.id).expect("resolved blob must exist");
+    assert_eq!(blob.content(), OURS_CONTENT.as_bytes(), "index must retain canonical content");
+}
+
+#[test]
 fn resolve_merge_conflicts_accepts_supplied_merged_content() {
     let fixture = build_fixture("merged");
     let conflict = single_conflict(&fixture);
@@ -496,8 +517,8 @@ fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
 }
 
 #[test]
-fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
-    let fixture = build_two_conflict_fixture("atomic-checkout-failure");
+fn resolve_merge_conflicts_leaves_index_conflicted_when_staging_fails() {
+    let fixture = build_two_conflict_fixture("atomic-staging-failure");
     const OVERSIZED_SYMLINK_TARGET_LENGTH: usize = 8192;
     let mut index = fixture.repo.index().expect("index must be readable");
     let mut entry = index
@@ -525,8 +546,8 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     ];
 
     let error = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
-        .expect_err("checkout must reject a symlink target longer than the OS limit");
-    assert!(matches!(error, shared_errors::Error::Git { operation: "checkout_index", .. }));
+        .expect_err("staging must reject a symlink target longer than the OS limit");
+    assert!(matches!(error, shared_errors::Error::Conflict { .. }));
 
     let index = fixture.repo.index().expect("index must be readable after failure");
     let conflicts = index

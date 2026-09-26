@@ -131,6 +131,32 @@ impl LocalPullRequestProjectionRepository {
         })?;
         Ok(deleted > 0)
     }
+
+    pub(crate) fn delete_if_unchanged(
+        connection: &mut SqliteConnection,
+        projection: &LocalPullRequestProjectionRecord,
+    ) -> Result<bool> {
+        use crate::sql::schema::local_pull_request_projection::dsl;
+
+        let row = DbNewLocalPullRequestProjection::from_projection(projection)?;
+        let deleted = diesel::delete(
+            dsl::local_pull_request_projection
+                .filter(dsl::repository_identity.eq(row.repository_identity))
+                .filter(dsl::local_pull_request_id.eq(row.local_pull_request_id))
+                .filter(dsl::title.eq(row.title))
+                .filter(dsl::state.eq(row.state))
+                .filter(dsl::base_oid.eq(row.base_oid))
+                .filter(dsl::head_oid.eq(row.head_oid))
+                .filter(dsl::revision.eq(row.revision))
+                .filter(dsl::revision_oid.eq(row.revision_oid))
+                .filter(dsl::projected_at.eq(row.projected_at)),
+        )
+        .execute(connection)
+        .map_err(|error| {
+            map_backend_error(DELETE_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+        })?;
+        Ok(deleted > 0)
+    }
 }
 
 impl DbLocalPullRequestProjection {

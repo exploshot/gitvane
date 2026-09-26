@@ -582,6 +582,16 @@ impl SqlStore {
         .await
     }
 
+    pub async fn delete_local_pull_request_projection_if_unchanged(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
+        })
+        .await
+    }
+
     pub async fn snapshot_review_publication(
         &self,
         selector: ReviewPublicationSelector,

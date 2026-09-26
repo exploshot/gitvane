@@ -13,6 +13,47 @@ struct FailOnceWriter {
     fail: AtomicBool,
 }
 
+struct CreateDuringListWriter {
+    store: Arc<store::SqlStore>,
+    repository_path: String,
+    base: String,
+    head: String,
+}
+
+impl LocalPullRequestProjectionWriter for CreateDuringListWriter {
+    fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error> {
+        block_on(self.store.upsert_local_pull_request_projection(projection))
+    }
+
+    fn list(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<store::LocalPullRequestProjectionRecord>, Error> {
+        let created = create_local_pull_request_impl(
+            self.repository_path.clone().into(),
+            create_request(self.repository_path.clone(), self.base.clone(), self.head.clone()),
+            self.store.as_ref(),
+        )?;
+        assert!(matches!(created, LocalPullRequestCreateOutcome::Created { .. }));
+        block_on(self.store.list_local_pull_request_projections(repository_identity))
+    }
+
+    fn delete(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<bool, Error> {
+        block_on(self.store.delete_local_pull_request_projection(repository_identity, id))
+    }
+
+    fn delete_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+    ) -> Result<bool, Error> {
+        block_on(self.store.delete_local_pull_request_projection_if_unchanged(projection))
+    }
+}
+
 impl LocalPullRequestProjectionWriter for FailOnceWriter {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error> {
         if self.fail.swap(false, Ordering::SeqCst) {
@@ -38,6 +79,13 @@ impl LocalPullRequestProjectionWriter for FailOnceWriter {
         id: LocalPullRequestId,
     ) -> Result<bool, Error> {
         block_on(self.store.delete_local_pull_request_projection(repository_identity, id))
+    }
+
+    fn delete_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+    ) -> Result<bool, Error> {
+        block_on(self.store.delete_local_pull_request_projection_if_unchanged(projection))
     }
 }
 
@@ -305,6 +353,32 @@ fn list_removes_only_the_orphaned_projection_row() {
     )
     .unwrap()
     .is_some());
+}
+
+#[test]
+fn list_preserves_projection_created_between_git_and_sql_snapshots() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let (repository, store, base, head) = fixture();
+    let path = repository.path().to_str().unwrap().to_owned();
+    let writer = CreateDuringListWriter {
+        store: Arc::clone(&store),
+        repository_path: path.clone(),
+        base,
+        head,
+    };
+
+    let listed = list_local_pull_requests_impl(repository.path().to_path_buf(), &writer).unwrap();
+    let LocalPullRequestListOutcome::Listed { records } = listed else {
+        panic!("list must succeed")
+    };
+    assert_eq!(records.len(), 1);
+    let projected = block_on(store.get_local_pull_request_projection(
+        records[0].repository_identity.clone(),
+        records[0].id.clone(),
+    ))
+    .unwrap();
+    assert_eq!(projected.map(|value| value.record), Some(records[0].clone()));
 }
 
 #[test]

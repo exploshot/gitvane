@@ -8,9 +8,9 @@ use shared_types::{
     LocalPullRequestState, LocalRepositoryIdentity,
 };
 use store::{
-    delete_local_pull_request_projection, get_local_pull_request_projection,
-    list_local_pull_request_projections, open_app_sql_store, upsert_local_pull_request_projection,
-    LocalPullRequestProjectionRecord, MIGRATIONS,
+    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
+    get_local_pull_request_projection, list_local_pull_request_projections, open_app_sql_store,
+    upsert_local_pull_request_projection, LocalPullRequestProjectionRecord, MIGRATIONS,
 };
 
 use crate::sql_support::{open_in, revert_after, scratch};
@@ -37,6 +37,31 @@ fn projection(
         },
         projected_at,
     }
+}
+
+#[test]
+fn stale_projection_snapshot_cannot_delete_a_replacement() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let original = projection("repo", "review", 1, "Original", 10);
+    let replacement = projection("repo", "review", 2, "Replacement", 11);
+    upsert_local_pull_request_projection(&mut connection, &original).expect("original projection");
+    upsert_local_pull_request_projection(&mut connection, &replacement)
+        .expect("replacement projection");
+
+    assert!(!delete_local_pull_request_projection_if_unchanged(&mut connection, &original)
+        .expect("compare and delete original"));
+    assert_eq!(
+        get_local_pull_request_projection(
+            &mut connection,
+            &LocalRepositoryIdentity::new("repo"),
+            &LocalPullRequestId::new("review"),
+        )
+        .expect("read replacement"),
+        Some(replacement.clone())
+    );
+    assert!(delete_local_pull_request_projection_if_unchanged(&mut connection, &replacement)
+        .expect("compare and delete replacement"));
 }
 
 #[test]

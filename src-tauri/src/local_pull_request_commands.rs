@@ -33,6 +33,10 @@ trait LocalPullRequestProjectionWriter: Send + Sync {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<bool, Error>;
+    fn delete_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+    ) -> Result<bool, Error>;
 }
 
 impl LocalPullRequestProjectionWriter for store::SqlStore {
@@ -53,6 +57,13 @@ impl LocalPullRequestProjectionWriter for store::SqlStore {
         id: LocalPullRequestId,
     ) -> Result<bool, Error> {
         block_on(self.delete_local_pull_request_projection(repository_identity, id))
+    }
+
+    fn delete_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+    ) -> Result<bool, Error> {
+        block_on(self.delete_local_pull_request_projection_if_unchanged(projection))
     }
 }
 
@@ -236,6 +247,7 @@ fn list_local_pull_requests_impl(
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestListOutcome, Error> {
     let (path, identity) = repository_identity(&path)?;
+    let projected_before_listing = writer.list(identity.clone())?;
     match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
             let records = values
@@ -246,9 +258,9 @@ fn list_local_pull_requests_impl(
                 reconcile(writer, record.clone())?;
             }
             let current = records.iter().map(|record| record.id.as_str()).collect::<BTreeSet<_>>();
-            for stale in writer.list(identity.clone())? {
+            for stale in projected_before_listing {
                 if !current.contains(stale.record.id.as_str()) {
-                    writer.delete(identity.clone(), stale.record.id)?;
+                    writer.delete_if_unchanged(stale)?;
                 }
             }
             Ok(LocalPullRequestListOutcome::Listed { records })

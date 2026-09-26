@@ -64,7 +64,7 @@ fn every_help_entry_has_a_description() {
 #[test]
 fn worktree_add_start_help_describes_both_branch_modes() {
     let arguments = ["worktree", "add", "--help"];
-    let output = gv(&arguments);
+    let output = gv(arguments);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let help = String::from_utf8(output.stdout).unwrap();
     let start_entries: Vec<_> =

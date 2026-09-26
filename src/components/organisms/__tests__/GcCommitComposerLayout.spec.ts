@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-const composerPath = fileURLToPath(new URL('../GcCommitComposer.vue', import.meta.url))
-const viewPath = fileURLToPath(new URL('../../views/GcRepositoryView.vue', import.meta.url))
+const ROOT = process.cwd()
+const composerPath = resolve(ROOT, 'src/components/organisms/GcCommitComposer.vue')
+const viewPath = resolve(ROOT, 'src/components/views/GcRepositoryView.vue')
 
 function scopedStyle(path: string): string {
   const source = readFileSync(path, 'utf8')

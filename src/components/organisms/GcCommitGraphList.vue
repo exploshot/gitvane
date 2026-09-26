@@ -143,9 +143,8 @@ watch([displayRows, viewportHeight], () => {
   scrollTop.value = Math.min(scrollTop.value, Math.max(0, totalHeightPx.value - viewportHeight.value))
   if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value
 })
-let requestedLength = -1
+let requestedPopulation: string | null = null
 watch(() => props.query, () => {
-  requestedLength = -1
   scrollTop.value = 0
   if (containerRef.value !== null) containerRef.value.scrollTop = 0
 })
@@ -155,12 +154,12 @@ watch(() => props.revealTarget, target => {
   revealSelection()
 }, { flush: 'post', immediate: true })
 watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
-watch(() => props.contextKey, () => { requestedLength = -1 })
 function checkScrollThreshold(): void {
   if (!props.canLoadMore || props.loadingMore) return
   if (!props.query.trim() && (viewportHeight.value <= 0 || totalHeightPx.value - scrollTop.value - viewportHeight.value > viewportHeight.value * 3)) return
-  if (requestedLength === props.commits.length) return
-  requestedLength = props.commits.length
+  const population = JSON.stringify([props.contextKey, props.query, props.commits.length])
+  if (requestedPopulation === population) return
+  requestedPopulation = population
   emit('loadMore')
 }
 watch([() => props.commits.length, () => props.loadingMore, () => props.canLoadMore, () => props.query, () => props.contextKey], () => {

@@ -59,7 +59,7 @@ async function navigate(event: KeyboardEvent): Promise<void> {
       <div v-for="(row, index) in visibleItems" :key="row.key" data-virtual-remote-row class="absolute inset-x-0" :style="{ top: `${(range.first + index) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px` }">
         <div v-if="row.kind === 'remote'" data-ui="explorer-remote-group" class="remote-heading px-gc-12 text-gc-10">
           <p class="truncate text-tx2" :title="row.name">{{ row.name }} · {{ providerLabel(row.url) }}</p>
-          <p v-if="detailLabel(row.url) !== null" class="truncate text-tx3" :title="detailLabel(row.url)">{{ detailLabel(row.url) }}</p>
+          <p v-if="detailLabel(row.url) !== null" class="truncate text-tx3" :title="detailLabel(row.url) ?? undefined">{{ detailLabel(row.url) }}</p>
         </div>
         <GcExplorerRefRow v-else :branch="row.branch" compact class="h-full" @select="emit('select', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
       </div>

@@ -9,6 +9,7 @@ import { nextTick } from 'vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { STAGING_COPY } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DiffTarget } from '@/types/generated/bindings'
@@ -111,7 +112,9 @@ describe('NGG-80 staging surfaces', () => {
     await flushPromises()
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'new.ts')
-    expect(wrapper.get('[role="alert"]').text()).toContain('staging: Locked')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Locked')
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
+    expect(wrapper.get('[role="alert"]').text()).not.toContain('staging:')
     expect(store.status?.entries.length).toBeGreaterThan(0)
     expect(wrapper.get('[data-status-group="untracked"]').text()).toContain('new.ts')
   })

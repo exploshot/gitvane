@@ -56,7 +56,7 @@ function watchFor(tabId: string): WatchInstance {
 describe('automatic repository refresh', () => {
   it('waits for the QA fixture change token before completing the open refresh', async () => {
     control.reset()
-    let release = () => { throw new Error('Change-token check did not start') }
+    let release: () => void = () => { throw new Error('Change-token check did not start') }
     getToken.mockImplementation(() => new Promise<void>(resolve => { release = resolve }).then(async () => ({
       status: 'ok', data: await internals.invoke('get_repository_change_token', { repoPath: '/repo' }),
     })))

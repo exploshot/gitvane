@@ -92,10 +92,12 @@ fn collect_pages(
 
 #[test]
 fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
-    assert!(
-        OVERSIZED_LOG_COMMITS * OVERSIZED_LOG_MESSAGE_BYTES
-            > shared_types::remote_protocol::MAX_RESPONSE_BYTES
-    );
+    const {
+        assert!(
+            OVERSIZED_LOG_COMMITS * OVERSIZED_LOG_MESSAGE_BYTES
+                > shared_types::remote_protocol::MAX_RESPONSE_BYTES
+        )
+    };
     let fixture = Fixture::new();
     let message = "x".repeat(OVERSIZED_LOG_MESSAGE_BYTES);
     let mut parent = None;

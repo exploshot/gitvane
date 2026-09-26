@@ -123,6 +123,24 @@ fn worktree_add_creates_a_linked_worktree_with_a_derived_branch() {
 }
 
 #[test]
+fn worktree_add_from_subdirectory_matches_git_path_placement() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let stock = Command::new("git")
+        .current_dir(&nested)
+        .args(["worktree", "add", "../stock-linked"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let (exit, reply) = json_in(&nested, ["worktree", "add", "../gv-linked"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktree");
+    assert!(fixture.path.join("stock-linked").is_dir());
+    assert!(fixture.path.join("gv-linked").is_dir());
+}
+
+#[test]
 fn worktree_add_with_explicit_branch_and_name_uses_them() {
     let fixture = common::repository();
     let (exit, reply) = json_in(

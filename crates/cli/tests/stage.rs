@@ -410,6 +410,35 @@ fn unstage_resets_index_entry_to_head() {
 }
 
 #[test]
+fn unstage_with_missing_second_path_preserves_first_staged_change() {
+    let fixture = repository();
+    fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    let (stage_exit, _) = json_in(&fixture.path, ["stage", TRACKED]);
+    assert_eq!(stage_exit, 0);
+    let before = fs::read(fixture.repo.path().join("index")).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["unstage", TRACKED, UNMATCHED_FILE]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_eq!(fs::read(fixture.repo.path().join("index")).unwrap(), before);
+}
+
+#[test]
+fn unstage_multiple_paths_resets_each_index_entry() {
+    let fixture = repository();
+    fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    let (stage_exit, _) = json_in(&fixture.path, ["stage", TRACKED, NEW_FILE]);
+    assert_eq!(stage_exit, 0);
+    let (exit, reply) = json_in(&fixture.path, ["unstage", TRACKED, NEW_FILE]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "unstage", &[TRACKED, NEW_FILE]);
+    let index = fixture.repo.index().unwrap();
+    let head_tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
+    let head_entry = head_tree.get_path(Path::new(TRACKED)).unwrap();
+    assert_eq!(index.get_path(Path::new(TRACKED), 0).unwrap().id, head_entry.id());
+    assert!(index.get_path(Path::new(NEW_FILE), 0).is_none());
+}
+
+#[test]
 fn stage_prints_human_readable_text() {
     let fixture = repository();
     fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();

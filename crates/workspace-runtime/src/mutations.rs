@@ -143,6 +143,9 @@ pub enum MutationOperation {
     UnstageFile {
         path: String,
     },
+    UnstagePaths {
+        paths: Vec<String>,
+    },
     StagePathspec {
         paths: Vec<String>,
         #[serde(default)]
@@ -265,6 +268,7 @@ pub enum MutationResult {
 
     StageFile(()),
     UnstageFile(()),
+    UnstagePaths(Vec<String>),
     StagePathspec(Vec<String>),
     StageHunk(()),
     UnstageHunk(()),
@@ -336,6 +340,7 @@ impl MutationOperation {
             Self::HistoryEdit { .. } => "apply_history_edit",
             Self::StageFile { .. } => "stage_file",
             Self::UnstageFile { .. } => "unstage_file",
+            Self::UnstagePaths { .. } => "unstage_paths",
             Self::StagePathspec { .. } => "stage_pathspec",
             Self::StageHunk { .. } => "stage_hunk",
             Self::UnstageHunk { .. } => "unstage_hunk",
@@ -395,6 +400,7 @@ impl MutationResult {
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),
+        into_unstage_paths => UnstagePaths: Vec<String>,
         into_stage_pathspec => StagePathspec: Vec<String>,
         into_stage_hunk => StageHunk: (),
         into_unstage_hunk => UnstageHunk: (),
@@ -462,6 +468,7 @@ impl MutationResult {
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
                 | (Self::StageFile(_), MutationOperation::StageFile { .. })
                 | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
+                | (Self::UnstagePaths(_), MutationOperation::UnstagePaths { .. })
                 | (Self::StagePathspec(_), MutationOperation::StagePathspec { .. })
                 | (Self::StageHunk(_), MutationOperation::StageHunk { .. })
                 | (Self::UnstageHunk(_), MutationOperation::UnstageHunk { .. })
@@ -729,6 +736,13 @@ fn dispatch_mutation(
             checkpoint,
         )
         .map(MutationResult::UnstageFile),
+        MutationOperation::UnstagePaths { paths } => git_engine::unstage_paths_with_retry(
+            path,
+            &paths,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::UnstagePaths),
         MutationOperation::StagePathspec { paths: pathspecs, force } => {
             git_engine::stage_pathspec_with_retry(
                 path,

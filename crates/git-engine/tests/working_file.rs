@@ -19,6 +19,9 @@ const NEIGHBOUR_INITIAL: &str = "neighbour\n";
 const EDITED: &str = "line1\nline2 changed\nline3\n";
 const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
 const EXECUTABLE_MODE: u32 = 0o755;
+const EXECUTABLE_FILE: &str = "executable.txt";
+const EXECUTABLE_INITIAL: &str = "initial\n";
+const EXECUTABLE_EDITED: &str = "edited\n";
 const MINIMUM_REJECTED_PATHS: usize = 6;
 const MINIMUM_UNAVAILABLE_SUBJECTS: usize = 4;
 const MINIMUM_SCOPE_REPLAYS: usize = 4;
@@ -469,18 +472,18 @@ fn an_oversized_or_nul_bearing_draft_is_refused_before_any_write() {
 #[test]
 fn an_executable_file_keeps_its_mode_across_a_save() {
     let fixture = Fixture::new("working-file-mode");
-    let script = fixture.repo_dir.join("run.sh");
-    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
-    let (_, version) = read_editable(fixture.repo_path(), "run.sh");
+    let file = fixture.repo_dir.join(EXECUTABLE_FILE);
+    std::fs::write(&file, EXECUTABLE_INITIAL).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let (_, version) = read_editable(fixture.repo_path(), EXECUTABLE_FILE);
     assert_eq!(version.mode, EXECUTABLE_MODE);
 
-    let saved = save(fixture.repo_path(), "run.sh", "#!/bin/sh\nexit 1\n", version).unwrap();
+    let saved = save(fixture.repo_path(), EXECUTABLE_FILE, EXECUTABLE_EDITED, version).unwrap();
 
     assert_eq!(saved.version.mode, EXECUTABLE_MODE);
-    let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o7777;
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
     assert_eq!(mode, EXECUTABLE_MODE, "the replacement kept the executable bit");
-    assert_eq!(std::fs::read(&script).unwrap(), b"#!/bin/sh\nexit 1\n");
+    assert_eq!(std::fs::read(&file).unwrap(), EXECUTABLE_EDITED.as_bytes());
 }
 
 #[test]

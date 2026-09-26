@@ -3,7 +3,7 @@ use super::*;
 const ID: &str = "1111111111111111111111111111111111111111";
 const PARENT: &str = "2222222222222222222222222222222222222222";
 const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
-const BODY_FILE: &str = "body";
+const BODY_FILE: &str = "fake-git.body";
 
 fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
@@ -15,6 +15,19 @@ fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     assert_eq!(std::fs::metadata(&body_path).unwrap().permissions().mode() & 0o111, 0);
     assert_eq!(std::fs::read_link(&path).unwrap(), Path::new(BODY_SHIM));
     (directory, path)
+}
+
+#[test]
+fn body_writer_can_remain_open_while_shim_executes() {
+    let (directory, executable) = program("printf 'ready\\n'");
+    let writer =
+        std::fs::OpenOptions::new().write(true).open(directory.path().join(BODY_FILE)).unwrap();
+
+    let output = Command::new(executable).output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ready\n");
+    drop(writer);
 }
 
 #[test]

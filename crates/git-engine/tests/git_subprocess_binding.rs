@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
 use std::path::Path;
 use std::process::Command;
 
@@ -59,14 +60,12 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
     let bin = root.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let launcher = bin.join("git");
-    std::fs::write(
+    script_fixture::write_executable(
         &launcher,
         "#!/bin/sh\nprintf 'gitdir: %s\\n' \"$GITVANE_TEST_TARGET\" > \"$GITVANE_TEST_CHECKOUT/.git\"\nexec \"$GITVANE_TEST_REAL_GIT\" \"$@\"\n",
-    )
-    .unwrap();
-    let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&launcher, permissions).unwrap();
+    );
+    assert!(std::fs::symlink_metadata(&launcher).unwrap().file_type().is_symlink());
+    assert!(script_fixture::body_path(&launcher).is_file());
     let mut paths = vec![bin];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let path = std::env::join_paths(paths).unwrap();

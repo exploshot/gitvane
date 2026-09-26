@@ -2,6 +2,9 @@
 
 use std::{path::Path, process::Command};
 
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
+
 const FILTERED_FILE: &str = "payload.bin";
 const FILTERED_CONTENT: &str = "smudged\n";
 const HOOK_RECORD: &str = "post-checkout.args";
@@ -32,15 +35,10 @@ fn fixture() -> tempfile::TempDir {
     let hooks = root.path().join("custom-hooks");
     std::fs::create_dir(&hooks).expect("hook directory is creatable");
     let hook = hooks.join("post-checkout");
-    std::fs::write(
+    script_fixture::write_executable(
         &hook,
         "#!/bin/sh\nprintf '%s|%s|%s|' \"$1\" \"$2\" \"$3\" > post-checkout.args\nif git symbolic-ref -q HEAD >/dev/null; then printf 'attached\\n' >> post-checkout.args; else printf 'detached\\n' >> post-checkout.args; fi\n",
-    )
-    .expect("hook is writable");
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(&hook).expect("hook metadata exists").permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&hook, permissions).expect("hook is executable");
+    );
     git(root.path(), &["config", "core.hooksPath", hooks.to_str().expect("UTF-8 path")]);
     root
 }
@@ -133,15 +131,10 @@ fn default_and_relative_hook_paths_run_with_worktree_git_environment() {
             git(root.path(), &["config", "core.hooksPath", "../shared-hooks"]);
         }
         let hook = hooks.join("post-checkout");
-        std::fs::write(
+        script_fixture::write_executable(
             &hook,
             "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$(git rev-parse --is-inside-work-tree)\" \"$(pwd)\" > hook.args\n",
-        )
-        .expect("hook is writable");
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = std::fs::metadata(&hook).expect("hook exists").permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&hook, permissions).expect("hook is executable");
+        );
         let worktree_name = format!("linked-{name}");
         let state = git_engine::add_worktree_from_start(
             root.path().to_str().expect("UTF-8 repository path"),
@@ -168,26 +161,24 @@ fn checkout_and_hook_use_created_gitdir_after_git_file_replacement() {
     let worktree_path = root_path.join(REDIRECTED_WORKTREE);
     let alternate_git_dir = alternate.path().join(".git");
     let filter = root_path.join("replace-git-file.sh");
-    std::fs::write(
+    script_fixture::write_executable(
         &filter,
-        format!(
+        &format!(
             "#!/bin/sh\nset -e\nif [ ! -f '{worktree}/.git.saved' ]; then mv '{worktree}/.git' '{worktree}/.git.saved'; printf 'gitdir: %s\\n' '{alternate}' > '{worktree}/.git'; fi\nsed s/clean/smudged/\n",
             worktree = worktree_path.display(),
             alternate = alternate_git_dir.display(),
         ),
-    )
-    .expect("filter script is writable");
+    );
     git(&root_path, &["config", "filter.fixture.smudge", &format!("sh '{}'", filter.display())]);
     let hook = root_path.join("custom-hooks/post-checkout");
-    std::fs::write(
+    script_fixture::write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\nset -e\nprintf '%s|%s' \"$GIT_DIR\" \"$(git rev-parse --verify HEAD)\" > '{worktree}/{marker}'\nmv '{worktree}/.git.saved' '{worktree}/.git'\n",
             worktree = worktree_path.display(),
             marker = REDIRECTED_MARKER,
         ),
-    )
-    .expect("hook is writable");
+    );
     let repo = git2::Repository::open(&root_path).expect("repository opens");
     let expected_oid = repo.head().expect("HEAD exists").target().expect("HEAD has target");
     let state = git_engine::add_worktree_from_start(

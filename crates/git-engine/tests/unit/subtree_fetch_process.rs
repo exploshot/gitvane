@@ -13,7 +13,7 @@ const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
 const ACCEPT_BUDGET: Duration = Duration::from_secs(4);
 const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
-const BODY_FILE: &str = "body";
+const BODY_FILE: &str = "fake-git.body";
 const STDERR_OUTPUT_PREFIX: &str = "fixture-stderr:";
 
 fn program(directory: &Path, body: &str) -> PathBuf {
@@ -25,6 +25,20 @@ fn program(directory: &Path, body: &str) -> PathBuf {
     assert_eq!(std::fs::metadata(&body_path).unwrap().permissions().mode() & 0o111, 0);
     assert_eq!(std::fs::read_link(&path).unwrap(), Path::new(BODY_SHIM));
     path
+}
+
+#[test]
+fn body_writer_can_remain_open_while_shim_executes() {
+    let directory = tempfile::tempdir().unwrap();
+    let executable = program(directory.path(), "printf 'ready\\n'");
+    let writer =
+        std::fs::OpenOptions::new().write(true).open(directory.path().join(BODY_FILE)).unwrap();
+
+    let output = std::process::Command::new(executable).output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ready\n");
+    drop(writer);
 }
 
 fn server(

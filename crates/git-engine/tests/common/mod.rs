@@ -1,4 +1,6 @@
 pub mod bare_remote;
+#[cfg(unix)]
+pub mod script_fixture;
 
 use std::{
     ffi::OsStr,
@@ -45,13 +47,10 @@ pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     let hooks = repo.path().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("pre-push");
-    std::fs::write(&hook, script).unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    script_fixture::write_executable(&hook, script);
+    #[cfg(not(unix))]
+    std::fs::write(&hook, script).unwrap();
     repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     hook
 }

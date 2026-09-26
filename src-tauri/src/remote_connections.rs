@@ -212,6 +212,7 @@ impl Connections {
 pub struct RemoteConnections {
     state: Arc<Mutex<Connections>>,
     observer: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
+    unreported: Mutex<HashMap<(String, String), ConnectError>>,
 }
 
 pub struct RemotePublication {
@@ -570,6 +571,14 @@ impl RemoteConnections {
 
     async fn observe_sessions(&self, sessions: Vec<Arc<Session>>) -> ConnectResult<()> {
         let mut retained = self.observer.lock().await;
+        self.observe_retained(&mut retained, sessions).await
+    }
+
+    async fn observe_retained(
+        &self,
+        retained: &mut Option<JoinHandle<ConnectResult<()>>>,
+        sessions: Vec<Arc<Session>>,
+    ) -> ConnectResult<()> {
         if let Some(worker) = retained.as_mut() {
             let result = worker.await;
             *retained = None;
@@ -596,18 +605,44 @@ impl RemoteConnections {
     }
 
     pub async fn shutdown(&self) -> ConnectResult<()> {
-        self.stop_sessions(None).await
+        let stopped = self.stop_sessions(None).await;
+        match lock(&self.unreported) {
+            Ok(mut unreported) => {
+                unreported.drain().fold(stopped, |outcome, (_, error)| merge(outcome, Err(error)))
+            }
+            Err(error) => merge(stopped, Err(error)),
+        }
     }
-    pub async fn observe_retired(&self, session_id: &str, incarnation: &str) -> ConnectResult<()> {
+    pub async fn observe_retired(
+        &self,
+        session_id: &str,
+        incarnation: &str,
+        replaceable: fn(&ConnectError) -> bool,
+    ) -> ConnectResult<bool> {
+        let key = (session_id.to_owned(), incarnation.to_owned());
         let session = lock(&self.state)?
             .sessions
-            .get(&(session_id.to_owned(), incarnation.to_owned()))
+            .get(&key)
             .cloned()
             .ok_or_else(|| refused("remote session no longer registered"))?;
         if session.active.load(Ordering::Acquire) {
             return Err(refused("remote session has not retired"));
         }
-        self.observe_sessions(vec![session]).await
+        let mut retained = self.observer.lock().await;
+        match self.observe_retained(&mut retained, vec![session]).await {
+            Ok(()) => Ok(false),
+            Err(error) => {
+                let replace = replaceable(&error);
+                lock(&self.unreported)?.insert(key, error);
+                Ok(replace)
+            }
+        }
+    }
+    pub fn discharge_retired(&self, session_id: &str, incarnation: &str) -> ConnectResult<()> {
+        lock(&self.unreported)?
+            .remove(&(session_id.to_owned(), incarnation.to_owned()))
+            .map(|_| ())
+            .ok_or_else(|| refused("retired session outcome not retained"))
     }
     pub async fn close_window(&self, owner: &RemoteWindow) -> ConnectResult<()> {
         owner.closed.store(true, Ordering::Release);

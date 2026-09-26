@@ -89,7 +89,7 @@ async fn free_worktree_runs_the_operation_once_on_the_canonical_path() {
 async fn held_lease_refuses_before_the_operation_runs_until_the_permit_drains() {
     let fixture = Fixture::new();
     let worktree =
-        fixture.gate.register(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+        fixture.gate.admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
     let owner = fixture.leases.open_session(OWNER).unwrap();
     let worker = fixture.leases.acquire(&owner, &worktree, TASK, TTL).unwrap();
     let permit = worker.begin_mutation().unwrap();

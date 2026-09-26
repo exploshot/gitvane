@@ -270,12 +270,17 @@ function revealRow(index: number): void {
   if (container.value !== null) container.value.scrollTop = scroll.value
   history.request(Math.max(0, commitIndexForDisplayRow(index) - 1), visibleCount.value)
 }
+function coldSeedIndex(sha: string): number {
+  const limit = Math.min(props.commits.length, GRAPH_HOVER_NODE_LIMIT)
+  for (let index = 0; index < limit; index += 1) if (props.commits[index]?.sha === sha) return index
+  return -1
+}
 let provisionalReveal: { target: GraphRevealTarget; context: string; repository: string | null } | null = null
 watch([revealSha, () => props.commits, () => props.worktrees, history.indexedCount, container, () => props.contextKey, () => props.repositoryKey], ([target]) => {
   if (provisionalReveal !== null && (provisionalReveal.target !== target
     || provisionalReveal.context !== props.contextKey || provisionalReveal.repository !== props.repositoryKey)) provisionalReveal = null
   if (target === null || history.indexedCount.value !== 0 || container.value === null || provisionalReveal !== null) return
-  const index = props.commits.findIndex(node => node.sha === target.sha)
+  const index = coldSeedIndex(target.sha)
   if (index < 0) return
   revealRow(mapping.value.toDisplayRow(index))
   provisionalReveal = { target, context: props.contextKey, repository: props.repositoryKey }

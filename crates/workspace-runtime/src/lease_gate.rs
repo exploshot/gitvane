@@ -52,7 +52,10 @@ impl LeaseMutationAdmission {
         self.hook = Some(hook);
         self
     }
-    pub fn register(&self, admission: Arc<RepositoryAdmission>) -> Result<WorktreeHandle, Error> {
+    pub fn admit_worktree(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<WorktreeHandle, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let repository_path = admission
             .canonical()
@@ -192,7 +195,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
-        let worktree = self.register(Arc::clone(&admission))?;
+        let worktree = self.admit_worktree(Arc::clone(&admission))?;
         let reservation = self
             .leases
             .reserve_repository(&worktree)

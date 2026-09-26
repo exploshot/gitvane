@@ -539,7 +539,7 @@ async fn remote_mutation_uses_the_same_lease_service_and_rejects_a_forged_read_m
         .unwrap()
         .admission();
     let gate = LeaseMutationAdmission::new(Arc::clone(&binding.scope), Arc::clone(&binding.leases));
-    let worktree = gate.register(admission).unwrap();
+    let worktree = gate.admit_worktree(admission).unwrap();
     let owner = binding.leases.open_session("Agent fixture").unwrap();
     let worker =
         binding.leases.acquire(&owner, &worktree, "fixture-task", Duration::from_secs(30)).unwrap();

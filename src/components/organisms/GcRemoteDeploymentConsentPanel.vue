@@ -14,10 +14,6 @@ const {
 } = useRemoteDeploymentConsent()
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
 
-function proxyRoute(grant: RemoteDeploymentConsentGrant): { proxyCommand?: string | null; proxyJump?: string | null } {
-  return grant as RemoteDeploymentConsentGrant & { proxyCommand?: string | null; proxyJump?: string | null }
-}
-
 onMounted(list)
 
 function requestRevoke(grant: RemoteDeploymentConsentGrant): void {
@@ -31,13 +27,12 @@ function cancelRevoke(): void {
 async function confirmRevoke(): Promise<void> {
   const grant = pendingRevoke.value
   if (grant === null) return
-  const route = proxyRoute(grant)
   const target = {
     schemaVersion: grant.schemaVersion, host: grant.host, user: grant.user, port: grant.port,
-    ...(route.proxyCommand == null ? {} : { proxyCommand: route.proxyCommand }),
-    ...(route.proxyJump == null ? {} : { proxyJump: route.proxyJump }),
+    ...(grant.proxyCommand == null ? {} : { proxyCommand: grant.proxyCommand }),
+    ...(grant.proxyJump == null ? {} : { proxyJump: grant.proxyJump }),
   }
-  await revoke(target, remoteDeploymentConsentKey(route))
+  await revoke(target, remoteDeploymentConsentKey(grant))
   pendingRevoke.value = null
 }
 </script>
@@ -68,8 +63,8 @@ async function confirmRevoke(): Promise<void> {
       >
         <div class="min-w-0 flex-1">
           <p data-ui="remote-consent-grants.row.host" class="truncate font-mono text-gc-13">{{ grant.user ? `${grant.user}@` : '' }}{{ grant.host }}:{{ grant.port === SSH_CONFIG_PORT ? copy.configuredPort : grant.port }}</p>
-          <p v-if="proxyRoute(grant).proxyCommand" data-ui="remote-consent-grants.row.proxy-command" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyCommand }}: {{ proxyRoute(grant).proxyCommand }}</p>
-          <p v-if="proxyRoute(grant).proxyJump" data-ui="remote-consent-grants.row.proxy-jump" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyJump }}: {{ proxyRoute(grant).proxyJump }}</p>
+          <p v-if="grant.proxyCommand" data-ui="remote-consent-grants.row.proxy-command" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyCommand }}: {{ grant.proxyCommand }}</p>
+          <p v-if="grant.proxyJump" data-ui="remote-consent-grants.row.proxy-jump" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyJump }}: {{ grant.proxyJump }}</p>
           <p data-ui="remote-consent-grants.row.granted" class="text-gc-11_5 text-tx2">{{ copy.granted }}: {{ formatGrantedAt(grant.grantedAtUnixSeconds) }}</p>
           <p data-ui="remote-consent-grants.row.build" class="text-gc-11_5 text-tx2">{{ copy.build }}: {{ grant.artifacts.map(artifact => artifact.binaryVersion).join(', ') }}</p>
         </div>

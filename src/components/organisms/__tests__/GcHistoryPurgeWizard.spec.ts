@@ -35,8 +35,8 @@ function mountWizard() {
   const repository = useRepositoryStore(pinia)
   vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
   const store = useHistoryPurgeStore(pinia)
-  const wrapper = mount(GcHistoryPurgeWizard, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
   store.open(REPO, ['.env'])
+  const wrapper = mount(GcHistoryPurgeWizard, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
   return { wrapper, store }
 }
 
@@ -56,7 +56,7 @@ describe('GcHistoryPurgeWizard', () => {
   it('shows the rotation notice at every step and requires a preview', async () => {
     const { wrapper, store } = mountWizard()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
-    expect(wrapper.get('[data-ui="history-purge.preview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)
     await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('preview')
@@ -120,7 +120,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
     await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
     await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
-    expect(wrapper.get('[data-ui="history-purge.cancel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(true)
     await wrapper.get('[data-ui="history-purge.cancel"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="history-purge.progress"]').text()).toContain('2 / 4')

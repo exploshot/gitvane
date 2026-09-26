@@ -793,6 +793,8 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
     assert_eq!(error, transport_error(REGISTRY_CLOSED));
 
+    let released = harness.windows.take_for_release(MAIN).unwrap();
+    assert!(released.is_some(), "reload must release the closed window before replacing it");
     let replacement = register(&harness.service, &harness.windows, MAIN).await;
     let endpoint = connect(&harness.service, &replacement, &harness.release).await;
     assert_ne!(endpoint, old);

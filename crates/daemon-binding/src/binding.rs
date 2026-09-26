@@ -797,7 +797,7 @@ impl DaemonReadBinding {
     ) -> Result<RemoteLeaseId> {
         let LaunchAuthority { bound, session_id, grant_id, key, stop } = authority;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let worktree = gate.register(bound.admission())?;
+        let worktree = gate.admit_worktree(bound.admission())?;
         let host = self.workers.as_ref().ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
         let profile = host
             .processes

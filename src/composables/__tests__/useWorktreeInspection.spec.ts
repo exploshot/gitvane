@@ -166,7 +166,8 @@ describe('worktree inspection', () => {
   })
   it('keeps the same selected body and counts visible while refreshed metadata and body are pending', async () => {
     const { store, inspection } = setup()
-    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
+    const unchangedEntry = { ...diffFile, identity: 'after-content' }
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [unchangedEntry] })
     await inspection.inspect('/worktree')
     const previousFile = inspection.selectedFile.value
     const previousCounts = inspection.counts.stats.value
@@ -180,7 +181,7 @@ describe('worktree inspection', () => {
     const refresh = inspection.load(true)
     expect(inspection.selectedFile.value).toBe(previousFile)
     expect(inspection.counts.stats.value).toBe(previousCounts)
-    listing.resolve({ status: 'ok', data: [diffFile] })
+    listing.resolve({ status: 'ok', data: [unchangedEntry] })
     await flushPromises()
     expect(getDiffFile).toHaveBeenCalledTimes(2)
     expect(inspection.selectedFile.value).toBe(previousFile)

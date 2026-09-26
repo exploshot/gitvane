@@ -38,7 +38,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     }
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
-    let worktree = gate.register(Arc::new(scope.admit(&target).unwrap())).unwrap();
+    let worktree = gate.admit_worktree(Arc::new(scope.admit(&target).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     let permit = worker.begin_mutation().unwrap();
@@ -82,7 +82,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     .await
     .unwrap();
     assert!(!target.exists());
-    let main = gate.register(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let main = gate.admit_worktree(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     assert!(matches!(
         leases.acquire(&owner, &main, "blocked", Duration::from_secs(60)),

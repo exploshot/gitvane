@@ -151,7 +151,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/rebase.rs",
         "paused",
     ),
-    ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "run"),
+    ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "walk"),
     ("StashShowConfig", "stash_show_config", "../crates/cli/src/commands/stash.rs", "show"),
     ("StashShowPatch", "stash_show_patch", "../crates/cli/src/commands/stash.rs", "show"),
     (
@@ -404,7 +404,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 66] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -450,6 +450,18 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 66] = [
         "RepositoryScope::grant_linked_worktree",
     ),
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    // see NGG-268
+    (
+        "../crates/workspace-runtime/src/repository_watch.rs",
+        "RepositoryWatchService::spawn_watch_worker",
+    ),
+    // see NGG-809
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::grant_linked_worktrees",
+    ),
+    // see NGG-243
+    ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::register"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
@@ -3285,6 +3297,44 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     covered
 }
 
+fn scheduler_mutation_kind() -> String {
+    #[derive(Default)]
+    struct SubmittedKinds {
+        kinds: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for SubmittedKinds {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "submit" {
+                if let Some(Expr::Path(path)) = call.args.first() {
+                    self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
+                }
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let jobs = parse("../crates/workspace-runtime/src/jobs.rs");
+    let run_mutation: Vec<_> = jobs
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) if self_type_name(item).as_deref() == Some("GitScheduler") => {
+                Some(item)
+            }
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == "run_mutation" => Some(method),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(run_mutation.len(), 1, "GitScheduler must define one run_mutation");
+    let mut submitted = SubmittedKinds::default();
+    submitted.visit_block(&run_mutation[0].block);
+    assert_eq!(submitted.kinds.len(), 1, "run_mutation must submit exactly one operation kind");
+    submitted.kinds.remove(0)
+}
+
 #[test]
 fn typed_mutations_preserve_admission_and_mutation_queue() {
     assert_eq!(verified_mutation_registry_commands().len(), MUTATION_REGISTRY_COMMANDS);
@@ -3307,6 +3357,9 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
                 if let Some(Expr::Path(path)) = call.args.first() {
                     self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
                 }
+            }
+            if call.method == "run_mutation" {
+                self.kinds.push(scheduler_mutation_kind());
             }
             syn::visit::visit_expr_method_call(self, call);
         }

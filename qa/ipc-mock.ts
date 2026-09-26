@@ -77,6 +77,8 @@ import type {
   ProviderReviewReceipt,
   ProviderSignInStatus,
   PullOutcome,
+  PurgeManifest,
+  PurgeReport,
   PushOutcome,
   ReadLocalPullRequestDiffOutcome,
   RebaseExecution,
@@ -137,6 +139,7 @@ import type {
   WorkspaceReview,
   Worktree,
   WorktreeState,
+  WorktreeStateRead,
   WorktreeViewRead,
   WorkingFileRead,
   WorkingFileSave,
@@ -201,6 +204,7 @@ const REVIEW_ANALYSIS: ReviewAnalysis = {
   orderRuleVersion: REVIEW_ORDER_RULE_TABLE_VERSION,
   orderRuleDigest: REVIEW_ANALYSIS_ORDER_RULE_DIGEST,
   relations: [],
+  relationsTruncated: false,
 }
 const REVIEW_INBOX_RANKING: InboxRanking = {
   policyVersion: 1,
@@ -385,6 +389,15 @@ function worktreeState(): WorktreeState {
     worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
     isCurrent: true,
     status,
+  }
+}
+function pushOutcome(): PushOutcome {
+  return { remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null, warnings: [] }
+}
+function purgeReport(): PurgeReport {
+  return {
+    purgeId: '', commitsScanned: 0, commitsRewritten: 0, commitsDropped: 0, blobsRemoved: 0,
+    blobsRedacted: 0, refsUpdated: [], signaturesDropped: 0, remotesContaining: [],
   }
 }
 function providerSignInStatus(): ProviderSignInStatus {
@@ -858,6 +871,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   reset_branch: commitOutcome,
   revert_commit: commitOutcome,
   apply_history_edit: rebaseExecution,
+  purge_history: purgeReport,
+  undo_history_purge: purgeReport,
+  finalize_history_purge: (): null => null,
+  list_history_purges: (): PurgeManifest[] => [],
   preview_destructive_operation: (): OperationConsequence => ({
     operation: { kind: 'resetHard', branchName: MAIN_BRANCH, targetOid: HEAD_SHA },
     discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [],
@@ -871,7 +888,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_remotes: (): RemoteEntry[] => [],
   fetch_remote: (): FetchOutcome => ({ remoteName: '', updates: [] }),
   delete_remote_branch: (): DeleteRemoteBranchOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, deletedRemoteOid: HEAD_SHA, warnings: [] }),
-  push_branch: (): PushOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null, warnings: [] }),
+  push_branch: pushOutcome,
+  push_refspec: pushOutcome,
   pull_branch: (): PullOutcome => ({
     branchName: null, remoteName: null, upstreamRef: null, previousOid: null, targetOid: null,
     headOid: null, status: 'upToDate', refusalReason: null, rebase: null,
@@ -938,6 +956,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_agent_worktree_leases: (): AgentWorktreeLease[] => [],
   break_agent_worktree_lease: (): null => null,
   get_worktree_state: worktreeState,
+  get_worktree_states: (): WorktreeStateRead[] => [],
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   save_worktree_view_state: (): null => null,
   get_repository_configuration: (): RepositoryConfigurationRead => ({

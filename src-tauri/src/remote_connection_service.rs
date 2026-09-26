@@ -287,12 +287,14 @@ impl RemoteConnectionService {
     ) -> ConnectResult<()> {
         let observed = tokio::time::timeout(
             SHUTDOWN_DEADLINE,
-            self.0
-                .registry
-                .observe_retired(event.session_id().as_str(), event.incarnation().as_str()),
+            self.0.registry.observe_retired(
+                event.session_id().as_str(),
+                event.incarnation().as_str(),
+                observed_launcher_exit,
+            ),
         )
         .await;
-        if !matches!(observed, Ok(Err(ref error)) if observed_launcher_exit(error)) {
+        if !matches!(observed, Ok(Ok(true))) {
             return (scope.owner.emit)(event);
         }
         let registered = RegisteredRemoteWindow(Arc::clone(&scope));
@@ -305,7 +307,13 @@ impl RemoteConnectionService {
                 _ = tokio::time::sleep(RECONNECT_DELAY * attempt as u32) => {}
             }
             match self.connect(&registered, intent.clone()).await {
-                Ok(catalog) => return (scope.owner.emit)(event.reconnected(catalog)),
+                Ok(catalog) => {
+                    let discharged = self.0.registry.discharge_retired(
+                        event.session_id().as_str(),
+                        event.incarnation().as_str(),
+                    );
+                    return merge(discharged, (scope.owner.emit)(event.reconnected(catalog)));
+                }
                 Err(error) if reconnectable(&error) => {}
                 Err(_) => break,
             }

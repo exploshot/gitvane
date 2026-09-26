@@ -13,7 +13,7 @@ describe('GcReviewModeTabs', () => {
   it('offers one tab per declared review mode', () => {
     expect(REVIEW_MODES.length).toBeGreaterThan(1)
     const wrapper = tabs()
-    const controls = wrapper.findAll('[role="tab"]')
+    const controls = wrapper.findAll<HTMLElement>('[role="tab"]')
     expect(controls).toHaveLength(REVIEW_MODES.length)
     expect(controls.map((control) => control.attributes('data-review-mode'))).toEqual([...REVIEW_MODES])
     expect(controls.map((control) => control.attributes('aria-label')))
@@ -38,7 +38,7 @@ describe('GcReviewModeTabs', () => {
   it('moves focus and selection with arrow, Home, and End keys', async () => {
     expect(REVIEW_MODES).toHaveLength(2)
     const wrapper = mount(GcReviewModeTabs, { props: { mode: REVIEW_MODES[0]! }, attachTo: document.body })
-    const controls = wrapper.findAll('[role="tab"]')
+    const controls = wrapper.findAll<HTMLElement>('[role="tab"]')
     expect(controls).toHaveLength(REVIEW_MODES.length)
     expect(controls.map((control) => control.attributes('tabindex'))).toEqual(['0', '-1'])
 

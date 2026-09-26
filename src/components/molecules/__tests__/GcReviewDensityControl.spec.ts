@@ -52,7 +52,7 @@ describe('GcReviewDensityControl', () => {
     })
 
     try {
-      const selected = wrapper.get('[role="radio"][aria-checked="true"]')
+      const selected = wrapper.get<HTMLElement>('[role="radio"][aria-checked="true"]')
       const options = wrapper.findAll('[role="radio"]')
       selected.element.focus()
       expect(document.activeElement).toBe(selected.element)

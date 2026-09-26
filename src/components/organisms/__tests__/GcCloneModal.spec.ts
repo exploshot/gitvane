@@ -68,8 +68,8 @@ describe('GcCloneModal', () => {
     const { wrapper } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
-    await wrapper.vm.$nextTick()
-    const tabs = wrapper.findAll('[role="tablist"] [role="tab"]')
+    await flushPromises()
+    const tabs = wrapper.findAll<HTMLElement>('[role="tablist"] [role="tab"]')
     expect(tabs).toHaveLength(2)
     expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
     tabs[0]!.element.focus()

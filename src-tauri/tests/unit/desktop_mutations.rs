@@ -340,7 +340,7 @@ async fn ordinary_ipc_mutations_share_worker_occupation_and_real_permit_drain() 
     let owner = crate::desktop_workers::current().unwrap();
     let leases = owner.leases();
     let worktree =
-        owner.gate().register(Arc::new(repository_scope().admit(&target).unwrap())).unwrap();
+        owner.gate().admit_worktree(Arc::new(repository_scope().admit(&target).unwrap())).unwrap();
     let session = leases.open_session("desktop-worker").unwrap();
     let worker =
         leases.acquire(&session, &worktree, "desktop-task", Duration::from_secs(60)).unwrap();

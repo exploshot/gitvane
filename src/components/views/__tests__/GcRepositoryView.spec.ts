@@ -41,7 +41,7 @@ const commands = vi.hoisted(() => ({
   getCommitIndexStatus: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
-  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
 }))
@@ -1207,16 +1207,17 @@ describe('remote worktree inspection and submodule coherence', () => {
     const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', worktreeRows: [{ worktree: tree, state: null, error: null }] })
-    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
-      worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
-    } })
+    const state = { worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: state })
+    commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path, state, error: null }] })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     await flushPromises()
 
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
     await flushPromises()
     expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
-    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', path)
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path])
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything())
   })
 
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {

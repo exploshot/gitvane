@@ -179,21 +179,25 @@ where
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
     let page_oids = &page_oids[..page_oids.len().min(walk_limit)];
-    let page_set: HashSet<_> = page_oids.iter().copied().collect();
+    let mut page_order = HashMap::new();
+    for (index, oid) in page_oids.iter().enumerate() {
+        page_order.entry(*oid).or_insert(index);
+    }
     let boundary = page_oids.get(page_limit).copied();
     let mut queue = BinaryHeap::new();
     let mut known = HashSet::new();
     let mut loaded = 0;
     for oid in tips.iter().copied().chain([first, pin]) {
-        if page_set.contains(&oid) && known.insert(oid) {
+        if let Some(order) = page_order.get(&oid).copied().filter(|_| known.insert(oid)) {
             let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             let parents = pin_commit_parents(&commit)?;
             visit(loaded)?;
             loaded += 1;
-            queue.push((commit.time().seconds(), oid, parents));
+            queue.push((std::cmp::Reverse(order), oid, parents));
         }
     }
     let mut first_parent = Some(first);
+    let mut chain_reaches_pin = false;
     let mut pin_seen = false;
     let mut yielded = 0;
     while yielded < walk_limit {
@@ -204,29 +208,30 @@ where
         yielded += 1;
         if oid == pin {
             pin_seen = true;
-            if first_parent == Some(pin) {
+            if chain_reaches_pin {
                 return Ok(false);
             }
         }
         if first_parent == Some(oid) {
+            chain_reaches_pin |= parents.contains(&pin);
             first_parent = parents.first().copied();
         }
         if yielded == walk_limit {
             break;
         }
         for parent in parents {
-            if page_set.contains(&parent) && known.insert(parent) {
+            if let Some(order) = page_order.get(&parent).copied().filter(|_| known.insert(parent)) {
                 let parent_commit =
                     repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
                 let parent_parents = pin_commit_parents(&parent_commit)?;
                 visit(loaded)?;
                 loaded += 1;
-                queue.push((parent_commit.time().seconds(), parent, parent_parents));
+                queue.push((std::cmp::Reverse(order), parent, parent_parents));
             }
         }
     }
     if pin_seen || boundary == Some(pin) {
-        return Ok(first_parent != Some(pin));
+        return Ok(!chain_reaches_pin);
     }
     Ok(false)
 }
@@ -904,6 +909,14 @@ pub fn render_graph_page(
                 ));
                 transitions.push_back(transition);
             }
+        } else if parents.is_empty() && step.lane < lanes.len() {
+            let mut transition = "| ".repeat(step.lane);
+            transition.push_str(&" /".repeat(lanes.len() - step.lane));
+            transition.extend(std::iter::repeat_n(
+                ' ',
+                (step.before_count * 2).saturating_sub(transition.len()),
+            ));
+            transitions.push_back(transition);
         }
         let stable = if lanes.is_empty() {
             "  ".to_owned()
@@ -916,6 +929,10 @@ pub fn render_graph_page(
         let mut body_prefix = stable.clone();
         if step.contraction {
             body_prefix.push_str("  ");
+        }
+        if parents.is_empty() {
+            let padding = (step.before_count * 2).saturating_sub(body_prefix.len());
+            body_prefix.extend(std::iter::repeat_n(' ', padding));
         }
         let mut lines = body.lines();
         let first = lines.next().ok_or_else(|| invalid("log rendering has no commit line"))?;
@@ -2025,19 +2042,24 @@ fn phase_records<F>(
     stack: &[String],
     phase: TopoPhase,
     boundary: Option<Oid>,
+    limit: Option<usize>,
     checkpoint: &mut F,
 ) -> Result<Vec<(Oid, Vec<Oid>)>, Error>
 where
     F: FnMut() -> Result<(), Error>,
 {
     let (tips, lower) = phase_bounds(walk.starts, stack, phase)?;
+    let mut options = vec![
+        WALK_RECORD_FORMAT.to_owned(),
+        NO_COMMIT_HEADER_OPTION.to_owned(),
+        TOPO_ORDER_OPTION.to_owned(),
+    ];
+    if let Some(count) = limit {
+        options.push(format!("--max-count={count}"));
+    }
     let command = git_rev_list_command(
         walk.repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            NO_COMMIT_HEADER_OPTION.to_owned(),
-            TOPO_ORDER_OPTION.to_owned(),
-        ],
+        &options,
         tips,
         &phase_negatives(walk.hidden, lower),
         &since_filter(walk.filter),
@@ -2177,10 +2199,16 @@ fn next_topo_stack(
     Ok(TopoWalk { stack: next })
 }
 
+fn phase_record_limit(walk: &LogWalk<'_>, rows: &[usize], phase: usize) -> Option<usize> {
+    let window_matches_records = walk.filter.author.is_none() && walk.filter.until.is_none();
+    window_matches_records.then(|| rows.iter().filter(|row| **row == phase).count())
+}
+
 fn advance_topo<F>(
     walk: &LogWalk<'_>,
     stack: &[String],
     touched: &[TopoPhase],
+    rows: &[usize],
     last: Oid,
     has_more: bool,
     checkpoint: &mut F,
@@ -2190,11 +2218,13 @@ where
 {
     let (boundary_phase, consumed) =
         touched.split_last().ok_or_else(|| unresumable(walk.snapshot_id, WALK_INCOMPLETE))?;
-    for phase in consumed {
-        let records = phase_records(walk, stack, *phase, None, checkpoint)?;
+    for (index, phase) in consumed.iter().enumerate() {
+        let limit = phase_record_limit(walk, rows, index);
+        let records = phase_records(walk, stack, *phase, None, limit, checkpoint)?;
         check_phase_overlap(walk, stack, *phase, &records)?;
     }
-    let records = phase_records(walk, stack, *boundary_phase, Some(last), checkpoint)?;
+    let limit = phase_record_limit(walk, rows, consumed.len());
+    let records = phase_records(walk, stack, *boundary_phase, Some(last), limit, checkpoint)?;
     check_phase_overlap(walk, stack, *boundary_phase, &records)?;
     if !has_more {
         return Ok(None);
@@ -3025,7 +3055,10 @@ impl GraphPageStore {
                 let touched = touched
                     .get(..=phase)
                     .ok_or_else(|| invalid("log page phase is out of range"))?;
-                advance_topo(walk, stack, touched, last, has_more, checkpoint)?
+                let rows = phase_rows
+                    .get(..=row)
+                    .ok_or_else(|| invalid("log page row has no topological phase"))?;
+                advance_topo(walk, stack, touched, rows, last, has_more, checkpoint)?
             }
             (Some(_), PagePlan::Replay) if has_more => Some(ResumeWalk::Replay),
             _ => None,

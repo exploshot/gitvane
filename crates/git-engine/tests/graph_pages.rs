@@ -465,7 +465,7 @@ fn pinned_lookup_loads_only_page_tips_when_refs_are_wide() {
 }
 
 #[test]
-fn pinned_lookup_loads_only_page_parents_when_merge_is_wide() {
+fn pinned_merge_parent_loads_only_page_parents_without_reserving_when_merge_is_wide() {
     let fixture = Fixture::new();
     let parents = (0..PIN_WALK_WIDE_PARENTS)
         .map(|index| fixture.commit(index as i64, &[], "parent"))
@@ -490,7 +490,7 @@ fn pinned_lookup_loads_only_page_parents_when_merge_is_wide() {
         },
     )
     .unwrap();
-    assert!(reserve);
+    assert!(!reserve);
     assert_eq!(loaded, 2);
 }
 

@@ -137,7 +137,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     let owner = ngg::desktop_workers::initialize().unwrap();
     let leases = owner.leases();
     let worktree =
-        owner.gate().register(Arc::new(repository_scope().admit(&local).unwrap())).unwrap();
+        owner.gate().admit_worktree(Arc::new(repository_scope().admit(&local).unwrap())).unwrap();
     let session = leases.open_session("transport-worker").unwrap();
     let worker = leases.acquire(&session, &worktree, "transport-task", TTL).unwrap();
     let permit = worker.begin_mutation().unwrap();

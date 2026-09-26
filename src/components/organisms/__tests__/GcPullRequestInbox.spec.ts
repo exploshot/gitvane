@@ -108,7 +108,7 @@ describe('GcPullRequestInbox', () => {
 
   it('selects and focuses each inbox bucket with arrow keys', async () => {
     const wrapper = await mountInbox(document.body)
-    const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
+    const tabs = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.bucket"]')
     expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
     expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
     tabs[0]!.element.focus()

@@ -38,7 +38,7 @@ describe('GcPrCommentComposer', () => {
 
   it('selects and focuses the preview and write tabs with arrow keys', async () => {
     const wrapper = mount(GcPrCommentComposer, { attachTo: document.body })
-    const tabs = wrapper.findAll('.rv-composer-tabs [role="tab"]')
+    const tabs = wrapper.findAll<HTMLElement>('.rv-composer-tabs [role="tab"]')
     expect(tabs).toHaveLength(2)
     expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
     tabs[0]!.element.focus()

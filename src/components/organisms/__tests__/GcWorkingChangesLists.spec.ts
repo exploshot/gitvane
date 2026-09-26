@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import type { VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
@@ -30,7 +31,7 @@ function create() {
     repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [file('active.ts')],
     stats: { 'active.ts': { kind: 'ready', path: 'active.ts', additions: 9, deletions: 2, binary: false } },
     selectedPath: 'active.ts', loading: false, query: '', revision: 1,
-  } })
+  }, global: { plugins: [createPinia()] } })
   wrappers.push(wrapper)
   return wrapper
 }

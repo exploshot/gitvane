@@ -134,7 +134,7 @@ impl Fixture {
 async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain() {
     let fixture = Fixture::new();
     let worktree =
-        fixture.gate.register(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+        fixture.gate.admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
     let owner = fixture.leases.open_session("worker").unwrap();
     let worker = fixture.leases.acquire(&owner, &worktree, "task", TTL).unwrap();
     let permit = worker.begin_mutation().unwrap();
@@ -367,8 +367,10 @@ async fn pull_preserves_guard_and_scope_errors_separately_from_requested_cancell
         );
         assert_eq!(fixture.local.head().unwrap().target(), Some(fixture.initial));
         assert_eq!(hold.dropped.load(Ordering::SeqCst), 0);
-        let worktree =
-            fixture.gate.register(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+        let worktree = fixture
+            .gate
+            .admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap()))
+            .unwrap();
         let owner = fixture.leases.open_session("worker").unwrap();
         assert!(matches!(
             fixture.leases.acquire(&owner, &worktree, "blocked", TTL),
@@ -425,7 +427,7 @@ async fn abandoned_pull_waiter_keeps_real_reservation_until_operation_returns() 
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     let worktree =
-        fixture.gate.register(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+        fixture.gate.admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
     let owner = fixture.leases.open_session("worker").unwrap();
     assert_eq!(hold.dropped.load(Ordering::SeqCst), 0);
     assert!(matches!(
@@ -465,7 +467,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             fixture.credentials.clone(),
         )
     };
-    let worktree = fixture.gate.register(admission.clone()).unwrap();
+    let worktree = fixture.gate.admit_worktree(admission.clone()).unwrap();
     let owner = fixture.leases.open_session("remote-worker").unwrap();
     let worker = fixture.leases.acquire(&owner, &worktree, "owned-task", TTL).unwrap();
     let mut rejected = 0;

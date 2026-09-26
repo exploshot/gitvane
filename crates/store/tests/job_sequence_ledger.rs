@@ -86,22 +86,26 @@ fn repeated_distinct_keys_keep_temporary_database_bounded() {
 }
 
 #[test]
-fn evicted_history_stays_within_capacity_for_distinct_keys() {
+fn evicted_history_retains_mark_after_many_distinct_keys() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     let key_count = STRESS_KEY_COUNT;
     assert!(key_count > TEST_MARK_CAPACITY * 2);
 
+    ledger.put(FIRST_KEY, 3).unwrap();
     for index in 0..key_count {
         ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
     }
 
-    assert_eq!(ledger.evicted_mark_count(), TEST_MARK_CAPACITY);
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), None);
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}1")).unwrap(), None);
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(3));
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), Some(1));
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}1")).unwrap(), Some(1));
     assert_eq!(
         ledger
             .get(&format!("{DISTINCT_KEY_PREFIX}{}", key_count - TEST_MARK_CAPACITY - 1))
             .unwrap(),
         Some(1)
     );
+    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
+    ledger.put(FIRST_KEY, 4).unwrap();
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(4));
 }

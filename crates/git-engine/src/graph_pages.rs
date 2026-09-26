@@ -1471,35 +1471,60 @@ fn read_matching_graph_parents(
         };
         unique_matches.insert(*oid, unique);
     }
-    let mut uncertain_roots = Vec::new();
-    for root in roots.iter().filter(|root| uncertain.contains(root)) {
+    let mut inherited_cutoffs = HashMap::<Oid, Vec<Oid>>::new();
+    for (index, oid) in record_order.iter().rev().enumerate() {
+        if !uncertain.contains(oid) {
+            continue;
+        }
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
         let (parents, _) =
-            records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
         let mut cutoffs = Vec::new();
+        let mut seen_cutoffs = HashSet::new();
         for parent in parents {
             if resolved.get(parent) == Some(&None) {
-                cutoffs.push(*parent);
+                if seen_cutoffs.insert(*parent) {
+                    cutoffs.push(*parent);
+                }
                 continue;
             }
-            let Some(Some(candidate)) = unique_matches.get(parent) else {
-                continue;
-            };
-            if parents.iter().any(|other| {
-                other != parent
-                    && resolved.get(other).copied().flatten().is_some_and(|winner| {
-                        winner != *candidate
-                            && graph_record_reaches(
-                                winner,
-                                *candidate,
-                                &records,
-                                &mut relations,
-                                &mut relation_visits,
-                            ) == Some(true)
+            let dominated =
+                unique_matches.get(parent).copied().flatten().is_some_and(|candidate| {
+                    parents.iter().any(|other| {
+                        other != parent
+                            && resolved.get(other).copied().flatten().is_some_and(|winner| {
+                                winner != candidate
+                                    && graph_record_reaches(
+                                        winner,
+                                        candidate,
+                                        &records,
+                                        &mut relations,
+                                        &mut relation_visits,
+                                    ) == Some(true)
+                            })
                     })
-            }) {
-                cutoffs.push(*parent);
+                });
+            if dominated {
+                if seen_cutoffs.insert(*parent) {
+                    cutoffs.push(*parent);
+                }
+            } else if let Some(nested) = inherited_cutoffs.get(parent) {
+                for cutoff in nested {
+                    if seen_cutoffs.insert(*cutoff) {
+                        cutoffs.push(*cutoff);
+                    }
+                }
             }
         }
+        inherited_cutoffs.insert(*oid, cutoffs);
+    }
+    let mut uncertain_roots = Vec::new();
+    for root in roots.iter().filter(|root| uncertain.contains(root)) {
+        let cutoffs = inherited_cutoffs
+            .remove(root)
+            .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
         uncertain_roots.push((*root, cutoffs));
     }
     Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))

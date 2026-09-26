@@ -4565,8 +4565,24 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
 #[test]
 fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "ambiguous_unmatched_chain_worker", "--nocapture"])
+        .args(["--exact", "graph_pages::ambiguous_unmatched_chain_worker", "--nocapture"])
         .env("GV_UNMATCHED_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_ambiguous_roots_exclude_the_shared_unmatched_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "graph_pages::ambiguous_unmatched_chain_worker", "--nocapture"])
+        .env("GV_NESTED_UNMATCHED_CHAIN_WORKER", "1")
         .output()
         .unwrap();
     assert!(
@@ -4582,7 +4598,8 @@ fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
 fn ambiguous_unmatched_chain_worker() {
     use std::os::unix::fs::PermissionsExt;
 
-    if std::env::var("GV_UNMATCHED_CHAIN_WORKER").as_deref() != Ok("1") {
+    let nested = std::env::var("GV_NESTED_UNMATCHED_CHAIN_WORKER").as_deref() == Ok("1");
+    if !nested && std::env::var("GV_UNMATCHED_CHAIN_WORKER").as_deref() != Ok("1") {
         return;
     }
     let fixture = Fixture::new();
@@ -4596,7 +4613,12 @@ fn ambiguous_unmatched_chain_worker() {
         let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
         let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
         let merge = fixture.commit_as(3, &[left, right, chain_tip], &format!("merge {index}"), BOB);
-        tips.push(fixture.commit_as(4, &[merge], &format!("tip {index}"), ALICE));
+        let root = if nested {
+            fixture.commit_as(4, &[merge], &format!("outer {index}"), BOB)
+        } else {
+            merge
+        };
+        tips.push(fixture.commit_as(5, &[root], &format!("tip {index}"), ALICE));
     }
     assert_eq!(tips.len(), UNMATCHED_SHARED_ROOTS);
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();

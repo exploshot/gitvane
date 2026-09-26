@@ -575,6 +575,34 @@ fn rust_macro_definition_does_not_declare_external_module() {
 }
 
 #[test]
+fn rust_macro_definition_with_later_opening_delimiter_does_not_declare_external_module() {
+    let definitions = [
+        "macro_rules! define\n{ () => { mod nested; } }\n",
+        "macro_rules! define // body follows\n\n{ () => { mod nested; } }\n",
+        "macro_rules! define /* body\ncontinues */\n{ () => { mod nested; } }\n",
+    ];
+    for definition in definitions {
+        let files = [
+            ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", definition),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert!(import_sources(&analysis, "src/lib.rs").is_empty(), "{definition}");
+        let nested = file_node(&analysis, "src/nested.rs");
+        let root = file_node(&analysis, "src/lib.rs");
+        assert!(
+            analysis.relations.iter().all(|relation| {
+                !((relation.from_node_id == nested && relation.to_node_id == root)
+                    || (relation.from_node_id == root && relation.to_node_id == nested))
+            }),
+            "{definition}"
+        );
+    }
+}
+
+#[test]
 fn rust_same_line_nested_inline_module_import_uses_full_scope() {
     let files = [
         ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),

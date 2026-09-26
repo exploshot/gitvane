@@ -565,6 +565,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
     let mut awaiting_name = false;
     let mut pending_module = None;
     let mut macro_delimiters = Vec::new();
+    let mut awaiting_macro_group = false;
     for line in source.lines() {
         scopes.push(RustLineScope { external_modules: Vec::new(), imports: Vec::new() });
         let line_index = scopes.len() - 1;
@@ -584,6 +585,14 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                 }
                 index += 1;
                 continue;
+            }
+            if awaiting_macro_group {
+                awaiting_macro_group = false;
+                if let Some(close) = rust_group_close(token) {
+                    macro_delimiters.push(close);
+                    index += 1;
+                    continue;
+                }
             }
             let macro_name = token == RustCodeToken::Word("macro_rules")
                 && code_tokens.get(index + 1).map(|next| next.kind) == Some(RustCodeToken::Bang)
@@ -607,6 +616,13 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                     pending_module = None;
                     awaiting_name = false;
                     index = group_index + 1;
+                    continue;
+                }
+                if macro_name && code_tokens.get(group_index).is_none() {
+                    awaiting_macro_group = true;
+                    pending_module = None;
+                    awaiting_name = false;
+                    index = group_index;
                     continue;
                 }
             }

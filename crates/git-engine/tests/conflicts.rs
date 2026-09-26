@@ -259,7 +259,7 @@ fn get_merge_conflicts_rejects_parent_symlink_outside_repository() {
 }
 
 #[test]
-fn get_merge_conflicts_rejects_symlink_outside_repository() {
+fn get_merge_conflicts_lists_replaced_symlink_without_following_it() {
     let mut fixture = build_fixture("file-symlink");
     let outside_path = create_outside_path(&mut fixture, "file-symlink");
     let outside_file = outside_path.join(CONFLICT_FILE);
@@ -270,7 +270,12 @@ fn get_merge_conflicts_rejects_symlink_outside_repository() {
     symlink(&outside_file, fixture.path.join(&fixture.conflict_path))
         .expect("fixture conflict symlink must be creatable");
 
-    assert_validation_rejection(&fixture);
+    let conflict = single_conflict(&fixture);
+    assert!(conflict.hunks.is_empty(), "symlink has no text conflict hunks");
+    assert_eq!(
+        std::fs::read(&outside_file).expect("outside file must remain readable"),
+        conflict_marker_content().as_bytes()
+    );
 }
 
 #[test]
@@ -460,6 +465,67 @@ fn resolving_index_symlink_does_not_write_through_outside_target() {
 
     let resolved = fixture.path.join(CONFLICT_FILE);
     assert_eq!(std::fs::read_link(resolved).expect("resolved link must exist"), outside_file);
+    assert_eq!(
+        std::fs::read(&outside_file).expect("outside file must remain readable"),
+        INITIAL_CONTENT.as_bytes()
+    );
+}
+
+#[test]
+fn resolving_regular_stage_replaces_worktree_symlink_without_following_it() {
+    let mut fixture = build_fixture("regular-stage-replaced-symlink");
+    let conflict = single_conflict(&fixture);
+    let outside = create_outside_path(&mut fixture, "regular-stage-replaced-symlink");
+    let outside_file = outside.join(CONFLICT_FILE);
+    std::fs::write(&outside_file, INITIAL_CONTENT).expect("outside file must be writable");
+    std::fs::remove_file(fixture.path.join(CONFLICT_FILE))
+        .expect("conflicted worktree path must be removable");
+    symlink(&outside_file, fixture.path.join(CONFLICT_FILE))
+        .expect("replacement symlink must be creatable");
+
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Theirs }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("regular stage must replace the worktree symlink");
+
+    assert_resolved(&fixture, THEIRS_CONTENT.as_bytes());
+    assert_eq!(
+        std::fs::read(&outside_file).expect("outside file must remain readable"),
+        INITIAL_CONTENT.as_bytes()
+    );
+}
+
+#[test]
+fn resolving_deleted_stage_removes_worktree_symlink_without_following_it() {
+    let mut fixture = build_fixture("deleted-stage-replaced-symlink");
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.remove(Path::new(CONFLICT_FILE), OURS_STAGE).expect("ours stage must be removable");
+    index.write().expect("conflicted index must be writable");
+    let conflict = single_conflict(&fixture);
+    let outside = create_outside_path(&mut fixture, "deleted-stage-replaced-symlink");
+    let outside_file = outside.join(CONFLICT_FILE);
+    std::fs::write(&outside_file, INITIAL_CONTENT).expect("outside file must be writable");
+    std::fs::remove_file(fixture.path.join(CONFLICT_FILE))
+        .expect("conflicted worktree path must be removable");
+    symlink(&outside_file, fixture.path.join(CONFLICT_FILE))
+        .expect("replacement symlink must be creatable");
+
+    let resolutions =
+        vec![ConflictResolution { path: conflict.path, choice: ConflictResolutionChoice::Ours }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("deleted stage must remove the worktree symlink");
+
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload from disk");
+    assert!(!index.has_conflicts(), "resolution must clear conflict stages");
+    assert!(index.get_path(Path::new(CONFLICT_FILE), 0).is_none());
+    assert!(
+        matches!(
+            std::fs::symlink_metadata(fixture.path.join(CONFLICT_FILE)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ),
+        "deleted side must remove the symlink"
+    );
     assert_eq!(
         std::fs::read(&outside_file).expect("outside file must remain readable"),
         INITIAL_CONTENT.as_bytes()

@@ -71,7 +71,7 @@ pub fn resolve_merge_conflicts(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
-        conflict_workdir_file(&repo, conflict, &resolution.path)?;
+        conflict_workdir_file(&repo, &resolution.path)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -145,7 +145,7 @@ fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
 fn conflict_file(repo: &Repository, conflict: IndexConflict) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
-    let hunks = workdir_conflict_hunks(repo, &conflict, &path)?;
+    let hunks = workdir_conflict_hunks(repo, &path)?;
     let ancestor = conflict_blob(repo, conflict.ancestor)?;
     let ours = conflict_blob(repo, conflict.our)?;
     let theirs = conflict_blob(repo, conflict.their)?;
@@ -255,12 +255,8 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
-fn workdir_conflict_hunks(
-    repo: &Repository,
-    conflict: &IndexConflict,
-    path: &str,
-) -> Result<Vec<ConflictHunk>, Error> {
-    let Some(mut file) = conflict_workdir_file(repo, conflict, path)? else {
+fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
+    let Some(mut file) = conflict_workdir_file(repo, path)? else {
         return Ok(Vec::new());
     };
     let mut content = Vec::new();
@@ -268,12 +264,7 @@ fn workdir_conflict_hunks(
     parse_conflict_hunks(&content, path)
 }
 
-fn conflict_workdir_file(
-    repo: &Repository,
-    conflict: &IndexConflict,
-    path: &str,
-) -> Result<Option<std::fs::File>, Error> {
-    const SYMLINK_MODE: u32 = 0o120000;
+fn conflict_workdir_file(repo: &Repository, path: &str) -> Result<Option<std::fs::File>, Error> {
     let Some((parent, name)) = conflict_parent(repo, path)? else {
         return Ok(None);
     };
@@ -283,12 +274,7 @@ fn conflict_workdir_file(
         Err(err) => return Err(conflict_io_err(path, "inspect_conflict", err.into())),
     };
     let kind = FileType::from_raw_mode(info.st_mode);
-    if kind == FileType::Symlink
-        && [conflict.ancestor.as_ref(), conflict.our.as_ref(), conflict.their.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|entry| entry.mode == SYMLINK_MODE)
-    {
+    if kind == FileType::Symlink {
         return Ok(None);
     }
     if kind != FileType::RegularFile {

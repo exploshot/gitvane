@@ -463,6 +463,65 @@ fn pinned_lookup_loads_only_page_parents_when_merge_is_wide() {
 }
 
 #[test]
+fn pinned_ancestor_with_newer_date_stays_on_first_parent_lane() {
+    let fixture = Fixture::new();
+    let ancestor = fixture.commit(100, &[], "ancestor");
+    let descendant = fixture.commit(1, &[ancestor], "descendant");
+    let side = fixture.commit(0, &[], "side");
+    fixture.tip("refs/heads/main", descendant);
+    fixture.tip("refs/heads/ancestor", ancestor);
+    fixture.tip("refs/heads/side", side);
+    let mut loaded = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[descendant, ancestor, side],
+        descendant,
+        ancestor,
+        2,
+        GraphPageLimits::default().max_nodes,
+        &[descendant, ancestor, side],
+        |_| {
+            loaded += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(loaded, 3);
+}
+
+#[test]
+fn pinned_lookup_finds_visible_branch_without_ref_tips_in_page() {
+    let fixture = Fixture::new();
+    let main = fixture.commit(10, &[], "visible main");
+    let pin = fixture.commit(9, &[], "visible pin");
+    let other = fixture.commit(8, &[], "visible other");
+    let main_tip = fixture.commit(12, &[main], "filtered main tip");
+    let pin_tip = fixture.commit(11, &[pin], "filtered pin tip");
+    let other_tip = fixture.commit(10, &[other], "filtered other tip");
+    fixture.tip("refs/heads/main", main_tip);
+    fixture.tip("refs/heads/pinned", pin_tip);
+    fixture.tip("refs/heads/other", other_tip);
+    let mut loaded = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[main_tip, pin_tip, other_tip],
+        main,
+        pin,
+        2,
+        GraphPageLimits::default().max_nodes,
+        &[main, pin, other],
+        |_| {
+            loaded += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(reserve);
+    assert_eq!(loaded, 2);
+}
+
+#[test]
 fn pinned_branch_on_first_page_lookahead_counts_loaded_commits() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

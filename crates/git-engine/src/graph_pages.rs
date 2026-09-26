@@ -166,16 +166,17 @@ where
     let mut queue = BinaryHeap::new();
     let mut known = HashSet::new();
     let mut loaded = 0;
-    for tip in tips {
-        if page_set.contains(tip) && known.insert(*tip) {
-            let commit = repo.find_commit(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for oid in tips.iter().copied().chain([first, pin]) {
+        if page_set.contains(&oid) && known.insert(oid) {
+            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
             let parents = pin_commit_parents(&commit)?;
             visit(loaded)?;
             loaded += 1;
-            queue.push((commit.time().seconds(), *tip, parents));
+            queue.push((commit.time().seconds(), oid, parents));
         }
     }
     let mut first_parent = Some(first);
+    let mut pin_seen = false;
     let mut yielded = 0;
     while yielded < walk_limit {
         let Some((_, oid, parents)) = queue.pop() else { break };
@@ -183,8 +184,11 @@ where
             continue;
         }
         yielded += 1;
-        if oid == pin && page_oids.contains(&pin) {
-            return Ok(first_parent != Some(pin));
+        if oid == pin {
+            pin_seen = true;
+            if first_parent == Some(pin) {
+                return Ok(false);
+            }
         }
         if first_parent == Some(oid) {
             first_parent = parents.first().copied();
@@ -203,7 +207,7 @@ where
             }
         }
     }
-    if boundary == Some(pin) {
+    if pin_seen || boundary == Some(pin) {
         return Ok(first_parent != Some(pin));
     }
     Ok(false)

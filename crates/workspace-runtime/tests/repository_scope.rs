@@ -25,6 +25,7 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 #[test]
 fn clone_spawn_guard_blocks_a_new_overlapping_grant_until_released() {
     let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
     let parent = root.path().canonicalize().unwrap();
     let destination = parent.join("clone");
     let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();

@@ -53,10 +53,10 @@ impl Fixture {
         git_engine::execute_rebase_plan(self.path(), plan).unwrap().pause.unwrap()
     }
 
-    fn snapshot(&self) -> (Oid, Vec<u8>, Vec<u8>) {
+    fn snapshot(&self) -> (Oid, Oid, Vec<u8>) {
         (
             self.repository.head().unwrap().target().unwrap(),
-            fs::read(self.repository.path().join("index")).unwrap(),
+            self.repository.index().unwrap().write_tree().unwrap(),
             fs::read(self.directory.path().join("file.txt")).unwrap(),
         )
     }
@@ -362,7 +362,7 @@ fn interrupted_original_recovery_ref_does_not_skip_collision_preflight() {
     };
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Replay);
     assert!(recovery.can_abort);
-    git_engine::abort_rebase(fixture.path(), pause).unwrap();
+    git_engine::abort_rebase(fixture.path(), recovery.execution.pause.clone().unwrap()).unwrap();
 }
 
 #[test]

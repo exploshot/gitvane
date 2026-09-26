@@ -814,8 +814,7 @@ fn tier_of(operation: &StackOperation, branch_name: &str) -> Option<StackResolut
         .iter()
         .rev()
         .find(|step| step.branch_name == branch_name)
-        .expect("the journal must carry a step for this branch")
-        .resolution
+        .and_then(|step| step.resolution)
 }
 
 fn collapse_of<'o>(

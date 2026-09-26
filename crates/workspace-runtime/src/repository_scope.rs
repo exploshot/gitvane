@@ -367,12 +367,19 @@ impl RepositoryScope {
     }
 
     fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
-        let metadata = path.metadata().map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => {
-                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        let metadata = path.metadata().map_err(|error| error.kind());
+        let metadata = match metadata {
+            Ok(metadata) => metadata,
+            Err(std::io::ErrorKind::NotFound) => {
+                if self.list()?.iter().any(|(_, entry)| entry.canonical == path) {
+                    return Err(shared_errors::Error::RepositoryPathUnavailable {
+                        path: path.to_path_buf(),
+                    });
+                }
+                return Err(refuse_repository(path));
             }
-            _ => refuse_repository(path),
-        })?;
+            Err(_) => return Err(refuse_repository(path)),
+        };
         if !metadata.is_dir() {
             return Err(refuse_repository(path));
         }

@@ -292,7 +292,11 @@ fn mcp_pull_refusal_and_lease_take_report_incomplete_outcomes() {
     assert_eq!(reply["command"], "lease.release", "{wrapped}");
     assert_eq!(reply["result"]["data"]["state"], "released", "{wrapped}");
     assert_eq!(reply["result"]["data"]["commandReply"], *direct_reply, "{wrapped}");
-    assert_no_lease(&fixture.path);
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 1, "released lease history must be retained: {leases:?}");
+    assert_eq!(leases[0]["state"], "released");
 }
 
 // NGG-598

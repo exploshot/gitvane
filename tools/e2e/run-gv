@@ -162,6 +162,7 @@ def main(arguments):
         resolved = git(checkout, 'ls-remote', '--get-url', url)
         preflight = f'{PREFLIGHT_REMOTE_PREFIX}{uuid.uuid4().hex}'
         push = git(checkout, '-c', f'remote.{preflight}.url={url}',
+                   '-c', f'remote.{preflight}.fetch=+refs/heads/*:refs/remotes/{preflight}/*',
                    'remote', 'get-url', '--push', '--all', preflight).splitlines()
         if (not scratch_project(url) or not scratch_project(resolved)
                 or not push or not all(scratch_project(destination) for destination in push)):

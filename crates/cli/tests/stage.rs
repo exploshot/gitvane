@@ -170,9 +170,9 @@ fn stage_rejects_a_pathspec_matching_nothing() {
 fn stage_path_beneath_regular_file_reports_unmatched_pathspec() {
     let fixture = repository();
     let (exit, reply) = json_in(&fixture.path, ["stage", "tracked.txt/child"]);
-    assert_eq!(exit, 2, "{reply}");
-    common::assert_failure(&reply, "validation", "invalid_input");
-    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"));
 }
 
 #[cfg(unix)]
@@ -892,7 +892,8 @@ fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
         .args(["add", "--", pattern])
         .output()
         .unwrap();
-    assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+    assert!(!git_output.status.success());
+    assert!(String::from_utf8_lossy(&git_output.stderr).contains("did not match any files"));
     assert_eq!(indexed_paths(&gv_fixture.repo), indexed_paths(&git_fixture.repo));
 }
 

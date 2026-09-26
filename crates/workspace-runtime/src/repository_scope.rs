@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 #[cfg(unix)]
 use std::sync::RwLockReadGuard;
+use std::sync::RwLockWriteGuard;
 
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
@@ -61,6 +62,14 @@ pub struct ScopeEntry {
 struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
+    granted_common: Option<PathBuf>,
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
+}
+
+struct PreparedScopeEntry {
+    identity: RepositoryIdentity,
+    entry: ScopeEntry,
     granted_common: Option<PathBuf>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
@@ -168,6 +177,16 @@ impl RepositoryScope {
         entry: ScopeEntry,
         granted_common: Option<PathBuf>,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
+        let prepared = Self::prepare_entry(identity, entry, granted_common)?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Self::insert_prepared(&mut entries, prepared)
+    }
+
+    fn prepare_entry(
+        identity: RepositoryIdentity,
+        entry: ScopeEntry,
+        granted_common: Option<PathBuf>,
+    ) -> shared_errors::Result<PreparedScopeEntry> {
         #[cfg(unix)]
         let pin = {
             let (opened_identity, file) = RepositoryIdentity::open_directory(&entry.canonical)
@@ -177,7 +196,19 @@ impl RepositoryScope {
             }
             std::sync::Arc::new(file)
         };
-        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Ok(PreparedScopeEntry {
+            identity,
+            entry,
+            granted_common,
+            #[cfg(unix)]
+            pin,
+        })
+    }
+
+    fn insert_prepared(
+        entries: &mut RwLockWriteGuard<'_, RepositoryScopeState>,
+        prepared: PreparedScopeEntry,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
         let generation = entries.generation.checked_add(1).ok_or_else(|| {
             shared_errors::Error::Ipc { detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string() }
         })?;
@@ -185,13 +216,13 @@ impl RepositoryScope {
         Ok(entries
             .entries
             .insert(
-                identity,
+                prepared.identity,
                 VersionedScopeEntry {
-                    entry,
+                    entry: prepared.entry,
                     generation,
-                    granted_common,
+                    granted_common: prepared.granted_common,
                     #[cfg(unix)]
-                    pin,
+                    pin: prepared.pin,
                 },
             )
             .map(|previous| previous.entry))
@@ -275,22 +306,47 @@ impl RepositoryScope {
         }
     }
 
+    fn prepare_grant(
+        identity: RepositoryIdentity,
+        canonical: &Path,
+        granted: GrantSource,
+    ) -> shared_errors::Result<PreparedScopeEntry> {
+        let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })?;
+        let endpoint = parse_repository_endpoint(text)?;
+        let granted_common = git_engine::repository_identity(text)?;
+        if granted == GrantSource::LinkedWorktree {
+            return Err(refuse_repository(canonical));
+        }
+        let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
+        Self::prepare_entry(identity, entry, Some(granted_common))
+    }
+
     pub fn grant_repository_identity(
         &self,
         identity: RepositoryIdentity,
         canonical: &Path,
         granted: GrantSource,
     ) -> shared_errors::Result<()> {
-        let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        let prepared = Self::prepare_grant(identity, canonical, granted)?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Self::insert_prepared(&mut entries, prepared)?;
+        Ok(())
+    }
+
+    pub fn try_grant_repository_identity(
+        &self,
+        identity: RepositoryIdentity,
+        canonical: &Path,
+        granted: GrantSource,
+    ) -> shared_errors::Result<()> {
+        let prepared = Self::prepare_grant(identity, canonical, granted)?;
+        let mut entries = self.entries.try_write().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => shared_errors::Error::RepositoryScopeBusy,
+            std::sync::TryLockError::Poisoned(_) => scope_lock_poisoned(),
         })?;
-        let endpoint = parse_repository_endpoint(text)?;
-        let granted_common = git_engine::repository_identity(text)?;
-        let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
-        if granted == GrantSource::LinkedWorktree {
-            return Err(refuse_repository(canonical));
-        }
-        self.insert_with_common(identity, entry, Some(granted_common))?;
+        Self::insert_prepared(&mut entries, prepared)?;
         Ok(())
     }
 }

@@ -11,8 +11,6 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
-#[cfg(unix)]
-const GRANT_BLOCK_CHECK: Duration = Duration::from_millis(50);
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -23,33 +21,21 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 
 #[cfg(unix)]
 #[test]
-fn clone_spawn_guard_blocks_a_new_overlapping_grant_until_released() {
+fn clone_spawn_guard_blocks_grant_until_release() {
     let root = tempfile::tempdir().unwrap();
     git2::Repository::init(root.path()).unwrap();
     let parent = root.path().canonicalize().unwrap();
     let destination = parent.join("clone");
     let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
-    let scope = Arc::new(RepositoryScope::default());
+    let scope = RepositoryScope::default();
     let guard = scope.guard_clone_destination(&destination, &parent_fd).unwrap();
-    let (attempted, ready) = std::sync::mpsc::channel();
-    let (completed, result) = std::sync::mpsc::channel();
-    let worker_scope = Arc::clone(&scope);
-    let worker_parent = parent.clone();
-    let worker = std::thread::spawn(move || {
-        let identity = repository_identity_from_directory(&worker_parent).unwrap();
-        attempted.send(()).unwrap();
-        let outcome = worker_scope.grant_repository_identity(
-            identity,
-            &worker_parent,
-            GrantSource::UserDialog,
-        );
-        completed.send(outcome).unwrap();
-    });
-    ready.recv_timeout(DEADLINE).unwrap();
-    assert!(result.recv_timeout(GRANT_BLOCK_CHECK).is_err());
+    let identity = repository_identity_from_directory(&parent).unwrap();
+    assert!(matches!(
+        scope.try_grant_repository_identity(identity.clone(), &parent, GrantSource::UserDialog),
+        Err(Error::RepositoryScopeBusy)
+    ));
     drop(guard);
-    result.recv_timeout(DEADLINE).unwrap().unwrap();
-    worker.join().unwrap();
+    scope.try_grant_repository_identity(identity, &parent, GrantSource::UserDialog).unwrap();
     let expected_grants = 1;
     assert_eq!(scope.list().unwrap().len(), expected_grants);
     assert!(matches!(

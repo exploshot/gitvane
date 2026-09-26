@@ -219,6 +219,8 @@ fn remote_git_exit_preserves_status_and_output() {
                 exit_code: 128,
                 stdout: String::new(),
                 stderr: stderr.to_owned(),
+                stdout_truncated: false,
+                stderr_truncated: false,
             }),
         },
     };

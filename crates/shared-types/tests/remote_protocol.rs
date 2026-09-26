@@ -58,7 +58,9 @@ fn git_exit_failure_requires_matching_nonzero_payload() {
         "gitExit": {
             "exitCode": 128,
             "stdout": "",
-            "stderr": "error: tag 'missing-tag' not found.\n"
+            "stderr": "error: tag 'missing-tag' not found.\n",
+            "stdoutTruncated": false,
+            "stderrTruncated": false
         }
     });
     let failure: RpcFailure = serde_json::from_value(value.clone()).unwrap();

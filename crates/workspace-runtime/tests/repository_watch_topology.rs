@@ -54,15 +54,7 @@ fn assert_terminal(
     std::fs::create_dir_all(path.join("after/nested")).unwrap();
     std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
     std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
-    let (completed, finished) = mpsc::channel();
-    let worker_service = Arc::clone(service);
-    let worker = std::thread::spawn(move || {
-        completed
-            .send(worker_service.wait_for_subscription_completion(terminal.subscription))
-            .unwrap();
-    });
-    finished.recv_timeout(WATCH_DEADLINE).unwrap().unwrap();
-    worker.join().unwrap();
+    service.wait_for_subscription_completion(terminal.subscription).unwrap();
     assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
 }
 

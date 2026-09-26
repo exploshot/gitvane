@@ -3,6 +3,8 @@ use shared_types::{JobId, JobPhase};
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::Path;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
@@ -29,11 +31,13 @@ fn clone_spawn_guard_allows_overlapping_grant_after_release() {
     let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
     let scope = Arc::new(RepositoryScope::default());
     let guard = scope.guard_clone_destination(&destination, &parent_fd).unwrap();
+    let released = Arc::new(AtomicU8::new(0));
     let (attempted, ready) = std::sync::mpsc::channel();
     let (proceed, start_grant) = std::sync::mpsc::sync_channel(0);
     let (completed, result) = std::sync::mpsc::channel();
     let worker_scope = Arc::clone(&scope);
     let worker_parent = parent.clone();
+    let worker_released = Arc::clone(&released);
     let worker = std::thread::spawn(move || {
         let identity = repository_identity_from_directory(&worker_parent).unwrap();
         attempted.send(()).unwrap();
@@ -43,13 +47,16 @@ fn clone_spawn_guard_allows_overlapping_grant_after_release() {
             &worker_parent,
             GrantSource::UserDialog,
         );
-        completed.send(outcome).unwrap();
+        let observed_release = worker_released.load(Ordering::Acquire);
+        completed.send((outcome, observed_release)).unwrap();
     });
     ready.recv_timeout(DEADLINE).unwrap();
     proceed.send(()).unwrap();
-    assert!(matches!(result.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+    released.store(1, Ordering::Release);
     drop(guard);
-    result.recv_timeout(DEADLINE).unwrap().unwrap();
+    let (outcome, observed_release) = result.recv_timeout(DEADLINE).unwrap();
+    outcome.unwrap();
+    assert_eq!(observed_release, 1);
     worker.join().unwrap();
     let expected_grants = 1;
     assert_eq!(scope.list().unwrap().len(), expected_grants);

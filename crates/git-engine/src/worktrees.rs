@@ -143,22 +143,21 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut linked = Vec::new();
+    let mut seen: HashSet<String> = worktrees.iter().map(|record| record.path.clone()).collect();
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        push_worktree_record(&mut linked, repo, &worktree)?;
+        let record = worktree_record(repo, &worktree)?;
+        if seen.insert(record.path.clone()) {
+            linked.push(record);
+        }
     }
     if sort_linked {
         linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
     }
-    let mut seen: HashSet<String> = worktrees.iter().map(|record| record.path.clone()).collect();
-    for record in linked {
-        if seen.insert(record.path.clone()) {
-            worktrees.push(record);
-        }
-    }
+    worktrees.extend(linked);
 
     Ok(worktrees)
 }
@@ -1407,18 +1406,6 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
     }
 
     crate::repository::open_repository_directory(&common_dir, LIST_OPERATION)
-}
-
-fn push_worktree_record(
-    records: &mut Vec<Worktree>,
-    repo: &Repository,
-    worktree: &GitWorktree,
-) -> Result<(), Error> {
-    let record = worktree_record(repo, worktree)?;
-    if !records.iter().any(|listed| listed.path == record.path) {
-        records.push(record);
-    }
-    Ok(())
 }
 
 fn push_repository_worktree_record(

@@ -234,6 +234,48 @@ async fn linked_checkout_worktree_state_read_grants_the_registered_main_checkout
 }
 
 #[tokio::test]
+async fn batch_worktree_state_read_grants_registered_linked_checkouts() {
+    let (_root, main, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&main).unwrap();
+    let parent = main.parent().unwrap();
+    let first = parent.join("batch-first");
+    let second = parent.join("batch-second");
+    repository.worktree("batch-first", &first, None).unwrap();
+    repository.worktree("batch-second", &second, None).unwrap();
+    let paths = vec![first.to_str().unwrap().to_owned(), second.to_str().unwrap().to_owned()];
+    let registered_population = repository.worktrees().unwrap().len();
+    assert_eq!(registered_population, paths.len());
+    for linked in [&first, &second] {
+        let identity = repository_identity_from_directory(linked).unwrap();
+        assert!(scope.lookup(&identity).unwrap().is_none());
+    }
+
+    let states = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        main.clone(),
+        ReadOperation::WorktreeStates { paths },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_get_worktree_states()
+    .unwrap();
+    assert_eq!(states.len(), registered_population);
+    for linked in [&first, &second] {
+        let identity = repository_identity_from_directory(linked).unwrap();
+        let entry = scope.lookup(&identity).unwrap().expect("linked checkout grant");
+        assert_eq!(entry.granted, GrantSource::LinkedWorktree);
+        let admission = scope.admit(linked).unwrap();
+        scope.validate_repository_admission(&admission).unwrap();
+        assert!(states.iter().any(|read| {
+            read.state.as_ref().is_some_and(|state| state.worktree.path == linked.to_str().unwrap())
+        }));
+    }
+}
+
+#[tokio::test]
 async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
     let (_root, path, scope, scheduler) = fixture();
     std::fs::write(

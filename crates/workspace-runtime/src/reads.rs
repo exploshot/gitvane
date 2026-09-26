@@ -626,7 +626,20 @@ fn dispatch_read(
             Ok(ReadResult::WorktreeState(state))
         }
         ReadOperation::WorktreeStates { paths } => {
-            git_engine::get_worktree_states(path, &paths).map(ReadResult::WorktreeStates)
+            let states = git_engine::get_worktree_states(path, &paths)?;
+            for read in &states {
+                if let Some(state) = &read.state {
+                    if !state.worktree.prunable {
+                        let resolved = Path::new(&state.worktree.path);
+                        if resolved != authority.admission.canonical() {
+                            authority
+                                .scope
+                                .grant_linked_worktree(authority.admission.common(), resolved)?;
+                        }
+                    }
+                }
+            }
+            Ok(ReadResult::WorktreeStates(states))
         }
         ReadOperation::Submodules {} => {
             git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)

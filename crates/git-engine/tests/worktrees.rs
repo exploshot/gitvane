@@ -525,6 +525,47 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
 }
 
 #[test]
+fn batch_states_include_multiple_linked_worktrees_once_each() {
+    let source = include_str!("../src/worktrees.rs");
+    let collector = source
+        .split_once("fn collect_worktree_records(")
+        .expect("batch collector must exist")
+        .1
+        .split_once("fn worktree_sort_key(")
+        .expect("batch collector must precede sort key")
+        .0;
+    assert!(collector.contains("seen.insert(record.path.clone())"));
+    assert!(!collector.contains("push_worktree_record("));
+
+    let fixture = build_fixture("batch-multiple-linked");
+    let first = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_FIRST_WORKTREE_NAME,
+        ORDER_FIRST_WORKTREE_PATH,
+        ORDER_FIRST_BRANCH,
+    )
+    .expect("first worktree must be created");
+    let second = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_SECOND_WORKTREE_NAME,
+        ORDER_SECOND_WORKTREE_PATH,
+        ORDER_SECOND_BRANCH,
+    )
+    .expect("second worktree must be created");
+    let paths = vec![first.worktree.path.clone(), second.worktree.path.clone()];
+    let registered_population = fixture.repo.worktrees().expect("worktrees must enumerate").len();
+    assert_eq!(registered_population, paths.len());
+    let states = git_engine::get_worktree_states(repo_path(&fixture), &paths)
+        .expect("batch read must succeed");
+    assert_eq!(states.len(), registered_population);
+    for (requested, read) in paths.iter().zip(&states) {
+        assert_eq!(&read.path, requested);
+        assert_eq!(read.state.as_ref().expect("state must exist").worktree.path, *requested);
+        assert!(read.error.is_none());
+    }
+}
+
+#[test]
 fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     let fixture = build_fixture("deleted-not-pruned");
     let added = git_engine::add_worktree(

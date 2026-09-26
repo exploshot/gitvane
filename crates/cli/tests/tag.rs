@@ -15,6 +15,10 @@ const SIGNED_MESSAGE: &str = "signed release";
 const SIGNING_KEY: &str = "isolated-test-key";
 #[cfg(unix)]
 const CONFIG_SIGNED_TAG: &str = "v-config-signed";
+#[cfg(unix)]
+const CONFIG_AUTO_SIGNED_TAG: &str = "v-config-auto-signed";
+#[cfg(unix)]
+const CONFIG_EDITOR: &str = "sh -c 'echo configured-release > \"$1\"' -";
 
 #[test]
 fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
@@ -256,6 +260,40 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         .unwrap()
         .unwrap()
         .contains("BEGIN PGP SIGNATURE"));
+
+    for fixture in [&stock, &gv] {
+        fixture.repo.config().unwrap().set_str("core.editor", CONFIG_EDITOR).unwrap();
+    }
+    let stock_auto = Command::new("git")
+        .args(["tag", "--", CONFIG_AUTO_SIGNED_TAG])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(stock_auto.status.success(), "{}", String::from_utf8_lossy(&stock_auto.stderr));
+    let (auto_exit, auto_reply) = json_in(&gv.path, ["tag", "create", CONFIG_AUTO_SIGNED_TAG]);
+    assert_eq!(auto_exit, stock_auto.status.code().unwrap(), "{auto_reply}");
+    assert_success(&auto_reply, "tag.create", "createTag");
+    assert_eq!(auto_reply["result"]["data"]["annotated"], true);
+    assert_eq!(auto_reply["result"]["data"]["targetOid"], gv.head.to_string());
+
+    let stock_auto_tag =
+        stock.repo.find_reference(&format!("refs/tags/{CONFIG_AUTO_SIGNED_TAG}")).unwrap();
+    let gv_auto_tag =
+        gv.repo.find_reference(&format!("refs/tags/{CONFIG_AUTO_SIGNED_TAG}")).unwrap();
+    let stock_auto_object = stock_auto_tag.peel_to_tag().unwrap();
+    let gv_auto_object = gv_auto_tag.peel_to_tag().unwrap();
+    assert_eq!(gv_auto_object.message().unwrap(), stock_auto_object.message().unwrap());
+    assert!(gv_auto_object.message().unwrap().unwrap().contains("BEGIN PGP SIGNATURE"));
+    assert_eq!(gv_auto_object.target_id(), gv.head);
+    assert_eq!(auto_reply["result"]["data"]["tagOid"], gv_auto_object.id().to_string());
+    assert_eq!(
+        std::fs::read(gv.path.join("signer-args")).unwrap(),
+        std::fs::read(stock.path.join("signer-args")).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(gv.path.join(".git/trace")).unwrap(),
+        std::fs::read(stock.path.join(".git/trace")).unwrap()
+    );
 }
 
 #[test]

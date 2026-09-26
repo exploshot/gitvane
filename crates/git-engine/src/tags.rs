@@ -83,6 +83,15 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
 
     match &request.annotation {
         None => {
+            if configured_tag_signing(&repo)? {
+                return create_signed_tag(
+                    repo_path,
+                    &repo,
+                    &request.tag_name,
+                    &target_commit,
+                    None,
+                );
+            }
             let oid = repo
                 .tag_lightweight(&request.tag_name, target_commit.as_object(), false)
                 .map_err(|err| tag_create_error(&request.tag_name, err))?;
@@ -101,7 +110,7 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
                     &repo,
                     &request.tag_name,
                     &target_commit,
-                    message,
+                    Some(message),
                 );
             }
             let tagger = repository_tag_signature(&repo)?;
@@ -132,11 +141,16 @@ fn create_signed_tag(
     repo: &Repository,
     tag_name: &str,
     target_commit: &Commit<'_>,
-    message: &str,
+    message: Option<&str>,
 ) -> Result<TagCreateOutcome, Error> {
     ensure_tag_absent(repo, tag_name)?;
-    let output = git_command(repo_path, repo)?
-        .args([GIT_TAG, GIT_SIGN, GIT_MESSAGE, message, GIT_END_OPTIONS, tag_name])
+    let mut command = git_command(repo_path, repo)?;
+    command.arg(GIT_TAG);
+    if let Some(message) = message {
+        command.args([GIT_SIGN, GIT_MESSAGE, message]);
+    }
+    let output = command
+        .args([GIT_END_OPTIONS, tag_name])
         .arg(target_commit.id().to_string())
         .output()
         .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;

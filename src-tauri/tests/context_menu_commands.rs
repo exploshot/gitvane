@@ -258,7 +258,7 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
             "revert_commit",
             ipc::revert_commit(
                 repo.to_owned(),
-                RevertRequest { commit_oid: String::new(), mainline_parent_index: 1 },
+                RevertRequest { commit_oid: String::new(), mainline_parent_index: Some(1) },
             )
             .await
             .unwrap_err(),

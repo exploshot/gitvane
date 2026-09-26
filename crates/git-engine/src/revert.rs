@@ -46,7 +46,14 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
-    let mainline = validated_mainline(&target, &request.commit_oid, request.mainline_parent_index)?;
+    if request.mainline_parent_index.is_none() && target.parent_count() > MERGE_PARENT_THRESHOLD {
+        return Err(Error::RevertMainlineRequired { commit_oid: target.id().to_string() });
+    }
+    let requested_mainline = match request.mainline_parent_index {
+        Some(index) => index,
+        None => FIRST_MAINLINE_INDEX,
+    };
+    let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     let head = head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
     require_identity(&repo, &request.commit_oid)?;

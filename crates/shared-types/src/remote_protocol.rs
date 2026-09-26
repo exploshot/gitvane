@@ -3,7 +3,7 @@ use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 10;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 11;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -19,6 +19,8 @@ const UNAUTHORIZED_CODE: i32 = -32001;
 const OUTCOME_UNKNOWN_CODE: i32 = -32002;
 const WORKTREE_OCCUPIED_CODE: i32 = -32003;
 const HOST_CREDENTIAL_UNAVAILABLE_CODE: i32 = -32004;
+const REVERT_MAINLINE_REQUIRED_CODE: i32 = -32005;
+const REVERT_MAINLINE_INVALID_CODE: i32 = -32006;
 
 fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
@@ -198,6 +200,8 @@ pub enum RpcFailureCode {
     OutcomeUnknown,
     WorktreeOccupiedByAgent,
     HostCredentialUnavailable,
+    RevertMainlineRequired,
+    RevertMainlineInvalid,
 }
 
 impl From<RpcFailureCode> for i32 {
@@ -211,6 +215,8 @@ impl From<RpcFailureCode> for i32 {
             RpcFailureCode::OutcomeUnknown => OUTCOME_UNKNOWN_CODE,
             RpcFailureCode::WorktreeOccupiedByAgent => WORKTREE_OCCUPIED_CODE,
             RpcFailureCode::HostCredentialUnavailable => HOST_CREDENTIAL_UNAVAILABLE_CODE,
+            RpcFailureCode::RevertMainlineRequired => REVERT_MAINLINE_REQUIRED_CODE,
+            RpcFailureCode::RevertMainlineInvalid => REVERT_MAINLINE_INVALID_CODE,
         }
     }
 }
@@ -228,6 +234,8 @@ impl TryFrom<i32> for RpcFailureCode {
             OUTCOME_UNKNOWN_CODE => Ok(Self::OutcomeUnknown),
             WORKTREE_OCCUPIED_CODE => Ok(Self::WorktreeOccupiedByAgent),
             HOST_CREDENTIAL_UNAVAILABLE_CODE => Ok(Self::HostCredentialUnavailable),
+            REVERT_MAINLINE_REQUIRED_CODE => Ok(Self::RevertMainlineRequired),
+            REVERT_MAINLINE_INVALID_CODE => Ok(Self::RevertMainlineInvalid),
             _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
         }
     }

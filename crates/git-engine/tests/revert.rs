@@ -95,7 +95,10 @@ fn commit_merge(repo: &Repository, message: &str, first: Oid, second: Oid) -> Oi
 }
 
 fn request(commit_oid: Oid, mainline_parent_index: u32) -> RevertRequest {
-    RevertRequest { commit_oid: commit_oid.to_string(), mainline_parent_index }
+    RevertRequest {
+        commit_oid: commit_oid.to_string(),
+        mainline_parent_index: Some(mainline_parent_index),
+    }
 }
 
 fn snapshot(workdir: &Path) -> BTreeMap<String, String> {
@@ -221,6 +224,19 @@ fn revert_refuses_a_mainline_index_that_names_no_parent() {
     }
 
     assert_eq!(reopen(&fixture).head().unwrap().target().unwrap(), head_before);
+}
+
+#[test]
+fn explicit_max_mainline_is_invalid_even_for_a_merge() {
+    let fixture = fixture("revert-mainline-max");
+    let (_, _, merge) = merge_history(&fixture);
+    let head_before = fixture.local.head().unwrap().target().unwrap();
+    let result = revert_commit(&repo_path(&fixture), &request(merge, u32::MAX));
+    assert!(matches!(
+        result,
+        Err(Error::RevertMainlineInvalid { mainline_parent_index: u32::MAX, .. })
+    ));
+    assert_eq!(fixture.local.head().unwrap().target().unwrap(), head_before);
 }
 
 #[test]

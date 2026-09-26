@@ -15,6 +15,7 @@ pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
+pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
@@ -112,6 +113,12 @@ impl Failure {
             {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
+            Self::Local(
+                Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
+            )
+            | Self::Remote {
+                code: "revert_mainline_required" | "revert_mainline_invalid", ..
+            } => EXIT_GIT_MAINLINE_REQUIRED,
             _ => exit_code(self.class()),
         }
     }
@@ -151,6 +158,10 @@ fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
         RpcFailureCode::WorktreeOccupiedByAgent => {
             ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
         }
+        RpcFailureCode::RevertMainlineInvalid => {
+            ("revert_mainline_invalid", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
         RpcFailureCode::HostCredentialUnavailable => {
             ("remote_host_credential_unavailable", ErrorClass::Credential)
         }

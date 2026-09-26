@@ -156,6 +156,7 @@ define_error_codes! {
     Error::WorktreeRemoveLocked { .. } => "worktree_remove_locked", Refused,
     Error::WorktreeBranchCheckedOut { .. } => "worktree_branch_checked_out", Refused,
     Error::RevertRefused { .. } => "revert_refused", Refused,
+    Error::RevertMainlineRequired { .. } => "revert_mainline_required", Refused,
     Error::RevertConflict { .. } => "revert_conflict", Conflict,
     Error::RevertMainlineInvalid { .. } => "revert_mainline_invalid", InvalidInput,
     Error::HistoryEditRefused { .. } => "history_edit_refused", Refused,

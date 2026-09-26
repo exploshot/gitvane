@@ -1044,7 +1044,7 @@ pub enum HistoryEdit {
 #[serde(deny_unknown_fields)]
 pub struct RevertRequest {
     pub commit_oid: String,
-    pub mainline_parent_index: u32,
+    pub mainline_parent_index: Option<u32>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

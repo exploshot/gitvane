@@ -15,7 +15,6 @@ const REV_HELP: &str = "Target commit, branch name or full object id";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
-const DEFAULT_MAINLINE: u32 = 1;
 const REVERT_REV_REQUIRED: &str = "a revision or revert control flag is required";
 const REVERT_CONTINUE_HELP: &str = "Continue a paused revert after resolving conflicts";
 const REVERT_ABORT_HELP: &str = "Abort a paused revert and restore the original state";
@@ -53,8 +52,8 @@ pub struct ResetArgs {
 pub struct RevertArgs {
     #[arg(value_name = "REV", help = REVERT_REV_HELP, value_parser = parse_text, conflicts_with_all = ["continue_revert", "abort_revert"])]
     pub rev: Option<String>,
-    #[arg(long, value_name = "INDEX", help = MAINLINE_HELP, default_value_t = DEFAULT_MAINLINE)]
-    pub mainline: u32,
+    #[arg(long, value_name = "INDEX", help = MAINLINE_HELP)]
+    pub mainline: Option<u32>,
     #[arg(long = "continue", help = REVERT_CONTINUE_HELP, conflicts_with = "abort_revert")]
     pub continue_revert: bool,
     #[arg(long = "abort", help = REVERT_ABORT_HELP)]

@@ -659,7 +659,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         RevertRequest,
-        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: 1 },
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: Some(1) },
         ["commitOid", "mainlineParentIndex"]
     );
     check!(
@@ -970,7 +970,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check_input!(
         RevertRequest,
-        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: 1 }
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: Some(1) }
     );
     check_input!(
         PatchApplyRequest,

@@ -49,8 +49,10 @@ fn revert_reports_each_conflicted_path_in_sorted_order() {
     assert_eq!(population, CONFLICT_PATHS.len());
 
     let path = repo.workdir().expect("workdir").to_str().expect("UTF-8 workdir");
-    let request =
-        RevertRequest { commit_oid: left.to_string(), mainline_parent_index: MAINLINE_PARENT };
+    let request = RevertRequest {
+        commit_oid: left.to_string(),
+        mainline_parent_index: Some(MAINLINE_PARENT),
+    };
     let result = git_engine::revert_commit(path, &request);
     let Error::RevertConflict { paths, .. } = result.expect_err("revert must conflict") else {
         panic!("expected revert conflict");

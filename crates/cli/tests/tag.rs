@@ -228,10 +228,9 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         std::fs::read(gv.path.join("signer-args")).unwrap(),
         std::fs::read(stock.path.join("signer-args")).unwrap()
     );
-    assert_eq!(
-        std::fs::read(gv.path.join(".git/trace")).unwrap(),
-        std::fs::read(stock.path.join(".git/trace")).unwrap()
-    );
+    let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
+    assert!(!stock_trace.is_empty());
+    assert_eq!(std::fs::read(gv.repo.path().join("hooks/trace")).unwrap(), stock_trace);
     assert!(std::fs::read_to_string(gv.path.join("signed-input"))
         .unwrap()
         .contains(SIGNED_MESSAGE));
@@ -292,10 +291,9 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         std::fs::read(gv.path.join("signer-args")).unwrap(),
         std::fs::read(stock.path.join("signer-args")).unwrap()
     );
-    assert_eq!(
-        std::fs::read(gv.path.join(".git/trace")).unwrap(),
-        std::fs::read(stock.path.join(".git/trace")).unwrap()
-    );
+    let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
+    assert!(!stock_trace.is_empty());
+    assert_eq!(std::fs::read(gv.repo.path().join("hooks/trace")).unwrap(), stock_trace);
 }
 
 #[cfg(unix)]
@@ -322,7 +320,7 @@ fn assert_command_scoped_signing_like_git(overrides: &[(&str, &str)]) {
         let signer = fixture.path.join("signer");
         std::fs::write(
             &signer,
-            "#!/bin/sh\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
         )
         .unwrap();
         std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();

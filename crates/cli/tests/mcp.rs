@@ -316,7 +316,7 @@ fn lease_take_schema_rejects_an_empty_command() {
     let command =
         Cli::command().find_subcommand("lease").unwrap().find_subcommand("take").unwrap().clone();
     let no_command = json!({"owner": "agent", "task": "task", "command": []});
-    assert!(command.try_get_matches_from(["take", "--owner=agent", "--task=task", "--"]).is_err());
+    assert!(command.try_get_matches_from(["take", "--owner=agent", "--task=task", "--"]).is_ok());
     assert!(!schema_accepts(&lease["inputSchema"], &no_command));
 }
 

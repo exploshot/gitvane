@@ -15,7 +15,7 @@ use shared_types::{
 use crate::commit_graph::{
     capture_commit_graph_refs_for_log, commit_node, order_commit_window, CommitFrontier,
 };
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 const MAX_NODES: usize = 200_000;
@@ -275,7 +275,7 @@ impl GraphPageSession {
         if snapshot.tips().len() > MAX_SEED_TIPS {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
-        let repo = open_repository(snapshot.repository_id())?;
+        let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
         if log_exclusions {
             validate_log_hidden_refs(seed_filter)?;
         }

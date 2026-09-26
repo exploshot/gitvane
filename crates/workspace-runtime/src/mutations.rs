@@ -254,7 +254,7 @@ pub enum MutationResult {
     PruneWorktrees(Vec<Worktree>),
 
     CreateTag(TagCreateOutcome),
-    DeleteTag(()),
+    DeleteTag(git_engine::TagDeleteOutcome),
     ResetBranch(CommitOutcome),
     RevertCommit(CommitOutcome),
     RevertCommitRecoverable(CommitOutcome),
@@ -384,7 +384,7 @@ impl MutationResult {
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
         into_prune_worktrees => PruneWorktrees: Vec<Worktree>,
         into_create_tag => CreateTag: TagCreateOutcome,
-        into_delete_tag => DeleteTag: (),
+        into_delete_tag => DeleteTag: git_engine::TagDeleteOutcome,
         into_reset_branch => ResetBranch: CommitOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
         into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,

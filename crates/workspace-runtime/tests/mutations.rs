@@ -91,25 +91,26 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     let first = run!(MutationOperation::CreateCommit { request: commit("created") })
         .into_create_commit()
         .unwrap();
-    let refused = execute_mutation(
-        scope.clone(),
-        &scheduler,
-        path.clone(),
-        MutationOperation::AmendCommit { request: commit("unchanged") },
-        None,
-    )
-    .await;
-    assert!(matches!(refused, Err(Error::Commit { .. })));
+    let reworded = run!(MutationOperation::AmendCommit { request: commit("reworded") })
+        .into_amend_commit()
+        .unwrap();
+    assert_ne!(reworded.commit_oid, first.commit_oid);
+    let reworded_repo = git2::Repository::open(&path).unwrap();
+    let created =
+        reworded_repo.find_commit(git2::Oid::from_str(&first.commit_oid).unwrap()).unwrap();
+    let rewritten = reworded_repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(rewritten.tree_id(), created.tree_id());
     assert_eq!(
-        git2::Repository::open(&path).unwrap().head().unwrap().target().unwrap().to_string(),
-        first.commit_oid
+        rewritten.parent_ids().collect::<Vec<_>>(),
+        created.parent_ids().collect::<Vec<_>>()
     );
+    assert_eq!(rewritten.summary(), Some("reworded"));
     std::fs::write(path.join("file.txt"), "amended content\n").unwrap();
     run!(MutationOperation::StageFile { path: "file.txt".into() });
     let amended = run!(MutationOperation::AmendCommit { request: commit("amended") })
         .into_amend_commit()
         .unwrap();
-    assert_ne!(first.commit_oid, amended.commit_oid);
+    assert_ne!(reworded.commit_oid, amended.commit_oid);
     let amended_repo = git2::Repository::open(&path).unwrap();
     let amended_tree = amended_repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     let amended_entry = amended_tree.get_path(std::path::Path::new("file.txt")).unwrap();

@@ -103,10 +103,10 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 36;
+const READ_REGISTRY_COMMANDS: usize = 38;
 const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 7;
+const CLI_TYPED_READ_COMMANDS: usize = 9;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ResolveRevision",
@@ -130,9 +130,11 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/stash.rs",
         "status_snapshot",
     ),
+    ("RemoteShow", "show_remote", "../crates/cli/src/commands/remote.rs", "show"),
+    ("Tags", "list_tags", "../crates/cli/src/commands/tag.rs", "run"),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 13] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 18] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -141,11 +143,16 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 13] = [
     "RunNativeRebase",
     "ContinueNativeRebase",
     "AbortNativeRebase",
+    "SkipNativeRebase",
     "RevertCommitRecoverable",
     "RevertNoCommit",
     "ContinueRevert",
     "AbortRevert",
     "StagePathspec",
+    "DeleteTag",
+    "AddRemote",
+    "RemoveRemote",
+    "RenameRemote",
 ];
 const IPC_TRANSPORT_VARIANTS: [&str; 4] =
     ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];

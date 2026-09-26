@@ -136,7 +136,8 @@ fn reset_uses_expression_in_head_reflog() {
 fn reset_preserves_old_oid_when_head_reflog_is_stale() {
     let fixture = BareRemoteFixture::new("reset-stale-head-reflog");
     let (base, middle, tip) = three_commit_history(&fixture);
-    fixture.local.find_reference(MAIN_REF).unwrap().set_target(middle, "external move").unwrap();
+    std::fs::write(fixture.local.path().join(MAIN_REF), format!("{middle}\n")).unwrap();
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), middle);
     assert_eq!(fixture.local.reflog("HEAD").unwrap().get(0).unwrap().id_new(), tip);
     let mut request = request(base, ResetMode::Soft);
     request.target_expression = Some(PREVIOUS_COMMIT.to_string());

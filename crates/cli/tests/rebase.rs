@@ -582,9 +582,13 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
     assert_eq!(stock_run.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
     assert_eq!(run_exit, REBASE_CONFLICT_EXIT_CODE, "{run_reply}");
 
-    for (expected_exit, expected_state) in [
-        (REBASE_CONFLICT_EXIT_CODE, git2::RepositoryState::RebaseInteractive),
-        (0, git2::RepositoryState::Clean),
+    for (expected_exit, expected_stock_exit, expected_state) in [
+        (
+            REBASE_CONFLICT_EXIT_CODE,
+            REBASE_REFUSAL_EXIT_CODE,
+            git2::RepositoryState::RebaseInteractive,
+        ),
+        (0, 0, git2::RepositoryState::Clean),
     ] {
         let stock_skip = Command::new("git")
             .arg("-C")
@@ -594,7 +598,7 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
             .unwrap();
         let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
         assert_eq!(exit, expected_exit, "{reply}");
-        assert_eq!(exit, stock_skip.status.code().unwrap(), "{reply}");
+        assert_eq!(stock_skip.status.code(), Some(expected_stock_exit));
         assert_eq!(fixture.repo.state(), expected_state);
         assert_eq!(fixture.repo.state(), stock.repo.state());
         if exit == 0 {

@@ -151,6 +151,8 @@ fn unchanged_index_refuses_new_commit() {
 fn message_only_amend_preserves_tree_and_parent() {
     let fixture = BareRemoteFixture::new("commit-message-only-amend");
     let repo = &fixture.local;
+    stage(repo, LOCAL_CONTENT);
+    create_commit(repo_path(repo), &request()).unwrap();
     let previous = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(previous.parent_count(), 1);
     let previous_oid = previous.id();

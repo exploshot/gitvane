@@ -178,6 +178,9 @@ fn remote_add_existing_name_matches_git_failure_and_preserves_config() {
 fn remote_rename_honors_configured_reference_transaction_hook() {
     use std::os::unix::fs::PermissionsExt;
 
+    const EVENT_HOOK: &str =
+        "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(git rev-parse --absolute-git-dir)/hook-events\"\n";
+
     let actual = common::repository();
     let stock = common::repository();
     for fixture in [&actual, &stock] {
@@ -186,8 +189,7 @@ fn remote_rename_honors_configured_reference_transaction_hook() {
         let hooks = fixture.temp.path().join("hooks");
         std::fs::create_dir(&hooks).unwrap();
         let hook = hooks.join("reference-transaction");
-        std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GIT_DIR/hook-events\"\n")
-            .unwrap();
+        std::fs::write(&hook, EVENT_HOOK).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     }
@@ -292,7 +294,7 @@ fn remote_show_strips_push_url_credentials_from_human_and_json_output() {
 
     let (exit, reply) = json_in(&fixture.path, ["remote", "show", "origin"]);
     assert_eq!(exit, 0);
-    assert_success(&reply, "remote.show", "remote_show");
+    assert_success(&reply, "remote.show", "remoteShow");
     let serialized = reply.to_string();
     assert!(serialized.contains("https://example.invalid/push.git"));
     assert!(!serialized.contains("secret-user"));

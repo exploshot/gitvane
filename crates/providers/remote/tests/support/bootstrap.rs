@@ -2,8 +2,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, encode_bootstrap_receipt, BootstrapInstallDisposition,
-    DaemonBootstrapReceipt,
+    decode_bootstrap_frame, decode_bootstrap_request, encode_bootstrap_receipt,
+    BootstrapInstallDisposition, DaemonBootstrapReceipt, BOOTSTRAP_TOKEN_BYTES,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -138,9 +138,22 @@ pub fn helper() {
         let runtime = PathBuf::from(std::env::var("FIXTURE_RUNTIME").unwrap());
         assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
         fs::write(root.join("serving"), b"started").unwrap();
+        fs::write(
+            root.join(format!("serving-{}", runtime.file_name().unwrap().to_str().unwrap())),
+            b"started",
+        )
+        .unwrap();
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());
+        if root.join("serve-cleanup-gate").exists() {
+            fs::write(root.join("cleanup-ready"), b"waiting").unwrap();
+            let deadline = Instant::now() + WAIT;
+            while !root.join("release").exists() && Instant::now() < deadline {
+                std::thread::sleep(POLL);
+            }
+            assert!(root.join("release").exists());
+        }
         fs::remove_file(runtime.join("token")).unwrap();
         fs::remove_file(runtime.join("config.json")).unwrap();
         fs::remove_dir(runtime).unwrap();
@@ -149,27 +162,36 @@ pub fn helper() {
     }
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
-    let (request, token) = if mode == "prefix" {
+    let mut frame = Vec::new();
+    if mode == "early" {
         let mut header = [0; 4];
         std::io::stdin().read_exact(&mut header).unwrap();
         let length = u32::from_be_bytes(header) as usize;
-        assert!(
-            length > 0 && length <= shared_types::daemon_bootstrap::MAX_BOOTSTRAP_REQUEST_BYTES
-        );
-        let mut json = vec![0; length];
-        std::io::stdin().read_exact(&mut json).unwrap();
-        let request = shared_types::daemon_bootstrap::decode_bootstrap_request(
-            &json,
-            env!("CARGO_PKG_VERSION"),
-        )
-        .unwrap();
-        fs::write(root.join("request-prefix-read"), length.to_string()).unwrap();
-        (request, shared_types::daemon_bootstrap::BootstrapToken::from_bytes([0; 32]))
+        let mut request_bytes = vec![0; length];
+        std::io::stdin().read_exact(&mut request_bytes).unwrap();
+        let request = decode_bootstrap_request(&request_bytes, env!("CARGO_PKG_VERSION")).unwrap();
+        let receipt =
+            DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
+        output.write_all(&encode_bootstrap_receipt(&receipt).unwrap()).unwrap();
+        output.flush().unwrap();
+        fs::write(root.join("receipt-before-token"), b"sent").unwrap();
+        let deadline = Instant::now() + WAIT;
+        while !root.join("release").exists() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        assert!(root.join("release").exists());
+        frame.extend_from_slice(&header);
+        frame.extend_from_slice(&request_bytes);
+        let mut token = [0; BOOTSTRAP_TOKEN_BYTES];
+        std::io::stdin().read_exact(&mut token).unwrap();
+        frame.extend_from_slice(&token);
     } else {
-        let mut frame = Vec::new();
         std::io::stdin().read_to_end(&mut frame).unwrap();
-        decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts()
-    };
+    }
+    let (request, token) =
+        decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
+    fs::write(root.join("session-id"), request.session_id()).unwrap();
     assert_eq!(request.repositories().len(), 1);
     assert_eq!(fs::read_dir(request.repositories()[0].path()).unwrap().count(), 1);
     let runtime = PathBuf::from(request.runtime_directory());
@@ -203,15 +225,14 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "prefix" => (),
+        "normal" | "nonzero" | "held" | "early" => (),
         _ => panic!("unknown fixture mode"),
     }
-    if mode == "prefix" {
-        fs::write(root.join("emitted-receipt"), &bytes).unwrap();
+    if mode != "early" {
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
+        output.write_all(&bytes).unwrap();
+        output.flush().unwrap();
     }
-    let mut output = unsafe { fs::File::from_raw_fd(3) };
-    output.write_all(&bytes).unwrap();
-    output.flush().unwrap();
     if mode == "nonzero" {
         std::process::exit(42);
     }

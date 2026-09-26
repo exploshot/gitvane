@@ -33,6 +33,7 @@ use tokio::sync::Semaphore;
 const PROVIDER: &str = "YouTrack issue tracker";
 const MAX_RESPONSE_BYTES: usize = 262_144;
 const TIMEOUT_SECONDS: u64 = 15;
+const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
 const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
 pub const ISSUE_PAGE_SIZE: usize = 20;
@@ -45,6 +46,31 @@ pub struct TrackerClient {
     client: Client,
     assets: Arc<TrackerAssets>,
     asset_generation: assets::AssetGeneration,
+}
+
+pub struct TrackerTrustRoots {
+    certificates: Vec<reqwest::Certificate>,
+}
+
+impl TrackerTrustRoots {
+    pub fn from_pem(certificates: Vec<Vec<u8>>) -> Result<Self> {
+        let total = certificates.iter().try_fold(0_usize, |total, pem| {
+            total
+                .checked_add(pem.len())
+                .ok_or_else(|| failure("issue tracker trust roots too large"))
+        })?;
+        if total > MAX_TRUST_ROOT_BYTES {
+            return Err(failure("issue tracker trust roots too large"));
+        }
+        let certificates = certificates
+            .iter()
+            .map(|pem| {
+                reqwest::Certificate::from_pem(pem)
+                    .map_err(|_| failure("invalid issue tracker trust root"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { certificates })
+    }
 }
 
 pub enum TrackerIssueFetch {
@@ -131,17 +157,18 @@ impl TrackerClient {
         }
     }
     pub fn new(connection: ValidatedTrackerConnection, token: ApiToken) -> Result<Self> {
-        let client = transport_builder()
-            .build()
-            .map_err(|_| failure("could not initialize issue tracker transport"))?;
-        Self::with_transport(connection, token, client)
+        Self::with_trust_roots(connection, token, TrackerTrustRoots { certificates: Vec::new() })
     }
 
-    fn with_transport(
+    pub fn with_trust_roots(
         connection: ValidatedTrackerConnection,
         token: ApiToken,
-        client: Client,
+        roots: TrackerTrustRoots,
     ) -> Result<Self> {
+        let client = transport_builder()
+            .tls_certs_merge(roots.certificates)
+            .build()
+            .map_err(|_| failure("could not initialize issue tracker transport"))?;
         let assets = Arc::new(TrackerAssets::default());
         let asset_generation = assets.snapshot(&connection)?;
         Ok(Self { connection, token, client, assets, asset_generation })
@@ -283,14 +310,6 @@ fn failure(detail: &str) -> Error {
     Error::Provider { provider: PROVIDER.to_owned(), detail: detail.to_owned() }
 }
 
-#[cfg(test)]
-#[path = "../../tests/private/issue_tracker_http.rs"]
-mod tests;
-
 fn transport_builder() -> reqwest::ClientBuilder {
     Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(TIMEOUT_SECONDS))
 }
-
-#[cfg(test)]
-#[path = "../../tests/private/issue_tracker_https.rs"]
-mod transport_tests;

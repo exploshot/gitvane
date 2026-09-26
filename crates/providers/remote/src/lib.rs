@@ -7,7 +7,7 @@ mod client;
 mod connection;
 mod server;
 
-pub use client::RemoteClient;
+pub use client::{shutdown_driver, RemoteClient};
 pub use connection::{AuthSecret, Cancellation, TransportLimits};
 pub use server::{ReadHandler, RemoteServer};
 
@@ -38,11 +38,12 @@ pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, Ss
 
 mod ssh_staging;
 pub use ssh_staging::{
-    discover_ssh_host, stage_daemon, SshHostCapabilities, SshStagingConfig, StagedDaemon,
+    append_error, decode_host_capabilities, decode_stage, deliver_staged, discover_ssh_host,
+    stage_daemon, SshHostCapabilities, SshStagingConfig, StagedDaemon,
 };
 
 mod ssh_bootstrap;
-pub use ssh_bootstrap::{prepare_and_launch, OwnedRemoteDaemon};
+pub use ssh_bootstrap::{deliver_owned, prepare_and_launch, OwnedRemoteDaemon};
 
 mod remote_consent;
 pub use remote_consent::{

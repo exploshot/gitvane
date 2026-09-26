@@ -64,7 +64,7 @@ pub async fn prepare_and_launch(
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
         let result = supervise(staged, intent, stop).await;
-        deliver(sender, result).await
+        deliver_owned(sender, result).await
     });
     tokio::time::timeout(OBSERVER_LIMIT, receiver)
         .await
@@ -85,11 +85,8 @@ fn input(staged: &StagedDaemon, intent: &RemoteConnectIntent) -> Result<Prepared
     let session: String = session.iter().map(|byte| format!("{byte:02x}")).collect();
     let request = staged.bootstrap_request(intent, &session)?;
     let frame = encode_bootstrap_frame(&request, &BootstrapToken::from_bytes(token))?;
-    Ok(PreparedInput {
-        request,
-        frame: Input::Bootstrap(frame),
-        secret: AuthSecret::from_bytes(token),
-    })
+    let frame = Input::Bootstrap(frame);
+    Ok(PreparedInput { request, frame, secret: AuthSecret::from_bytes(token) })
 }
 
 async fn supervise(
@@ -97,7 +94,8 @@ async fn supervise(
     intent: RemoteConnectIntent,
     stop: Cancellation,
 ) -> Result<OwnedRemoteDaemon> {
-    let prepared = match input(&staged, &intent) {
+    let prepared = input(&staged, &intent);
+    let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(primary) => return fail_staging(staged, primary).await,
     };
@@ -171,7 +169,7 @@ async fn stop_owner(owned: OwnedRemoteDaemon, primary: Error) -> Error {
         Err(cleanup) => combine(primary, cleanup),
     }
 }
-async fn deliver(
+pub async fn deliver_owned(
     sender: oneshot::Sender<Result<OwnedRemoteDaemon>>,
     result: Result<OwnedRemoteDaemon>,
 ) -> Result<()> {
@@ -198,7 +196,3 @@ fn uncertain(operation: &'static str) -> Error {
 fn combine(primary: Error, cleanup: Error) -> Error {
     Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }
-
-#[cfg(test)]
-#[path = "../tests/private/ssh_bootstrap.rs"]
-mod tests;

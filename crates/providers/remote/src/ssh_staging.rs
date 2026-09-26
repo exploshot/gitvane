@@ -121,12 +121,13 @@ pub async fn discover_ssh_host(
 ) -> Result<SshHostCapabilities> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let trust = validate(config)?;
+    let config = config.clone();
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let task = tokio::spawn(async move {
         let capture = execute(&trust, DISCOVER, &[], Input::Empty, stop, Phase::Capability).await?;
         capture.status?;
-        decode_capabilities(&capture.stdout, trust)
+        decode_host_capabilities(&capture.stdout, &config)
     });
     observe(task, Phase::Capability).await
 }
@@ -250,6 +251,13 @@ async fn cleanup_lease(lease: Lease) -> Result<()> {
     Ok(())
 }
 
+pub fn decode_host_capabilities(
+    bytes: &[u8],
+    config: &SshStagingConfig,
+) -> Result<SshHostCapabilities> {
+    decode_capabilities(bytes, validate(config)?)
+}
+
 fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::UnsupportedHost)?;
     let fields: Vec<_> = text.split('\n').collect();
@@ -275,7 +283,7 @@ fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities
         runtime: fields[4].to_owned(),
     })
 }
-fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeIdentity>)> {
+pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeIdentity>)> {
     let mut lines = bytes.splitn(4, |byte| *byte == b'\n');
     if lines.next() != Some(STAGE_HEADER.as_bytes()) {
         return Err(uncertain("staging_header"));
@@ -357,14 +365,6 @@ async fn execute(
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
             Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
-            #[cfg(test)]
-            Input::BootstrapPrefix { frame, release } => {
-                let end =
-                    frame.as_bytes().len() - shared_types::daemon_bootstrap::BOOTSTRAP_TOKEN_BYTES;
-                input.write_all(&frame.as_bytes()[..end]).await?;
-                release.await.map_err(|_| std::io::Error::from(std::io::ErrorKind::Interrupted))?;
-                input.write_all(&frame.as_bytes()[end..]).await?;
-            }
         }
         input.shutdown().await
     });
@@ -533,18 +533,14 @@ fn combine(primary: Error, cleanup: Error) -> Error {
     Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }
 
-#[cfg(test)]
-#[path = "../tests/private/ssh_staging.rs"]
-mod tests;
-
-fn append_error(primary: Result<()>, error: Error) -> Error {
+pub fn append_error(primary: Result<()>, error: Error) -> Error {
     match primary {
         Ok(()) => error,
         Err(primary) => combine(primary, error),
     }
 }
 
-async fn deliver_staged(
+pub async fn deliver_staged(
     sender: oneshot::Sender<Result<StagedDaemon>>,
     result: Result<StagedDaemon>,
 ) -> Result<()> {
@@ -567,11 +563,6 @@ pub(crate) enum Input {
     Empty,
     Artifact(Arc<VerifiedDaemonArtifact>),
     Bootstrap(DaemonBootstrapFrame),
-    #[cfg(test)]
-    BootstrapPrefix {
-        frame: DaemonBootstrapFrame,
-        release: oneshot::Receiver<()>,
-    },
 }
 impl StagedDaemon {
     pub(crate) fn bootstrap_request(

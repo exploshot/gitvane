@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    daemon_deployment_consent_request, discover_ssh_host, prepare_and_launch, stage_daemon,
-    verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
+    daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
+    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
     SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
@@ -118,4 +118,98 @@ async fn cancelled_after_confirmed_launch_joins_owned_eof_rollback() {
     fixture.marker("stopped").await;
     fixture.no_stage().await;
     assert!(!fixture.runtime().exists());
+}
+
+#[tokio::test]
+async fn undelivered_success_joins_actual_owned_child_cleanup() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("serve-cleanup-gate"), b"armed").unwrap();
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    assert!(fixture.runtime().join("token").exists());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    let delivery = tokio::spawn(deliver_owned(sender, Ok(owner)));
+    fixture.marker("cleanup-ready").await;
+    assert!(!delivery.is_finished());
+    assert!(fixture.runtime().join("token").exists());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    delivery.await.unwrap().unwrap();
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn undelivered_failure_retains_original_error() {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    assert!(matches!(
+        deliver_owned(sender, Err(RemoteConnectError::Cancelled)).await,
+        Err(RemoteConnectError::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn generated_frames_bind_one_repository_and_independent_session_and_secret() {
+    let fixture = Fixture::new("normal", HELPER);
+    let mut sessions = std::collections::HashSet::new();
+    let mut secrets = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let staged = fixture.staged().await;
+        let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+        let runtime_name = std::path::Path::new(owner.socket_path())
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let serving = format!("serving-{runtime_name}");
+        fixture.marker(&serving).await;
+        let session = fs::read_to_string(fixture.root.path().join("session-id")).unwrap();
+        let secret = fs::read(fixture.runtime().join("token")).unwrap();
+        assert_eq!(session.len(), 32);
+        assert_eq!(secret.len(), 32);
+        assert!(sessions.insert(session));
+        assert!(secrets.insert(secret));
+        owner.shutdown().await.unwrap();
+    }
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(secrets.len(), 2);
+}
+
+#[tokio::test]
+async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
+    use shared_types::daemon_bootstrap::decode_bootstrap_frame;
+    let frame = b"{\"schemaVersion\":1,\"sessionId\":";
+    assert!(decode_bootstrap_frame(frame, env!("CARGO_PKG_VERSION")).is_err());
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("shim-short-upload"), b"armed").unwrap();
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    assert!(result.is_err());
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("prepared").exists());
+    assert!(!fixture.root.path().join("serving").exists());
+}
+
+#[tokio::test]
+async fn receipt_before_final_frame_token_does_not_launch_until_upload_completes() {
+    let fixture = Fixture::new("early", HELPER);
+    let staged = fixture.staged().await;
+    let intent = fixture.config.intent.clone();
+    let task = tokio::spawn(prepare_and_launch(staged, intent));
+    fixture.marker("receipt-before-token").await;
+    assert!(!task.is_finished());
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(!fixture.root.path().join("prepared").exists());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    let owner = task.await.unwrap().unwrap();
+    fixture.marker("serving").await;
+    assert!(owner.is_running());
+    owner.shutdown().await.unwrap();
+    fixture.no_stage().await;
 }

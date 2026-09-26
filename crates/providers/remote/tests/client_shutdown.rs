@@ -1,5 +1,6 @@
-use super::{shutdown_driver, Command};
-use crate::connection::transport;
+#![cfg(unix)]
+
+use providers_remote::shutdown_driver;
 use shared_errors::{Error, Result};
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,8 +9,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 type Driver = Arc<Mutex<Option<JoinHandle<Result<()>>>>>;
-type HeldDriver =
-    (Driver, mpsc::Sender<Command<(), ()>>, oneshot::Receiver<()>, oneshot::Sender<()>);
+type HeldDriver = (Driver, mpsc::Sender<()>, oneshot::Receiver<()>, oneshot::Sender<()>);
 const WAIT: Duration = Duration::from_secs(2);
 
 fn held_driver() -> HeldDriver {
@@ -17,10 +17,10 @@ fn held_driver() -> HeldDriver {
     let (entered, received) = oneshot::channel();
     let (release, released) = oneshot::channel();
     let task = tokio::spawn(async move {
-        assert!(matches!(commands.recv().await, Some(Command::Close)));
+        assert!(matches!(commands.recv().await, Some(())));
         entered.send(()).expect("observer present");
         released.await.expect("release owner present");
-        Err(transport("held driver terminal result"))
+        Err(Error::RemoteTransport { reason: "held driver terminal result" })
     });
     (Arc::new(Mutex::new(Some(task))), sender, received, release)
 }
@@ -30,12 +30,13 @@ async fn shutdown_wait_is_cancellation_safe() {
     let (driver, sender, entered, release) = held_driver();
     let first_driver = Arc::clone(&driver);
     let first_sender = sender.clone();
-    let first = tokio::spawn(async move { shutdown_driver(&first_driver, &first_sender).await });
+    let first =
+        tokio::spawn(async move { shutdown_driver(&first_driver, &first_sender, ()).await });
     timeout(WAIT, entered).await.expect("close reached driver").expect("handshake");
     first.abort();
     assert!(first.await.expect_err("waiter cancelled").is_cancelled());
     assert!(driver.lock().await.as_ref().is_some_and(|task| !task.is_finished()));
-    let mut second = Box::pin(shutdown_driver(&driver, &sender));
+    let mut second = Box::pin(shutdown_driver(&driver, &sender, ()));
     assert!(futures_util::poll!(second.as_mut()).is_pending());
     release.send(()).expect("driver retained through cancelled wait");
     assert!(matches!(
@@ -48,10 +49,10 @@ async fn shutdown_wait_is_cancellation_safe() {
 #[tokio::test]
 async fn concurrent_shutdown_has_one_terminal_observer() {
     let (driver, sender, entered, release) = held_driver();
-    let mut first = Box::pin(shutdown_driver(&driver, &sender));
+    let mut first = Box::pin(shutdown_driver(&driver, &sender, ()));
     assert!(futures_util::poll!(first.as_mut()).is_pending());
     timeout(WAIT, entered).await.expect("close reached driver").expect("handshake");
-    let mut second = Box::pin(shutdown_driver(&driver, &sender));
+    let mut second = Box::pin(shutdown_driver(&driver, &sender, ()));
     assert!(futures_util::poll!(second.as_mut()).is_pending());
     release.send(()).expect("driver retained");
     let results = timeout(WAIT, async { tokio::join!(first, second) }).await.expect("both joined");
@@ -81,14 +82,14 @@ async fn concurrent_shutdown_has_one_terminal_observer() {
 
 #[tokio::test]
 async fn closed_command_channel_preserves_original_driver_failure() {
-    let (sender, receiver) = mpsc::channel::<Command<(), ()>>(1);
+    let (sender, receiver) = mpsc::channel::<()>(1);
     drop(receiver);
     let (release, released) = oneshot::channel();
     let driver = Mutex::new(Some(tokio::spawn(async move {
         released.await.expect("release owner");
-        Err(transport("original terminal failure"))
+        Err(Error::RemoteTransport { reason: "original terminal failure" })
     })));
-    let mut shutdown = Box::pin(shutdown_driver(&driver, &sender));
+    let mut shutdown = Box::pin(shutdown_driver(&driver, &sender, ()));
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     release.send(()).expect("driver present");
     assert!(matches!(

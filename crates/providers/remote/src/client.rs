@@ -277,7 +277,7 @@ impl<
     }
 
     pub async fn shutdown(&self) -> Result<()> {
-        shutdown_driver(&self.driver, &self.sender).await
+        shutdown_driver(&self.driver, &self.sender, Command::Close).await
     }
 
     pub async fn close(&self) -> Result<()> {
@@ -504,14 +504,15 @@ fn unavailable_response<P: RpcOperation, R>(
     }))
 }
 
-async fn shutdown_driver<P, R>(
+pub async fn shutdown_driver<C>(
     driver: &Mutex<Option<JoinHandle<Result<()>>>>,
-    sender: &mpsc::Sender<Command<P, R>>,
+    sender: &mpsc::Sender<C>,
+    close: C,
 ) -> Result<()> {
     let mut retained = driver.lock().await;
     let handle = retained.as_mut().ok_or_else(|| transport("client driver already observed"))?;
     if !handle.is_finished() {
-        match sender.send(Command::Close).await {
+        match sender.send(close).await {
             Ok(()) => {}
             Err(mpsc::error::SendError(_closed_command)) => {}
         }
@@ -520,7 +521,3 @@ async fn shutdown_driver<P, R>(
     *retained = None;
     outcome.map_err(|_| transport("client driver join failed"))?
 }
-
-#[cfg(test)]
-#[path = "../tests/private/client_shutdown.rs"]
-mod shutdown_tests;

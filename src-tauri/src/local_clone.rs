@@ -170,21 +170,11 @@ fn grant_cloned_repository(
     let canonical = Path::new(destination.as_str())
         .canonicalize()
         .map_err(|_| Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
-    let canonical_text = canonical
+    canonical
         .to_str()
         .ok_or(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
     let identity = crate::ipc::dispatch::repository_identity_from_directory(&canonical)?;
-    store::record_authorized_repository(
-        sql_store,
-        store::DurableGrantee::Gui,
-        identity.as_str(),
-        canonical_text,
-    )?;
-    crate::ipc::dispatch::grant_repository_to_scope(
-        identity,
-        &canonical,
-        crate::ipc::dispatch::GrantSource::UserDialog,
-    )
+    crate::ipc::record_repository_scope(sql_store, identity, &canonical)
 }
 
 fn window_publisher(window: tauri::Window) -> LocalCloneProgressPublish {

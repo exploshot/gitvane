@@ -1,12 +1,18 @@
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::Command;
+#[cfg(unix)]
+use std::sync::Arc;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     run_repository_mutation, run_repository_read, GrantSource,
 };
-use ngg::ipc::{revoke_repository_scope, seed_repository_scope};
+use ngg::ipc::{record_repository_scope, revoke_repository_scope, seed_repository_scope};
 use shared_types::{
     BranchRef, HistoryEdit, PatchApplyRequest, ResetMode, ResetRequest, WorkspaceSession,
     WorkspaceTab, WorktreeRemoveWithBranchRequest,
@@ -221,6 +227,116 @@ async fn revoking_a_grant_refuses_the_next_call() {
     let refused = list_branches(text(&repo)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
     assert!(!remove_repository_grant(&identity).unwrap());
+}
+
+#[tokio::test]
+async fn failed_durable_revocation_keeps_the_active_grant_until_retry() {
+    const EXPECTED_GRANTS: usize = 1;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let repo = repository(root.path(), "failed-revocation");
+    let sql_store = store::open_app_sql_store(&data).unwrap();
+    let identity = enroll(&repo);
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        &identity,
+        &text(&repo),
+    )
+    .unwrap();
+    let connection = rusqlite::Connection::open(store::sql_database_path(&data)).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_grant_delete BEFORE DELETE ON durable_authorized_repositories \
+             BEGIN SELECT RAISE(ABORT, 'induced grant deletion failure'); END;",
+        )
+        .unwrap();
+
+    assert!(revoke_repository_scope(&sql_store, &identity).is_err());
+    assert!(
+        ngg::ipc::dispatch::granted_repository_identities().unwrap().contains(&identity),
+        "a failed durable deletion must leave the active grant in place"
+    );
+    let recorded =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(recorded.grants.len(), EXPECTED_GRANTS);
+    assert_eq!(recorded.grants[0].identity, identity);
+    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+
+    connection.execute_batch("DROP TRIGGER fail_grant_delete;").unwrap();
+    drop(sql_store);
+    let reopened = store::open_app_sql_store(&data).unwrap();
+    assert_eq!(seed_repository_scope(&reopened).unwrap().restored, EXPECTED_GRANTS);
+    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+    assert!(revoke_repository_scope(&reopened, &identity).unwrap());
+    assert_eq!(list_branches(text(&repo)).await.unwrap_err(), opaque_refusal());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_grant_cannot_persist_between_revocation_deletion_and_scope_removal() {
+    const OBSERVATION_WINDOW: Duration = Duration::from_secs(2);
+    const POLL_INTERVAL: Duration = Duration::from_millis(10);
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let repo = repository(root.path(), "interleaved-revocation");
+    let sql_store = Arc::new(store::open_app_sql_store(&data).unwrap());
+    let identity = repository_identity_from_directory(&repo).unwrap();
+    let identity_text = identity.as_str().to_owned();
+    record_repository_scope(sql_store.as_ref(), identity.clone(), &repo).unwrap();
+    let parent: OwnedFd = std::fs::File::open(root.path()).unwrap().into();
+    let guard = ngg::ipc::dispatch::repository_scope()
+        .guard_clone_destination(&root.path().join("unrelated-destination"), &parent)
+        .unwrap();
+
+    let revoke_store = Arc::clone(&sql_store);
+    let revoke_identity = identity_text.clone();
+    let revoker = std::thread::spawn(move || {
+        revoke_repository_scope(revoke_store.as_ref(), &revoke_identity)
+    });
+    let deletion_deadline = Instant::now() + OBSERVATION_WINDOW;
+    let deleted = loop {
+        let grants =
+            store::load_authorized_repositories(sql_store.as_ref(), store::DurableGrantee::Gui)
+                .unwrap();
+        if grants.grants.is_empty() {
+            break true;
+        }
+        if Instant::now() >= deletion_deadline {
+            break false;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    assert!(deleted, "revocation must delete the durable row before scope removal");
+
+    let grant_store = Arc::clone(&sql_store);
+    let grant_repo = repo.clone();
+    let (started, receiver) = std::sync::mpsc::channel();
+    let opener = std::thread::spawn(move || {
+        started.send(()).unwrap();
+        record_repository_scope(grant_store.as_ref(), identity, &grant_repo)
+    });
+    receiver.recv_timeout(OBSERVATION_WINDOW).unwrap();
+    let observation_deadline = Instant::now() + OBSERVATION_WINDOW;
+    let reappeared = loop {
+        let grants =
+            store::load_authorized_repositories(sql_store.as_ref(), store::DurableGrantee::Gui)
+                .unwrap();
+        if !grants.grants.is_empty() {
+            break true;
+        }
+        if Instant::now() >= observation_deadline {
+            break false;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    drop(guard);
+    assert!(revoker.join().unwrap().unwrap());
+    opener.join().unwrap().unwrap();
+    assert!(!reappeared, "a new grant must wait until revocation has cleared the in-memory scope");
+    assert!(revoke_repository_scope(sql_store.as_ref(), &identity_text).unwrap());
 }
 
 #[tokio::test]

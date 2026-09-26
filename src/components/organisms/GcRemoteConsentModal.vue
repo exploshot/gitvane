@@ -44,8 +44,13 @@ function onDecline(): void {
 }
 
 async function onApprove(): Promise<void> {
-  if (props.target === null) return
-  const granted = await grant(props.target)
+  if (request.value === null) return
+  const granted = await grant({
+    schemaVersion: request.value.schemaVersion,
+    host: request.value.host,
+    user: request.value.user,
+    port: request.value.port,
+  })
   if (granted === null) return
   emit('approve')
 }

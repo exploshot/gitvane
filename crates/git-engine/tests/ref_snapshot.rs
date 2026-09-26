@@ -280,6 +280,57 @@ fn locked_recreated_empty_linked_worktree_does_not_block_main_history() {
 }
 
 #[test]
+fn locked_recreated_invalid_gitlink_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    worktree.lock(None).unwrap();
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    std::fs::create_dir(&linked_path).unwrap();
+    std::fs::write(linked_path.join(".git"), "invalid gitlink").unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
+fn locked_recreated_unrelated_gitlink_does_not_seed_foreign_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    worktree.lock(None).unwrap();
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    std::fs::create_dir(&linked_path).unwrap();
+    let foreign = Fixture::new();
+    let foreign_oid = foreign.commit("foreign", &[]);
+    foreign.branch("refs/heads/main", foreign_oid);
+    foreign.repo.set_head("refs/heads/main").unwrap();
+    std::fs::write(
+        linked_path.join(".git"),
+        format!("gitdir: {}\n", foreign.repo.path().display()),
+    )
+    .unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert!(!snapshot.tips().iter().any(|tip| tip.target_oid() == foreign_oid.to_string()));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
 fn missing_ancestor_fails_without_publishing_a_partial_cache_entry() {
     let fixture = Fixture::new();
     let ancestor = fixture.commit("ancestor", &[]);

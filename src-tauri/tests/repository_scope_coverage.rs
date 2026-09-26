@@ -460,10 +460,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::grant_linked_worktrees",
     ),
+    // see NGG-809
+    ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree_metadata"),
     // see NGG-243
     ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::admit_worktree"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
-    ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
     // see NGG-561
     ("../crates/workspace-runtime/src/indexed_history_contract.rs", "valid_seed_ref"),

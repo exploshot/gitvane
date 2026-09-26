@@ -1,43 +1,142 @@
 use rustix::io::Errno;
-#[cfg(target_os = "macos")]
-use rustix::process::kill_process;
-use rustix::process::{kill_process_group, Pid, Signal};
+use rustix::process::{kill_process, kill_process_group};
 #[cfg(not(target_os = "macos"))]
 use rustix::process::{waitid, WaitId, WaitIdOptions};
+use rustix::process::{Pid, Signal};
 use shared_errors::Error;
 
 pub(super) const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
-
+#[cfg(target_os = "linux")]
+const PROC_ROOT: &str = "/proc";
+#[cfg(target_os = "linux")]
+const PROC_STAT: &str = "stat";
+#[cfg(target_os = "linux")]
+const PROC_STOPPED: &str = "T";
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
     AfterTerminalAccessStop,
 }
 
+#[cfg(target_os = "macos")]
+pub(super) type TerminalStops = Vec<Pid>;
+#[cfg(not(target_os = "macos"))]
+pub(super) type TerminalStops = bool;
+
 pub(super) fn resume_process_group(pid: Pid, resume: ChildResume) -> Result<(), Error> {
-    #[cfg(target_os = "macos")]
-    if matches!(resume, ChildResume::AfterTerminalAccessStop) {
-        return resume_terminal_stops(pid);
-    }
-    #[cfg(not(target_os = "macos"))]
-    if matches!(resume, ChildResume::AfterTerminalAccessStop) {
-        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
-        if status
-            .and_then(|status| status.stopping_signal())
-            .is_some_and(|signal| signal != libc::SIGTTIN && signal != libc::SIGTTOU)
-        {
-            return Ok(());
+    match resume {
+        ChildResume::Always => continue_process(pid),
+        ChildResume::AfterTerminalAccessStop => {
+            let stops = terminal_stops(pid)?;
+            resume_terminal_stops(pid, stops)
         }
     }
+}
+
+fn continue_process(pid: Pid) -> Result<(), Error> {
+    match kill_process(pid, Signal::CONT) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(_) => Err(transport_failed()),
+    }
+}
+
+fn continue_group(pid: Pid) -> Result<(), Error> {
     match kill_process_group(pid, Signal::CONT) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(_) => Err(transport_failed()),
     }
 }
 
+pub(super) fn handoff_process_group(
+    pid: Pid,
+    resume: ChildResume,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let stops = match resume {
+        ChildResume::Always => {
+            let stops = terminal_stops(pid)?;
+            if has_terminal_stops(&stops) {
+                stops
+            } else {
+                continue_process(pid)?;
+                terminal_stops(pid)?
+            }
+        }
+        ChildResume::AfterTerminalAccessStop => terminal_stops(pid)?,
+    };
+    set_foreground()?;
+    resume_terminal_stops(pid, stops)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn has_terminal_stops(stops: &TerminalStops) -> bool {
+    *stops
+}
+
 #[cfg(target_os = "macos")]
-fn resume_terminal_stops(group: Pid) -> Result<(), Error> {
+fn has_terminal_stops(stops: &TerminalStops) -> bool {
+    !stops.is_empty()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
+    match status.and_then(|status| status.stopping_signal()) {
+        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(true),
+        Some(_) => Ok(false),
+        None => stopped_group_member(pid),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stopped_group_member(group: Pid) -> Result<bool, Error> {
+    let group_id = group.as_raw_nonzero().get();
+    for entry in std::fs::read_dir(PROC_ROOT).map_err(|_| transport_failed())? {
+        let entry = entry.map_err(|_| transport_failed())?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(transport_failed());
+        };
+        if !name.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let member_id = name.parse::<i32>().map_err(|_| transport_failed())?;
+        if member_id == group_id {
+            continue;
+        }
+        let stat = match std::fs::read_to_string(entry.path().join(PROC_STAT)) {
+            Ok(stat) => stat,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(_) => return Err(transport_failed()),
+        };
+        let (_, fields) = stat.rsplit_once(") ").ok_or_else(transport_failed)?;
+        let mut fields = fields.split_whitespace();
+        let state = fields.next().ok_or_else(transport_failed)?;
+        fields.next().ok_or_else(transport_failed)?;
+        let member_group = fields
+            .next()
+            .ok_or_else(transport_failed)?
+            .parse::<i32>()
+            .map_err(|_| transport_failed())?;
+        if member_group == group_id && state == PROC_STOPPED {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn resume_terminal_stops(pid: Pid, stopped: TerminalStops) -> Result<(), Error> {
+    if stopped {
+        continue_group(pid)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
     let group_id = group.as_raw_nonzero().get();
     let mut capacity = 0;
     loop {
@@ -60,6 +159,7 @@ fn resume_terminal_stops(group: Pid) -> Result<(), Error> {
             continue;
         }
         members.truncate(usize::try_from(actual).map_err(|_| transport_failed())?);
+        let mut stopped = Vec::new();
         for raw_pid in members {
             let member = Pid::from_raw(raw_pid).ok_or_else(transport_failed)?;
             let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
@@ -82,20 +182,24 @@ fn resume_terminal_stops(group: Pid) -> Result<(), Error> {
             if read != info_bytes || info.pbi_pid != raw_pid as u32 {
                 return Err(transport_failed());
             }
-            if info.pbi_pgid != group_id as u32
-                || info.pbi_status != libc::SSTOP
-                || (info.pbi_xstatus != libc::SIGTTIN as u32
-                    && info.pbi_xstatus != libc::SIGTTOU as u32)
+            if info.pbi_pgid == group_id as u32
+                && info.pbi_status == libc::SSTOP
+                && (info.pbi_xstatus == libc::SIGTTIN as u32
+                    || info.pbi_xstatus == libc::SIGTTOU as u32)
             {
-                continue;
-            }
-            match kill_process(member, Signal::CONT) {
-                Ok(()) | Err(Errno::SRCH) => {}
-                Err(_) => return Err(transport_failed()),
+                stopped.push(member);
             }
         }
-        return Ok(());
+        return Ok(stopped);
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn resume_terminal_stops(group: Pid, stopped: TerminalStops) -> Result<(), Error> {
+    if !stopped.is_empty() {
+        continue_group(group)?;
+    }
+    Ok(())
 }
 
 fn transport_failed() -> Error {

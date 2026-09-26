@@ -179,6 +179,7 @@ define_ipc_error_codes! {
     shared_errors::Error::PatchRejected { .. } => PatchRejected,
     shared_errors::Error::PatchPathRefused { .. } => PatchPathRefused,
     shared_errors::Error::PatchConflict { .. } => PatchConflict,
+    shared_errors::Error::StagePathIgnored { .. } => Staging,
     shared_errors::Error::WorktreeLockRefused { .. } => WorktreeLockRefused,
     shared_errors::Error::WorktreeRemoveDirty { .. } => WorktreeRemoveDirty,
     shared_errors::Error::WorktreeNotAWorkingTree { .. } => WorktreeNotAWorkingTree,

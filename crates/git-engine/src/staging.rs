@@ -45,7 +45,8 @@ const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
 const PATHSPEC_TRAILING_SPACE: char = ' ';
-const PATHSPEC_GLOB_CHARS: [char; 3] = ['*', '?', '['];
+const PATHSPEC_GLOB_CHARS: [char; 4] = ['*', '?', '[', '\\'];
+const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -220,20 +221,25 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
     if spec.is_empty() || !is_literal_pathspec(spec) {
         return Ok(false);
     }
-    let trimmed = spec.trim_end_matches('/');
-    if trimmed.is_empty() || trimmed == "." {
+    let trimmed = spec.trim_end_matches(PATHSPEC_DIRECTORY_MARKER);
+    if trimmed.is_empty() {
         return Ok(false);
     }
     let relative = Path::new(trimmed);
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
-    if std::fs::symlink_metadata(workdir.join(relative)).is_err() {
-        return Ok(false);
-    }
-    let directory_prefix = format!("{}/", relative.to_string_lossy());
+    let metadata = match std::fs::symlink_metadata(workdir.join(relative)) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(staging_io_err("stage_ignore_metadata", err)),
+    };
     let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
-        || index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()));
+        || (metadata.is_dir() && {
+            let directory_prefix =
+                format!("{}{PATHSPEC_DIRECTORY_MARKER}", relative.to_string_lossy());
+            index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()))
+        });
     if tracked {
         return Ok(false);
     }
@@ -985,6 +991,10 @@ fn snapshot_io(err: std::io::Error) -> Error {
 
 fn staging_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Staging { operation, detail: err.message().to_string() }
+}
+
+fn staging_io_err(operation: &'static str, err: std::io::Error) -> Error {
+    Error::Staging { operation, detail: err.to_string() }
 }
 
 fn validate_partial_path(repo: &Repository, path: &str) -> Result<(), Error> {

@@ -159,6 +159,31 @@ fn log_graph_and_oneline_render_commit_rows() {
 }
 
 #[test]
+fn log_graph_and_oneline_escape_commit_subject_controls() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "subject \x1b[31mred\x1b[0m end");
+    for flags in [vec!["--graph"], vec!["--oneline"], vec!["--graph", "--oneline"]] {
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "--no-decorate"])
+            .args(&flags)
+            .output()
+            .unwrap();
+        assert!(stock.status.success());
+        assert!(stock.stdout.contains(&b'\x1b'));
+        let mut args = vec!["log"];
+        args.extend(flags);
+        let actual = gv_in(&fixture.path, args);
+        assert!(actual.status.success());
+        assert_eq!(
+            actual.stdout,
+            String::from_utf8(stock.stdout).unwrap().replace('\x1b', "\\u{1b}").into_bytes()
+        );
+    }
+}
+
+#[test]
 fn filtered_log_matches_git_in_a_bare_repository() {
     let fixture = common::repository();
     append_dated_commit(&fixture.repo, &fixture.path, "two\n", "alice", "Alice", 1_700_000_000);

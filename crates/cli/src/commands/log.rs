@@ -67,7 +67,8 @@ pub async fn run(
     };
     let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
     let text = if graph || oneline {
-        let mut text = stock_text.clone().ok_or_else(|| result_mismatch(COMMAND))?;
+        let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
+        let mut text = stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n");
         if let Some(cursor) = next_cursor.as_deref() {
             text.push_str(NEXT_PREFIX);
             text.push_str(&views::sanitize(cursor));

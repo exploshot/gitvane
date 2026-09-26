@@ -25,7 +25,21 @@ const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", 
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 const RENAME_CACHE_REPOSITORIES: usize = 32;
 
-type RenameCache = HashMap<(String, String), HashMap<String, Option<String>>>;
+type RenameCache = HashMap<(String, String), HashMap<String, CachedRename>>;
+
+#[derive(Clone, PartialEq, Eq)]
+struct RenameStamp {
+    index: Option<(u64, i64, i64, i64, i64, i64)>,
+    directory: Option<(u64, i64, i64, i64, i64, i64)>,
+    selected: Option<(u64, i64, i64, i64, i64, i64)>,
+    partner: Option<(u64, i64, i64, i64, i64, i64)>,
+}
+
+#[derive(Clone)]
+struct CachedRename {
+    partner: Option<String>,
+    stamp: RenameStamp,
+}
 
 static RENAME_CACHE: OnceLock<Mutex<RenameCache>> = OnceLock::new();
 
@@ -41,7 +55,7 @@ fn cache_rename_paths<'cache>(
     cache: &'cache mut RenameCache,
     repo_path: &str,
     sha: &str,
-) -> Result<&'cache mut HashMap<String, Option<String>>, Error> {
+) -> Result<&'cache mut HashMap<String, CachedRename>, Error> {
     let key = (repo_path.to_string(), sha.to_string());
     if !cache.contains_key(&key) && cache.len() >= RENAME_CACHE_REPOSITORIES {
         let expired = cache.keys().next().cloned().ok_or_else(rename_cache_error)?;
@@ -50,7 +64,53 @@ fn cache_rename_paths<'cache>(
     Ok(cache.entry(key).or_default())
 }
 
-fn cache_workdir_renames(repo_path: &str, sha: &str, diff: &Diff<'_>) -> Result<(), Error> {
+fn rename_metadata(
+    path: &std::path::Path,
+) -> Result<Option<(u64, i64, i64, i64, i64, i64)>, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some((
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ino() as i64,
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(Error::Diff { detail: format!("Rename metadata is unavailable: {error}") })
+        }
+    }
+}
+
+fn rename_stamp(
+    repo: &Repository,
+    path: &str,
+    partner: Option<&str>,
+) -> Result<RenameStamp, Error> {
+    let selected = crate::validation::validated_repo_path(repo, path)?;
+    let parent = selected.parent().ok_or_else(missing_diff_file)?;
+    let index = repo.index().map_err(|error| git_err("rename_index", error))?;
+    let index_path = index.path().ok_or_else(missing_diff_file)?;
+    Ok(RenameStamp {
+        index: rename_metadata(index_path)?,
+        directory: rename_metadata(parent)?,
+        selected: rename_metadata(&selected)?,
+        partner: partner
+            .map(|path| crate::validation::validated_repo_path(repo, path))
+            .transpose()?
+            .map(|path| rename_metadata(&path))
+            .transpose()?
+            .flatten(),
+    })
+}
+
+fn cache_workdir_renames(
+    repo: &Repository,
+    repo_path: &str,
+    sha: &str,
+    diff: &Diff<'_>,
+) -> Result<(), Error> {
     let mut paths = HashMap::new();
     for delta in diff.deltas() {
         match delta.status() {
@@ -59,13 +119,29 @@ fn cache_workdir_renames(repo_path: &str, sha: &str, diff: &Diff<'_>) -> Result<
                 let new = delta.new_file().path_bytes().ok_or_else(missing_diff_file)?;
                 let old = crate::path_identity::encode(old);
                 let new = crate::path_identity::encode(new);
-                paths.insert(old.clone(), Some(new.clone()));
-                paths.insert(new, Some(old));
+                paths.insert(
+                    old.clone(),
+                    CachedRename {
+                        partner: Some(new.clone()),
+                        stamp: rename_stamp(repo, &old, Some(&new))?,
+                    },
+                );
+                paths.insert(
+                    new.clone(),
+                    CachedRename {
+                        partner: Some(old.clone()),
+                        stamp: rename_stamp(repo, &new, Some(&old))?,
+                    },
+                );
             }
             Delta::Added | Delta::Deleted => {
                 let path = delta.new_file().path_bytes().or_else(|| delta.old_file().path_bytes());
                 let path = path.ok_or_else(missing_diff_file)?;
-                paths.insert(crate::path_identity::encode(path), None);
+                let path = crate::path_identity::encode(path);
+                paths.insert(
+                    path.clone(),
+                    CachedRename { partner: None, stamp: rename_stamp(repo, &path, None)? },
+                );
             }
             _ => {}
         }
@@ -76,17 +152,25 @@ fn cache_workdir_renames(repo_path: &str, sha: &str, diff: &Diff<'_>) -> Result<
 }
 
 fn cached_rename_partner(
+    repo: &Repository,
     repo_path: &str,
     sha: &str,
     path: &str,
 ) -> Result<Option<Option<String>>, Error> {
     let cache = rename_cache().lock().map_err(|_| rename_cache_error())?;
-    Ok(cache
+    let cached = cache
         .get(&(repo_path.to_string(), sha.to_string()))
-        .and_then(|paths| paths.get(path).cloned()))
+        .and_then(|paths| paths.get(path).cloned());
+    match cached {
+        Some(cached) if cached.stamp == rename_stamp(repo, path, cached.partner.as_deref())? => {
+            Ok(Some(cached.partner))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn cache_selected_rename(
+    repo: &Repository,
     repo_path: &str,
     sha: &str,
     path: &str,
@@ -94,29 +178,21 @@ fn cache_selected_rename(
 ) -> Result<(), Error> {
     let mut cache = rename_cache().lock().map_err(|_| rename_cache_error())?;
     let paths = cache_rename_paths(&mut cache, repo_path, sha)?;
-    paths.insert(path.to_string(), partner.map(str::to_string));
+    paths.insert(
+        path.to_string(),
+        CachedRename {
+            partner: partner.map(str::to_string),
+            stamp: rename_stamp(repo, path, partner)?,
+        },
+    );
     if let Some(partner) = partner {
-        paths.insert(partner.to_string(), Some(path.to_string()));
-    }
-    Ok(())
-}
-
-fn tree_paths(
-    repo: &Repository,
-    tree: &Tree<'_>,
-    parent: &[u8],
-    paths: &mut Vec<Vec<u8>>,
-) -> Result<(), Error> {
-    for entry in tree.iter() {
-        let mut path = parent.to_vec();
-        path.extend_from_slice(entry.name_bytes());
-        if entry.kind() == Some(ObjectType::Tree) {
-            path.push(b'/');
-            let child = repo.find_tree(entry.id()).map_err(|err| git_err("rename_tree", err))?;
-            tree_paths(repo, &child, &path, paths)?;
-        } else {
-            paths.push(path);
-        }
+        paths.insert(
+            partner.to_string(),
+            CachedRename {
+                partner: Some(path.to_string()),
+                stamp: rename_stamp(repo, partner, Some(path))?,
+            },
+        );
     }
     Ok(())
 }
@@ -124,34 +200,71 @@ fn tree_paths(
 fn workdir_rename_candidates(
     repo: &Repository,
     sha: &str,
+    path: &str,
     selected: Delta,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let tree = resolve_tree(repo, sha)?;
     let index = repo.index().map_err(|err| git_err("rename_index", err))?;
     let mut candidates = Vec::new();
+    let requested = validated_diff_path(path)?;
+    let parent = requested.parent().ok_or_else(missing_diff_file)?;
     if selected == Delta::Added {
-        let mut paths = Vec::new();
-        tree_paths(repo, &tree, &[], &mut paths)?;
-        for path in paths {
-            checkpoint()?;
-            let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(&path));
-            if index.get_path(relative, 0).is_none()
-                || existing_repo_file_metadata_raw(repo, &path)?.is_none()
-            {
-                candidates.push(crate::path_identity::encode(&path));
+        let directory = if parent.as_os_str().is_empty() {
+            Some(tree)
+        } else {
+            match tree.get_path(parent) {
+                Ok(entry) if entry.kind() == Some(ObjectType::Tree) => {
+                    Some(repo.find_tree(entry.id()).map_err(|err| git_err("rename_tree", err))?)
+                }
+                Ok(_) => None,
+                Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                Err(error) => return Err(git_err("rename_tree_path", error)),
+            }
+        };
+        if let Some(directory) = directory {
+            for entry in directory.iter() {
+                checkpoint()?;
+                if entry.kind() == Some(ObjectType::Tree) {
+                    continue;
+                }
+                let path = parent.join(std::ffi::OsStr::from_bytes(entry.name_bytes()));
+                let path = path.as_os_str().as_bytes();
+                let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
+                if index.get_path(relative, 0).is_none()
+                    || existing_repo_file_metadata_raw(repo, path)?.is_none()
+                {
+                    candidates.push(crate::path_identity::encode(path));
+                }
             }
         }
     } else {
-        for entry in index.iter() {
+        let selected = crate::validation::validated_repo_path(repo, path)?;
+        let directory = selected.parent().ok_or_else(missing_diff_file)?;
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => Some(entries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(Error::Diff {
+                    detail: format!("Rename directory is unavailable: {error}"),
+                });
+            }
+        };
+        for entry in entries.into_iter().flatten() {
             checkpoint()?;
-            let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(&entry.path));
-            match tree.get_path(relative) {
-                Ok(_) => {}
-                Err(err) if err.code() == git2::ErrorCode::NotFound => {
-                    candidates.push(crate::path_identity::encode(&entry.path));
+            let entry = entry.map_err(|error| Error::Diff {
+                detail: format!("Rename directory is unavailable: {error}"),
+            })?;
+            let relative = parent.join(entry.file_name());
+            if index.get_path(&relative, 0).is_some() {
+                match tree.get_path(&relative) {
+                    Ok(_) => {}
+                    Err(err) if err.code() == git2::ErrorCode::NotFound => {
+                        candidates
+                            .push(crate::path_identity::encode(relative.as_os_str().as_bytes()));
+                    }
+                    Err(err) => return Err(git_err("rename_tree_path", err)),
                 }
-                Err(err) => return Err(git_err("rename_tree_path", err)),
             }
         }
     }
@@ -352,7 +465,7 @@ fn workdir_diff_files(
     checkpoint()?;
     let repo = open_repository(repo_path)?;
     let diff = workdir_diff(&repo, sha)?;
-    cache_workdir_renames(repo_path, sha, &diff)?;
+    cache_workdir_renames(&repo, repo_path, sha, &diff)?;
     let selected = selected_delta_index(&diff, path)?;
     let mut files = collect_selected_diff_files(&diff, path, selected, checkpoint)?;
     let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
@@ -518,7 +631,7 @@ pub fn list_diff_files_filtered_with_checkpoint(
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
     };
     if let DiffTarget::TreeToWorkdir { sha } = target {
-        cache_workdir_renames(repo_path, sha, &diff)?;
+        cache_workdir_renames(&repo, repo_path, sha, &diff)?;
     }
     checkpoint()?;
     diff.deltas()
@@ -693,11 +806,16 @@ pub fn get_diff_path_with_checkpoint(
         if let Some(index) = selected_delta_index(&diff, Some(path))? {
             let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
             if matches!(delta.status(), Delta::Added | Delta::Deleted) {
-                let partner = match cached_rename_partner(repo_path, sha, path)? {
+                let partner = match cached_rename_partner(&repo, repo_path, sha, path)? {
                     Some(partner) => partner,
                     None => {
-                        let candidates =
-                            workdir_rename_candidates(&repo, sha, delta.status(), checkpoint)?;
+                        let candidates = workdir_rename_candidates(
+                            &repo,
+                            sha,
+                            path,
+                            delta.status(),
+                            checkpoint,
+                        )?;
                         let mut paths = Vec::with_capacity(candidates.len() + 1);
                         paths.push(path);
                         paths.extend(candidates.iter().map(String::as_str));
@@ -722,7 +840,7 @@ pub fn get_diff_path_with_checkpoint(
                             }
                             None => None,
                         };
-                        cache_selected_rename(repo_path, sha, path, partner.as_deref())?;
+                        cache_selected_rename(&repo, repo_path, sha, path, partner.as_deref())?;
                         partner
                     }
                 };

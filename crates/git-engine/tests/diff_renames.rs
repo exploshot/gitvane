@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git2::{Oid, Repository, Signature};
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
@@ -135,6 +136,96 @@ fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
             git_engine::get_diff_path_with_checkpoint(path, &target, selected, &|| Ok(())).unwrap();
         assert_rename(&files);
     }
+}
+
+#[test]
+fn selected_added_rename_does_not_open_unrelated_subtree() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    std::fs::create_dir(temp.path().join("unrelated")).unwrap();
+    std::fs::write(temp.path().join("unrelated/file.txt"), OTHER_ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    stage(&repo, "unrelated/file.txt");
+    let old = commit(&repo, None);
+    let tree = repo.find_commit(old).unwrap().tree().unwrap();
+    let unrelated = tree.get_name("unrelated").unwrap().id().to_string();
+    rename(&repo, temp.path());
+    let object_path = temp.path().join(".git/objects").join(&unrelated[..2]).join(&unrelated[2..]);
+    std::fs::remove_file(object_path).unwrap();
+
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let selected =
+        git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH).unwrap();
+    assert_rename(&[selected]);
+}
+
+#[test]
+fn selected_deleted_rename_checks_only_its_directory() {
+    const UNRELATED_FILES: usize = 64;
+    const MAX_CHECKPOINTS: usize = 20;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    std::fs::create_dir(temp.path().join("unrelated")).unwrap();
+    for number in 0..UNRELATED_FILES {
+        let path = format!("unrelated/{number}.txt");
+        std::fs::write(temp.path().join(&path), OTHER_ORIGINAL).unwrap();
+        stage(&repo, &path);
+    }
+    let old = commit(&repo, None);
+    rename(&repo, temp.path());
+    let checkpoints = AtomicUsize::new(0);
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let selected = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        OLD_PATH,
+        &|| {
+            let count = checkpoints.fetch_add(1, Ordering::Relaxed) + 1;
+            assert!(count <= MAX_CHECKPOINTS);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_rename(&selected);
+}
+
+#[test]
+fn cached_workdir_rename_is_refreshed_after_partner_changes() {
+    const REPLACEMENT_PATH: &str = "a_replacement.txt";
+    const REPLACEMENT_EDIT: &str = "line1\nline2\nline3\nextra line\nreplacement line\n";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    rename(&repo, temp.path());
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    let listed = git_engine::list_diff_files(repo_path, &target).unwrap();
+    assert_eq!(listed.len(), EXPECTED_RENAME_FILES);
+    std::fs::rename(temp.path().join(NEW_PATH), temp.path().join(REPLACEMENT_PATH)).unwrap();
+    std::fs::write(temp.path().join(REPLACEMENT_PATH), REPLACEMENT_EDIT).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(NEW_PATH)).unwrap();
+    index.add_path(Path::new(REPLACEMENT_PATH)).unwrap();
+    index.write().unwrap();
+
+    let selected = git_engine::get_diff_file(repo_path, &target, OLD_PATH).unwrap();
+    assert_eq!(selected.status, DiffFileStatus::Renamed);
+    assert_eq!(selected.old_path.as_deref(), Some(OLD_PATH));
+    assert_eq!(selected.new_path.as_deref(), Some(REPLACEMENT_PATH));
+    let additions = selected
+        .hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .filter(|line| line.origin == DiffLineOrigin::Addition)
+        .count();
+    assert_eq!(additions, EXPECTED_ADDITIONS);
 }
 
 #[test]

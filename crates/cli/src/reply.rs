@@ -20,6 +20,7 @@ const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
+const REMOTE_GIT_OPERATION: &str = "remote_git";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
 
@@ -153,6 +154,14 @@ impl Failure {
 
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
         let error = failure.error;
+        if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
+            return Self::from(Error::GitExit {
+                operation: REMOTE_GIT_OPERATION,
+                exit_code: git_exit.exit_code,
+                stdout: git_exit.stdout.clone(),
+                stderr: git_exit.stderr.clone(),
+            });
+        }
         if let (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) = (error.code, &error.data)
         {
             return Self::Local(Error::WorktreeOccupiedByAgent {
@@ -186,6 +195,7 @@ fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
         RpcFailureCode::HostCredentialUnavailable => {
             ("remote_host_credential_unavailable", ErrorClass::Credential)
         }
+        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
     }
 }
 

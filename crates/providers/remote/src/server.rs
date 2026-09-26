@@ -7,6 +7,7 @@ const REQUEST_CAPACITY_BUSY: &str = "Remote request capacity is busy; request wa
 const OPERATION_INCOMPLETE: &str =
     "Remote operation did not complete; inspect its outcome before retrying";
 const WORKTREE_OCCUPIED: &str = "Worktree is occupied by an agent lease";
+const GIT_COMMAND_FAILED: &str = "Git command failed";
 
 use crate::events::{
     clone_refusal, CloneProgressReceiver, InvalidationReceiver, PendingInvalidation,
@@ -23,7 +24,7 @@ use shared_types::remote_codec::{
 use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
 use shared_types::remote_leases::RemoteOccupiedRefusal;
 use shared_types::remote_protocol::{
-    ClientMessage, JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId,
+    ClientMessage, JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcRequest,
     RpcResponse, RpcSuccess, ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
@@ -346,7 +347,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id: request.id, grant_id: request.grant_id.clone(),
-                                                    error: RpcFailure { data: None, code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
+                                                    error: RpcFailure { data: None, git_exit: None, code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
                                                 });
                                                 send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
                                                 continue;
@@ -429,7 +430,22 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
             code: RpcFailureCode::HostCredentialUnavailable,
             message: ProtocolText::try_from(HOST_CREDENTIAL_UNAVAILABLE.to_owned())?,
             data: None,
+            git_exit: None,
         });
+    }
+    if method == RpcMethod::RepositoryMutation {
+        if let Error::GitExit { exit_code, stdout, stderr, .. } = &error {
+            return Ok(RpcFailure {
+                code: RpcFailureCode::GitExit,
+                message: ProtocolText::try_from(GIT_COMMAND_FAILED.to_owned())?,
+                data: None,
+                git_exit: Some(RemoteGitExit {
+                    exit_code: *exit_code,
+                    stdout: stdout.clone(),
+                    stderr: stderr.clone(),
+                }),
+            });
+        }
     }
     if method == RpcMethod::RepositoryMutation {
         let code = match &error {
@@ -442,6 +458,7 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
                 code,
                 message: ProtocolText::try_from(error.to_string())?,
                 data: None,
+                git_exit: None,
             });
         }
     }
@@ -454,6 +471,7 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
                 code: RpcFailureCode::WorktreeOccupiedByAgent,
                 message: ProtocolText::try_from(WORKTREE_OCCUPIED.to_owned())?,
                 data: Some(refusal),
+                git_exit: None,
             });
         }
     }
@@ -463,5 +481,5 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
         RpcFailureCode::ExecutionFailed
     };
     let message = ProtocolText::try_from(OPERATION_INCOMPLETE.to_owned())?;
-    Ok(RpcFailure { code, message, data: None })
+    Ok(RpcFailure { code, message, data: None, git_exit: None })
 }

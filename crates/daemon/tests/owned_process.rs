@@ -26,6 +26,8 @@ const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
+const MISSING_TAG: &str = "missing-tag";
+const MISSING_TAG_EXIT_CODE: i32 = 128;
 const NONCE: &str = "owned-process-nonce-1234567";
 const FOREIGN_NONCE: &str = "owned-process-nonce-foreign";
 const MAIN_LABEL: &str = "Owned repository";
@@ -280,6 +282,41 @@ async fn owned_daemon_authenticates_reads_then_owner_eof_removes_only_runtime() 
     assert!(!fixture.runtime.exists());
     fixture.preserved_artifact();
     drop(client);
+}
+
+#[tokio::test]
+async fn missing_tag_delete_preserves_git_exit_and_stderr_through_daemon() {
+    let fixture = Fixture::new();
+    let repository = fixture.root.join("repository");
+    let stock = Command::new("git")
+        .args(["tag", "-d", MISSING_TAG])
+        .current_dir(&repository)
+        .env_clear()
+        .env("HOME", &fixture.root)
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(MISSING_TAG_EXIT_CODE));
+    assert!(!stock.stderr.is_empty());
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    let grant = client.repository_grants().repositories.first().unwrap().grant_id.clone();
+    let result = call(
+        &client,
+        &grant,
+        RepositoryOperation::Mutation(MutationOperation::DeleteTag {
+            name: MISSING_TAG.to_owned(),
+        }),
+    )
+    .await;
+    let error = failure(result);
+    assert_eq!(error.code, RpcFailureCode::GitExit);
+    let git_exit = error.git_exit.unwrap();
+    assert_eq!(i32::from(git_exit.exit_code), MISSING_TAG_EXIT_CODE);
+    assert_eq!(git_exit.stdout.as_bytes(), stock.stdout);
+    assert_eq!(git_exit.stderr.as_bytes(), stock.stderr);
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[tokio::test]

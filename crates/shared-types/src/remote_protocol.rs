@@ -3,7 +3,7 @@ use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 11;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 12;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -21,6 +21,7 @@ const WORKTREE_OCCUPIED_CODE: i32 = -32003;
 const HOST_CREDENTIAL_UNAVAILABLE_CODE: i32 = -32004;
 const REVERT_MAINLINE_REQUIRED_CODE: i32 = -32005;
 const REVERT_MAINLINE_INVALID_CODE: i32 = -32006;
+const GIT_EXIT_CODE: i32 = -32007;
 
 fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
@@ -202,6 +203,7 @@ pub enum RpcFailureCode {
     HostCredentialUnavailable,
     RevertMainlineRequired,
     RevertMainlineInvalid,
+    GitExit,
 }
 
 impl From<RpcFailureCode> for i32 {
@@ -217,6 +219,7 @@ impl From<RpcFailureCode> for i32 {
             RpcFailureCode::HostCredentialUnavailable => HOST_CREDENTIAL_UNAVAILABLE_CODE,
             RpcFailureCode::RevertMainlineRequired => REVERT_MAINLINE_REQUIRED_CODE,
             RpcFailureCode::RevertMainlineInvalid => REVERT_MAINLINE_INVALID_CODE,
+            RpcFailureCode::GitExit => GIT_EXIT_CODE,
         }
     }
 }
@@ -236,6 +239,7 @@ impl TryFrom<i32> for RpcFailureCode {
             HOST_CREDENTIAL_UNAVAILABLE_CODE => Ok(Self::HostCredentialUnavailable),
             REVERT_MAINLINE_REQUIRED_CODE => Ok(Self::RevertMainlineRequired),
             REVERT_MAINLINE_INVALID_CODE => Ok(Self::RevertMainlineInvalid),
+            GIT_EXIT_CODE => Ok(Self::GitExit),
             _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
         }
     }
@@ -247,6 +251,14 @@ pub struct RpcFailure {
     pub code: RpcFailureCode,
     pub message: ProtocolText,
     pub data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+    pub git_exit: Option<RemoteGitExit>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteGitExit {
+    pub exit_code: u8,
+    pub stdout: String,
+    pub stderr: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,6 +267,8 @@ struct RpcFailureWire {
     message: ProtocolText,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+    #[serde(rename = "gitExit", skip_serializing_if = "Option::is_none")]
+    git_exit: Option<RemoteGitExit>,
 }
 impl TryFrom<RpcFailureWire> for RpcFailure {
     type Error = Error;
@@ -262,7 +276,17 @@ impl TryFrom<RpcFailureWire> for RpcFailure {
         if (value.code == RpcFailureCode::WorktreeOccupiedByAgent) != value.data.is_some() {
             return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
         }
-        Ok(Self { code: value.code, message: value.message, data: value.data })
+        if (value.code == RpcFailureCode::GitExit) != value.git_exit.is_some()
+            || value.git_exit.as_ref().is_some_and(|git_exit| git_exit.exit_code == 0)
+        {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Ok(Self {
+            code: value.code,
+            message: value.message,
+            data: value.data,
+            git_exit: value.git_exit,
+        })
     }
 }
 impl Serialize for RpcFailure {
@@ -277,7 +301,12 @@ impl Serialize for RpcFailure {
 }
 impl From<RpcFailure> for RpcFailureWire {
     fn from(value: RpcFailure) -> Self {
-        Self { code: value.code, message: value.message, data: value.data }
+        Self {
+            code: value.code,
+            message: value.message,
+            data: value.data,
+            git_exit: value.git_exit,
+        }
     }
 }
 

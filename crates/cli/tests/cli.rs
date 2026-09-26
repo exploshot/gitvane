@@ -187,9 +187,43 @@ fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
             code: RpcFailureCode::RevertMainlineRequired,
             message: ProtocolText::try_from(diagnostic.clone()).unwrap(),
             data: None,
+            git_exit: None,
         },
     };
     let failure = Failure::from_rpc(response);
     assert_eq!(failure.exit_code(), EXIT_GIT_MAINLINE_REQUIRED);
     assert_eq!(failure.message(), diagnostic);
+}
+
+#[test]
+fn remote_git_exit_preserves_status_and_output() {
+    use gitvane_cli::reply::Failure;
+    use shared_types::remote_protocol::{
+        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
+        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
+        REMOTE_PROTOCOL_VERSION,
+    };
+    let stderr = "error: tag 'missing-tag' not found.\n";
+    let response = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::GitExit,
+            message: ProtocolText::try_from("Git command failed".to_owned()).unwrap(),
+            data: None,
+            git_exit: Some(RemoteGitExit {
+                exit_code: 128,
+                stdout: String::new(),
+                stderr: stderr.to_owned(),
+            }),
+        },
+    };
+    let failure = Failure::from_rpc(response);
+    assert_eq!(failure.exit_code(), 128);
+    assert_eq!(failure.git_output(), Some(("", stderr)));
+    assert_eq!(failure.code(), "git_exit");
 }

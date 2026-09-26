@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, watch } from 'vue'
 import type { EffectScope } from 'vue'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
@@ -68,6 +68,40 @@ describe('progressive diff counts', () => {
     expect(Object.keys(counts.stats.value)).toHaveLength(851)
     expect(pending.flatMap(request => request.paths)).toHaveLength(851)
     expect(pending.every(request => request.paths.length <= DIFF_FILE_STATS.batchSize)).toBe(true)
+  })
+
+  it('keeps the stats record while successive batches arrive', async () => {
+    const counts = scan()
+    const observed: number[] = []
+    watch(counts.stats, value => observed.push(Object.keys(value).length), { flush: 'sync' })
+    counts.start('/repo', { kind: 'workdirToIndex' }, entries(DIFF_FILE_STATS.batchSize + 1))
+    await vi.advanceTimersByTimeAsync(0)
+    const record = counts.stats.value
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value).toBe(record)
+    expect(Object.keys(record)).toHaveLength(DIFF_FILE_STATS.batchSize)
+    settle(pending[1])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value).toBe(record)
+    expect(Object.keys(record)).toHaveLength(DIFF_FILE_STATS.batchSize + 1)
+    expect(observed).toEqual([0, DIFF_FILE_STATS.batchSize, DIFF_FILE_STATS.batchSize + 1])
+  })
+
+  it('keeps stats for a file named __proto__ through refresh', async () => {
+    const counts = scan()
+    const file: DiffFileSummary = { oldPath: null, newPath: '__proto__', status: 'added' }
+    counts.start('/repo', { kind: 'workdirToIndex' }, [file])
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Object.keys(counts.stats.value)).toEqual(['__proto__'])
+    expect(Object.hasOwn(counts.stats.value, '__proto__')).toBe(true)
+    const previous = counts.stats.value['__proto__']
+    counts.invalidate()
+    counts.start('/repo', { kind: 'workdirToIndex' }, [file], () => true, true)
+    expect(Object.keys(counts.stats.value)).toEqual(['__proto__'])
+    expect(counts.stats.value['__proto__']).toBe(previous)
   })
 
   it('limits all scans together and rejects old generations before scheduling replacement work', async () => {

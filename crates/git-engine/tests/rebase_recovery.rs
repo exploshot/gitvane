@@ -1215,15 +1215,9 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
 fn native_rebase_run_is_refused_while_a_legacy_recovery_is_temporarily_unavailable() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
-    let lock_path = Path::new(&pause.sequencer_path).join(OPERATION_LOCK);
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .unwrap();
-    lock.try_lock().unwrap();
+    let session_path = Path::new(&pause.sequencer_path).join(SESSION);
+    let session = fs::read(&session_path).unwrap();
+    fs::write(&session_path, b"{broken").unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 0);
     assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
 
@@ -1236,7 +1230,8 @@ fn native_rebase_run_is_refused_while_a_legacy_recovery_is_temporarily_unavailab
     assert!(matches!(result, Err(shared_errors::Error::RebaseInProgress)), "{result:?}");
     assert_eq!(fixture.snapshot(), before);
 
-    lock.unlock().unwrap();
+    fs::write(&session_path, session).unwrap();
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }
 
 #[test]

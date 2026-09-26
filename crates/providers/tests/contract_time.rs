@@ -81,6 +81,20 @@ fn an_epoch_second_outside_its_supported_bounds_is_refused() {
 }
 
 #[test]
+fn parsed_timestamps_obey_the_epoch_bounds_after_their_offsets() {
+    assert!(Timestamp::parse("1970-01-01T00:00:00+01:00", FIELD).is_err());
+    assert!(Timestamp::parse("9999-12-31T23:59:59-00:01", FIELD).is_err());
+    assert_eq!(
+        Timestamp::parse("1970-01-01T01:00:00+01:00", FIELD).unwrap().epoch_seconds(),
+        MIN_EPOCH_SECONDS
+    );
+    assert_eq!(
+        Timestamp::parse("9999-12-31T22:59:59-01:00", FIELD).unwrap().epoch_seconds(),
+        MAX_EPOCH_SECONDS
+    );
+}
+
+#[test]
 fn adding_seconds_is_bounded_rather_than_wrapping() {
     let base = Timestamp::from_epoch_seconds(1_700_000_000).unwrap();
     assert_eq!(base.plus_seconds(0).unwrap(), base);

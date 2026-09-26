@@ -75,6 +75,9 @@ impl Timestamp {
         let epoch_seconds =
             days * SECONDS_PER_DAY + hour * SECONDS_PER_HOUR + minute * SECONDS_PER_MINUTE + second
                 - offset_seconds;
+        if !(MIN_EPOCH_SECONDS..=MAX_EPOCH_SECONDS).contains(&epoch_seconds) {
+            return Err(rejected(field));
+        }
         Ok(Self { epoch_seconds, raw: raw.to_owned() })
     }
 

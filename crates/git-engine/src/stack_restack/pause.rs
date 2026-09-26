@@ -1,10 +1,11 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CherrypickOptions, ErrorCode, ObjectType, Oid, Repository, WorktreeAddOptions,
+    CherrypickOptions, ErrorCode, ObjectType, Oid, Repository, Tree, WorktreeAddOptions,
     WorktreePruneOptions,
 };
 use sha2::{Digest, Sha256};
@@ -28,8 +29,13 @@ use super::{
 };
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
-use crate::structural_parse::{parse_structural_triplet, StructuralParseOutcome};
-use crate::structural_replay::{inspect_dropped_entities, DroppedEntity};
+use crate::structural_parse::{
+    language_for_path, parse_structural_triplet_with_cancel, StructuralParseOutcome,
+    MAX_STRUCTURAL_BLOB_BYTES,
+};
+use crate::structural_replay::{
+    inspect_dropped_entities_with_absence, DroppedEntity, MAX_STRUCTURAL_STEP_BYTES,
+};
 
 const OPERATION: &str = "stack_restack_pause";
 const PAUSE_NAME_PREFIX: &str = "ngg-restack-";
@@ -43,8 +49,45 @@ const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-
 const PAUSE_SECONDARY_MISMATCH: &str =
     "paused secondary tip does not match the join shape of the branch being restacked";
 const CACHED_TREE_MISMATCH: &str = "recorded resolution checkout did not reproduce its tree";
-const SINGLE_MERGE_BASE: usize = 1;
-const NON_MERGE_MAINLINE: u32 = 0;
+const MAX_DROP_INSPECTION_FILES: usize = MAX_STRUCTURAL_STEP_BYTES / MAX_STRUCTURAL_BLOB_BYTES;
+const MAX_DROP_INSPECTION_DELTAS: usize = MAX_DROP_INSPECTION_FILES;
+const MAX_DROP_INSPECTION_DURATION: Duration = Duration::from_secs(2);
+const DROP_INSPECTION_KIND: &str = "inspection_not_completed";
+const DROP_INSPECTION_NAME: &str = "pause_resolution";
+const DROP_INSPECTION_PATH: &str = ".";
+const DROP_INSPECTION_BUDGET: &str = "Pause resolution drop inspection exceeded its budget";
+
+fn inspection_budget_marker() -> DroppedEntity {
+    DroppedEntity {
+        entity_kind: DROP_INSPECTION_KIND.to_string(),
+        qualified_name: DROP_INSPECTION_NAME.to_string(),
+        file_path: DROP_INSPECTION_PATH.to_string(),
+        content_sha256: format!("{:x}", Sha256::digest(DROP_INSPECTION_BUDGET.as_bytes())),
+        dropped_text: DROP_INSPECTION_BUDGET.to_string(),
+    }
+}
+
+enum BlobAt {
+    Present(Vec<u8>),
+    Absent,
+    Oversize,
+}
+
+fn blob_at(repository: &Repository, tree: &Tree<'_>, path: &Path) -> Result<BlobAt, Error> {
+    match tree.get_path(path) {
+        Ok(entry) if entry.kind() == Some(ObjectType::Blob) => {
+            let blob =
+                repository.find_blob(entry.id()).map_err(|error| git_err(OPERATION, error))?;
+            if blob.size() > MAX_STRUCTURAL_BLOB_BYTES {
+                return Ok(BlobAt::Oversize);
+            }
+            Ok(BlobAt::Present(blob.content().to_vec()))
+        }
+        Ok(_) => Ok(BlobAt::Oversize),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(BlobAt::Absent),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
 
 fn dropped_from_resolution(
     repository: &Repository,
@@ -57,69 +100,168 @@ fn dropped_from_resolution(
     let picked_commit =
         repository.find_commit(picked).map_err(|error| git_err(OPERATION, error))?;
     let base_commit = repository.find_commit(base).map_err(|error| git_err(OPERATION, error))?;
-    let index = if is_join_merge(line, &picked_commit) {
+    let (ancestor_tree, theirs_tree) = if is_join_merge(line, &picked_commit) {
         let secondary = secondary_tip.ok_or_else(join_tip_missing)?;
         let secondary_commit =
             repository.find_commit(secondary).map_err(|error| git_err(OPERATION, error))?;
-        repository
-            .merge_commits(&base_commit, &secondary_commit, None)
-            .map_err(|error| git_err(OPERATION, error))?
+        let ancestor_id =
+            repository.merge_base(base, secondary).map_err(|error| git_err(OPERATION, error))?;
+        let ancestor =
+            repository.find_commit(ancestor_id).map_err(|error| git_err(OPERATION, error))?;
+        (
+            ancestor.tree().map_err(|error| git_err(OPERATION, error))?,
+            secondary_commit.tree().map_err(|error| git_err(OPERATION, error))?,
+        )
     } else {
-        repository
-            .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
-            .map_err(|error| git_err(OPERATION, error))?
+        let parent =
+            picked_commit.parent(FIRST_PARENT).map_err(|error| git_err(OPERATION, error))?;
+        (
+            parent.tree().map_err(|error| git_err(OPERATION, error))?,
+            picked_commit.tree().map_err(|error| git_err(OPERATION, error))?,
+        )
     };
+    let ours_tree = base_commit.tree().map_err(|error| git_err(OPERATION, error))?;
     let resolved =
         repository.find_tree(resolved_tree).map_err(|error| git_err(OPERATION, error))?;
+    let upstream_changes = repository
+        .diff_tree_to_tree(Some(&ancestor_tree), Some(&ours_tree), None)
+        .map_err(|error| git_err(OPERATION, error))?;
     let mut dropped = Vec::new();
-    for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
-        let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
-        let (Some(ancestor), Some(ours), Some(theirs)) =
-            (conflict.ancestor, conflict.our, conflict.their)
-        else {
+    let started = Instant::now();
+    let mut inspected_files = 0usize;
+    let mut inspected_bytes = 0usize;
+    let mut inspected_deltas = 0usize;
+    for change in upstream_changes.deltas() {
+        if inspected_deltas >= MAX_DROP_INSPECTION_DELTAS
+            || started.elapsed() >= MAX_DROP_INSPECTION_DURATION
+        {
+            dropped.push(inspection_budget_marker());
+            break;
+        }
+        inspected_deltas += 1;
+        let Some(path) = change.new_file().path() else {
             continue;
         };
-        if ancestor.path != ours.path || ours.path != theirs.path {
+        let Some(path_text) = path.to_str() else {
+            continue;
+        };
+        if language_for_path(path_text).is_none() {
             continue;
         }
-        let Ok(path) = std::str::from_utf8(&ours.path) else {
+        if inspected_files >= MAX_DROP_INSPECTION_FILES
+            || started.elapsed() >= MAX_DROP_INSPECTION_DURATION
+        {
+            dropped.push(inspection_budget_marker());
+            break;
+        }
+        inspected_files += 1;
+        let BlobAt::Present(ours) = blob_at(repository, &ours_tree, path)? else {
             continue;
         };
-        let resolved_oid = match resolved.get_path(Path::new(path)) {
-            Ok(entry) if entry.kind() == Some(ObjectType::Blob) => Some(entry.id()),
-            Ok(_) => continue,
-            Err(error) if error.code() == ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        let base_blob =
-            repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
-        let our_blob = repository.find_blob(ours.id).map_err(|error| git_err(OPERATION, error))?;
-        let their_blob =
-            repository.find_blob(theirs.id).map_err(|error| git_err(OPERATION, error))?;
-        let result_blob = match resolved_oid {
-            Some(oid) => {
-                Some(repository.find_blob(oid).map_err(|error| git_err(OPERATION, error))?)
+        let ancestor = blob_at(repository, &ancestor_tree, path)?;
+        let theirs = blob_at(repository, &theirs_tree, path)?;
+        let result = blob_at(repository, &resolved, path)?;
+        if matches!(ancestor, BlobAt::Oversize)
+            || matches!(theirs, BlobAt::Oversize)
+            || matches!(result, BlobAt::Oversize)
+        {
+            continue;
+        }
+        let bytes = ours.len()
+            + match &ancestor {
+                BlobAt::Present(bytes) => bytes.len(),
+                _ => 0,
             }
-            None => None,
+            + match &theirs {
+                BlobAt::Present(bytes) => bytes.len(),
+                _ => 0,
+            }
+            + match &result {
+                BlobAt::Present(bytes) => bytes.len(),
+                _ => 0,
+            };
+        let next_bytes = inspected_bytes.checked_add(bytes);
+        if next_bytes.is_none_or(|size| size > MAX_STRUCTURAL_STEP_BYTES)
+            || started.elapsed() >= MAX_DROP_INSPECTION_DURATION
+        {
+            dropped.push(inspection_budget_marker());
+            break;
+        }
+        inspected_bytes = next_bytes
+            .ok_or_else(|| Error::Validation { reason: DROP_INSPECTION_BUDGET.to_string() })?;
+        let ancestor_bytes = match &ancestor {
+            BlobAt::Present(bytes) => Some(bytes.as_slice()),
+            BlobAt::Absent => None,
+            BlobAt::Oversize => continue,
         };
-        let result_bytes = result_blob.as_ref().map_or(&b""[..], |blob| blob.content());
-        let inputs = (path, base_blob.content(), our_blob.content(), their_blob.content());
-        if !matches!(
-            parse_structural_triplet(inputs.0, inputs.1, inputs.2, inputs.3)?,
+        let theirs_bytes = match &theirs {
+            BlobAt::Present(bytes) => Some(bytes.as_slice()),
+            BlobAt::Absent => None,
+            BlobAt::Oversize => continue,
+        };
+        let result_bytes = match &result {
+            BlobAt::Present(bytes) => Some(bytes.as_slice()),
+            BlobAt::Absent => None,
+            BlobAt::Oversize => continue,
+        };
+        let comparison_base = match ancestor_bytes {
+            Some(bytes) => bytes,
+            None => ours.as_slice(),
+        };
+        let comparison_theirs = match theirs_bytes {
+            Some(bytes) => bytes,
+            None => ours.as_slice(),
+        };
+        let comparison_result = match result_bytes {
+            Some(bytes) => bytes,
+            None => ours.as_slice(),
+        };
+        let cancelled = || started.elapsed() >= MAX_DROP_INSPECTION_DURATION;
+        let parseable = matches!(
+            parse_structural_triplet_with_cancel(
+                path_text,
+                comparison_base,
+                &ours,
+                comparison_theirs,
+                &cancelled
+            )?,
             StructuralParseOutcome::Parsed(_)
-        ) || !matches!(
-            parse_structural_triplet(inputs.0, inputs.1, inputs.2, result_bytes)?,
+        ) && matches!(
+            parse_structural_triplet_with_cancel(
+                path_text,
+                comparison_base,
+                &ours,
+                comparison_result,
+                &cancelled
+            )?,
             StructuralParseOutcome::Parsed(_)
-        ) {
+        );
+        if cancelled() {
+            dropped.push(inspection_budget_marker());
+            break;
+        }
+        if !parseable {
             continue;
         }
-        dropped.extend(inspect_dropped_entities(
-            inputs.0,
-            inputs.1,
-            inputs.2,
-            inputs.3,
+        match inspect_dropped_entities_with_absence(
+            path_text,
+            ancestor_bytes,
+            &ours,
+            theirs_bytes,
             result_bytes,
-        )?);
+            &cancelled,
+        ) {
+            Ok(entities) => dropped.extend(entities),
+            Err(_) if cancelled() => {
+                dropped.push(inspection_budget_marker());
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+        if cancelled() {
+            dropped.push(inspection_budget_marker());
+            break;
+        }
     }
     Ok(dropped)
 }
@@ -277,15 +419,13 @@ pub(super) fn resolution_key(
     let commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
     let (ancestor, theirs) = if is_join_merge(line, &commit) {
         let secondary = secondary_tip.ok_or_else(join_tip_missing)?;
-        let bases = match repository.merge_bases(base, secondary) {
-            Ok(bases) => bases,
+        let ancestor_id = match repository.merge_base(base, secondary) {
+            Ok(ancestor) => ancestor,
             Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        if bases.len() != SINGLE_MERGE_BASE {
-            return Ok(None);
-        }
-        let ancestor = repository.find_commit(bases[0]).map_err(|err| git_err(OPERATION, err))?;
+        let ancestor =
+            repository.find_commit(ancestor_id).map_err(|err| git_err(OPERATION, err))?;
         let theirs = repository.find_commit(secondary).map_err(|err| git_err(OPERATION, err))?;
         (ancestor.tree_id(), theirs.tree_id())
     } else {

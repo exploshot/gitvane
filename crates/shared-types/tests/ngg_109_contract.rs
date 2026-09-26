@@ -553,8 +553,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             old_path: None,
             new_path: Some("vendor/source.rs".into()),
             status: DiffFileStatus::Added,
+            identity: Some("content-id".into()),
         },
-        ["newPath", "oldPath", "status"]
+        ["identity", "newPath", "oldPath", "status"]
     );
     check!(
         DiffFileStats,

@@ -105,7 +105,7 @@ impl IssueClient {
             .get(&format!("{YOUTRACK_ORIGIN}/api/issues/{issue_id}"), &[("fields", ISSUE_FIELDS)])
             .await?;
         let value = read_json(response).await?;
-        parse_issue_preview(&value)
+        parse_requested_issue_preview(issue_id, &value)
     }
 
     pub async fn search_issues(&self, query: &str, top: u32) -> Result<Vec<IssuePreviewDto>> {
@@ -232,4 +232,13 @@ pub fn parse_issue_preview(value: &Value) -> Result<IssuePreviewDto> {
     let priority = priority.ok_or_else(|| wire::rejected(PRIORITY_FIELD_NAME))?;
     let url = issue_url(&id)?;
     Ok(IssuePreviewDto { id, summary, state, priority, assignee, url, resolved })
+}
+
+pub fn parse_requested_issue_preview(issue_id: &str, value: &Value) -> Result<IssuePreviewDto> {
+    valid_issue_id(issue_id)?;
+    let preview = parse_issue_preview(value)?;
+    if preview.id != issue_id {
+        return Err(wire::rejected(ISSUE_ID_FIELD));
+    }
+    Ok(preview)
 }

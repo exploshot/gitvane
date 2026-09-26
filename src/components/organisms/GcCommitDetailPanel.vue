@@ -242,7 +242,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         >
           {{ workdirFileError.code }}: {{ workdirFileError.message }}
         </p>
-        <div class="py-gc-6">
+        <div class="py-gc-6" data-diff-stats-list>
           <GcContextMenu
             v-for="entry in pathedFiles"
             :key="entry.path"

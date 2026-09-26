@@ -44,7 +44,6 @@ import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
-import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
@@ -173,8 +172,6 @@ const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
-const inspectionStatsViewport = useDiffStatsViewport(inspectorContent, inspection.counts.prioritize)
-watch(inspectionFiles, inspectionStatsViewport.refresh, { flush: 'post' })
 const now = useClock()
 const leftWidth = ref<number>(REPO_LAYOUT.explorer)
 const rightWidth = ref<number>(REPO_LAYOUT.inspector)
@@ -197,8 +194,6 @@ const workingRowKey = ref<string | null>(null)
 const { rows: statusRows } = useWorkingTreeRows()
 const workingCounts = useDiffFileStats()
 const { stats: workingStats } = workingCounts
-const workingViewport = useDiffStatsViewport(inspectorContent, workingCounts.prioritize)
-watch(diffFileSummaries, workingViewport.refresh, { flush: 'post' })
 watch(() => [repository.activeTabId, repoPath.value, repository.diffGeneration, diffFileSummaries.value, selectedSha.value, inspectionPath.value] as const,
   (current, previous) => {
     if (previous && current.every((value, index) => value === previous[index])) return

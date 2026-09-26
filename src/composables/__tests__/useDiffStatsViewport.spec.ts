@@ -35,4 +35,69 @@ describe('diff count viewport priority', () => {
     expect(prioritize).toHaveBeenCalledTimes(2)
     scope.stop()
   })
+
+  it('measures only the rows near the visible range in a large list', async () => {
+    vi.useFakeTimers()
+    const element = document.createElement('div')
+    const list = document.createElement('div')
+    list.dataset.diffStatsList = ''
+    element.append(list)
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect)
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect)
+    const measured = vi.fn()
+    for (let index = 0; index < 1000; index += 1) {
+      const row = document.createElement('button')
+      row.dataset.commitFilePath = `file-${index}`
+      vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => {
+        measured()
+        return { top: index * 20 - 10000, bottom: index * 20 - 9980 } as DOMRect
+      })
+      list.append(row)
+    }
+    const container = ref<HTMLElement | null>(null)
+    const prioritize = vi.fn()
+    const scope = effectScope()
+    scope.run(() => useDiffStatsViewport(container, prioritize))
+    container.value = element
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(prioritize).toHaveBeenLastCalledWith(['file-500', 'file-501', 'file-502', 'file-503', 'file-504'])
+    expect(measured.mock.calls.length).toBeLessThan(50)
+    scope.stop()
+  })
+
+  it('skips collapsed lists and clips rows to their own scroll viewport', async () => {
+    vi.useFakeTimers()
+    const element = document.createElement('div')
+    const collapsed = document.createElement('div')
+    const visibleList = document.createElement('div')
+    collapsed.dataset.diffStatsList = ''
+    collapsed.style.display = 'none'
+    visibleList.dataset.diffStatsList = ''
+    element.append(collapsed, visibleList)
+    const hiddenRow = document.createElement('button')
+    hiddenRow.dataset.commitFilePath = 'hidden.ts'
+    collapsed.append(hiddenRow)
+    const insideRow = document.createElement('button')
+    insideRow.dataset.commitFilePath = 'inside.ts'
+    visibleList.append(insideRow)
+    const clippedRow = document.createElement('button')
+    clippedRow.dataset.commitFilePath = 'clipped.ts'
+    visibleList.append(clippedRow)
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect)
+    vi.spyOn(visibleList, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 60 } as DOMRect)
+    const hiddenMeasure = vi.spyOn(hiddenRow, 'getBoundingClientRect').mockReturnValue({ top: 30, bottom: 40 } as DOMRect)
+    vi.spyOn(insideRow, 'getBoundingClientRect').mockReturnValue({ top: 30, bottom: 40 } as DOMRect)
+    vi.spyOn(clippedRow, 'getBoundingClientRect').mockReturnValue({ top: 70, bottom: 80 } as DOMRect)
+    const container = ref<HTMLElement | null>(null)
+    const prioritize = vi.fn()
+    const scope = effectScope()
+    scope.run(() => useDiffStatsViewport(container, prioritize))
+    container.value = element
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(prioritize).toHaveBeenCalledWith(['inside.ts'])
+    expect(hiddenMeasure).not.toHaveBeenCalled()
+    scope.stop()
+  })
 })

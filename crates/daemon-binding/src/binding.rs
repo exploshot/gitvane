@@ -12,17 +12,20 @@ use shared_types::remote_workers::{
     WorkerProfile, WorkerProfileId, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
     MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION,
 };
-use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
+use shared_types::AgentWorktreeLease;
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease,
-    retire_broken_repository_lease, RepositoryLeaseHold, RepositoryLeaseState,
+    hold_repository_lease, inspect_repository_lease, retire_broken_repository_lease,
+    RepositoryLeaseHold, RepositoryLeaseState,
 };
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
     execute_admitted_guarded_transport, TransportAuthority, TransportOperation,
+};
+use workspace_runtime::worker_control::{
+    listed_worker, request_worker_stop, worker_stop_requested,
 };
 
 use watch_binding::DaemonWatchHub;
@@ -771,20 +774,22 @@ impl DaemonReadBinding {
                 } else {
                     let shared =
                         inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
-                    if !shared.as_ref().is_some_and(|view| {
-                        view.lease_id == lease_id.as_str()
-                            && view.state == RepositoryLeaseState::Active
-                            && worker_repository_lease_on_admission(view, &admission)
+                    let worker = if shared.as_ref().is_some_and(worker_repository_lease) {
+                        listed_worker(&admission)?
+                    } else {
+                        None
+                    };
+                    if !worker.as_ref().is_some_and(|entry| {
+                        entry.lease_id == lease_id.as_str()
+                            && entry
+                                .owner
+                                .starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
                     }) {
                         return Err(Error::AgentLeaseNotFound {
                             lease_id: lease_id.as_str().to_owned(),
                         });
                     }
-                    break_repository_lease(
-                        Arc::clone(&self.scope),
-                        Arc::clone(&admission),
-                        lease_id.as_str(),
-                    )?;
+                    request_worker_stop(&admission, lease_id.as_str())?;
                 }
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }
@@ -798,21 +803,12 @@ impl DaemonReadBinding {
         let mut listed = list_admitted_leases(&admission, &self.leases)?;
         let shared = inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
         if let Some(view) = shared {
-            if listed.is_empty() && worker_repository_lease_on_admission(&view, &admission) {
-                let status = match view.state {
-                    RepositoryLeaseState::Active => Some(AgentLeaseStatus::Active),
-                    RepositoryLeaseState::Broken => Some(AgentLeaseStatus::Broken),
-                    RepositoryLeaseState::Released => None,
-                };
-                if let Some(status) = status {
-                    listed.push(AgentWorktreeLease {
-                        lease_id: view.lease_id,
-                        worktree_path: view.worktree_path.display().to_string(),
-                        owner: view.owner,
-                        task_id: view.task_id,
-                        remaining_ms: 0,
-                        status,
-                    });
+            if listed.is_empty() && worker_repository_lease(&view) {
+                if let Some(worker) = listed_worker(&admission)? {
+                    if worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
+                    {
+                        listed.push(worker);
+                    }
                 }
             }
         }
@@ -952,11 +948,10 @@ impl DaemonReadBinding {
     }
 }
 
-fn worker_repository_lease_on_admission(
+fn worker_repository_lease(
     view: &workspace_runtime::repository_lease_admin::RepositoryLeaseView,
-    admission: &RepositoryAdmission,
 ) -> bool {
-    view.worktree_path.as_path() == admission.canonical()
+    view.state == RepositoryLeaseState::Active
         && view.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
 }
 
@@ -988,10 +983,11 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
                     Arc::clone(&scope),
                     bound.admission(),
                 );
-                if !matches!(current, Ok(Some(view))
+                let shared_active = matches!(current, Ok(Some(view))
                     if view.lease_id == repository_lease.view().lease_id
-                        && view.state == RepositoryLeaseState::Active)
-                {
+                        && view.state == RepositoryLeaseState::Active);
+                let stop_requested = worker_stop_requested(&bound.admission(), &process.id().to_hex());
+                if !shared_active || !matches!(stop_requested, Ok(false)) {
                     if let Err(error) = leases.break_lease(process.id()) {
                         eprintln!("remote worker lease fence: {error}");
                     }

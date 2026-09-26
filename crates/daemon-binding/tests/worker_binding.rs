@@ -53,6 +53,7 @@ const SLEEPER: &str = "sleeper";
 const MISSING: &str = "missing";
 const RELEASE: &str = "release";
 const STREAM: &str = "stream";
+const SLOW_STOP: &str = "slow-stop";
 const RELEASE_MARKER: &str = "release-now";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const RELEASE_EXIT_CODE: u8 = 0;
@@ -155,6 +156,8 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         markers.display(), RELEASE_MARKER
     ))?;
     let stream = shell("echo ready; while :; do echo frame; sleep 0.01; done")?;
+    let slow_stop =
+        shell("trap 'sleep 0.3; exit 0' TERM; echo ready; while :; do sleep 0.01; done")?;
     let limits = WorkerProcessLimits {
         max_runtime: Duration::from_secs(60),
         termination_grace: Duration::from_millis(400),
@@ -167,6 +170,7 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
             (profile(SLEEPER)?, sleeper),
             (profile(RELEASE)?, release),
             (profile(STREAM)?, stream),
+            (profile(SLOW_STOP)?, slow_stop),
         ],
         limits,
         TTL,
@@ -510,6 +514,112 @@ async fn independent_connection_lists_and_breaks_another_connections_worker() ->
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
             if leases.leases().is_empty()
     ));
+    other.session_closed(&welcome.session_id);
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn independent_connection_controls_workers_on_distinct_worktrees() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let second = daemon.agent(1)?;
+    let first_id = daemon.launched(&first, SLEEPER, "task-first", "first").await?;
+    assert_eq!(daemon.ready().await?, first_id);
+    let second_id = daemon.launched(&second, SLEEPER, "task-second", "second").await?;
+    assert_eq!(daemon.ready().await?, second_id);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-multiple-worktrees")?;
+    other.session_opened(&welcome)?;
+    for (sequence, index, expected) in [(1, 0, &first_id), (2, 1, &second_id)] {
+        let grant = agent_grants(&other, &welcome)?[index].clone();
+        let listing = request(
+            &welcome,
+            grant.clone(),
+            sequence,
+            RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+        )?;
+        let listed = match other.execute(listing, Cancellation::default()).await? {
+            RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                leases.leases().to_vec()
+            }
+            result => return Err(format!("unexpected list {result:?}").into()),
+        };
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].lease_id, expected.as_str());
+        assert_eq!(listed[0].worktree_path, daemon.repository.agents[index].display().to_string());
+        let breaking = request(
+            &welcome,
+            grant,
+            sequence + 2,
+            RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
+                lease_id: expected.clone(),
+            }),
+        )?;
+        assert!(matches!(
+            other.execute(breaking, Cancellation::default()).await?,
+            RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+        ));
+    }
+    let mut terminals = BTreeSet::new();
+    while terminals.len() < 2 {
+        let frame = daemon.frame().await?;
+        if let WorkerOutputUpdate::Finished { outcome } = frame.update() {
+            assert_eq!(*outcome, WorkerOutcome::Fenced {});
+            terminals.insert(frame.lease_id().clone());
+        }
+    }
+    assert_eq!(terminals, BTreeSet::from([first_id, second_id]));
+    other.session_closed(&welcome.session_id);
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn independent_break_keeps_mutations_blocked_until_worker_exit() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLOW_STOP, "task-slow-stop", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-break-barrier")?;
+    other.session_opened(&welcome)?;
+    let grant = agent_grant(&other, &welcome)?;
+    let listing = request(
+        &welcome,
+        grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let shared_id = match other.execute(listing, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().len() == 1 =>
+        {
+            RemoteLeaseId::try_from(leases.leases()[0].lease_id.clone())?
+        }
+        result => return Err(format!("unexpected list {result:?}").into()),
+    };
+    let breaking = request(
+        &welcome,
+        grant,
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: shared_id }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+    ));
+    let desktop_leases =
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    assert!(matches!(
+        gate.acquire(Arc::clone(&admission)),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    assert_eq!(outcome(&daemon.until_terminal(&lease).await?)?, WorkerOutcome::Fenced {});
+    let guard = gate.acquire(admission)?;
+    guard.release()?;
     other.session_closed(&welcome.session_id);
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await

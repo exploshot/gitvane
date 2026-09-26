@@ -81,14 +81,15 @@ export function useDiffFileStats() {
     repository = repoPath
     target = { ...nextTarget }
     current = isCurrent
-    queue = entries.flatMap(entry => {
+    const entryPaths = entries.flatMap(entry => {
       const path = diffFilePath(entry)
       return path === null ? [] : [path]
     })
-    const paths = new Set(queue)
+    const paths = new Set(entryPaths)
     stats.value = Object.fromEntries(Object.entries(retained).filter(([path]) => paths.has(path)))
-    updating.value = new Set(Object.keys(stats.value))
-    schedule()
+    queue = entryPaths.filter(path => !Object.hasOwn(stats.value, path))
+    updating.value = new Set()
+    if (queue.length > 0) schedule()
   }
   function prioritize(paths: readonly string[]): void {
     const pending = new Set(queue)

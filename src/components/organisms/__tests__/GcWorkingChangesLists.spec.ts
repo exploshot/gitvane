@@ -127,8 +127,12 @@ describe('working changes groups', () => {
     await resolve(1, [file('stale.ts')])
     expect(rows(wrapper, 'indexToHead')).toHaveLength(2)
     expect(rows(wrapper, 'indexToHead')[0].element).toBe(previousRow)
+    expect(rows(wrapper, 'indexToHead')[0].find('[data-diff-counts-updating]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('stale.ts')
     expect(wrapper.emitted('select')).toBeUndefined()
+    await vi.runAllTimersAsync()
+    expect(getDiffFileStats).toHaveBeenCalledTimes(2)
+    expect(getDiffFileStats).toHaveBeenLastCalledWith('/repo', { kind: 'indexToHead' }, ['fresh.ts'])
   })
 
   it('clears peer scope on repository and comparison changes and ignores both old requests', async () => {

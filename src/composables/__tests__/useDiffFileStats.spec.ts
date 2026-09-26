@@ -154,7 +154,7 @@ describe('progressive diff counts', () => {
     expect(counts.stats.value).toEqual({})
     expect(pending).toHaveLength(3)
   })
-  it('retains known counts during refresh, replaces them progressively, and removes vanished paths', async () => {
+  it('reuses retained counts during refresh, counts only new paths, and removes vanished paths', async () => {
     const counts = scan()
     counts.start('/repo', { kind: 'workdirToIndex' }, entries(2))
     await vi.advanceTimersByTimeAsync(0)
@@ -164,18 +164,21 @@ describe('progressive diff counts', () => {
     counts.invalidate()
     expect(counts.stats.value).toBe(previous)
     expect([...counts.updating.value]).toEqual(['file-0.ts', 'file-1.ts'])
-    counts.start('/repo', { kind: 'workdirToIndex' }, entries(1), () => true, true)
+    counts.start('/repo', { kind: 'workdirToIndex' }, entries(3).filter(entry => entry.newPath !== 'file-1.ts'), () => true, true)
     expect(counts.stats.value['file-0.ts']).toBe(previous['file-0.ts'])
     expect(counts.stats.value['file-1.ts']).toBeUndefined()
+    expect(counts.updating.value.size).toBe(0)
     await vi.advanceTimersByTimeAsync(0)
     expect(pending).toHaveLength(2)
-    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-0.ts', additions: 7, deletions: 1, binary: false, oldBytes: 70, newBytes: 130 }] })
+    expect(pending[1].paths).toEqual(['file-2.ts'])
+    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-2.ts', additions: 7, deletions: 1, binary: false, oldBytes: 70, newBytes: 130 }] })
     await vi.advanceTimersByTimeAsync(0)
-    expect(counts.stats.value['file-0.ts']).toMatchObject({ additions: 7, deletions: 1 })
+    expect(counts.stats.value['file-0.ts']).toBe(previous['file-0.ts'])
+    expect(counts.stats.value['file-2.ts']).toMatchObject({ additions: 7, deletions: 1 })
     expect(counts.updating.value.size).toBe(0)
   })
 
-  it('discards an invalidated batch and gives the refreshed selected body priority', async () => {
+  it('does not recount a hydrated path after refresh and still accepts a newer selected body', async () => {
     const counts = scan()
     counts.start('/repo', { kind: 'workdirToIndex' }, [diffFile])
     await vi.advanceTimersByTimeAsync(0)
@@ -184,16 +187,28 @@ describe('progressive diff counts', () => {
     counts.invalidate()
     counts.start('/repo', { kind: 'workdirToIndex' }, [diffFile], () => true, true)
     await vi.advanceTimersByTimeAsync(0)
-    expect(pending).toHaveLength(2)
+    expect(pending).toHaveLength(1)
     settle(pending[0])
     await vi.advanceTimersByTimeAsync(0)
     expect(counts.stats.value['after.ts']).toBe(previous)
-    expect(counts.updating.value.has('after.ts')).toBe(true)
+    expect(counts.updating.value.has('after.ts')).toBe(false)
     counts.hydrate({ ...diffFile, binary: true, hunks: [] })
     expect(counts.updating.value.has('after.ts')).toBe(false)
-    settle(pending[1])
-    await vi.advanceTimersByTimeAsync(0)
     expect(counts.stats.value['after.ts']).toMatchObject({ binary: true, additions: 0, deletions: 0 })
+  })
+
+  it('makes no stats request when every path is preserved on the same target', async () => {
+    const counts = scan()
+    counts.start('/repo', { kind: 'indexToHead' }, entries(2))
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    const previous = counts.stats.value
+    counts.start('/repo', { kind: 'indexToHead' }, entries(2), () => true, true)
+    expect(counts.stats.value).toEqual(previous)
+    expect(counts.updating.value.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(1)
   })
 
   it('clears counts and discards an old batch when switching between two root commits', async () => {

@@ -117,16 +117,16 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       this.loadState = 'idle'
       if (providerAccountId !== null) void this.load()
     },
-    async load(): Promise<void> {
+    async load(): Promise<boolean> {
       const accountId = this.providerAccountId
-      if (accountId === null) return
+      if (accountId === null) return false
       const generation = this.generation
       const loadGeneration = ++this.loadGeneration
       this.loadState = 'loading'
       this.loadError = null
       try {
         const page = await listSavedPrViews(accountId)
-        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return
+        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.views = page.views
         this.rejected = page.rejected
         this.limit = page.limit
@@ -135,12 +135,13 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         this.loadState = 'ready'
         if (this.selectedViewId !== null && this.selectedEntry === null) this.selectedViewId = null
       } catch (reason: unknown) {
-        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return
+        if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.loadState = 'error'
         this.loadError = failureMessage(reason)
-        return
+        return false
       }
       await this.refreshMatchCounts()
+      return generation === this.generation && loadGeneration === this.loadGeneration && this.loadState === 'ready'
     },
     async refreshMatchCounts(): Promise<void> {
       const generation = this.generation
@@ -188,8 +189,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         }
         if (generation !== this.generation) return false
         apply?.(result)
-        await this.load()
-        return generation === this.generation
+        const loaded = await this.load()
+        return loaded && generation === this.generation
       } finally {
         if (generation === this.generation) this.mutationPending = false
       }

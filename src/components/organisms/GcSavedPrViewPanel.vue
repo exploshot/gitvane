@@ -28,6 +28,11 @@ const editorOpen = ref(false)
 const editorEntry = ref<SavedPrViewEvaluableEntry | null>(null)
 const confirmingRemovalId = ref<string | null>(null)
 
+watch(providerAccountId, () => {
+  closeEditor()
+  confirmingRemovalId.value = null
+}, { flush: 'sync' })
+
 watch(entries, (next) => {
   const pending = confirmingRemovalId.value
   if (pending !== null && !next.some(entry => entry.id === pending)) confirmingRemovalId.value = null

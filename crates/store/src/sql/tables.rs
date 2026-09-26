@@ -39,6 +39,7 @@ pub const STACK_PROVIDER_BINDING_TABLE: &str = "stack_provider_binding";
 pub const STACK_IMPORT_TABLE: &str = "stack_import";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
 pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
+pub const STACK_OPERATION_RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
 pub const STACK_RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
 pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
 pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
@@ -104,6 +105,7 @@ pub const SQL_TABLE_NAMES: [&str; 53] = [
     STACK_IMPORT_TABLE,
     STACK_OPERATION_TABLE,
     STACK_OPERATION_STEP_TABLE,
+    STACK_OPERATION_RESTORE_EDGE_TABLE,
     STACK_RECORDED_RESOLUTION_TABLE,
     STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
     ADVISORY_CORPUS_POINTER_TABLE,

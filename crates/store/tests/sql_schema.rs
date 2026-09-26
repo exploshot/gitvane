@@ -15,8 +15,8 @@ use store::sql_schema::{
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
     review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
     stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
-    stack_operation, stack_operation_step, stack_provider_binding, stack_recorded_resolution,
-    worktree,
+    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
+    stack_recorded_resolution, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -824,6 +824,20 @@ fn every_declared_column_survives_the_applied_migrations() {
         .limit(ZERO_ROWS)
         .load::<(String, String, String, String, String)>(&mut connection)
         .expect("stack recorded resolution projection");
+    covered += 1;
+
+    let restore_edges = stack_operation_restore_edge::table
+        .select((
+            stack_operation_restore_edge::operation_id,
+            stack_operation_restore_edge::child_branch,
+            stack_operation_restore_edge::parent_branch,
+            stack_operation_restore_edge::fork_oid,
+            stack_operation_restore_edge::is_primary,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, bool)>(&mut connection)
+        .expect("stack operation restore edge projection");
+    assert!(restore_edges.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

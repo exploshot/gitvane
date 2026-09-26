@@ -540,6 +540,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    stack_operation_restore_edge (operation_id, child_branch, parent_branch) {
+        operation_id -> Text,
+        child_branch -> Text,
+        parent_branch -> Text,
+        fork_oid -> Text,
+        is_primary -> Bool,
+    }
+}
+
+diesel::table! {
     stack_provider_binding (stack_id, branch_name) {
         stack_id -> Text,
         branch_name -> Text,
@@ -593,6 +603,7 @@ diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
 diesel::joinable!(stack_import -> stack (stack_id));
 diesel::joinable!(stack_node -> stack (stack_id));
+diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
@@ -654,6 +665,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     stack_native_chain_override,
     stack_node,
     stack_operation,
+    stack_operation_restore_edge,
     stack_operation_step,
     stack_provider_binding,
     worktree,

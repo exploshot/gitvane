@@ -1,19 +1,38 @@
 use diesel::prelude::*;
-use shared_errors::Result;
+use shared_errors::{Error, Result, StackRejection};
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
+use crate::sql::repositories::stack::StackRepository;
 use crate::sql::repositories::stack_operation::StackOperationRepository;
 use crate::sql::stack_records::{
-    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
+    StackOperationStepRecord, StackProvenanceRecord, StackRecord,
 };
-use crate::sql::tables::{STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE};
-use crate::sql::types::{RecordId, StoredStackStepState};
+use crate::sql::tables::{
+    STACK_OPERATION_RESTORE_EDGE_TABLE, STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE,
+};
+use crate::sql::types::{RecordId, StoredStackOperationKind, StoredStackStepState};
 
 pub const BEGIN_STACK_OPERATION: &str = "begin_stack_operation";
 pub const TRANSITION_STACK_OPERATION: &str = "transition_stack_operation_state";
 pub const SET_STACK_OPERATION_STEP_STATE: &str = "set_stack_operation_step_state";
 pub const APPEND_STACK_OPERATION_STEPS: &str = "append_stack_operation_steps";
 pub const PRUNE_STACK_OPERATION_RETENTION: &str = "prune_stack_operation_retention";
+pub const COMPLETE_STACK_RESTACK: &str = "complete_stack_restack";
+pub const LOAD_STACK_OPERATION_RESTORE_EDGES: &str = "load_stack_operation_restore_edges";
+
+const COMPLETED_STACK_IMPORT_MISMATCH: &str =
+    "a completed restack carries an import record exactly when the stack is imported";
+const COMPLETED_STACK_OPERATION_MISMATCH: &str =
+    "the completed stack is not the restacked stack of the completing operation";
+
+pub struct StackRestackCompletion {
+    pub operation_id: RecordId,
+    pub repository_identity: String,
+    pub updated_at_unix_ms: i64,
+    pub stack: StackRecord,
+    pub import: Option<StackImportRecord>,
+}
 
 pub fn begin_stack_operation(
     connection: &mut SqliteConnection,
@@ -24,6 +43,13 @@ pub fn begin_stack_operation(
         STACK_OPERATION_TABLE,
         connection.transaction::<(), SqlTransactionError, _>(|conn| {
             StackOperationRepository::insert(conn, record)?;
+            if record.kind == StoredStackOperationKind::Restack {
+                StackOperationRepository::snapshot_restore_edges(
+                    conn,
+                    &record.id,
+                    &record.stack_id,
+                )?;
+            }
             StackOperationRepository::prune_retention(conn, &record.repository_identity)?;
             Ok(())
         }),
@@ -48,6 +74,74 @@ pub fn transition_stack_operation_state(
                 next_state,
                 updated_at_unix_ms,
             )?)
+        }),
+    )
+}
+
+// see NGG-593: the Completed transition and the restacked stack commit in one
+// transaction, so an interrupted restack never leaves a stale stack record.
+pub fn complete_stack_restack(
+    connection: &mut SqliteConnection,
+    completion: &StackRestackCompletion,
+) -> Result<StackOperationRecord> {
+    let imported = matches!(completion.stack.provenance, StackProvenanceRecord::Imported);
+    if imported != completion.import.is_some() {
+        return Err(Error::Validation { reason: COMPLETED_STACK_IMPORT_MISMATCH.to_string() });
+    }
+    if completion.stack.repository_identity != completion.repository_identity {
+        return Err(Error::Validation { reason: COMPLETED_STACK_OPERATION_MISMATCH.to_string() });
+    }
+    unwrap_transaction(
+        COMPLETE_STACK_RESTACK,
+        STACK_OPERATION_TABLE,
+        connection.transaction::<StackOperationRecord, SqlTransactionError, _>(|conn| {
+            let completed = StackOperationRepository::transition_state(
+                conn,
+                &completion.operation_id,
+                &completion.repository_identity,
+                &StackOperationStateRecord::Completed,
+                completion.updated_at_unix_ms,
+            )?;
+            if completed.kind != StoredStackOperationKind::Restack
+                || completed.stack_id != completion.stack.id
+            {
+                return Err(Error::Validation {
+                    reason: COMPLETED_STACK_OPERATION_MISMATCH.to_string(),
+                }
+                .into());
+            }
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                &completion.stack.id,
+                &completion.repository_identity,
+            )? {
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: completion.stack.id.clone(),
+                    },
+                }
+                .into());
+            }
+            StackRepository::upsert(conn, &completion.stack)?;
+            match &completion.import {
+                Some(import) => StackRepository::upsert_import(conn, &completion.stack.id, import)?,
+                None => StackRepository::delete_import(conn, &completion.stack.id)?,
+            }
+            Ok(completed)
+        }),
+    )
+}
+
+pub fn load_stack_operation_restore_edges(
+    connection: &mut SqliteConnection,
+    operation_id: &RecordId,
+    repository_identity: &str,
+) -> Result<Vec<StackEdgeRecord>> {
+    unwrap_transaction(
+        LOAD_STACK_OPERATION_RESTORE_EDGES,
+        STACK_OPERATION_RESTORE_EDGE_TABLE,
+        connection.transaction::<Vec<StackEdgeRecord>, SqlTransactionError, _>(|conn| {
+            Ok(StackOperationRepository::restore_edges(conn, operation_id, repository_identity)?)
         }),
     )
 }

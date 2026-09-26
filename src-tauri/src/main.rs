@@ -368,6 +368,17 @@ fn main() {
     {
         std::process::exit(git_engine::structural_helper::run_helper_stdio());
     }
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(error) => {
+            eprintln!("fatal: cannot locate running executable: {error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(error) = workspace_runtime::structural_helper::configure_for_desktop(executable) {
+        eprintln!("fatal: {error}");
+        std::process::exit(1);
+    }
     if let Err(error) = unsafe { ngg::ipc::dispatch::managed_review::initialize_git_network() } {
         eprintln!("fatal: {error}");
         std::process::exit(1);

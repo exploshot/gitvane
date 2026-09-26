@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 ICON_FILE_NAME = 'icon.icns'
+SIDECAR_NAME = 'gitvane-structural-helper'
 EXECUTABLE_MODE = 0o755
 PACKAGE_TYPE = 'APPL'
 PACKAGE_SIGNATURE = '????'
@@ -73,15 +74,19 @@ def information(config: dict, executable: str, minimum_system_version: str) -> d
     return plist
 
 
-def assemble(config_path: Path, executable: Path, icons: Path,
+def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path,
              minimum_system_version: str, output: Path) -> Path:
     if not SYSTEM_VERSION_PATTERN.fullmatch(minimum_system_version):
         raise BundleFailure(f'minimum system version {minimum_system_version!r} is malformed')
     if not executable.is_file() or executable.stat().st_size == 0:
         raise BundleFailure(f'{executable} is not a nonempty file')
+    if not sidecar.is_file() or sidecar.stat().st_size == 0:
+        raise BundleFailure(f'{sidecar} is not a nonempty file')
     if output.exists():
         raise BundleFailure(f'{output} already exists')
     config = json.loads(config_path.read_text())
+    if f'binaries/{SIDECAR_NAME}' not in config.get('bundle', {}).get('externalBin', []):
+        raise BundleFailure(f'tauri config: bundle.externalBin does not declare {SIDECAR_NAME}')
     plist = information(config, executable.name, minimum_system_version)
     icon_path = icon(config, icons)
     contents = output / f'{plist["CFBundleName"]}.app' / 'Contents'
@@ -90,6 +95,9 @@ def assemble(config_path: Path, executable: Path, icons: Path,
     binary = contents / 'MacOS' / executable.name
     shutil.copyfile(executable, binary)
     binary.chmod(EXECUTABLE_MODE)
+    packaged_sidecar = contents / 'MacOS' / SIDECAR_NAME
+    shutil.copyfile(sidecar, packaged_sidecar)
+    packaged_sidecar.chmod(EXECUTABLE_MODE)
     shutil.copyfile(icon_path, contents / 'Resources' / ICON_FILE_NAME)
     with (contents / 'Info.plist').open('wb') as handle:
         plistlib.dump(plist, handle, fmt=plistlib.FMT_XML, sort_keys=True)
@@ -101,12 +109,13 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description='Assemble an unsigned GitVane.app from a Mach-O executable.')
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--executable', type=Path, required=True)
+    parser.add_argument('--sidecar', type=Path, required=True)
     parser.add_argument('--icons', type=Path, required=True)
     parser.add_argument('--minimum-system-version', required=True)
     parser.add_argument('--output', type=Path, required=True)
     arguments = parser.parse_args(argv)
     try:
-        bundle = assemble(arguments.config, arguments.executable, arguments.icons,
+        bundle = assemble(arguments.config, arguments.executable, arguments.sidecar, arguments.icons,
                           arguments.minimum_system_version, arguments.output)
     except BundleFailure as failure:
         print(f'macos app bundle: {failure}', file=sys.stderr)

@@ -60,11 +60,11 @@ fn selectable_diff(
         let mut patch = git2::Patch::from_diff(&diff, patch_index)
             .map_err(|err| git_err("selection_patch", err))?
             .ok_or_else(crate::staging::selection_error)?;
-        let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
+        let patch_oid = patch_identity(&mut patch)?;
         for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
             checkpoint()?;
             hunk.selection = Some(shared_types::HunkSelection {
-                id: selection_id(&snapshot, &bytes, hunk_index, staged)?,
+                id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
                 lines: shared_types::HunkLineSelection::WholeHunk,
             });
         }
@@ -113,16 +113,22 @@ pub(crate) fn live_diff_with_untracked<'repo>(
     Ok(diff)
 }
 
+pub(crate) fn patch_identity(patch: &mut git2::Patch<'_>) -> Result<Oid, Error> {
+    let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
+    Oid::hash_object(ObjectType::Blob, &bytes)
+        .map_err(|err| git_err("selection_patch_identity", err))
+}
+
 pub(crate) fn selection_id(
     snapshot: &git2::Oid,
-    patch_bytes: &[u8],
+    patch_oid: &git2::Oid,
     hunk_index: usize,
     staged: bool,
 ) -> Result<String, Error> {
     let mut identity = snapshot.as_bytes().to_vec();
     identity.push(u8::from(staged));
     identity.extend_from_slice(&hunk_index.to_le_bytes());
-    identity.extend_from_slice(patch_bytes);
+    identity.extend_from_slice(patch_oid.as_bytes());
     git2::Oid::hash_object(git2::ObjectType::Blob, &identity)
         .map(|oid| oid.to_string())
         .map_err(|err| git_err("selection_identity", err))
@@ -594,11 +600,11 @@ pub fn get_diff_path_with_checkpoint(
             let mut patch = git2::Patch::from_diff(&diff, patch_index)
                 .map_err(|err| git_err("selection_patch", err))?
                 .ok_or_else(crate::staging::selection_error)?;
-            let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
+            let patch_oid = patch_identity(&mut patch)?;
             for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
                 checkpoint()?;
                 hunk.selection = Some(shared_types::HunkSelection {
-                    id: selection_id(&snapshot, &bytes, hunk_index, staged)?,
+                    id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
                     lines: shared_types::HunkLineSelection::WholeHunk,
                 });
             }

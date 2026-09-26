@@ -2236,7 +2236,11 @@ const JOB_CONTROL_STAGE: &str = "GITVANE_TEST_JOB_CONTROL_STAGE";
 const JOB_CONTROL_ROOT: &str = "GITVANE_TEST_JOB_CONTROL_ROOT";
 const JOB_CONTROL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const JOB_CONTROL_SSH_SLEEP_SECONDS: u64 = 3;
+const JOB_CONTROL_SSH_POLLS: u32 = 200;
+const JOB_CONTROL_SSH_POLL_SECONDS: &str = "0.05";
+const JOB_CONTROL_SSH_RELEASE: &str = "ssh-release";
+const JOB_CONTROL_SHELL_FOREGROUND: &str = "shell-foreground";
+const JOB_CONTROL_DISPATCHED: &str = "ssh-dispatched";
 
 fn wait_for_file(path: &Path) {
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
@@ -2291,6 +2295,9 @@ fn wait_for_stop(pid: i32) {
 }
 
 fn job_control_worker(root: &Path, background_prompt: bool) {
+    if !background_prompt {
+        wait_for_file(&root.join(JOB_CONTROL_SHELL_FOREGROUND));
+    }
     let _environment = Environment::new(root);
     let repo = repository(root);
     let ready = root.join("ssh-ready");
@@ -2298,15 +2305,28 @@ fn job_control_worker(root: &Path, background_prompt: bool) {
         format!("#!/bin/sh\nprintf ready > '{}'\nprintf 'Passphrase: ' > /dev/tty\nread answer < /dev/tty\n[ \"$answer\" = fixture-passphrase ] || exit 2\nexit 1\n", ready.display())
     } else {
         format!(
-            "#!/bin/sh\nprintf ready > '{}'\nsleep {JOB_CONTROL_SSH_SLEEP_SECONDS}\nexit 1\n",
-            ready.display()
+            "#!/bin/sh\nprintf ready > '{}'\ni=0\nwhile [ ! -e '{}' ]; do\n  i=$((i + 1))\n  [ \"$i\" -le {JOB_CONTROL_SSH_POLLS} ] || exit 3\n  sleep {JOB_CONTROL_SSH_POLL_SECONDS}\ndone\nexit 1\n",
+            ready.display(),
+            root.join(JOB_CONTROL_SSH_RELEASE).display()
         )
     };
     let ssh = script(&root.join("job-control-ssh"), &body);
     std::env::set_var("GIT_SSH_COMMAND", ssh);
     std::env::set_var("GIT_SSH_VARIANT", "ssh");
-    let result =
-        fetch_remote(repo.workdir().unwrap().to_str().unwrap(), &request(), &InteractiveCredential);
+    let terminal = File::open("/dev/tty").unwrap();
+    let worker_group = unsafe { libc::getpgrp() };
+    let dispatched = root.join(JOB_CONTROL_DISPATCHED);
+    let result = fetch_remote_with_checkpoint(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &InteractiveCredential,
+        &|_| {
+            if unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) } != worker_group {
+                std::fs::write(&dispatched, "ready").unwrap();
+            }
+            Ok(())
+        },
+    );
     assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
 }
 
@@ -2329,6 +2349,7 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
     let worker_group = worker.id() as i32;
     if !background_prompt {
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+        std::fs::write(root.join(JOB_CONTROL_SHELL_FOREGROUND), "ready").unwrap();
     }
     wait_for_file(&root.join("ssh-ready"));
     if background_prompt {
@@ -2339,6 +2360,7 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         std::fs::write(root.join("send-passphrase"), "ready").unwrap();
     } else {
         let ssh_group = wait_for_foreground_handoff(&terminal, worker_group);
+        wait_for_file(&root.join(JOB_CONTROL_DISPATCHED));
         assert_eq!(unsafe { libc::kill(-ssh_group, libc::SIGTSTP) }, 0);
         wait_for_stop(worker_group);
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
@@ -2348,6 +2370,7 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
         assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+        std::fs::write(root.join(JOB_CONTROL_SSH_RELEASE), "ready").unwrap();
         assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
     }
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;

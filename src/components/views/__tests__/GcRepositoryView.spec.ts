@@ -11,6 +11,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
@@ -36,6 +37,7 @@ import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitIndexStatus: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
@@ -51,6 +53,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
+  commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
@@ -116,6 +119,39 @@ describe('GcRepositoryView', () => {
     expect(workspace.activeTabId).toBe(tabId)
     expect(workspace.tabCount).toBe(1)
     expect(load).toHaveBeenCalledWith('/ungranted', tabId)
+  })
+
+  it('clears a refused history index toast when a successful grant remounts the graph', async () => {
+    const path = '/ungranted'
+    const key = `history-index:${path}`
+    const refusal = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
+      .mockReturnValue(new Promise(() => {}))
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const toasts = useToastStore()
+    const tabId = workspace.openRepositoryTab(path)
+    store.$patch({ repoPath: path, loadState: 'ready' })
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
+    expect(toasts.items.find(toast => toast.key === key)?.message).toBe(refusal.message)
+
+    store.$patch({ loadState: 'error', error: refusal })
+    await flushPromises()
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
+    const load = vi.spyOn(store, 'loadRepository').mockImplementation(async () => {
+      store.$patch({ loadState: 'ready', error: null })
+    })
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledWith(path, tabId)
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
+    expect(toasts.items.some(toast => toast.key === key)).toBe(false)
   })
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {

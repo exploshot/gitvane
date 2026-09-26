@@ -920,6 +920,7 @@ pub struct PushRefspecRequest {
 pub struct MergeOutcome {
     pub status: MergeStatus,
     pub head_oid: String,
+    pub structurally_resolved_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]

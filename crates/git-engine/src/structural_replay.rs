@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Index, IndexEntry, Oid, Repository};
+use git2::{build::CheckoutBuilder, ErrorCode, Index, IndexEntry, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
@@ -18,6 +18,108 @@ const STRUCTURAL_ENTITY_ANALYSIS_FAILED: &str =
 const ENTITY_NAME_SEPARATOR: &str = "::";
 const MAX_STRUCTURAL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_STRUCTURAL_STEP_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) fn resolve_merge_conflicts(
+    repository: &Repository,
+    index: &mut Index,
+) -> Result<Vec<String>> {
+    resolve_merge_conflicts_with_checkout(repository, index, true)
+}
+
+pub(crate) fn resolve_merge_conflicts_in_memory(
+    repository: &Repository,
+    index: &mut Index,
+) -> Result<Vec<String>> {
+    resolve_merge_conflicts_with_checkout(repository, index, false)
+}
+
+fn resolve_merge_conflicts_with_checkout(
+    repository: &Repository,
+    index: &mut Index,
+    checkout_resolutions: bool,
+) -> Result<Vec<String>> {
+    let mut resolutions = Vec::new();
+    let mut source_bytes = 0usize;
+    for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
+        let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
+        let (Some(ancestor), Some(ours), Some(theirs)) =
+            (conflict.ancestor, conflict.our, conflict.their)
+        else {
+            continue;
+        };
+        if ancestor.path != ours.path
+            || ours.path != theirs.path
+            || ancestor.mode != ours.mode
+            || ours.mode != theirs.mode
+            || (ours.mode != u32::from(git2::FileMode::Blob)
+                && ours.mode != u32::from(git2::FileMode::BlobExecutable))
+        {
+            continue;
+        }
+        let Ok(path) = std::str::from_utf8(&ours.path) else {
+            continue;
+        };
+        if !safe_path(path) {
+            continue;
+        }
+        let base = repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
+        let our_blob = repository.find_blob(ours.id).map_err(|error| git_err(OPERATION, error))?;
+        let their_blob =
+            repository.find_blob(theirs.id).map_err(|error| git_err(OPERATION, error))?;
+        let Some(next_bytes) = base
+            .size()
+            .checked_add(our_blob.size())
+            .and_then(|size| size.checked_add(their_blob.size()))
+            .and_then(|size| size.checked_add(source_bytes))
+        else {
+            continue;
+        };
+        if next_bytes > MAX_STRUCTURAL_STEP_BYTES {
+            continue;
+        }
+        source_bytes = next_bytes;
+        let blobs = StructuralBlobs {
+            path,
+            base: base.content(),
+            ours: our_blob.content(),
+            theirs: their_blob.content(),
+        };
+        let StructuralResolution::Resolved(bytes) = resolve_structurally(&blobs)? else {
+            continue;
+        };
+        if bytes.len() > MAX_STRUCTURAL_RESULT_BYTES {
+            continue;
+        }
+        if !inspect_dropped_entities(
+            path,
+            base.content(),
+            our_blob.content(),
+            their_blob.content(),
+            &bytes,
+        )?
+        .is_empty()
+        {
+            continue;
+        }
+        resolutions.push((path.to_owned(), ours, bytes));
+    }
+    let mut paths = Vec::with_capacity(resolutions.len());
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true);
+    for (path, mut entry, bytes) in resolutions {
+        entry.flags &= !INDEX_STAGE_MASK;
+        index.add_frombuffer(&entry, &bytes).map_err(|error| git_err(OPERATION, error))?;
+        checkout.path(path.as_str());
+        paths.push(path);
+    }
+    if checkout_resolutions && !paths.is_empty() {
+        repository
+            .checkout_index(Some(index), Some(&mut checkout))
+            .map_err(|error| git_err(OPERATION, error))?;
+        index.write().map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(paths)
+}
 
 pub(crate) fn enabled(repository: &Repository) -> Result<bool> {
     let config = repository.config().map_err(|error| git_err(OPERATION, error))?;
@@ -254,8 +356,9 @@ pub(crate) fn attempt(
     Ok(Some(StructuralReplayOutcome { tree, dropped_entities: dropped }))
 }
 
-fn safe_path(path: &str) -> bool {
+pub(crate) fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.contains('\\')
+        && !path.contains('\0')
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }

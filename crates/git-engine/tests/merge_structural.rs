@@ -1,0 +1,180 @@
+use git2::{build::CheckoutBuilder, Repository, RepositoryState};
+use git_engine::{get_merge_conflicts, start_merge, MergeStatus};
+use std::path::Path;
+
+const PATH: &str = "sample.rs";
+const BRANCH: &str = "theirs";
+const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+const CORPUS: &str = "tests/fixtures/stack_restack_source";
+const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
+
+fn commit_file(repo: &Repository, content: &str) {
+    commit_file_at(repo, PATH, content);
+}
+
+fn commit_file_at(repo: &Repository, path: &str, content: &str) {
+    let workdir = repo.workdir().unwrap();
+    std::fs::write(workdir.join(path), content).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
+    let parents = match repo.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let parent_refs = parents.iter().collect::<Vec<_>>();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parent_refs).unwrap();
+}
+
+fn scenario(case: &str, enabled: bool) -> (tempfile::TempDir, Repository) {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join(case);
+    let content = |side| std::fs::read_to_string(directory.join(format!("{side}.rs"))).unwrap();
+    scenario_contents(&content("base"), &content("ours"), &content("theirs"), enabled)
+}
+
+fn scenario_contents(
+    base_content: &str,
+    our_content: &str,
+    their_content: &str,
+    enabled: bool,
+) -> (tempfile::TempDir, Repository) {
+    scenario_contents_at(PATH, base_content, our_content, their_content, enabled)
+}
+
+fn scenario_contents_at(
+    path: &str,
+    base_content: &str,
+    our_content: &str,
+    their_content: &str,
+    enabled: bool,
+) -> (tempfile::TempDir, Repository) {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    commit_file_at(&repo, path, base_content);
+    let original_head = repo.head().unwrap().name().unwrap().to_owned();
+    let base = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch(BRANCH, &base, false).unwrap();
+    commit_file_at(&repo, path, our_content);
+    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_file_at(&repo, path, their_content);
+    repo.set_head(&original_head).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    repo.config().unwrap().set_bool(ENABLEMENT_KEY, enabled).unwrap();
+    drop(base);
+    (temp, repo)
+}
+
+#[test]
+fn structural_checkout_uses_exact_paths_with_special_prefixes() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+    let source = |side: &str| std::fs::read_to_string(fixture.join(format!("{side}.rs"))).unwrap();
+    let expected = std::fs::read(fixture.join("expected.rs")).unwrap();
+    for path in ["!sample.rs", "#sample.rs"] {
+        let (directory, repo) =
+            scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"), true);
+        let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+        assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
+        assert_eq!(outcome.structurally_resolved_paths, vec![path.to_owned()], "{path}");
+        assert!(!repo.index().unwrap().has_conflicts(), "{path}");
+        assert_eq!(std::fs::read(directory.path().join(path)).unwrap(), expected, "{path}");
+    }
+}
+
+#[test]
+fn independent_functions_resolve_only_when_enabled() {
+    let (enabled_dir, enabled) = scenario("rs_adjacent_functions", true);
+    let outcome = start_merge(enabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Paused));
+    assert!(!enabled.index().unwrap().has_conflicts());
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(CORPUS)
+        .join("rs_adjacent_functions/expected.rs");
+    assert_eq!(
+        std::fs::read(enabled_dir.path().join(PATH)).unwrap(),
+        std::fs::read(expected).unwrap()
+    );
+    assert_eq!(enabled.state(), RepositoryState::Merge);
+
+    let (disabled_dir, disabled) = scenario("rs_adjacent_functions", false);
+    let outcome = start_merge(disabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
+    assert!(disabled.index().unwrap().has_conflicts());
+    let (stock_dir, stock) = scenario("rs_adjacent_functions", false);
+    let result = std::process::Command::new("git")
+        .arg("-C")
+        .arg(stock_dir.path())
+        .args(["merge", "--no-edit", BRANCH])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let gv_stages = disabled
+        .index()
+        .unwrap()
+        .conflicts()
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .collect::<Vec<_>>();
+    let stock_stages =
+        stock.index().unwrap().conflicts().unwrap().map(|entry| entry.unwrap()).collect::<Vec<_>>();
+    assert_eq!(gv_stages.len(), 1);
+    assert_eq!(stock_stages.len(), 1);
+    assert_eq!(
+        gv_stages[0].ancestor.as_ref().unwrap().id,
+        stock_stages[0].ancestor.as_ref().unwrap().id
+    );
+    assert_eq!(gv_stages[0].our.as_ref().unwrap().id, stock_stages[0].our.as_ref().unwrap().id);
+    assert_eq!(gv_stages[0].their.as_ref().unwrap().id, stock_stages[0].their.as_ref().unwrap().id);
+}
+
+#[test]
+fn same_entity_edit_remains_conflicted() {
+    let (directory, repo) = scenario_contents(
+        "const VALUE: i32 = 1;\n",
+        "const VALUE: i32 = 2;\n",
+        "const VALUE: i32 = 3;\n",
+        true,
+    );
+    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
+    assert_eq!(get_merge_conflicts(directory.path().to_str().unwrap()).unwrap().len(), 1);
+    assert!(repo.index().unwrap().has_conflicts());
+}
+
+#[test]
+fn oversized_file_remains_conflicted() {
+    let padding = format!("//{}\n", "x".repeat(OVERSIZED_PADDING_BYTES));
+    let source = |side: &str| {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+        format!(
+            "{}{}",
+            std::fs::read_to_string(directory.join(format!("{side}.rs"))).unwrap(),
+            padding
+        )
+    };
+    let (directory, repo) =
+        scenario_contents(&source("base"), &source("ours"), &source("theirs"), true);
+    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
+    assert!(repo.index().unwrap().has_conflicts());
+}
+
+#[test]
+fn unparsable_file_remains_conflicted() {
+    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let workdir = repo.workdir().unwrap();
+    std::fs::write(workdir.join(PATH), "fn broken( {\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(PATH)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "broken", &tree, &[&parent]).unwrap();
+    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
+    assert!(repo.index().unwrap().has_conflicts());
+}

@@ -7,6 +7,7 @@ use shared_types::MergeConflict;
 const LIST_TITLE: &str = "Merge conflicts";
 const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
 const EMPTY: &str = "Merge conflicts\nNo conflicts.\n";
+const STRUCTURAL_TITLE: &str = "Structurally resolved";
 const RESOLVED: &str = "Resolved";
 const HUNK: &str = "Hunk";
 const OURS: &str = "ours";
@@ -15,9 +16,15 @@ const THEIRS: &str = "theirs";
 const BASE64: &str = "base64";
 const EMPTY_SIDE: &str = "(empty)";
 
-pub fn list(conflicts: &[MergeConflict], paths: &PathDisplay) -> Result<String, Failure> {
+pub fn list(
+    conflicts: &[MergeConflict],
+    structurally_resolved_paths: &[String],
+    paths: &PathDisplay,
+) -> Result<String, Failure> {
     if conflicts.is_empty() {
-        return Ok(EMPTY.to_owned());
+        let mut output = EMPTY.to_owned();
+        render_structural_paths(&mut output, structurally_resolved_paths, paths)?;
+        return Ok(output);
     }
     let entries = conflicts
         .iter()
@@ -38,7 +45,22 @@ pub fn list(conflicts: &[MergeConflict], paths: &PathDisplay) -> Result<String, 
             render_side(&mut output, THEIRS, &hunk.theirs);
         }
     }
+    render_structural_paths(&mut output, structurally_resolved_paths, paths)?;
     Ok(output)
+}
+
+fn render_structural_paths(
+    output: &mut String,
+    structurally_resolved_paths: &[String],
+    paths: &PathDisplay,
+) -> Result<(), Failure> {
+    if !structurally_resolved_paths.is_empty() {
+        output.push_str(&format!("\n{STRUCTURAL_TITLE}\n"));
+        for path in structurally_resolved_paths {
+            output.push_str(&format!("{}\n", sanitize(&paths.path(path)?)));
+        }
+    }
+    Ok(())
 }
 
 fn render_side(output: &mut String, label: &str, content: &[u8]) {

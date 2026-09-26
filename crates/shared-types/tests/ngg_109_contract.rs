@@ -351,8 +351,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         check!(MergeStatus, status, []);
         check!(
             MergeOutcome,
-            MergeOutcome { status, head_oid: "b".repeat(40) },
-            ["headOid", "status"]
+            MergeOutcome {
+                status,
+                head_oid: "b".repeat(40),
+                structurally_resolved_paths: Vec::new()
+            },
+            ["headOid", "status", "structurallyResolvedPaths"]
         );
     }
     assert_eq!(

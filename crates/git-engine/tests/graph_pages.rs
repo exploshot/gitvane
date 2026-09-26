@@ -3378,6 +3378,23 @@ fn filtered_graph_page_batches_git_processes() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn hidden_ref_graph_page_batches_git_processes() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .env("GV_GRAPH_HIDDEN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn filtered_graph_render_stops_at_the_first_visible_ancestor() {
     let fixture = Fixture::new();
@@ -3490,6 +3507,14 @@ fn counted_filtered_graph_page_worker() {
     assert_eq!(commits.len(), BATCHED_GRAPH_CHAIN_LENGTH);
     let tip = *commits.last().unwrap();
     fixture.tip("refs/heads/main", tip);
+    let hidden_worker = std::env::var("GV_GRAPH_HIDDEN_WORKER").as_deref() == Ok("1");
+    let hidden_refs = if hidden_worker {
+        let hidden = fixture.commit(-1, &[], "unrelated");
+        fixture.tip("refs/heads/unrelated", hidden);
+        vec![hidden.to_string()]
+    } else {
+        Vec::new()
+    };
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("processes");
@@ -3510,7 +3535,11 @@ fn counted_filtered_graph_page_worker() {
     std::env::set_var("GV_REAL_GIT", git);
     std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
     std::env::set_var("PATH", search_path);
-    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let filter = if hidden_worker {
+        LogFilter::default()
+    } else {
+        LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() }
+    };
     let positive = vec![tip.to_string()];
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
     let page = store
@@ -3518,7 +3547,8 @@ fn counted_filtered_graph_page_worker() {
             fixture.path(),
             &GraphPageRequest {
                 pinned_sha: None,
-                seed_filter: None,
+                seed_filter: hidden_worker
+                    .then(|| GraphSeedFilter { hidden_refs: hidden_refs.clone(), solo_ref: None }),
                 cursor: None,
                 limit: BATCHED_GRAPH_PAGE_LIMIT,
             },
@@ -3529,9 +3559,26 @@ fn counted_filtered_graph_page_worker() {
         )
         .unwrap();
     assert_eq!(page.nodes.len(), BATCHED_GRAPH_PAGE_LIMIT as usize);
+    assert_eq!(
+        page.nodes.iter().filter(|node| !node.parents.is_empty()).count(),
+        BATCHED_GRAPH_PAGE_LIMIT as usize
+    );
     let text =
-        git_engine::render_graph_page(fixture.path(), None, &page, false, &[], &filter).unwrap();
+        git_engine::render_graph_page(fixture.path(), None, &page, false, &hidden_refs, &filter)
+            .unwrap();
     assert!(!text.is_empty());
+    if hidden_worker {
+        let unfiltered = git_engine::render_graph_page(
+            fixture.path(),
+            None,
+            &page,
+            false,
+            &[],
+            &LogFilter::default(),
+        )
+        .unwrap();
+        assert_eq!(text, unfiltered);
+    }
     let counts = std::fs::read_to_string(&counts).unwrap();
     let process_count = counts.lines().count();
     let ancestry_queries = counts.lines().filter(|line| *line == "rev-list").count();

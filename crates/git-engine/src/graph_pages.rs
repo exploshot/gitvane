@@ -1042,6 +1042,9 @@ fn visible_graph_parents_batch(
                 selected
             } else if let Some(selected) = cache.get(&root) {
                 *selected
+            } else if matches.contains(&root) {
+                cache.insert(root, Some(root));
+                Some(root)
             } else {
                 let selected = first_filtered_parent(repo, parent, hidden_refs, filter)?;
                 cache.insert(root, selected);

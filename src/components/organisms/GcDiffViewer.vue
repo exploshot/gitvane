@@ -8,6 +8,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
+import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
@@ -17,12 +18,25 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
+import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
 const { repoPath, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
+const dependencyContext = computed<DependencyDiffContext | null>(() => {
+  const file = selectedFile.value
+  if (file === null) return null
+  const target = file.context?.target
+  const path = diffFilePath(file)
+  if ((target?.kind !== 'treeToTree' && target?.kind !== 'emptyTreeToTree') || path === null) return null
+  return {
+    repoPath: repoPath.value, reviewTabId: null, headRevision: target.newSha,
+    baseRevision: target.kind === 'treeToTree' ? target.oldSha : null,
+    path, hunks: file.hunks, surface: 'history',
+  }
+})
 const context = useDiffContext(selectedFile, repoPath)
 const { gaps, unavailableReason, hasExpanded } = context
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget.value, selectedPath.value]))
@@ -89,12 +103,17 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
             </select>
             <span class="shrink-0 text-tx3">{{ diffFileSummaries.length }}</span>
           </label>
-          <article v-if="selectedFile" class="min-w-0 overflow-hidden rounded-gc-6 border border-bd">
+          <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
             <p v-if="unavailableReason" class="p-gc-6 text-gc-11 text-tx3">{{ unavailableReason }}</p>
             <button v-if="hasExpanded" class="p-gc-6 text-gc-11 text-tx2" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</button>
             <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
             <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
+            <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
+              <template #default="{ decorations, interact }">
+                <GcVirtualDiff :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" bounded @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />
+              </template>
+            </GcDependencyDiffInsights>
             <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
                 <template #actions="{ selection, selectedCount }">
                   <div v-if="selection !== null && isWorkingDiffTarget(diffTarget)" class="flex gap-gc-8 p-gc-6">

@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
@@ -15,6 +16,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
+import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
@@ -75,6 +77,29 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('shows dependency insights in a loaded revision comparison', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = { kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'd'.repeat(40) }
+    repository.diffFiles = [historyFile]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision: BASE }),
+    )
+    expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(1)
+    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(wrapper.getComponent(GcReviewDetailPane).text()).toContain(COPY.title)
+    expect(wrapper.get('article').classes()).toContain('relative')
+  })
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },
     { line: 'serde = { "workspace" = true }', token: '{ "workspace" = true }' },

@@ -25,7 +25,7 @@ use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket
 use crate::contract::{
     auth::BoundCredential,
     dto::{WriteOutcome, UNCERTAIN_WRITE},
-    identity::{AccountScope, ProviderKind},
+    identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
@@ -842,9 +842,9 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
-        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let (endpoint, url) = self.page_url(segments, query, cursor, None)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
-        self.page_from_response(&endpoint, &url, &response)
+        self.page_from_response(&endpoint, &url, &response, None)
     }
 
     // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
@@ -854,7 +854,7 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
     ) -> Result<GuardedPage> {
-        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let (endpoint, url) = self.page_url(segments, query, cursor, None)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         if matches!(
             response.status,
@@ -867,7 +867,7 @@ impl ApiClient {
         {
             return Ok(GuardedPage::Unauthorized);
         }
-        Ok(GuardedPage::Available(self.page_from_response(&endpoint, &url, &response)?))
+        Ok(GuardedPage::Available(self.page_from_response(&endpoint, &url, &response, None)?))
     }
 
     fn page_url(
@@ -875,13 +875,14 @@ impl ApiClient {
         segments: &[&str],
         query: &[(&str, String)],
         cursor: PageCursor,
+        alternate_path: Option<&str>,
     ) -> Result<(Url, Url)> {
         let endpoint = self.credential.origin().resolve(segments, query)?;
         let url = match cursor {
             PageCursor::First => endpoint.clone(),
             PageCursor::Next(url) => {
                 self.credential.origin().accept(&url)?;
-                validate_page_url(&endpoint, &url)?;
+                validate_page_url(&endpoint, &url, alternate_path)?;
                 url
             }
         };
@@ -893,11 +894,12 @@ impl ApiClient {
         endpoint: &Url,
         url: &Url,
         response: &HttpResponse,
+        alternate_path: Option<&str>,
     ) -> Result<Page<Value>> {
         self.check_status(response)?;
         let next = next_page(&response.headers, self.credential.origin())?;
         if let Some(next) = &next {
-            validate_page_url(endpoint, next)?;
+            validate_page_url(endpoint, next, alternate_path)?;
             if next == url {
                 return Err(invalid("pagination cursor repeated the provider page"));
             }
@@ -996,8 +998,13 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
         capability: crate::contract::capability::Capability,
+        repository_id: &RemoteRepositoryId,
     ) -> Result<crate::contract::capability::CapabilityOutcome<Page<Value>>> {
-        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let alternate = self
+            .credential
+            .origin()
+            .resolve(&["repositories", repository_id.as_str(), "stacks"], query)?;
+        let (endpoint, url) = self.page_url(segments, query, cursor, Some(alternate.path()))?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         if matches!(
             response.status,
@@ -1008,9 +1015,12 @@ impl ApiClient {
         ) {
             return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
         }
-        Ok(crate::contract::capability::CapabilityOutcome::Available(
-            self.page_from_response(&endpoint, &url, &response)?,
-        ))
+        Ok(crate::contract::capability::CapabilityOutcome::Available(self.page_from_response(
+            &endpoint,
+            &url,
+            &response,
+            Some(alternate.path()),
+        )?))
     }
 
     // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
@@ -1359,8 +1369,8 @@ fn unauthenticated_get(url: &Url) -> Request {
     request
 }
 
-fn validate_page_url(endpoint: &Url, candidate: &Url) -> Result<()> {
-    if candidate.path() != endpoint.path() {
+fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+    if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
     let mut fixed: Vec<_> = endpoint.query_pairs().collect();

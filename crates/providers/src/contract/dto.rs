@@ -51,10 +51,10 @@ impl ChangeRequest {
 pub struct NativeStackMembership {
     pub id: u64,
     pub number: u64,
-    pub base_ref: String,
-    pub base_oid: String,
-    pub size: u64,
-    pub position: u64,
+    pub base_ref: Option<String>,
+    pub base_oid: Option<String>,
+    pub size: Option<u64>,
+    pub position: Option<u64>,
 }
 
 // see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.

@@ -487,7 +487,13 @@ impl GithubAdapter {
         path.push("stacks".into());
         let outcome = self
             .client
-            .stacks_page(&borrow_path(&path), &page_query(), cursor, Capability::NativeStacks)
+            .stacks_page(
+                &borrow_path(&path),
+                &page_query(),
+                cursor,
+                Capability::NativeStacks,
+                repository.remote_id(),
+            )
             .await?;
         match outcome {
             CapabilityOutcome::Unavailable { capability, detail } => {
@@ -969,19 +975,29 @@ pub fn parse_change_request(
 }
 
 fn parse_native_stack_membership(value: &Value) -> Result<NativeStackMembership> {
-    let base = wire::object(value, "base")?;
+    let base = wire::optional_object(value, "base")?;
     let id = wire::count(value, "id")?;
     let number = wire::count(value, "number")?;
-    let size = wire::count(value, "size")?;
-    let position = wire::count(value, "position")?;
-    if id == 0 || number == 0 || size == 0 || position == 0 || position > size {
+    let size = wire::optional_count(value, "size")?;
+    let position = wire::optional_count(value, "position")?;
+    if id == 0
+        || number == 0
+        || size == Some(0)
+        || position == Some(0)
+        || matches!((size, position), (Some(size), Some(position)) if position > size)
+    {
         return Err(wire::rejected("stack"));
     }
     Ok(NativeStackMembership {
         id,
         number,
-        base_ref: wire::ref_name_field(base, "ref")?,
-        base_oid: wire::commit_oid_field(base, "sha")?,
+        base_ref: base
+            .map(|base| wire::optional_text(base, "ref"))
+            .transpose()?
+            .flatten()
+            .map(|name| wire::ref_name(&name, "ref"))
+            .transpose()?,
+        base_oid: base.map(|base| wire::optional_commit_oid(base, "sha")).transpose()?.flatten(),
         size,
         position,
     })

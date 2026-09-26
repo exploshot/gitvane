@@ -117,6 +117,23 @@ fn github_repository(instance: &ProviderInstance) -> Value {
         "permissions":{"pull":true,"push":false,"admin":false},
         "html_url":format!("{}/group/project",instance.web_origin().canonical())})
 }
+
+#[tokio::test]
+async fn github_repository_locator_segments_are_encoded() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut repository = github_repository(scope.instance());
+    repository["full_name"] = json!("gr?oup/proj#ect");
+    let transport = ScriptedTransport::new(vec![response(repository)]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+    let locator = RepositoryLocator::parse("gr?oup/proj#ect").unwrap();
+    let resolved = adapter.repository(&locator).await.unwrap();
+    assert_eq!(resolved.full_path, "gr?oup/proj#ect");
+    transport.assert_exhausted(1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[0].url().path(), "/repos/gr%3Foup/proj%23ect");
+    assert_eq!(requests[0].url().query(), None);
+    assert_eq!(requests[0].url().fragment(), None);
+}
 fn github_pull(instance: &ProviderInstance, base_ref: &str, same_repo_head: bool) -> Value {
     let head_repo = if same_repo_head {
         json!({"id":42,"full_name":"group/project"})
@@ -660,7 +677,7 @@ async fn github_list_all_stacks_stops_at_the_page_cap_with_a_typed_error() {
         page.headers.insert(
             "link",
             HeaderValue::from_str(&format!(
-                "<{}/repos/group/project/stacks?per_page=100&page={}>; rel=\"next\"",
+                "<{}/repositories/42/stacks?per_page=100&page={}>; rel=\"next\"",
                 scope.instance().origin().canonical(),
                 page_number + 1
             ))
@@ -672,7 +689,11 @@ async fn github_list_all_stacks_stops_at_the_page_cap_with_a_typed_error() {
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.list_all_stacks(&identity(&scope)).await.unwrap_err();
-    assert!(matches!(error, Error::Provider { .. }));
+    assert!(matches!(
+        error,
+        Error::Provider { detail, .. }
+            if detail == "the provider native stack list exceeded the observation page limit"
+    ));
     transport.assert_exhausted(providers::github::MAX_OBSERVED_NATIVE_STACK_PAGES * 2);
 }
 
@@ -831,7 +852,6 @@ fn github_live_pull_requests_include_stack_size_base_and_position() {
             "eb8ca29aaefdbd0c574d3273182be85af205ca37",
         ),
     ];
-    assert_eq!(captures.len(), 5);
     let provider = instance(ProviderKind::GitHub);
     let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
     for (body, number, id, stack_number, size, position, base_oid) in captures {
@@ -842,10 +862,10 @@ fn github_live_pull_requests_include_stack_size_base_and_position() {
         let stack = request.native_stack.unwrap();
         assert_eq!(stack.id, id);
         assert_eq!(stack.number, stack_number);
-        assert_eq!(stack.base_ref, "main");
-        assert_eq!(stack.base_oid, base_oid);
-        assert_eq!(stack.size, size);
-        assert_eq!(stack.position, position);
+        assert_eq!(stack.base_ref.as_deref(), Some("main"));
+        assert_eq!(stack.base_oid.as_deref(), Some(base_oid));
+        assert_eq!(stack.size, Some(size));
+        assert_eq!(stack.position, Some(position));
     }
 }
 
@@ -859,6 +879,24 @@ fn github_rejects_out_of_range_native_stack_position() {
     let error =
         providers::github::parse_change_request(&value, &provider, &repository_id).unwrap_err();
     assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[test]
+fn github_accepts_partial_native_stack_membership() {
+    let provider = instance(ProviderKind::GitHub);
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    let mut value: Value =
+        serde_json::from_str(include_str!("fixtures/github/stacks/pull-13.json")).unwrap();
+    value["stack"] = json!({"id":1090386,"number":15});
+    let request =
+        providers::github::parse_change_request(&value, &provider, &repository_id).unwrap();
+    let stack = request.native_stack.unwrap();
+    assert_eq!(stack.id, 1_090_386);
+    assert_eq!(stack.number, 15);
+    assert_eq!(stack.base_ref, None);
+    assert_eq!(stack.base_oid, None);
+    assert_eq!(stack.size, None);
+    assert_eq!(stack.position, None);
 }
 
 #[tokio::test]
@@ -919,41 +957,114 @@ async fn github_get_stack_retains_capability_absence_for_a_non_json_404() {
 }
 
 #[tokio::test]
-async fn github_stack_pagination_accepts_repository_link() {
+async fn github_stack_pagination_follows_live_numeric_repository_links() {
     let scope = account_scope(ProviderKind::GitHub);
     let list: Value =
         serde_json::from_str(include_str!("fixtures/github/stacks/list.json")).unwrap();
     let listed = list.as_array().unwrap();
-    assert_eq!(listed.len(), 3);
-    let mut first_page = response(json!([listed[0]])).unwrap();
-    first_page.headers.insert(
-        "link",
-        HeaderValue::from_static(
-            "<https://api.github.com/repos/exploshot/next-git-gui/stacks?per_page=1&page=2>; rel=\"next\", <https://api.github.com/repos/exploshot/next-git-gui/stacks?per_page=1&page=3>; rel=\"last\"",
+    assert_eq!(listed.len(), LIVE_STACK_ORDER.len());
+    let captures = [
+        (
+            include_str!("fixtures/github/stacks/page-1.json"),
+            include_str!("fixtures/github/stacks/page-1.link"),
         ),
-    );
-    let transport = ScriptedTransport::new(vec![Ok(first_page), response(json!([listed[1]]))]);
+        (
+            include_str!("fixtures/github/stacks/page-2.json"),
+            include_str!("fixtures/github/stacks/page-2.link"),
+        ),
+    ];
+    let mut replies = Vec::new();
+    for (body, link) in captures {
+        let parsed: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        let mut page = response(parsed).unwrap();
+        page.headers.insert("link", HeaderValue::from_str(link.trim_end()).unwrap());
+        replies.push(Ok(page));
+    }
+    replies.push(response(json!([listed[2]])));
+    let transport = ScriptedTransport::new(replies);
     let client = client(scope, transport.clone());
     let segments = ["repos", "exploshot", "next-git-gui", "stacks"];
     let query = [("per_page", "1".to_string())];
-    let first = client
-        .stacks_page(&segments, &query, PageCursor::First, Capability::NativeStacks)
-        .await
-        .unwrap()
-        .into_available()
-        .unwrap();
-    assert_eq!(first.items.len(), 1);
-    assert_eq!(first.items[0]["number"], 15);
-    let second = client
-        .stacks_page(&segments, &query, first.cursor().unwrap(), Capability::NativeStacks)
-        .await
-        .unwrap()
-        .into_available()
-        .unwrap();
-    assert_eq!(second.items.len(), 1);
-    assert_eq!(second.items[0]["number"], 12);
-    transport.assert_exhausted(2);
+    let repository_id = RemoteRepositoryId::from_number(LIVE_REPOSITORY_ID);
+    let mut cursor = PageCursor::First;
+    let mut numbers = Vec::new();
+    loop {
+        let page = client
+            .stacks_page(&segments, &query, cursor, Capability::NativeStacks, &repository_id)
+            .await
+            .unwrap()
+            .into_available()
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        numbers.push(page.items[0]["number"].as_u64().unwrap());
+        match page.cursor() {
+            Some(next) => cursor = next,
+            None => break,
+        }
+    }
+    assert_eq!(numbers, LIVE_STACK_ORDER);
+    transport.assert_exhausted(LIVE_STACK_ORDER.len());
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests[1].url().path(), "/repos/exploshot/next-git-gui/stacks");
-    assert_eq!(requests[1].url().query(), Some("per_page=1&page=2"));
+    assert_eq!(requests[0].url().path(), "/repos/exploshot/next-git-gui/stacks");
+    for (request, page) in requests.iter().skip(1).zip([2, 3]) {
+        assert_eq!(request.url().path(), format!("/repositories/{LIVE_REPOSITORY_ID}/stacks"));
+        assert_eq!(request.url().query(), Some(format!("per_page=1&page={page}").as_str()));
+    }
+}
+
+#[tokio::test]
+async fn github_stack_pagination_refuses_foreign_host() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut first_page = response(json!([github_stack(1, "main", vec![])])).unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://attacker.example/repositories/42/stacks?per_page=1&page=2>; rel=\"next\"",
+        ),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first_page)]);
+    let client = client(scope, transport.clone());
+    let error = client
+        .stacks_page(
+            &["repos", "group", "project", "stacks"],
+            &[("per_page", "1".to_string())],
+            PageCursor::First,
+            Capability::NativeStacks,
+            &RemoteRepositoryId::from_number(42),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "next page link left the configured provider origin")
+    );
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn github_stack_pagination_refuses_a_different_repository_id() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut first_page = response(json!([github_stack(1, "main", vec![])])).unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://api.github.com/repositories/43/stacks?per_page=1&page=2>; rel=\"next\"",
+        ),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first_page)]);
+    let client = client(scope, transport.clone());
+    let error = client
+        .stacks_page(
+            &["repos", "group", "project", "stacks"],
+            &[("per_page", "1".to_string())],
+            PageCursor::First,
+            Capability::NativeStacks,
+            &RemoteRepositoryId::from_number(42),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor changed the provider endpoint")
+    );
+    transport.assert_exhausted(1);
 }

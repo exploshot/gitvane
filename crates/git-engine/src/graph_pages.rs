@@ -37,6 +37,7 @@ const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPON
     / MAX_JSON_BYTES_PER_TEXT_BYTE;
 const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
+const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
@@ -147,12 +148,15 @@ pub fn pin_requires_reserved_lane<F>(
     tips: &[Oid],
     first: Oid,
     pin: Oid,
-    max_nodes: usize,
+    page_limit: usize,
     mut visit: F,
 ) -> Result<bool, Error>
 where
     F: FnMut(usize) -> Result<(), Error>,
 {
+    let walk_limit = page_limit
+        .checked_add(PAGE_LOOKAHEAD_NODES)
+        .ok_or_else(|| invalid("graph page limit overflow"))?;
     let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|error| git_err(PAGE_OPERATION, error))?;
@@ -160,7 +164,7 @@ where
         walk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
     }
     let mut first_parent = Some(first);
-    for (index, oid) in walk.take(max_nodes).enumerate() {
+    for (index, oid) in walk.take(walk_limit).enumerate() {
         visit(index)?;
         let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
         if oid == pin {
@@ -2160,7 +2164,7 @@ impl GraphPageStore {
     {
         let count = usize::try_from(limit)
             .map_err(|_| invalid("log page limit is not representable"))?
-            .checked_add(1)
+            .checked_add(PAGE_LOOKAHEAD_NODES)
             .ok_or_else(|| invalid("log page limit overflow"))?;
         let plan = PagePlan::for_position(walk, position)?;
         let mut touched = Vec::new();
@@ -2245,7 +2249,7 @@ impl GraphPageStore {
                         &tips,
                         first,
                         pinned_oid,
-                        self.limits.max_nodes,
+                        limit as usize,
                         |index| {
                             if index.is_multiple_of(CHECKPOINT_INTERVAL) {
                                 checkpoint()?;

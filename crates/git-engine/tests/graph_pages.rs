@@ -344,7 +344,7 @@ fn deep_pin_lookup_walks_at_most_the_node_window() {
         &[*commits.last().unwrap()],
         *commits.last().unwrap(),
         commits[1],
-        PIN_WALK_WINDOW,
+        INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
         |_| {
             visited += 1;
             Ok(())
@@ -352,7 +352,50 @@ fn deep_pin_lookup_walks_at_most_the_node_window() {
     )
     .unwrap();
     assert!(!reserve);
-    assert_eq!(visited, PIN_WALK_WINDOW);
+    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize + 1);
+}
+
+#[test]
+fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let pinned = fixture.commit(2, &[root], "pinned");
+    let mut tip = root;
+    for index in 0..PIN_WALK_WINDOW {
+        tip = fixture.commit(index as i64 + 3, &[tip], "main");
+    }
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/pinned", pinned);
+    let mut visited = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[tip, pinned],
+        tip,
+        pinned,
+        PIN_WALK_WINDOW,
+        |_| {
+            visited += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(reserve);
+    assert_eq!(visited, PIN_WALK_WINDOW + 1);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: Some(pinned.to_string()),
+                cursor: None,
+                limit: PIN_WALK_WINDOW as u32,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), PIN_WALK_WINDOW);
+    assert_ne!(page.layout[0].lane, 0);
 }
 
 #[test]

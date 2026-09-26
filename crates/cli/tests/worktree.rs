@@ -1,7 +1,7 @@
 mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
-use std::{collections::BTreeMap, path::Path, time::SystemTime};
+use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
     let mut states = BTreeMap::new();
@@ -230,7 +230,168 @@ fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
     std::fs::create_dir(&bogus).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", bogus.to_str().unwrap()]);
     assert_eq!(exit, 1);
-    assert_failure(&reply, "worktree", "internal");
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
+}
+
+#[test]
+fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_remove_dirty", "refused");
+    let expected_message =
+        format!("'{path}' contains modified or untracked files, use --force to delete it");
+    assert_eq!(reply["message"], expected_message);
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains(&expected_message), "{stock_message}");
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_force_still_refuses_a_locked_worktree_matching_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_remove_locked", "refused");
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "--force", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success(), "a single --force must not override a git lock either");
+    assert!(Path::new(&path).exists());
+
+    let (exit, unlocked) = json_in(&fixture.path, ["worktree", "unlock", &path]);
+    assert_eq!(exit, 0, "{unlocked}");
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_double_force_overrides_a_locked_worktree_like_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked-double"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "-f", "-f", &path])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "git's own -f -f must override a lock");
+    assert!(!Path::new(&path).exists());
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked-double-gv"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force", "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty-with-branch"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
+
+    let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(exit, 1, "{refused}");
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch", "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_the_current_directory(
+) {
+    let fixture = common::repository();
+    let canonical_temp = fixture.temp.path().canonicalize().unwrap();
+    let worktree_path = canonical_temp.join("wt-l1-sibling");
+    let worktree_text = worktree_path.to_str().unwrap();
+    let (exit, added) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "wt-l1-sibling"]);
+    assert_eq!(exit, 0, "{added}");
+
+    let invocation_dir = fixture.path.join("nested");
+    std::fs::create_dir(&invocation_dir).unwrap();
+    let relative_argument = "../../wt-l1-sibling";
+
+    let (exit, locked) =
+        json_in(&invocation_dir, ["worktree", "lock", relative_argument, "--reason", "l1"]);
+    assert_eq!(exit, 0, "{locked}");
+    assert_success(&locked, "worktree.lock", "worktreeLock");
+    assert_eq!(locked["result"]["data"]["worktree"]["path"], worktree_text);
+
+    let (exit, unlocked) = json_in(&invocation_dir, ["worktree", "unlock", relative_argument]);
+    assert_eq!(exit, 0, "{unlocked}");
+    assert_success(&unlocked, "worktree.unlock", "worktreeLock");
+    assert_eq!(unlocked["result"]["data"]["worktree"]["path"], worktree_text);
+
+    let (exit, removed) =
+        json_in(&invocation_dir, ["worktree", "remove", relative_argument, "--with-branch"]);
+    assert_eq!(exit, 0, "{removed}");
+    assert_success(&removed, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!worktree_path.exists());
+    assert!(fixture.repo.find_branch("wt-l1-sibling", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_directory() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", "../does-not-exist"]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], "'../does-not-exist' is not a working tree");
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "../does-not-exist"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains("'../does-not-exist' is not a working tree"), "{stock_message}");
 }
 
 #[test]

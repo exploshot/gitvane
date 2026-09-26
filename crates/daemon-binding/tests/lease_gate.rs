@@ -51,7 +51,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             scope.clone(),
             &scheduler,
             path.clone(),
-            MutationOperation::RemoveWorktree { worktree_path: target.to_str().unwrap().into() },
+            MutationOperation::RemoveWorktree {
+                worktree_path: target.to_str().unwrap().into(),
+                force: 0,
+            },
             None,
             gate.clone(),
         )
@@ -69,7 +72,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         scope.clone(),
         &scheduler,
         path.clone(),
-        MutationOperation::RemoveWorktree { worktree_path: target.to_str().unwrap().into() },
+        MutationOperation::RemoveWorktree {
+            worktree_path: target.to_str().unwrap().into(),
+            force: 0,
+        },
         None,
         gate.clone(),
     )

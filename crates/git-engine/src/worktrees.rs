@@ -44,13 +44,14 @@ const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
 const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
 const CURRENT_WORKTREE_NOT_REMOVABLE: &str = "the repository's current worktree cannot be removed";
-const DIRTY_WORKTREE_NOT_REMOVABLE: &str = "dirty worktrees cannot be removed";
-const LOCKED_WORKTREE_NOT_REMOVABLE: &str = "locked worktrees cannot be removed";
+const FORCE_OVERRIDE_DIRTY: u8 = 1;
+const FORCE_OVERRIDE_LOCKED: u8 = 2;
 const MAX_LOCK_REASON_LENGTH: usize = 512;
 const NOT_LOCKED: &str = "worktree is not locked";
 const NO_MATCHING_WORKTREE: &str = "no worktree matches the requested path";
 const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
+const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
@@ -359,26 +360,33 @@ fn rollback_directories(created_parents: &[PathBuf]) -> Result<(), Error> {
     }
 }
 
-pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
+pub fn remove_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION)?;
-    let worktree = find_worktree_at_path(&repo, &target_path)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
+        .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
+            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let state = worktree_state(&repo, &worktree)?;
 
     if state.is_current {
-        return Err(invalid_worktree(PRUNE_OPERATION, CURRENT_WORKTREE_NOT_REMOVABLE));
+        return Err(invalid_worktree(REMOVE_OPERATION, CURRENT_WORKTREE_NOT_REMOVABLE));
     }
 
-    if state.worktree.locked {
-        return Err(invalid_worktree(PRUNE_OPERATION, LOCKED_WORKTREE_NOT_REMOVABLE));
+    if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
+        return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if !state.status.entries.is_empty() {
-        return Err(invalid_worktree(PRUNE_OPERATION, DIRTY_WORKTREE_NOT_REMOVABLE));
+    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
+        return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
 
     let mut options = WorktreePruneOptions::new();
-    options.valid(true).working_tree(true);
+    options.valid(true).working_tree(true).locked(force >= FORCE_OVERRIDE_LOCKED);
     worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
     Ok(state)
 }
@@ -418,9 +426,10 @@ pub fn set_worktree_lock(
 pub fn remove_worktree_with_branch(
     repo_path: &str,
     request: &WorktreeRemoveWithBranchRequest,
+    force: u8,
 ) -> Result<WorktreeState, Error> {
     let (state, blockers) =
-        inspect_worktree_removal(repo_path, request, REMOVE_WITH_BRANCH_OPERATION)?;
+        inspect_worktree_removal(repo_path, request, REMOVE_WITH_BRANCH_OPERATION, force)?;
     if !blockers.is_empty() {
         return Err(invalid_worktree(
             REMOVE_WITH_BRANCH_OPERATION,
@@ -428,7 +437,7 @@ pub fn remove_worktree_with_branch(
         ));
     }
 
-    let removed = remove_worktree(repo_path, &state.worktree.path)?;
+    let removed = remove_worktree(repo_path, &state.worktree.path, force)?;
     let delete_request =
         BranchDeleteRequest { branch_name: request.branch_name.clone(), force: false };
     delete_branch(repo_path, &delete_request).map_err(|err| {
@@ -446,7 +455,7 @@ pub fn preview_worktree_removal_with_branch(
     repo_path: &str,
     request: &WorktreeRemoveWithBranchRequest,
 ) -> Result<OperationConsequence, Error> {
-    let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION)?;
+    let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION, 0)?;
     let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
 
@@ -1021,6 +1030,7 @@ fn inspect_worktree_removal(
     repo_path: &str,
     request: &WorktreeRemoveWithBranchRequest,
     operation: &'static str,
+    force: u8,
 ) -> Result<(WorktreeState, Vec<ConsequenceBlocker>), Error> {
     validate_deletable_branch_name(&request.branch_name, operation)?;
     let repo = open_repository(repo_path)?;
@@ -1029,7 +1039,7 @@ fn inspect_worktree_removal(
         require_linked_worktree(&repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
     let state = worktree_state(&repo, &worktree)?;
     let branch = require_local_branch(&repo, &request.branch_name, operation)?;
-    let blockers = worktree_removal_blockers(&repo, &state, &branch, &request.branch_name)?;
+    let blockers = worktree_removal_blockers(&repo, &state, &branch, &request.branch_name, force)?;
 
     Ok((state, blockers))
 }
@@ -1039,16 +1049,17 @@ fn worktree_removal_blockers(
     state: &WorktreeState,
     branch: &Branch<'_>,
     branch_name: &str,
+    force: u8,
 ) -> Result<Vec<ConsequenceBlocker>, Error> {
     let mut blockers = Vec::new();
 
     if state.is_current {
         blockers.push(ConsequenceBlocker::WorktreeIsCurrent);
     }
-    if state.worktree.locked {
+    if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
         blockers.push(ConsequenceBlocker::WorktreeLocked);
     }
-    if !state.status.entries.is_empty() {
+    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     for record in worktree_records(repo)? {
@@ -1152,6 +1163,15 @@ fn lock_refused(worktree_path: &str, detail: &str) -> Error {
 
 fn invalid_worktree(operation: &'static str, reason: &str) -> Error {
     Error::Worktree { operation, detail: reason.to_string() }
+}
+
+fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
+    match err {
+        Error::Worktree { detail, .. } if detail == NO_MATCHING_WORKTREE => {
+            Error::WorktreeNotAWorkingTree { worktree_path: worktree_path.to_string() }
+        }
+        other => other,
+    }
 }
 
 fn worktree_err(operation: &'static str, detail: &str) -> Error {

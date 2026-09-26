@@ -5,6 +5,9 @@ use serde::Serialize;
 use specta::Type;
 
 const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
+const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
+    "the worktree has uncommitted changes and was not removed";
+const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +60,9 @@ pub enum IpcErrorCode {
     PatchPathRefused,
     PatchConflict,
     WorktreeLockRefused,
+    WorktreeRemoveDirty,
+    WorktreeNotAWorkingTree,
+    WorktreeRemoveLocked,
     RevertRefused,
     RevertConflict,
     RevertMainlineInvalid,
@@ -174,6 +180,9 @@ define_ipc_error_codes! {
     shared_errors::Error::PatchPathRefused { .. } => PatchPathRefused,
     shared_errors::Error::PatchConflict { .. } => PatchConflict,
     shared_errors::Error::WorktreeLockRefused { .. } => WorktreeLockRefused,
+    shared_errors::Error::WorktreeRemoveDirty { .. } => WorktreeRemoveDirty,
+    shared_errors::Error::WorktreeNotAWorkingTree { .. } => WorktreeNotAWorkingTree,
+    shared_errors::Error::WorktreeRemoveLocked { .. } => WorktreeRemoveLocked,
     shared_errors::Error::RevertRefused { .. } => RevertRefused,
     shared_errors::Error::RevertConflict { .. } => RevertConflict,
     shared_errors::Error::RevertMainlineInvalid { .. } => RevertMainlineInvalid,
@@ -241,6 +250,12 @@ impl From<&shared_errors::Error> for IpcError {
         }
         let message = match err {
             shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
+            shared_errors::Error::WorktreeRemoveDirty { .. } => {
+                WORKTREE_REMOVE_DIRTY_MESSAGE.to_owned()
+            }
+            shared_errors::Error::WorktreeRemoveLocked { .. } => {
+                WORKTREE_REMOVE_LOCKED_MESSAGE.to_owned()
+            }
             _ => err.to_string(),
         };
         let refusal = refusal::refusal(err);

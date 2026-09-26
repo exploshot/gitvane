@@ -94,12 +94,16 @@ pub enum MutationOperation {
     },
     RemoveWorktree {
         worktree_path: String,
+        #[serde(default)]
+        force: u8,
     },
     WorktreeLock {
         request: WorktreeLockRequest,
     },
     RemoveWorktreeWithBranch {
         request: WorktreeRemoveWithBranchRequest,
+        #[serde(default)]
+        force: u8,
     },
     PruneWorktrees {},
 
@@ -581,14 +585,15 @@ fn dispatch_mutation(
             &start_point,
         )
         .map(MutationResult::AddWorktreeFromStart),
-        MutationOperation::RemoveWorktree { worktree_path } => {
-            git_engine::remove_worktree(path, &worktree_path).map(MutationResult::RemoveWorktree)
+        MutationOperation::RemoveWorktree { worktree_path, force } => {
+            git_engine::remove_worktree(path, &worktree_path, force)
+                .map(MutationResult::RemoveWorktree)
         }
         MutationOperation::WorktreeLock { request } => {
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
         }
-        MutationOperation::RemoveWorktreeWithBranch { request } => {
-            git_engine::remove_worktree_with_branch(path, &request)
+        MutationOperation::RemoveWorktreeWithBranch { request, force } => {
+            git_engine::remove_worktree_with_branch(path, &request, force)
                 .map(MutationResult::RemoveWorktreeWithBranch)
         }
         MutationOperation::PruneWorktrees {} => {

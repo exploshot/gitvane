@@ -160,6 +160,13 @@ impl Target {
         }
     }
 
+    pub fn worktree_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => local.worktree_path_argument(value),
+            Self::Remote(_) => Ok(value.to_owned()),
+        }
+    }
+
     pub fn path_display(&self) -> Result<PathDisplay, Failure> {
         match self {
             Self::Remote(_) => Ok(PathDisplay::RootRelative),
@@ -332,6 +339,20 @@ impl Local {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
         })?;
         relative.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+        })
+    }
+
+    fn worktree_path_argument(&self, value: &str) -> Result<String, Failure> {
+        let supplied = Path::new(value);
+        let absolute = if supplied.is_absolute() {
+            supplied.to_path_buf()
+        } else {
+            self.invocation_directory.join(supplied)
+        };
+        let normalized = normalize_absolute_path(&absolute);
+        let canonical = canonicalize_argument_path(&normalized)?;
+        canonical.to_str().map(str::to_owned).ok_or_else(|| {
             Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
         })
     }

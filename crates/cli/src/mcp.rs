@@ -140,6 +140,11 @@ fn tool_schema(command: &clap::Command) -> Value {
             _ if numeric_arg(arg) => json!({"type": "integer"}),
             _ => json!({"type": "string"}),
         };
+        if field["type"] == "array" {
+            if let Some(range) = arg.get_num_args() {
+                field["minItems"] = json!(range.min_values());
+            }
+        }
         let possible: Vec<_> = arg
             .get_possible_values()
             .into_iter()
@@ -154,7 +159,35 @@ fn tool_schema(command: &clap::Command) -> Value {
         }
         properties.insert(name.to_owned(), field);
     }
-    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+    let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
+    let groups: Vec<_> = command
+        .get_groups()
+        .filter(|group| group.is_required_set())
+        .map(|group| {
+            let choices: Vec<_> =
+                group.get_args().map(|arg| json!({"required": [arg.as_str()]})).collect();
+            (choices, group.clone().is_multiple())
+        })
+        .filter(|(choices, _)| !choices.is_empty())
+        .collect();
+    if groups.len() == 1 {
+        for (choices, multiple) in groups {
+            let keyword = if multiple { "anyOf" } else { "oneOf" };
+            schema[keyword] = json!(choices);
+        }
+    } else if !groups.is_empty() {
+        schema["allOf"] = json!(groups
+            .into_iter()
+            .map(|(choices, multiple)| {
+                if multiple {
+                    json!({"anyOf": choices})
+                } else {
+                    json!({"oneOf": choices})
+                }
+            })
+            .collect::<Vec<_>>());
+    }
+    schema
 }
 
 fn numeric_arg(arg: &clap::Arg) -> bool {

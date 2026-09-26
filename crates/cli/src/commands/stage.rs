@@ -15,8 +15,9 @@ const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 
 #[derive(Debug, Args, PartialEq, Eq)]
+#[group(required = true, multiple = false)]
 pub struct PathsArgs {
-    #[arg(required_unless_present = "hunk", value_name = "PATH", help = PATH_HELP, value_parser = parse_text)]
+    #[arg(value_name = "PATH", help = PATH_HELP, value_parser = parse_text)]
     pub paths: Vec<String>,
     #[arg(long, value_name = "ID", help = HUNK_HELP, conflicts_with = "paths", value_parser = parse_text)]
     pub hunk: Option<String>,

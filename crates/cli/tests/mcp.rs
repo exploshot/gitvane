@@ -66,6 +66,87 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
     }
 }
 
+fn schema_accepts(schema: &Value, input: &Value) -> bool {
+    let Some(object) = input.as_object() else {
+        return false;
+    };
+    let required = schema["required"].as_array().unwrap();
+    if required.iter().any(|name| !object.contains_key(name.as_str().unwrap())) {
+        return false;
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(choices) = schema[keyword].as_array() {
+            let matches = choices
+                .iter()
+                .filter(|choice| {
+                    choice["required"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|name| object.contains_key(name.as_str().unwrap()))
+                })
+                .count();
+            if matches == 0 || (keyword == "oneOf" && matches != 1) {
+                return false;
+            }
+        }
+    }
+    object.iter().all(|(name, value)| {
+        let field = &schema["properties"][name];
+        if field.is_null() {
+            return false;
+        }
+        if let Some(items) = value.as_array() {
+            if let Some(minimum) = field["minItems"].as_u64() {
+                return items.len() as u64 >= minimum;
+            }
+        }
+        true
+    })
+}
+
+#[test]
+fn every_tool_schema_rejects_clap_rejected_missing_inputs() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 90, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let root = Cli::command();
+        let command = name
+            .split('.')
+            .fold(&root, |command, part| command.find_subcommand(part).unwrap())
+            .clone();
+        let empty = json!({});
+        let unknown = json!({"unknown_schema_field": true});
+        assert!(command
+            .clone()
+            .try_get_matches_from([command.get_name(), "--unknown_schema_field"])
+            .is_err());
+        assert!(!schema_accepts(&tool["inputSchema"], &unknown), "{name} accepts unknown input");
+        if command.clone().try_get_matches_from([command.get_name()]).is_err() {
+            assert!(!schema_accepts(&tool["inputSchema"], &empty), "{name} accepts empty input");
+        }
+    }
+}
+
+#[test]
+fn lease_take_schema_rejects_an_empty_command() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 91, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let lease = tools.iter().find(|tool| tool["name"] == "lease.take").unwrap();
+    let command =
+        Cli::command().find_subcommand("lease").unwrap().find_subcommand("take").unwrap().clone();
+    let no_command = json!({"owner": "agent", "task": "task", "command": []});
+    assert!(command.try_get_matches_from(["take", "--owner=agent", "--task=task", "--"]).is_err());
+    assert!(!schema_accepts(&lease["inputSchema"], &no_command));
+}
+
 #[test]
 fn initialize_and_list_match_the_clap_tree() {
     let fixture = common::repository();

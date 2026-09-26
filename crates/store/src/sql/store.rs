@@ -132,6 +132,20 @@ pub fn delete_local_pull_request_projection(
     )
 }
 
+pub fn delete_local_pull_request_projection_if_unchanged(
+    connection: &mut SqliteConnection,
+    projection: &LocalPullRequestProjectionRecord,
+) -> Result<bool> {
+    write_transaction(
+        connection,
+        DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
+        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
+        |connection| {
+            LocalPullRequestProjectionRepository::delete_if_unchanged(connection, projection)
+        },
+    )
+}
+
 pub fn replace_current_review_comparison(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

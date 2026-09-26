@@ -1250,6 +1250,67 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
     assert_eq!(shas, expected);
 }
 
+#[test]
+fn multi_lane_topo_cursor_resumes_after_the_emitted_tip_is_removed() {
+    const PAGE_LENGTH: u32 = 1;
+    const EXPECTED_COMMITS: usize = 5;
+    const EXPECTED_FRONTIER: usize = 2;
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let left_parent = fixture.commit(18, &[root], "left parent");
+    let right_parent = fixture.commit(17, &[root], "right parent");
+    let left = fixture.commit(20, &[left_parent], "left");
+    let right = fixture.commit(19, &[right_parent], "right");
+    fixture.tip("refs/heads/left", left);
+    fixture.tip("refs/heads/right", right);
+    let positive = vec![left.to_string(), right.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), true);
+    assert_eq!(expected.len(), EXPECTED_COMMITS);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, PAGE_LENGTH);
+    assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    remove_loose_commit(&fixture, left);
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        true,
+        Some(cursor),
+        PAGE_LENGTH,
+    );
+    assert_eq!(page_shas(&second), expected[1..2]);
+}
+
+#[test]
+fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
+    const TIP_COUNT: usize = 1025;
+    const EXPECTED_FRONTIER: usize = TIP_COUNT - 1;
+    let fixture = Fixture::new();
+    let positive = (0..TIP_COUNT)
+        .map(|index| {
+            let oid = fixture.commit(index as i64, &[], "independent");
+            fixture.tip(&format!("refs/heads/tip-{index}"), oid);
+            oid.to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), TIP_COUNT);
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), TIP_COUNT);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    assert_eq!(page_shas(&first), expected[..1]);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    remove_loose_commit(&fixture, Oid::from_str(&expected[0]).unwrap());
+    let second =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
+    assert_eq!(page_shas(&second), expected[1..2]);
+}
+
 fn collect_streamed(
     store: &GraphPageStore,
     fixture: &Fixture,

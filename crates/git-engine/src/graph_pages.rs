@@ -47,7 +47,7 @@ const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v8";
-const MAX_FRONTIER_COMMITS: usize = 1024;
+const MAX_FRONTIER_COMMITS: usize = MAX_SEED_TIPS;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
@@ -869,7 +869,6 @@ impl WalkState {
         }
         let resumable = self.consistent
             && !self.queue.is_empty()
-            && !(self.topo && self.queue.len() > 1)
             && self.queue.len() + seen.len() <= MAX_FRONTIER_COMMITS;
         resumable.then(|| WalkFrontier { queue: self.queue.oids(), seen, watermark: time })
     }
@@ -879,6 +878,7 @@ impl WalkState {
         stream: &mut GitLogStream,
         last: Oid,
         peek: Option<Oid>,
+        strict_next: bool,
         checkpoint: &mut F,
     ) -> Result<Option<WalkAdvance>, Error>
     where
@@ -910,6 +910,8 @@ impl WalkState {
                 }
             } else if Some(oid) == peek {
                 return Ok(Some(WalkAdvance::Reached(snapshot.take().flatten())));
+            } else if strict_next {
+                return Ok(Some(WalkAdvance::Diverged));
             }
         }
         Ok(None)
@@ -953,7 +955,8 @@ where
     let walk_filter = LogFilter { since: walk.filter.since.clone(), ..LogFilter::default() };
     let command = git_log_command(walk.repo, &options, origin.begin, walk.hidden, &walk_filter)?;
     let mut stream = GitLogStream::spawn(command)?;
-    match state.consume(&mut stream, last, peek, checkpoint) {
+    let strict_next = walk.filter.author.is_none() && walk.filter.until.is_none();
+    match state.consume(&mut stream, last, peek, strict_next, checkpoint) {
         Ok(Some(advance)) => {
             stream.stop()?;
             Ok(advance)

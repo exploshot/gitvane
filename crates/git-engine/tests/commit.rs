@@ -75,7 +75,7 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     assert_eq!(head.tree_id(), expected_tree);
     assert_eq!(head.parent_count(), 1);
     assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), parent);
-    assert_eq!(head.message().unwrap(), MESSAGE);
+    assert_eq!(head.message().unwrap().trim_end(), MESSAGE);
     assert_eq!(head.author().name().unwrap(), AUTHOR);
     assert_eq!(head.author().email().unwrap(), EMAIL);
     assert_eq!(head.author().when().seconds(), TIMESTAMP);
@@ -159,7 +159,7 @@ fn message_only_amend_preserves_tree_and_parent() {
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), previous_oid);
     assert_eq!(head.id().to_string(), amended.commit_oid);
-    assert_eq!(head.message().unwrap(), AMENDED_MESSAGE);
+    assert_eq!(head.message().unwrap().trim_end(), AMENDED_MESSAGE);
     assert_eq!(head.tree_id(), previous_tree);
     assert_eq!(head.parent_count(), 1);
     assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), previous_parent);
@@ -179,7 +179,7 @@ fn message_only_amend_preserves_root_topology() {
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), previous_oid);
     assert_eq!(head.id().to_string(), amended.commit_oid);
-    assert_eq!(head.message().unwrap(), AMENDED_MESSAGE);
+    assert_eq!(head.message().unwrap().trim_end(), AMENDED_MESSAGE);
     assert_eq!(head.tree_id(), previous_tree);
     assert_eq!(head.parent_count(), 0);
 }

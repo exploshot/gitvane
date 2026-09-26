@@ -1,16 +1,32 @@
 use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
+use std::process::{Command, Stdio};
 
+use crate::git_environment::scrub_repository_location;
 use crate::repository::{git_err, open_repository};
 
-const HEAD_REF: &str = "HEAD";
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
 const ACTIVE_OPERATION: &str = "repository has an active operation or unresolved conflicts";
 const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
+const GIT: &str = "git";
+const DIRECTORY_FLAG: &str = "-C";
+const COMMIT: &str = "commit";
+const AMEND: &str = "--amend";
+const MESSAGE_FLAG: &str = "-m";
+const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
+const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
+const COMMITTER_EMAIL_ENV: &str = "GIT_COMMITTER_EMAIL";
+const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
+const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
+const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
+const MAX_ERROR_CHARS: usize = 4096;
+const MINUTES_PER_HOUR: i32 = 60;
 
 pub fn get_commit_identity(repo_path: &str) -> Result<Option<CommitIdentity>, Error> {
     let repo = open_repository(repo_path)?;
@@ -47,7 +63,7 @@ fn write_commit(
     if request.message.trim().is_empty() || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
     }
-    let signature = validated_signature(&request.author)?;
+    validated_signature(&request.author)?;
     let repo = open_repository(repo_path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
     if repo.state() != RepositoryState::Clean || index.has_conflicts() {
@@ -58,33 +74,55 @@ fn write_commit(
         return Err(commit_error(UNBORN_AMEND));
     }
     let tree_oid = index.write_tree().map_err(|err| git_err("index_write_tree", err))?;
-    let tree = repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))?;
     let unchanged = match &head {
         Some(head) => head.tree_id() == tree_oid,
-        None => tree.is_empty(),
+        None => repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))?.is_empty(),
     };
     if unchanged && !amend {
         return Err(commit_error(EMPTY_INDEX));
     }
-    let oid = match (amend, head) {
-        (true, Some(head)) => head
-            .amend(
-                Some(HEAD_REF),
-                None,
-                Some(&signature),
-                None,
-                Some(&request.message),
-                Some(&tree),
-            )
-            .map_err(|err| git_err("amend_commit", err))?,
-        (true, None) => return Err(commit_error(UNBORN_AMEND)),
-        (false, head) => {
-            let parents: Vec<_> = head.iter().collect();
-            repo.commit(Some(HEAD_REF), &signature, &signature, &request.message, &tree, &parents)
-                .map_err(|err| git_err("create_commit", err))?
-        }
-    };
-    Ok(CommitOutcome { commit_oid: oid.to_string() })
+    let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
+    let date = git_date(&request.author);
+    let mut command = Command::new(GIT);
+    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT);
+    scrub_repository_location(&mut command);
+    command
+        .env(COMMITTER_NAME_ENV, &request.author.name)
+        .env(COMMITTER_EMAIL_ENV, &request.author.email)
+        .env(COMMITTER_DATE_ENV, &date)
+        .stdin(Stdio::null());
+    if amend {
+        command.arg(AMEND);
+    } else {
+        command
+            .env(AUTHOR_NAME_ENV, &request.author.name)
+            .env(AUTHOR_EMAIL_ENV, &request.author.email)
+            .env(AUTHOR_DATE_ENV, &date);
+    }
+    let output = command
+        .arg(MESSAGE_FLAG)
+        .arg(&request.message)
+        .output()
+        .map_err(|error| commit_error(&error.to_string()))?;
+    if !output.status.success() {
+        let detail: String =
+            String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+        return Err(commit_error(if detail.is_empty() { COMMIT_FAILED } else { &detail }));
+    }
+    let head = repo.head().map_err(|error| git_err("repo_head", error))?;
+    let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
+    Ok(CommitOutcome { commit_oid: commit.id().to_string() })
+}
+
+fn git_date(signature: &Signature) -> String {
+    let offset = signature.offset_minutes.abs();
+    let sign = if signature.offset_minutes < 0 { '-' } else { '+' };
+    format!(
+        "@{} {sign}{:02}{:02}",
+        signature.timestamp,
+        offset / MINUTES_PER_HOUR,
+        offset % MINUTES_PER_HOUR
+    )
 }
 
 fn head_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {

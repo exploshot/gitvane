@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use clap::Parser;
 use common::{gv_in, json_in, repository};

@@ -1,5 +1,4 @@
 // see NGG-369
-mod sql_support;
 
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;

@@ -1,4 +1,3 @@
-mod sql_support;
 
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;

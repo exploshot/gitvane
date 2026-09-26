@@ -1,6 +1,6 @@
 #![cfg(not(any(target_os = "macos", target_os = "windows")))]
 
-pub mod common;
+use crate::common;
 
 use common::bare_remote::{BareRemoteFixture, MAIN_REF, TRACKED_FILE};
 use git_engine::{CredentialRequest, CredentialSource, FetchRequest, GitCredential, PushRequest};

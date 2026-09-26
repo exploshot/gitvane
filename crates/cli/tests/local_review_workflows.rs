@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{assert_success, gv_in, json_in, repository};
 use serde_json::Value;

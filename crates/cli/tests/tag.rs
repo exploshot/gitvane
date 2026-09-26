@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{assert_failure, assert_success, json_in};
 #[cfg(unix)]

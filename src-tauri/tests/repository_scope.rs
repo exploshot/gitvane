@@ -20,7 +20,7 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
-mod common;
+use crate::common;
 
 async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
     run_repository_read(None, repo_path, operation, ReadServices::default(), None).await

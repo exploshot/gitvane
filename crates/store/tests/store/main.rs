@@ -1,0 +1,170 @@
+#[path = "../sql_support/mod.rs"]
+mod sql_support;
+#[path = "../account_registry.rs"]
+mod account_registry;
+#[path = "../advisory_lookup_queries.rs"]
+mod advisory_lookup_queries;
+#[path = "../advisory_store.rs"]
+mod advisory_store;
+#[path = "../authorized_repository.rs"]
+mod authorized_repository;
+#[path = "../cache_budget.rs"]
+mod cache_budget;
+#[path = "../cache_roles.rs"]
+mod cache_roles;
+#[path = "../commit_graph_cache.rs"]
+mod commit_graph_cache;
+#[path = "../commit_index.rs"]
+mod commit_index;
+#[path = "../commit_index_layout_migration.rs"]
+mod commit_index_layout_migration;
+#[path = "../commit_node_cache.rs"]
+mod commit_node_cache;
+#[path = "../durable_payload_limit.rs"]
+mod durable_payload_limit;
+#[path = "../durable_workspace.rs"]
+mod durable_workspace;
+#[path = "../issue_tracker.rs"]
+mod issue_tracker;
+#[path = "../job_sequence_ledger.rs"]
+mod job_sequence_ledger;
+#[path = "../migration_seam.rs"]
+mod migration_seam;
+#[path = "../pinned_range_allocation.rs"]
+mod pinned_range_allocation;
+#[path = "../provider_profiles.rs"]
+mod provider_profiles;
+#[path = "../recovery_retention.rs"]
+mod recovery_retention;
+#[path = "../redb_sqlite_durable_migration.rs"]
+mod redb_sqlite_durable_migration;
+#[path = "../remote_deployment_consent.rs"]
+mod remote_deployment_consent;
+#[path = "../repository_configuration.rs"]
+mod repository_configuration;
+#[path = "../sql_backup.rs"]
+mod sql_backup;
+#[path = "../sql_dropped_entity_change.rs"]
+mod sql_dropped_entity_change;
+#[path = "../sql_durable_concurrency.rs"]
+mod sql_durable_concurrency;
+#[path = "../sql_durable_list_overflow.rs"]
+mod sql_durable_list_overflow;
+#[path = "../sql_invariants.rs"]
+mod sql_invariants;
+#[path = "../sql_local_checks.rs"]
+mod sql_local_checks;
+#[path = "../sql_local_pull_request_projection.rs"]
+mod sql_local_pull_request_projection;
+#[path = "../sql_migration_dependency_insights.rs"]
+mod sql_migration_dependency_insights;
+#[path = "../sql_migration_dropped_entity_change.rs"]
+mod sql_migration_dropped_entity_change;
+#[path = "../sql_migration_local_checks.rs"]
+mod sql_migration_local_checks;
+#[path = "../sql_migration_login_case.rs"]
+mod sql_migration_login_case;
+#[path = "../sql_migration_page_cap.rs"]
+mod sql_migration_page_cap;
+#[path = "../sql_migration_provider_account_git_host.rs"]
+mod sql_migration_provider_account_git_host;
+#[path = "../sql_migration_provider_account_host_normalization.rs"]
+mod sql_migration_provider_account_host_normalization;
+#[path = "../sql_migration_provider_account_login.rs"]
+mod sql_migration_provider_account_login;
+#[path = "../sql_migration_provider_account_team.rs"]
+mod sql_migration_provider_account_team;
+#[path = "../sql_migration_provider_repository_full_path.rs"]
+mod sql_migration_provider_repository_full_path;
+#[path = "../sql_migration_provider_repository_full_path_case.rs"]
+mod sql_migration_provider_repository_full_path_case;
+#[path = "../sql_migration_pull_request_cache_revision.rs"]
+mod sql_migration_pull_request_cache_revision;
+#[path = "../sql_migration_pull_request_inbox.rs"]
+mod sql_migration_pull_request_inbox;
+#[path = "../sql_migration_pull_request_reviewer.rs"]
+mod sql_migration_pull_request_reviewer;
+#[path = "../sql_migration_pull_request_sync_failure_cause.rs"]
+mod sql_migration_pull_request_sync_failure_cause;
+#[path = "../sql_migration_repository_provider_link.rs"]
+mod sql_migration_repository_provider_link;
+#[path = "../sql_migration_review_analysis.rs"]
+mod sql_migration_review_analysis;
+#[path = "../sql_migration_review_analysis_v2.rs"]
+mod sql_migration_review_analysis_v2;
+#[path = "../sql_migration_review_marks.rs"]
+mod sql_migration_review_marks;
+#[path = "../sql_migration_stack_binding_source_repository.rs"]
+mod sql_migration_stack_binding_source_repository;
+#[path = "../sql_migration_stack_frozen_branches.rs"]
+mod sql_migration_stack_frozen_branches;
+#[path = "../sql_migration_stack_operation_collapse.rs"]
+mod sql_migration_stack_operation_collapse;
+#[path = "../sql_migration_stack_operation_restore_edge.rs"]
+mod sql_migration_stack_operation_restore_edge;
+#[path = "../sql_migration_stack_persistence.rs"]
+mod sql_migration_stack_persistence;
+#[path = "../sql_migration_stack_recorded_resolution.rs"]
+mod sql_migration_stack_recorded_resolution;
+#[path = "../sql_migration_stack_step_dispatch_states.rs"]
+mod sql_migration_stack_step_dispatch_states;
+#[path = "../sql_migration_stack_step_resolution.rs"]
+mod sql_migration_stack_step_resolution;
+#[path = "../sql_migration_stack_step_structural_resolution.rs"]
+mod sql_migration_stack_step_structural_resolution;
+#[path = "../sql_migration_stack_submission_actions.rs"]
+mod sql_migration_stack_submission_actions;
+#[path = "../sql_migrations.rs"]
+mod sql_migrations;
+#[path = "../sql_peer_migrations.rs"]
+mod sql_peer_migrations;
+#[path = "../sql_permissions.rs"]
+mod sql_permissions;
+#[path = "../sql_pr_inbox_filters.rs"]
+mod sql_pr_inbox_filters;
+#[path = "../sql_pr_query_account_scope.rs"]
+mod sql_pr_query_account_scope;
+#[path = "../sql_provider_repository_keys.rs"]
+mod sql_provider_repository_keys;
+#[path = "../sql_pull_request_cache.rs"]
+mod sql_pull_request_cache;
+#[path = "../sql_pull_request_inbox.rs"]
+mod sql_pull_request_inbox;
+#[path = "../sql_pull_request_reviewer.rs"]
+mod sql_pull_request_reviewer;
+#[path = "../sql_pull_request_sync.rs"]
+mod sql_pull_request_sync;
+#[path = "../sql_pull_request_team_review.rs"]
+mod sql_pull_request_team_review;
+#[path = "../sql_review_analysis.rs"]
+mod sql_review_analysis;
+#[path = "../sql_review_draft_lifecycle.rs"]
+mod sql_review_draft_lifecycle;
+#[path = "../sql_review_draft_recovery.rs"]
+mod sql_review_draft_recovery;
+#[path = "../sql_review_marks.rs"]
+mod sql_review_marks;
+#[path = "../sql_roundtrip.rs"]
+mod sql_roundtrip;
+#[path = "../sql_saved_pr_view_scope.rs"]
+mod sql_saved_pr_view_scope;
+#[path = "../sql_saved_view_filter.rs"]
+mod sql_saved_view_filter;
+#[path = "../sql_schema.rs"]
+mod sql_schema;
+#[path = "../sql_schema_conformance.rs"]
+mod sql_schema_conformance;
+#[path = "../sql_stack_operation_repository.rs"]
+mod sql_stack_operation_repository;
+#[path = "../sql_stack_repository.rs"]
+mod sql_stack_repository;
+#[path = "../sql_stack_resolution.rs"]
+mod sql_stack_resolution;
+#[path = "../sql_stack_restack_completion.rs"]
+mod sql_stack_restack_completion;
+#[path = "../sql_types.rs"]
+mod sql_types;
+#[path = "../sql_worker.rs"]
+mod sql_worker;
+#[path = "../worktree_view_state.rs"]
+mod worktree_view_state;

@@ -1,0 +1,90 @@
+#[path = "../account_registry.rs"]
+mod account_registry;
+#[path = "../agent_lease_advisory.rs"]
+mod agent_lease_advisory;
+#[path = "../branch_integration_contract.rs"]
+mod branch_integration_contract;
+#[path = "../branch_integration_settings.rs"]
+mod branch_integration_settings;
+#[path = "../daemon_artifact.rs"]
+mod daemon_artifact;
+#[path = "../daemon_bootstrap.rs"]
+mod daemon_bootstrap;
+#[path = "../daemon_probe.rs"]
+mod daemon_probe;
+#[path = "../dependency_insights.rs"]
+mod dependency_insights;
+#[path = "../diff_target_wire.rs"]
+mod diff_target_wire;
+#[path = "../enum_field_wire.rs"]
+mod enum_field_wire;
+#[path = "../issue_tracker_contract.rs"]
+mod issue_tracker_contract;
+#[path = "../local_review.rs"]
+mod local_review;
+#[path = "../local_review_threads.rs"]
+mod local_review_threads;
+#[path = "../ngg_109_contract.rs"]
+mod ngg_109_contract;
+#[path = "../phase_two_contract.rs"]
+mod phase_two_contract;
+#[path = "../pr_query.rs"]
+mod pr_query;
+#[path = "../provider_dtos.rs"]
+mod provider_dtos;
+#[path = "../pull_contract.rs"]
+mod pull_contract;
+#[path = "../pull_request_inbox.rs"]
+mod pull_request_inbox;
+#[path = "../pull_request_ipc.rs"]
+mod pull_request_ipc;
+#[path = "../remote_clone.rs"]
+mod remote_clone;
+#[path = "../remote_connect.rs"]
+mod remote_connect;
+#[path = "../remote_consent_artifacts.rs"]
+mod remote_consent_artifacts;
+#[path = "../remote_events.rs"]
+mod remote_events;
+#[path = "../remote_host_credential.rs"]
+mod remote_host_credential;
+#[path = "../remote_leases.rs"]
+mod remote_leases;
+#[path = "../remote_path.rs"]
+mod remote_path;
+#[path = "../remote_protocol.rs"]
+mod remote_protocol;
+#[path = "../remote_protocol_version.rs"]
+mod remote_protocol_version;
+#[path = "../remote_validated_string_structure.rs"]
+mod remote_validated_string_structure;
+#[path = "../remote_workers.rs"]
+mod remote_workers;
+#[path = "../repository_configuration.rs"]
+mod repository_configuration;
+#[path = "../repository_endpoint.rs"]
+mod repository_endpoint;
+#[path = "../repository_identity.rs"]
+mod repository_identity;
+#[path = "../repository_provider_link.rs"]
+mod repository_provider_link;
+#[path = "../review_analysis.rs"]
+mod review_analysis;
+#[path = "../review_marks.rs"]
+mod review_marks;
+#[path = "../review_order_settings.rs"]
+mod review_order_settings;
+#[path = "../review_repository.rs"]
+mod review_repository;
+#[path = "../review_validation_helpers.rs"]
+mod review_validation_helpers;
+#[path = "../stack_contract.rs"]
+mod stack_contract;
+#[path = "../stack_resolution_tier_contract.rs"]
+mod stack_resolution_tier_contract;
+#[path = "../stack_submission_contract.rs"]
+mod stack_submission_contract;
+#[path = "../team_membership.rs"]
+mod team_membership;
+#[path = "../unused_validation_helpers.rs"]
+mod unused_validation_helpers;

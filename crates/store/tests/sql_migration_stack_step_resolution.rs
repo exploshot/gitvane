@@ -1,5 +1,4 @@
 // see NGG-403
-mod sql_support;
 
 use diesel::prelude::*;
 use store::{StackOperationStateRecord, StoredStackResolutionTier, StoredStackStepState};

@@ -73,7 +73,7 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
-const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
+const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -101,7 +101,7 @@ const SHIM_TESTS = 'tools/shims/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/tests/sql_permissions.rs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'docs/remote-host-transport.md', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/cargo_test_targets.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/tests/sql_permissions.rs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'docs/remote-host-transport.md', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']

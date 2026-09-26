@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 struct RegisteredCommand {

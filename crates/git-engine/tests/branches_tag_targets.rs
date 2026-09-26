@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::{commit_all, scratch_repo_path, test_signature, write_file};
 use git2::{ObjectType, Oid, Repository};

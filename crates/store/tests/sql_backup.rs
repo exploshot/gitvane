@@ -1,4 +1,3 @@
-mod sql_support;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;

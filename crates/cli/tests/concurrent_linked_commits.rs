@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{repository, AUTHOR, EMAIL};
 use std::fs;

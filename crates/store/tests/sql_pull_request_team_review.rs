@@ -1,5 +1,4 @@
 // see NGG-359
-mod sql_support;
 
 use shared_types::{PrQuery, ViewerTeam, ViewerTeams};
 use store::{

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use clap::CommandFactory;
 use common::gv;

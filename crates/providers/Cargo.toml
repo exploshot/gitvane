@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "providers"
 version.workspace = true
 edition.workspace = true
@@ -33,3 +34,7 @@ openssl = { workspace = true }
 syn = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "providers_integration"
+path = "tests/providers/main.rs"

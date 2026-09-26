@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::run_repository_mutation;
 use shared_types::{CheckoutOutcome, CheckoutRequest};

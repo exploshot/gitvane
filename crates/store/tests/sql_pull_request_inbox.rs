@@ -1,5 +1,4 @@
 // see NGG-329
-mod sql_support;
 
 use diesel::prelude::*;
 use shared_types::{PrInboxFilter, PrQuery, PR_INBOX_LIST_LIMIT};

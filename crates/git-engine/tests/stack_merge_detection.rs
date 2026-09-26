@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use common::{scratch_repo_path, test_signature};
 use git2::{Commit, Oid, Repository, Signature, Tree};

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};

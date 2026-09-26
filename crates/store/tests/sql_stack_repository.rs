@@ -1,5 +1,4 @@
 // see NGG-369
-mod sql_support;
 
 use shared_errors::{Error, StackRejection};
 use store::{

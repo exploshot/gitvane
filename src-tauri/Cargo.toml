@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "ngg"
 default-run = "ngg"
 version.workspace = true
@@ -62,6 +63,5 @@ git2 = { workspace = true, features = ["vendored-libgit2"] }
 rusqlite = { workspace = true }
 
 [[test]]
-name = "mcp_authentication"
-path = "../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"
-required-features = ["mcp-bridge"]
+name = "ngg_integration"
+path = "tests/ngg/main.rs"

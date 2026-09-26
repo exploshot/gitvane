@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{gv_in, repository};
 use std::process::Command;

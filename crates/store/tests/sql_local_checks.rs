@@ -1,4 +1,3 @@
-mod sql_support;
 
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,

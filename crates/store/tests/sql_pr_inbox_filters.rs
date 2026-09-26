@@ -1,5 +1,4 @@
 // see NGG-329
-mod sql_support;
 
 use diesel::prelude::*;
 use shared_errors::{Error, SavedPrViewRejection};

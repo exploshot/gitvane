@@ -18,7 +18,7 @@ use git_engine::{fetch_remote, CredentialRequest, CredentialSource, GitCredentia
 use shared_errors::{Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
-pub mod common;
+use crate::common;
 
 use common::bare_remote::{
     BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_REF, TRACKED_FILE,

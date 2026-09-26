@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};

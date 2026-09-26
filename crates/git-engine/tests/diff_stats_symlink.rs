@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-pub mod common;
+use crate::common;
 
 use std::cell::Cell;
 use std::os::unix::fs::symlink;

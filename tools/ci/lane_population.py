@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SNAPSHOT = 'tools/ci/cargo_snapshot.py'
+SNAPSHOT = 'tools/ci/cargo_test_targets.py'
 HEADERS = 'headers'
 GATED = 'gated'
 LIB_SELECTOR = '--lib'

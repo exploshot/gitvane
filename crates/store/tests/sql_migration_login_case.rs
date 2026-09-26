@@ -1,4 +1,4 @@
-mod sql_support;
+use crate::sql_support;
 
 use diesel::prelude::*;
 

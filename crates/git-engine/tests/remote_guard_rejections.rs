@@ -1,7 +1,4 @@
-#[path = "../src/credentials.rs"]
-pub mod credentials;
-#[path = "../src/ref_prefixes.rs"]
-mod ref_prefixes;
+use crate::ref_prefixes;
 #[path = "../src/remote_guard.rs"]
 pub mod remote_guard;
 

@@ -1,4 +1,3 @@
-mod sql_support;
 
 use diesel_migrations::MigrationHarness;
 use rusqlite::params;

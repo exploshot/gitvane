@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+import subprocess
+import sys
+from pathlib import Path
+
+
+SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
+PACKAGES = {
+    'git-engine': ('crates/git-engine', 'git-engine', 'git_engine_integration'),
+    'store': ('crates/store', 'store', 'store_integration'),
+    'ngg': ('src-tauri', 'ngg', 'ngg_integration'),
+    'providers': ('crates/providers', 'providers', 'providers_integration'),
+    'shared-types': ('crates/shared-types', 'shared-types', 'shared_types_integration'),
+    'workspace-runtime': ('crates/workspace-runtime', 'workspace-runtime', 'workspace_runtime_integration'),
+    'gitvane-cli': ('crates/cli', 'cli', 'gitvane_cli_integration'),
+}
+
+
+def selected_targets(arguments):
+    package = None
+    selected = []
+    before = []
+    after = []
+    separator = False
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if separator:
+            after.append(argument)
+        elif argument == '--':
+            separator = True
+        elif argument in ('-p', '--package', '--test'):
+            index += 1
+            if index >= len(arguments):
+                raise ValueError(f'{argument} requires a value')
+            value = arguments[index]
+            if argument == '--test':
+                selected.append(value)
+            else:
+                if package is not None and package != value:
+                    return None
+                package = value
+                before.extend((argument, value))
+        elif argument == '--lib':
+            selected.append('--lib')
+        else:
+            before.append(argument)
+        index += 1
+    if package not in PACKAGES or not selected:
+        return None
+    return package, before, selected, after
+
+
+def module_exists(package, module):
+    root, directory, _ = PACKAGES[package]
+    source = Path(root) / 'tests' / directory / 'main.rs'
+    declaration = f'#[path = "../{module}.rs"]\nmod {module};'
+    if declaration not in source.read_text():
+        raise ValueError(f'{package}: selected test module {module} is absent from {source}')
+
+
+def commands(arguments):
+    if not arguments or arguments[0] != 'test':
+        return [arguments]
+    selection = selected_targets(arguments[1:])
+    if selection is None:
+        return [arguments]
+    package, before, selected, after = selection
+    _, _, consolidated = PACKAGES[package]
+    positional = None
+    if before and not before[-1].startswith('-'):
+        preceding = before[-2] if len(before) > 1 else None
+        if preceding not in ('-p', '--package', '--features', '--target', '--profile',
+                             '--bin', '--bench', '--example', '--manifest-path',
+                             '--message-format', '--jobs', '-j', '--color'):
+            positional = before.pop()
+    commands = []
+    for target in selected:
+        if target == '--lib':
+            commands.append(['test', *before, '--lib',
+                             *([positional] if positional else []),
+                             *(['--', *after] if after else [])])
+        elif target == consolidated:
+            commands.append(['test', *before, '--test', target,
+                             *([positional] if positional else []),
+                             *(['--', *after] if after else [])])
+        else:
+            if not (package == 'ngg' and target == 'mcp_authentication'):
+                module_exists(package, target)
+            filters = list(after)
+            if positional is not None:
+                before_filter = f'{target}::{positional}'
+            else:
+                before_filter = None
+            if before_filter is None and filters and not filters[0].startswith('-'):
+                filters[0] = f'{target}::{filters[0]}'
+            elif before_filter is None:
+                filters.insert(0, f'{target}::')
+            commands.append(['test', *before, '--test', consolidated,
+                             *([before_filter] if before_filter else []), '--', *filters])
+    return commands
+
+
+def main(arguments):
+    failures = 0
+    for command in commands(arguments):
+        status = subprocess.call([sys.executable, str(SNAPSHOT), *command])
+        if status != 0:
+            failures += 1
+            if '--no-fail-fast' not in arguments:
+                return status
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as error:
+        print(f'cargo test targets: {error}', file=sys.stderr)
+        sys.exit(1)

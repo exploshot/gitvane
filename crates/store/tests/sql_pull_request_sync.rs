@@ -1,5 +1,4 @@
 // see NGG-226
-mod sql_support;
 
 use std::collections::HashMap;
 

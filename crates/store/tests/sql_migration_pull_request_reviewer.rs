@@ -1,5 +1,4 @@
 // see NGG-339
-mod sql_support;
 
 use diesel::prelude::*;
 

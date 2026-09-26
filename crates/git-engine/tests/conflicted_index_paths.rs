@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 #[allow(dead_code)]
 #[path = "../src/conflicts/index_paths.rs"]

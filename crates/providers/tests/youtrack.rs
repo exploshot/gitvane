@@ -1,7 +1,6 @@
 use providers::contract::auth::{ApiToken, REDACTED};
 use providers::youtrack::{
-    parse_issue_preview, parse_requested_issue_preview, YOUTRACK_MAX_QUERY_BYTES,
-    YOUTRACK_MAX_SEARCH_RESULTS,
+    parse_issue_preview, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS,
 };
 use serde_json::{json, Value};
 use shared_errors::Error;
@@ -37,18 +36,6 @@ fn parses_and_normalizes_an_assigned_issue() {
 fn parses_an_unassigned_issue_without_error() {
     let dto = parse_issue_preview(&issue(None)).expect("unassigned issue parses");
     assert_eq!(dto.assignee, None);
-}
-
-#[test]
-fn requested_preview_rejects_a_different_valid_issue_id() {
-    let value = issue(None);
-    assert!(matches!(
-        parse_requested_issue_preview("NGG-239", &value),
-        Err(Error::Validation { .. })
-    ));
-    let preview =
-        parse_requested_issue_preview("NGG-238", &value).expect("matching requested issue parses");
-    assert_eq!(preview.id, "NGG-238");
 }
 
 #[test]

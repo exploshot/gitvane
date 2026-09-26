@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
+use reqwest::{
+    header::AUTHORIZATION, redirect::Policy, Certificate, Client, Response, StatusCode, Url,
+};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::IssuePreviewDto;
@@ -37,14 +39,6 @@ static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT)
 
 fn failure(detail: &str) -> Error {
     Error::Provider { provider: PROVIDER.into(), detail: detail.into() }
-}
-
-fn origin_host() -> Result<String> {
-    let host = reqwest::Url::parse(YOUTRACK_ORIGIN)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .ok_or_else(|| failure(CONNECTION_FAILED))?;
-    Ok(host)
 }
 
 pub trait YoutrackCredentialStore: Send + Sync {
@@ -86,25 +80,45 @@ impl YoutrackCredentialStore for OsYoutrackCredentialStore {
 pub struct IssueClient {
     token: ApiToken,
     client: Client,
+    origin: Url,
 }
 
 impl IssueClient {
     pub fn new(token: ApiToken) -> Result<Self> {
-        let client = Client::builder()
+        let origin = Url::parse(YOUTRACK_ORIGIN).map_err(|_| failure(CONNECTION_FAILED))?;
+        Self::with_origin(token, origin, None)
+    }
+
+    pub fn with_origin(
+        token: ApiToken,
+        origin: Url,
+        certificate: Option<Certificate>,
+    ) -> Result<Self> {
+        if origin.scheme() != "https"
+            || origin.host_str().is_none()
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err(failure(CONNECTION_FAILED));
+        }
+        let mut builder = Client::builder()
             .redirect(Policy::none())
-            .timeout(Duration::from_secs(TIMEOUT_SECONDS))
-            .build()
-            .map_err(|_| failure(CONNECTION_FAILED))?;
-        Ok(Self { token, client })
+            .timeout(Duration::from_secs(TIMEOUT_SECONDS));
+        if let Some(certificate) = certificate {
+            builder = builder.add_root_certificate(certificate);
+        }
+        let client = builder.build().map_err(|_| failure(CONNECTION_FAILED))?;
+        Ok(Self { token, client, origin })
     }
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {
         valid_issue_id(issue_id)?;
         let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
-        let response = self
-            .get(&format!("{YOUTRACK_ORIGIN}/api/issues/{issue_id}"), &[("fields", ISSUE_FIELDS)])
-            .await?;
-        let value = read_json(response).await?;
+        let response =
+            self.get(&format!("api/issues/{issue_id}"), &[("fields", ISSUE_FIELDS)]).await?;
+        let value = read_json(response, &self.origin).await?;
         parse_requested_issue_preview(issue_id, &value)
     }
 
@@ -114,16 +128,17 @@ impl IssueClient {
         let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
         let response = self
             .get(
-                &format!("{YOUTRACK_ORIGIN}/api/issues"),
+                "api/issues",
                 &[("query", query), ("fields", ISSUE_FIELDS), ("$top", &top.to_string())],
             )
             .await?;
-        let value = read_json(response).await?;
+        let value = read_json(response, &self.origin).await?;
         wire::root_list(&value, "issues")?.iter().map(parse_issue_preview).collect()
     }
 
     async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<Response> {
         let header_value = self.token.bearer_header_value()?;
+        let url = self.origin.join(url).map_err(|_| failure(CONNECTION_FAILED))?;
         self.client
             .get(url)
             .header(AUTHORIZATION, header_value)
@@ -134,12 +149,13 @@ impl IssueClient {
     }
 }
 
-async fn read_json(mut response: Response) -> Result<Value> {
+async fn read_json(mut response: Response, origin: &Url) -> Result<Value> {
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(failure(ISSUE_NOT_FOUND)),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            return Err(Error::Authentication { host: origin_host()?, username: None });
+            let host = origin.host_str().ok_or_else(|| failure(CONNECTION_FAILED))?;
+            return Err(Error::Authentication { host: host.to_owned(), username: None });
         }
         _ => return Err(failure(CONNECTION_FAILED)),
     }

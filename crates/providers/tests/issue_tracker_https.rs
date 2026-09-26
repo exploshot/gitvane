@@ -13,6 +13,7 @@ use providers::issue_tracker::{
     TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots, ValidatedTrackerConnection,
     ISSUE_PAGE_SIZE,
 };
+use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
@@ -242,6 +243,38 @@ async fn actual_client_sends_bound_bearer_query_and_parses_https_issue() {
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_FIELDS);
+}
+
+#[tokio::test]
+async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
+    let payload = json!({
+        "idReadable": "NGG-238",
+        "summary": "Preview",
+        "resolved": null,
+        "customFields": [
+            {"name": "State", "value": {"name": "Open"}},
+            {"name": "Priority", "value": {"name": "Major"}}
+        ]
+    });
+    let mut matching = payload.clone();
+    matching["idReadable"] = json!("NGG-239");
+    let server = Server::new(vec![Reply::json(200, payload), Reply::json(200, matching)]);
+    let certificate = reqwest::Certificate::from_pem(&tls().certificate).unwrap();
+    let origin =
+        reqwest::Url::parse(&format!("https://localhost:{}/", server.address.port())).unwrap();
+    let token = ApiToken::new(TOKEN).unwrap();
+    let client = YoutrackIssueClient::with_origin(token, origin, Some(certificate)).unwrap();
+
+    assert!(matches!(client.issue_preview("NGG-239").await, Err(Error::Validation { .. })));
+    let preview = client.issue_preview("NGG-239").await.unwrap();
+    assert_eq!(preview.id, "NGG-239");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 2);
+    assert_request(
+        &requests[0],
+        "/api/issues/NGG-239",
+        "idReadable,summary,resolved,customFields(name,value(name,login))",
+    );
 }
 
 #[tokio::test]

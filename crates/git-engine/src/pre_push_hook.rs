@@ -20,6 +20,7 @@ const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
+const OP_INSPECT: &str = "inspect_pre_push_hook";
 pub(crate) const FAILED: &str = "configured pre-push hook refused or could not run";
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
@@ -41,21 +42,34 @@ pub(crate) fn run(
     #[cfg(unix)]
     match rustix::fs::access(&hook, Access::EXEC_OK) {
         Ok(()) => {}
+        Err(Errno::ACCESS) => return ignored_hook(repo, &hook),
+        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(None),
         Err(error) => {
-            if error == Errno::ACCESS {
-                return ignored_hook(repo, &hook);
-            }
-            return Ok(None);
+            return Err(Error::Repo {
+                operation: OP_INSPECT,
+                path: Some(hook),
+                detail: error.to_string(),
+            });
         }
     }
     #[cfg(not(unix))]
     match fs::metadata(&hook) {
         Ok(_) => {}
-        Err(error) => {
-            if error.kind() == ErrorKind::PermissionDenied {
-                return ignored_hook(repo, &hook);
-            }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            return ignored_hook(repo, &hook);
+        }
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ENOTDIR) =>
+        {
             return Ok(None);
+        }
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: OP_INSPECT,
+                path: Some(hook),
+                detail: error.to_string(),
+            });
         }
     }
     let directory = match repo.workdir() {

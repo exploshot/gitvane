@@ -201,18 +201,21 @@ fn non_executable_hook_allows_push() {
 
 #[cfg(unix)]
 #[test]
-fn symlink_loop_hook_allows_push_without_warning() {
+fn symlink_loop_hook_inspection_refuses_push() {
     use std::os::unix::fs::symlink;
 
     let fixture = fixture_with_topic(true, CODE_FILE);
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
     fs::remove_file(&hook).unwrap();
     symlink(&hook, &hook).unwrap();
     assert_eq!(fs::read_link(&hook).unwrap(), hook);
-    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
-    assert!(outcome.warnings.is_empty());
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+    let error = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials)
+        .expect_err("hook inspection must refuse the update");
+    assert!(
+        matches!(error, Error::Repo { operation: "inspect_pre_push_hook", path: Some(path), detail } if path == hook && !detail.is_empty())
+    );
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
 #[cfg(unix)]

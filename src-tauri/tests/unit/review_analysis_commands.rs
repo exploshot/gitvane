@@ -38,7 +38,7 @@ use store::{
 };
 
 use crate::ipc::dispatch::{
-    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
 
@@ -293,7 +293,7 @@ async fn link_admitted_repository(
 ) -> FixtureRepositoryGrant {
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
-    grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
     let common = git_engine::repository_identity(canonical.to_str().unwrap()).unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),

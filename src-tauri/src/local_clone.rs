@@ -180,7 +180,7 @@ fn grant_cloned_repository(
         identity.as_str(),
         canonical_text,
     )?;
-    crate::ipc::dispatch::grant_repository_identity(
+    crate::ipc::dispatch::grant_repository_to_scope(
         identity,
         &canonical,
         crate::ipc::dispatch::GrantSource::UserDialog,

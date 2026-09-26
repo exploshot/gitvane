@@ -54,7 +54,7 @@ fn enroll(path: &Path) -> String {
     initialize();
     let identity = repository_identity_from_directory(path).unwrap();
     let text = identity.as_str().to_owned();
-    grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, path, GrantSource::UserDialog).unwrap();
     text
 }
 fn repository(root: &Path, name: &str) -> PathBuf {

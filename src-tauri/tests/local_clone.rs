@@ -264,7 +264,7 @@ fn a_destination_inside_a_granted_checkout_is_rejected_before_any_subprocess_spa
     git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
-    ngg::ipc::dispatch::grant_repository_identity(
+    ngg::ipc::dispatch::grant_repository_to_scope(
         identity,
         &checkout,
         ngg::ipc::dispatch::GrantSource::UserDialog,
@@ -291,7 +291,7 @@ fn a_destination_reached_only_through_a_symlink_into_a_granted_checkout_is_rejec
     git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
-    ngg::ipc::dispatch::grant_repository_identity(
+    ngg::ipc::dispatch::grant_repository_to_scope(
         identity,
         &checkout,
         ngg::ipc::dispatch::GrantSource::UserDialog,
@@ -328,7 +328,7 @@ fn a_destination_that_is_the_parent_of_a_granted_checkout_is_rejected() {
     git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
-    ngg::ipc::dispatch::grant_repository_identity(
+    ngg::ipc::dispatch::grant_repository_to_scope(
         identity,
         &checkout,
         ngg::ipc::dispatch::GrantSource::UserDialog,

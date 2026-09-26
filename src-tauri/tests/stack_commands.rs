@@ -291,7 +291,7 @@ fn build_join_stack(path: &Path) -> Stack {
 fn enroll(path: &Path) {
     common::initialize_desktop_workers();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(path).unwrap();
-    ngg::ipc::dispatch::grant_repository_identity(
+    ngg::ipc::dispatch::grant_repository_to_scope(
         identity,
         path,
         ngg::ipc::dispatch::GrantSource::UserDialog,

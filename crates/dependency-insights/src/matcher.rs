@@ -165,6 +165,7 @@ fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<boo
     if let Some(start) = &introduced {
         if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
             || last.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
+            || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
         {
             return Err(invalid(INVALID_RANGE));
         }

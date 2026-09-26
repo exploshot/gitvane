@@ -391,7 +391,7 @@ fn expected_refs(point: CrashPoint) -> usize {
 }
 
 fn refs_after_start(point: CrashPoint) -> usize {
-    if point.keeps_refs() {
+    if point == CrashPoint::RegistrationWithoutSequencer {
         RECOVERY_REF_SUFFIXES.len()
     } else {
         0
@@ -469,7 +469,7 @@ fn rebase_start_finishes_every_completion_crash_point() {
 }
 
 #[test]
-fn rebase_start_preserves_the_recovery_refs_of_a_tombstoned_session() {
+fn rebase_start_removes_the_recovery_refs_of_a_tombstoned_session() {
     let fixture = Fixture::new();
     let stale = simulate_crash(&fixture, CrashPoint::Tombstoned);
     let files = journal_files(&fixture);
@@ -478,7 +478,7 @@ fn rebase_start_preserves_the_recovery_refs_of_a_tombstoned_session() {
     let stale_refs = stale_recovery_refs(&fixture.repository, &stale);
     assert_eq!(stale_refs.len(), RECOVERY_REF_SUFFIXES.len());
     fixture.pause();
-    assert_eq!(stale_recovery_refs(&fixture.repository, &stale), stale_refs);
+    assert!(stale_recovery_refs(&fixture.repository, &stale).is_empty());
     assert!(!files[0].exists());
     assert!(!Path::new(&stale.sequencer_path).exists());
     assert!(git_engine::cleanup_rebase_session(fixture.path(), stale).is_err());

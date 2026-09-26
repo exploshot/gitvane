@@ -130,17 +130,15 @@ fn assert_complete(fixture: &Fixture, execution: &RebaseExecution, contents: &st
     let population = repository.index().unwrap().len();
     assert!(population > 0);
     assert!(repository.statuses(None).unwrap().is_empty());
+    let branches =
+        repository.references_glob("refs/heads/*").unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert!(!branches.is_empty());
     let refs = repository
         .references_glob("refs/ngg/rebase/*/*")
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert!(!refs.is_empty());
-    assert_eq!(refs.len(), 2);
-    assert!(refs.iter().any(|reference| reference.target() == Some(head.id())));
-    assert!(refs.iter().any(
-        |reference| reference.target() == Some(Oid::from_str(&fixture.plan.head_oid).unwrap())
-    ));
+    assert!(refs.is_empty());
     let branch = repository.head().unwrap();
     let log = repository.reflog(branch.name().unwrap()).unwrap();
     assert!(!log.is_empty());
@@ -148,7 +146,7 @@ fn assert_complete(fixture: &Fixture, execution: &RebaseExecution, contents: &st
 }
 
 #[test]
-fn completed_rebase_updates_branch_index_worktree_and_recovery_refs() {
+fn completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
     plan.steps.last_mut().unwrap().action = RebaseAction::Drop;

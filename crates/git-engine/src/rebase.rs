@@ -944,6 +944,7 @@ fn complete_recovery_registration(source: &Repository, path: &Path) -> Result<()
 }
 
 fn finish_completed_session(source: &Repository, path: &Path) -> Result<(), Error> {
+    remove_recovery_refs(source, path)?;
     remove_sequencer_directory(path)?;
     let directory = recovery_directory(source)?;
     remove_journal_entry(&directory, &directory.join(completed_registration_name(path)?))

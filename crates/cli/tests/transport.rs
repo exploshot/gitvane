@@ -220,11 +220,12 @@ fn add_remote(repo: &git2::Repository, name: &str, bare_path: &Path) {
 }
 
 fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> git2::Oid {
-    let mut builder = bare.treebuilder(None).unwrap();
+    let parent_commit = bare.find_commit(parent).unwrap();
+    let parent_tree = parent_commit.tree().unwrap();
+    let mut builder = bare.treebuilder(Some(&parent_tree)).unwrap();
     let blob = bare.blob(b"advanced\n").unwrap();
     builder.insert("advance.txt", blob, 0o100644).unwrap();
     let tree = bare.find_tree(builder.write().unwrap()).unwrap();
-    let parent_commit = bare.find_commit(parent).unwrap();
     let signature = git2::Signature::now("Remote fixture", "remote@example.invalid").unwrap();
     bare.commit(
         Some(&format!("refs/heads/{branch}")),
@@ -470,6 +471,72 @@ fn pull_fast_forwards_the_current_branch() {
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert_eq!(repo.head().unwrap().target(), Some(advanced));
+}
+
+#[test]
+fn clean_pull_rebase_matches_git_refs_and_exit_status() {
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "pull-clean-rebase.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-git");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    stock.find_reference("refs/remotes/origin/HEAD").unwrap().delete().unwrap();
+    for (repository, path) in [(&gv.repo, &gv.path), (&stock, &stock_path)] {
+        let mut config = repository.config().unwrap();
+        config.set_str("user.name", common::AUTHOR).unwrap();
+        config.set_str("user.email", common::EMAIL).unwrap();
+        drop(config);
+        std::fs::write(path.join(common::TRACKED), "local change\n").unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(common::TRACKED)).unwrap();
+        index.write().unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = repository.head().unwrap().peel_to_commit().unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        repository
+            .commit(Some("HEAD"), &signature, &signature, "local change", &tree, &[&parent])
+            .unwrap();
+    }
+
+    commit_in_bare(&bare, &branch, gv.head);
+    let stock_output = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["pull", "--rebase"])
+        .output()
+        .unwrap();
+    let gv_output = common::gv_in(&gv.path, ["pull", "--policy", "rebase"]);
+    assert!(stock_output.status.success(), "{}", String::from_utf8_lossy(&stock_output.stderr));
+    assert_eq!(gv_output.status.code(), stock_output.status.code());
+    let stock_refs = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .unwrap();
+    let gv_refs = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&gv.path)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .unwrap();
+    assert!(stock_refs.status.success());
+    assert!(gv_refs.status.success());
+    assert!(!stock_refs.stdout.is_empty());
+    assert_eq!(gv_refs.stdout, stock_refs.stdout);
+    let recovery_refs = gv
+        .repo
+        .references_glob("refs/ngg/rebase/*/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(recovery_refs.is_empty());
 }
 
 #[test]

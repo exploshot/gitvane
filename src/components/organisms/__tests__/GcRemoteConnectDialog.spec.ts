@@ -141,6 +141,23 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
   })
 
+  it('shows platform and artifact guidance for an unsupportedHost connect failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw capability detail', remoteConnect: { schemaVersion: 1, code: 'unsupportedHost', phase: 'capability', exitCode: null } },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-connect.error"]').text()
+    expect(error).toBe(REMOTE_CONNECT_FAILURE_COPY.unsupportedHost)
+    expect(error).toContain('arm64 macOS')
+    expect(error).toContain('matching remote daemon')
+    expect(error).not.toContain('only to 64-bit Linux')
+  })
+
   // see NGG-62: marc reported no visual feedback while connecting - the
   // submit control must go busy in flight and clear on every outcome.
   it('marks the submit control busy while connecting and clears it on success', async () => {

@@ -387,9 +387,15 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             return Ok(());
         }
         let validation = self.backend.validate();
-        self.close_record(true)?;
-        flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
-        validation
+        let close = self.close_record(true);
+        let release = match close {
+            Ok(()) => flock(&self.lock, FlockOperation::Unlock).map_err(io),
+            Err(error) => Err(error),
+        };
+        match validation {
+            Ok(()) => release,
+            Err(error) => Err(error),
+        }
     }
 }
 impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {

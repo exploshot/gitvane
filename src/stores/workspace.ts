@@ -174,6 +174,20 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
   },
   actions: {
+    rebindRemoteEndpoint(previous: string, next: string): TabId[] {
+      if (this.tabs.some(tab => tab.kind === REPOSITORY_TAB_KIND && tab.repoPath === next)) return []
+      const rebound: TabId[] = []
+      for (const tab of this.tabs) {
+        if (tab.kind !== REPOSITORY_TAB_KIND || tab.repoPath !== previous) continue
+        tab.repoPath = next
+        tab.label = repositoryTabLabel(next)
+        const draft = this.commitDrafts[tab.id]
+        if (draft?.repoPath === previous) draft.repoPath = next
+        rebound.push(tab.id)
+      }
+      if (this.commitRevealRequest?.repoPath === previous) this.commitRevealRequest.repoPath = next
+      return rebound
+    },
     tabFor(id: TabId): WorkspaceTab | null {
       return this.tabs.find((tab) => tab.id === id) ?? null
     },

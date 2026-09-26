@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
 const UNKNOWN_LEASE_OWNER: &str = "unknown";
@@ -68,6 +67,20 @@ impl LeaseMutationAdmission {
                 advisory_directory,
             }))
             .map_err(|error| map_lease_error(&registered, error))
+    }
+
+    pub fn acquire_worker_lease(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        owner: &str,
+        task: &str,
+    ) -> Result<RepositoryLocalLeasePermit, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        backend
+            .try_acquire(repository_lease_request(&admission, owner, task)?)
+            .map_err(|error| map_lease_error(&admission, error))
     }
 }
 struct PinnedAuthority {
@@ -258,8 +271,7 @@ pub(crate) fn repository_lease_request(
     task: &str,
 ) -> Result<RepositoryLeaseAcquire, Error> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| Error::Validation { reason: LEASE_IDENTITY_UNAVAILABLE.to_owned() })?;
+    getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
     let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let lease_id =
         LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
@@ -308,11 +320,11 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             Error::RepositoryLeaseMalformedControlRecord { reason }
         }
         LeaseError::NotFound => Error::RepositoryLeaseNotFound,
-        error @ (LeaseError::ForeignOwner
-        | LeaseError::Capacity
-        | LeaseError::InvalidInput
-        | LeaseError::InvalidClock
-        | LeaseError::GenerationExhausted
-        | LeaseError::RandomUnavailable) => Error::Validation { reason: error.to_string() },
+        LeaseError::ForeignOwner => Error::RepositoryLeaseForeignOwner,
+        LeaseError::Capacity => Error::RepositoryLeaseCapacity,
+        LeaseError::InvalidInput => Error::RepositoryLeaseInvalidInput,
+        LeaseError::InvalidClock => Error::RepositoryLeaseInvalidClock,
+        LeaseError::GenerationExhausted => Error::RepositoryLeaseGenerationExhausted,
+        LeaseError::RandomUnavailable => Error::RepositoryLeaseRandomUnavailable,
     }
 }

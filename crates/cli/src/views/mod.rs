@@ -4,6 +4,7 @@ mod commit;
 mod conflicts;
 mod diff;
 mod graph;
+mod history;
 mod lease;
 mod log;
 mod merge;
@@ -33,6 +34,10 @@ pub use diff::{
     hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
 };
 pub use graph::render as graph;
+pub use history::{
+    finalized as history_finalized, purges as history_purges, report as history_report,
+    undone as history_undone,
+};
 pub use lease::render as leases;
 pub use log::render as log;
 pub use merge::render as merge;

@@ -7,7 +7,7 @@ use crate::{
 use serde::{de::DeserializeOwned, Serialize};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
-use shared_types::remote_consent::RemoteDeploymentTarget;
+use shared_types::remote_consent::{RemoteDeploymentTarget, MAX_REMOTE_CONSENT_ARTIFACTS};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcOperation, REMOTE_PROTOCOL_VERSION,
 };
@@ -16,7 +16,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
-const MAX_ARTIFACTS: usize = 2;
 const NONCE_BYTES: usize = 16;
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(360);
 const TUNNEL_START: Duration = Duration::from_secs(30);
@@ -25,7 +24,6 @@ const CLIENT_GRACE: Duration = Duration::from_secs(5);
 const CLEANUP_OBSERVATION: Duration = Duration::from_secs(45);
 type Result<T> = std::result::Result<T, Error>;
 
-/// Backend-resolved SSH trust and verified artifacts; never deserialize renderer paths.
 pub struct SshConnectConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
@@ -245,7 +243,7 @@ where
     Ok(OwnedRemoteConnection { parts: Some(parts), catalog, runtime: Handle::current() })
 }
 fn validate_artifacts(artifacts: &[Arc<VerifiedDaemonArtifact>]) -> Result<()> {
-    if artifacts.is_empty() || artifacts.len() > MAX_ARTIFACTS {
+    if artifacts.is_empty() || artifacts.len() > MAX_REMOTE_CONSENT_ARTIFACTS {
         return Err(Error::InvalidIntent { field: "artifacts" });
     }
     for (index, artifact) in artifacts.iter().enumerate() {

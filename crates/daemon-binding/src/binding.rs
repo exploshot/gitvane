@@ -34,7 +34,7 @@ use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -199,6 +199,7 @@ struct Forwarder {
     output: WorkerOutputReceiver,
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
+    repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
 }
 
 struct FrameStream {
@@ -285,7 +286,7 @@ pub struct DaemonReadBinding {
     scheduler: GitScheduler,
     services: ReadServices,
     leases: Arc<LeaseService>,
-    worker_repository_leases: Arc<Mutex<BTreeMap<std::path::PathBuf, Weak<RepositoryLeaseHold>>>>,
+    worker_repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
     sessions: Arc<Mutex<BTreeMap<RemoteSessionId, Arc<Session>>>>,
     lifecycle: Arc<Lifecycle>,
     watches: Option<DaemonWatchHub>,
@@ -914,6 +915,7 @@ impl DaemonReadBinding {
             output,
             activation,
             _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
+            repository_leases: Arc::clone(&self.worker_repository_leases),
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
@@ -987,6 +989,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         mut output,
         activation,
         _registration,
+        repository_leases,
     } = forwarder;
     let sink = bound.session.worker_output.clone();
     if activation.await.is_err() {
@@ -1034,28 +1037,19 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
-    let retired = match leases.snapshot() {
-        Ok(snapshot)
-            if snapshot
-                .iter()
-                .any(|entry| entry.common.as_path() == bound.admission().common()) =>
-        {
-            Ok(())
-        }
-        Ok(_) => retire_broken_repository_lease(
-            scope,
-            bound.admission(),
-            &repository_lease.view().lease_id,
-        ),
-        Err(error) => Err(worker_error(WorkerError::Lease(error))),
-    };
-    let failed = worker_completion_failed(terminal.as_ref(), &waited) || retired.is_err();
-    drop(repository_lease);
+    let released = finish_worker_repository_lease(
+        &repository_leases,
+        repository_lease,
+        &leases,
+        &scope,
+        &bound,
+    );
+    let failed = worker_completion_failed(terminal.as_ref(), &waited) || released.is_err();
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
     }
-    if let Err(error) = retired {
-        eprintln!("remote worker lease retirement: {error}");
+    if let Err(error) = released {
+        eprintln!("remote worker repository lease completion: {error}");
     }
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
@@ -1068,6 +1062,56 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         },
         (None, _) => receipt.complete(true),
         _ => receipt.complete(false),
+    }
+}
+
+fn finish_worker_repository_lease(
+    repository_leases: &Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>,
+    repository_lease: Arc<RepositoryLeaseHold>,
+    leases: &LeaseService,
+    scope: &Arc<RepositoryScope>,
+    bound: &BoundRepository,
+) -> Result<()> {
+    let mut active = lock(repository_leases)?;
+    if Arc::strong_count(&repository_lease) != 1 {
+        drop(repository_lease);
+        return Ok(());
+    }
+    active.remove(bound.grant.admission.common());
+    let admission = bound.admission();
+    let completion = (|| -> Result<bool> {
+        let snapshot =
+            leases.snapshot().map_err(|error| worker_error(WorkerError::Lease(error)))?;
+        if snapshot.iter().any(|entry| entry.common.as_path() == admission.common()) {
+            return Ok(false);
+        }
+        let broken = inspect_repository_lease(Arc::clone(scope), Arc::clone(&admission))?
+            .is_some_and(|view| {
+                view.lease_id == repository_lease.view().lease_id
+                    && view.state == RepositoryLeaseState::Broken
+            });
+        if broken {
+            retire_broken_repository_lease(
+                Arc::clone(scope),
+                admission,
+                &repository_lease.view().lease_id,
+            )?;
+        }
+        Ok(broken)
+    })();
+    match completion {
+        Ok(true) => {
+            drop(repository_lease);
+            Ok(())
+        }
+        Ok(false) => {
+            let hold = Arc::try_unwrap(repository_lease).map_err(|_| refusal(WORKER_FAILED))?;
+            hold.release()
+        }
+        Err(error) => {
+            drop(repository_lease);
+            Err(error)
+        }
     }
 }
 

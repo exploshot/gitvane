@@ -67,6 +67,7 @@ impl TransportResult {
         into_pull_branch => Pull: PullOutcome,
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
         into_push_branch => Push: PushOutcome,
+        into_push_refspec => PushRefspec: PushOutcome,
     );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
         matches!(

@@ -19,6 +19,7 @@ mod git_environment;
 mod graph_layout;
 mod graph_pages;
 mod history_edit;
+pub mod history_purge;
 mod incremental_graph_layout;
 mod local_check_worktree;
 mod local_pull_request;

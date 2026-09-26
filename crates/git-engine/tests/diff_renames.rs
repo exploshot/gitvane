@@ -514,3 +514,28 @@ fn selected_rename_reports_similarity_failure_instead_of_showing_an_addition() {
         Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
     ));
 }
+
+#[test]
+fn selected_rename_reports_missing_similarity_object() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    let missing = repo.index().unwrap().get_path(Path::new(OLD_PATH), 0).unwrap().id;
+    rename(&repo, temp.path());
+    let new = commit(&repo, Some(old));
+    let object_id = missing.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let result = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
+    ));
+}

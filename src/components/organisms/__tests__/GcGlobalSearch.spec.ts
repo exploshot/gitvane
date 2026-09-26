@@ -9,6 +9,7 @@ import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -43,6 +44,17 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 }
 
 describe('GcGlobalSearch', () => {
+  it('opens the history purge wizard from a matching command search', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo' })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('remove from history')
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(results).toHaveLength(1)
+    await results[0]!.trigger('click')
+    expect(useHistoryPurgeStore().repoPath).toBe('/repo')
+  })
+
   it('shows escaped bidi controls in recent repository results and opens the original path', async () => {
     const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
     const path = `/qa/${controls.join('')}evil`

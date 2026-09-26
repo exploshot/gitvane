@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
-import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
@@ -69,7 +69,7 @@ async function onApprove(): Promise<void> {
       <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
 
       <div v-else-if="prepareError !== null" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
-        <p>{{ copy.prepareFailedPrefix }}{{ prepareError.message }}</p>
+        <p>{{ copy.prepareFailedPrefix }}{{ remoteConsentPrepareErrorMessage(prepareError) }}</p>
         <GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton>
       </div>
 

@@ -39,7 +39,8 @@ pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, Ss
 mod ssh_staging;
 pub use ssh_staging::{
     append_error, decode_host_capabilities, decode_stage, deliver_staged, discover_ssh_host,
-    stage_daemon, SshHostCapabilities, SshStagingConfig, StagedDaemon,
+    discover_ssh_host_for_consent, stage_daemon, SshHostCapabilities, SshStagingConfig,
+    StagedDaemon,
 };
 
 mod ssh_bootstrap;

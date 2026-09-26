@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
-import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
+import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
@@ -32,6 +32,8 @@ import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
@@ -71,6 +73,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
+const historyPurge = useHistoryPurgeStore()
 const refreshErrorId = useId()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
@@ -233,6 +236,9 @@ const diffContextKey = computed(() => JSON.stringify([repoPath.value,
 const comparisonLabel = computed(() => inspectionPath.value !== null
   ? `${visibleRepositoryText(inspectionRow.value?.worktree.branchName ?? inspectionPath.value)} · ${DIFF_COPY[inspectionComparison.value]}`
   : selectedSha.value !== null ? `${selectedSha.value} · ${copy.history}` : DIFF_COPY[diffTarget.value.kind])
+const comparisonTarget = computed(() => inspectionPath.value !== null ? null
+  : selectedSha.value === null ? diffTarget.value
+    : repository.selectedCommit === undefined ? null : commitDiffTarget(repository.selectedCommit))
 const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
 const fileQuery = ref('')
 const workingComparison = computed<WorkingComparison>(() => inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex')
@@ -802,6 +808,7 @@ watch(tab, async value => {
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
@@ -811,7 +818,7 @@ watch(tab, async value => {
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>

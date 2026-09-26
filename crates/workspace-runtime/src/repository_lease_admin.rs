@@ -4,7 +4,7 @@ use crate::repository_leases::{
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
-    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
+    PublicationPermit, RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
     RepositoryLeasePermit, RepositoryLeaseStatus,
 };
 use serde::Serialize;
@@ -40,6 +40,12 @@ pub struct RepositoryLeaseHold {
 impl RepositoryLeaseHold {
     pub fn view(&self) -> &RepositoryLeaseView {
         &self.view
+    }
+
+    pub fn checkpoint(&self) -> Result<(), Error> {
+        let publication =
+            self.permit.enter_publication().map_err(|error| map_lease_error(&self.admission, error))?;
+        publication.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
     }
 
     pub fn handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {

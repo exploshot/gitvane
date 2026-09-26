@@ -506,6 +506,13 @@ pub fn find_repository_provider_link_by_provider_repository(
     )
 }
 
+pub fn find_repository_provider_link_by_local_repository(
+    connection: &mut SqliteConnection,
+    local_repository_id: &RecordId,
+) -> Result<Option<RepositoryProviderLinkRecord>> {
+    RepositoryProviderLinkRepository::find_by_local_repository(connection, local_repository_id)
+}
+
 pub fn persist_repository_provider_link(
     connection: &mut SqliteConnection,
     repository: &RepositoryRecord,

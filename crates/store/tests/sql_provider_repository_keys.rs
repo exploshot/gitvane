@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 use store::{ProviderRepositoryRecord, RecordId, PROVIDER_REPOSITORY_LIST_LIMIT};
 

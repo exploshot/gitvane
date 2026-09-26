@@ -1,4 +1,3 @@
-
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_NAME_BYTES,

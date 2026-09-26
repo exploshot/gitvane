@@ -1,8 +1,3 @@
-#[path = "../common/mod.rs"]
-mod common;
-#[cfg(feature = "mcp-bridge")]
-#[path = "../../../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"]
-mod mcp_authentication;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
 #[path = "../blocking_ipc.rs"]
@@ -23,6 +18,8 @@ mod checkout;
 mod commit_identity;
 #[path = "../commit_outcome_binding_contract.rs"]
 mod commit_outcome_binding_contract;
+#[path = "../common/mod.rs"]
+mod common;
 #[path = "../context_menu_commands.rs"]
 mod context_menu_commands;
 #[path = "../core_commands.rs"]
@@ -79,6 +76,9 @@ mod local_merge_projection;
 mod local_review_thread_projection;
 #[path = "../local_review_threads_ipc.rs"]
 mod local_review_threads_ipc;
+#[cfg(feature = "mcp-bridge")]
+#[path = "../../../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"]
+mod mcp_authentication;
 #[path = "../provider_restoration.rs"]
 mod provider_restoration;
 #[path = "../provider_token_kind.rs"]

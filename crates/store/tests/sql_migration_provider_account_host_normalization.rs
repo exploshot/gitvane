@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 use shared_errors::Error;
 use store::{

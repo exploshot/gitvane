@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 
 use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};

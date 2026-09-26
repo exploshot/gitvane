@@ -1,5 +1,3 @@
-#[path = "../sql_support/mod.rs"]
-mod sql_support;
 #[path = "../account_registry.rs"]
 mod account_registry;
 #[path = "../advisory_lookup_queries.rs"]
@@ -162,6 +160,8 @@ mod sql_stack_repository;
 mod sql_stack_resolution;
 #[path = "../sql_stack_restack_completion.rs"]
 mod sql_stack_restack_completion;
+#[path = "../sql_support/mod.rs"]
+mod sql_support;
 #[path = "../sql_types.rs"]
 mod sql_types;
 #[path = "../sql_worker.rs"]

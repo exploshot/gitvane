@@ -1,5 +1,3 @@
-#[path = "../common/mod.rs"]
-mod common;
 #[path = "../branch.rs"]
 mod branch;
 #[path = "../checkout.rs"]
@@ -10,6 +8,8 @@ mod cli;
 mod commit;
 #[path = "../commit_git_parity.rs"]
 mod commit_git_parity;
+#[path = "../common/mod.rs"]
+mod common;
 #[path = "../concurrent_linked_commits.rs"]
 mod concurrent_linked_commits;
 #[path = "../conflicts.rs"]

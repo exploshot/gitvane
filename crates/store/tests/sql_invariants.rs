@@ -1,4 +1,3 @@
-
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;

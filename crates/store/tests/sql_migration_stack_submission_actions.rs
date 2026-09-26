@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{

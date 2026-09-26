@@ -1,4 +1,3 @@
-
 use diesel::migration::MigrationSource;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;

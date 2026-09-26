@@ -1,4 +1,3 @@
-
 use store::{AnchorState, ReviewDraftState, ReviewDraftVerdict};
 
 use crate::sql_support::{

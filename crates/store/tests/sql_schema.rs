@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 use store::sql_schema::{
     advisory_corpus_pointer, conditional_request_validator, dependency_analysis_provenance,

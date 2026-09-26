@@ -1,4 +1,3 @@
-
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::{read_pull_request_cache, PullRequestSyncScope, MIGRATIONS};

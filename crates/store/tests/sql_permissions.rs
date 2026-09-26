@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-
 use std::path::Path;
 
 use shared_errors::Error;

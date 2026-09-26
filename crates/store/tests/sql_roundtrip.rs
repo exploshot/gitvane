@@ -1,4 +1,3 @@
-
 use store::{ReviewDraftState, StoredProviderKind};
 
 use crate::sql_support::{

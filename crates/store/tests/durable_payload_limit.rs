@@ -1,4 +1,3 @@
-
 use diesel_migrations::MigrationHarness;
 use rusqlite::params;
 use shared_types::{WorkspaceSession, WorkspaceTab};

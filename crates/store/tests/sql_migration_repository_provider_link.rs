@@ -1,4 +1,3 @@
-
 use store::{RecordId, RepositoryProviderLinkOutcome};
 
 use crate::sql_support::{

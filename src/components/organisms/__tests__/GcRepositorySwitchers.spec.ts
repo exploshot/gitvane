@@ -125,6 +125,39 @@ describe('GcRepositorySwitchers', () => {
     expect(document.querySelector('.repository-switch-menu')).toBeNull()
   })
 
+  it('keeps the panel mounted when focus moves into a dialog opened on top of it', async () => {
+    const { wrapper } = mountSwitchers()
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    const input = popup().querySelector('input')!
+    expect(document.activeElement).toBe(input)
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.tabIndex = -1
+    document.body.appendChild(dialog)
+    dialog.focus()
+    dialog.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.repository-switch-menu')).not.toBeNull()
+    expect(input.isConnected).toBe(true)
+    document.body.removeChild(dialog)
+  })
+
+  it('leaves the panel open and focused when a dialog on top already handled Escape', async () => {
+    const { wrapper } = mountSwitchers()
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    const input = popup().querySelector('input')!
+    expect(document.activeElement).toBe(input)
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.addEventListener('keydown', event => event.preventDefault())
+    document.body.appendChild(dialog)
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.querySelector('.repository-switch-menu')).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    document.body.removeChild(dialog)
+  })
+
   it('offers the folder picker and preserves state on cancellation', async () => {
     const { wrapper, store } = mountSwitchers()
     const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: null })

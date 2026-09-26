@@ -1,6 +1,6 @@
 use std::process::{Command, Output, Stdio};
 
-use git2::{Commit, ErrorCode, Oid, Repository, Tag};
+use git2::{ErrorCode, Object, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
@@ -100,7 +100,7 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
     }
     let repo = open_repository(repo_path)?;
     let target_oid = validated_oid(&request.target_oid)?;
-    let target_commit =
+    let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
 
     match &request.annotation {
@@ -110,17 +110,17 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
                     repo_path,
                     &repo,
                     &request.tag_name,
-                    &target_commit,
+                    &target_object,
                     None,
                 );
             }
             let oid = repo
-                .tag_lightweight(&request.tag_name, target_commit.as_object(), false)
+                .tag_lightweight(&request.tag_name, &target_object, false)
                 .map_err(|err| tag_create_error(&request.tag_name, err))?;
             Ok(TagCreateOutcome {
                 tag_name: request.tag_name.clone(),
                 tag_oid: oid.to_string(),
-                target_oid: target_commit.id().to_string(),
+                target_oid: target_object.id().to_string(),
                 annotated: false,
             })
         }
@@ -131,18 +131,18 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
                     repo_path,
                     &repo,
                     &request.tag_name,
-                    &target_commit,
+                    &target_object,
                     Some(message),
                 );
             }
             let tagger = repository_tag_signature(&repo)?;
             let oid = repo
-                .tag(&request.tag_name, target_commit.as_object(), &tagger, message, false)
+                .tag(&request.tag_name, &target_object, &tagger, message, false)
                 .map_err(|err| tag_create_error(&request.tag_name, err))?;
             Ok(TagCreateOutcome {
                 tag_name: request.tag_name.clone(),
                 tag_oid: oid.to_string(),
-                target_oid: target_commit.id().to_string(),
+                target_oid: target_object.id().to_string(),
                 annotated: true,
             })
         }
@@ -175,7 +175,7 @@ fn create_signed_tag(
     repo_path: &str,
     repo: &Repository,
     tag_name: &str,
-    target_commit: &Commit<'_>,
+    target_object: &Object<'_>,
     message: Option<&str>,
 ) -> Result<TagCreateOutcome, Error> {
     ensure_tag_absent(repo, tag_name)?;
@@ -186,7 +186,7 @@ fn create_signed_tag(
     }
     let output = command
         .args([GIT_END_OPTIONS, tag_name])
-        .arg(target_commit.id().to_string())
+        .arg(target_object.id().to_string())
         .output()
         .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
     if !output.status.success() {
@@ -203,7 +203,7 @@ fn create_signed_tag(
     Ok(TagCreateOutcome {
         tag_name: tag_name.to_string(),
         tag_oid: oid.to_string(),
-        target_oid: target_commit.id().to_string(),
+        target_oid: target_object.id().to_string(),
         annotated: true,
     })
 }
@@ -231,13 +231,8 @@ fn resolve_tag_target<'repo>(
     tag_name: &str,
     target_oid_text: &str,
     target_oid: Oid,
-) -> Result<Commit<'repo>, Error> {
-    let object = repo.find_object(target_oid, None).map_err(|err| Error::TagTargetInvalid {
-        tag_name: tag_name.to_string(),
-        target_oid: target_oid_text.to_string(),
-        detail: err.message().to_string(),
-    })?;
-    object.peel_to_commit().map_err(|err| Error::TagTargetInvalid {
+) -> Result<Object<'repo>, Error> {
+    repo.find_object(target_oid, None).map_err(|err| Error::TagTargetInvalid {
         tag_name: tag_name.to_string(),
         target_oid: target_oid_text.to_string(),
         detail: err.message().to_string(),

@@ -1471,16 +1471,76 @@ fn read_matching_graph_parents(
         };
         unique_matches.insert(*oid, unique);
     }
-    let mut uncertain_roots = Vec::new();
-    for root in roots.iter().filter(|root| uncertain.contains(root)) {
+    let uncertain_ids =
+        roots.iter().filter(|root| uncertain.contains(root)).copied().collect::<Vec<_>>();
+    let mask_words = uncertain_ids.len().div_ceil(usize::BITS as usize);
+    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
+    let mut root_cutoffs = vec![HashSet::<Oid>::new(); uncertain_ids.len()];
+    for (index, root) in uncertain_ids.iter().enumerate() {
+        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
+        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+    }
+    for (index, oid) in record_order.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(mask) = root_masks.remove(oid) else {
+            continue;
+        };
+        let (parents, matched) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        if *matched {
+            continue;
+        }
+        for parent in parents {
+            let dominated = unique_matches.get(parent).copied().flatten();
+            let mut inherited = vec![0; mask_words];
+            for (word_index, word) in mask.iter().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    let root_index = word_index * usize::BITS as usize + bit;
+                    let dominated_by_root = dominated.is_some_and(|candidate| {
+                        selected.get(&uncertain_ids[root_index]).copied().flatten().is_some_and(
+                            |winner| {
+                                winner != candidate
+                                    && graph_record_reaches(
+                                        winner,
+                                        candidate,
+                                        &records,
+                                        &mut relations,
+                                        &mut relation_visits,
+                                    ) == Some(true)
+                            },
+                        )
+                    });
+                    if dominated_by_root || resolved.get(parent) == Some(&None) {
+                        root_cutoffs[root_index].insert(*parent);
+                    } else {
+                        inherited[word_index] |= 1 << bit;
+                    }
+                    bits &= bits - 1;
+                }
+            }
+            match resolved.get(parent) {
+                Some(None) => {}
+                Some(Some(_)) => {
+                    let parent_mask =
+                        root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                    for (target, source) in parent_mask.iter_mut().zip(&inherited) {
+                        *target |= source;
+                    }
+                }
+                None => return Err(invalid("filtered graph ancestry record is absent")),
+            }
+        }
+    }
+    let mut uncertain_roots = Vec::with_capacity(uncertain_ids.len());
+    for (root, cutoffs) in uncertain_ids.iter().zip(root_cutoffs) {
         let (parents, _) =
             records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
-        let mut cutoffs = Vec::new();
+        let mut cutoffs = cutoffs.into_iter().collect::<Vec<_>>();
         for parent in parents {
-            if resolved.get(parent) == Some(&None) {
-                cutoffs.push(*parent);
-                continue;
-            }
             let Some(Some(candidate)) = unique_matches.get(parent) else {
                 continue;
             };
@@ -1497,7 +1557,9 @@ fn read_matching_graph_parents(
                             ) == Some(true)
                     })
             }) {
-                cutoffs.push(*parent);
+                if !cutoffs.contains(parent) {
+                    cutoffs.push(*parent);
+                }
             }
         }
         uncertain_roots.push((*root, cutoffs));

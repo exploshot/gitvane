@@ -24,6 +24,8 @@ use tempfile::TempDir;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
@@ -398,6 +400,30 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     assert_eq!(listed[0].lease_id, sleeper.as_str());
     assert_ne!(listed[0].lease_id, fast.as_str());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, RELEASE, "task-shared", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let desktop_leases =
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let refused = gate.acquire(Arc::clone(&admission));
+    assert!(matches!(
+        refused,
+        Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+            if owner.contains("worker") && task_id == "task-shared"
+    ));
+    std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
+    let guard = gate.acquire(admission)?;
+    guard.release()?;
     daemon.disconnect_and_drain().await
 }
 

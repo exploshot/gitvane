@@ -22,10 +22,10 @@ mod commit_nodes;
 mod db;
 mod durable;
 mod error;
-mod job_sequence_ledger;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
+mod job_sequence_ledger;
 mod provider_profiles;
 mod recovery;
 mod redb_sqlite_migration;
@@ -139,6 +139,7 @@ pub use sql::{
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_pull_request, find_pull_request_by_provider_repository_and_number,
     find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, finish_pull_request_inbox_sweep,
     get_local_pull_request_projection, get_pr_inbox_last_used_filter, get_review_analysis,

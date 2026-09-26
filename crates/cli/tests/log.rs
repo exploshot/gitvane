@@ -3,7 +3,7 @@ mod common;
 use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
 use gitvane_cli::{GlobalArgs, Target};
 use shared_types::GraphPageRequest;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::process::Command;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -13,6 +13,15 @@ const CONFIGURED_ABBREV: i32 = 12;
 const AMBIGUOUS_ABBREV: i32 = 4;
 const SIDE_DATE: &str = "1704067200 +0000";
 const MAIN_DATE: &str = "1711929600 +0000";
+const LANE_EPOCH: i64 = 1_830_297_600;
+const LANE_DAY: i64 = 86_400;
+const LANE_HOUR: i64 = 3_600;
+const LANE_PAGE_LIMIT: &str = "2";
+const LANE_COMMITS: usize = 8;
+const MIN_LANE_PAGES: usize = 3;
+const LANE_FEATURE: &str = "feature";
+const LANE_HIDDEN: &str = "^old";
+const LANE_UNTIL: &str = "--until=2028-01-05";
 
 #[test]
 fn log_does_not_clone_the_branch_collection_for_decorations() {
@@ -991,4 +1000,219 @@ fn commit_file_as(
     std::fs::write(directory.join(name), contents).unwrap();
     git_in(directory, &["add", name]);
     git_as(directory, author, date, &["commit", "-m", message]);
+}
+
+struct Lanes {
+    branch: String,
+    tips: Vec<String>,
+}
+
+fn lane_date(offset: i64) -> String {
+    format!("{} +0000", LANE_EPOCH + offset)
+}
+
+fn git_stdout(directory: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(directory).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn lanes(fixture: &common::Fixture) -> Lanes {
+    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let path = &fixture.path;
+    commit_file_at(path, "m1.txt", "m1\n", "m1", &lane_date(LANE_DAY));
+    git_in(path, &["branch", "old"]);
+    git_in(path, &["switch", "-c", "side"]);
+    commit_file_at(path, "s1.txt", "s1\n", "s1", &lane_date(3 * LANE_DAY));
+    commit_file_at(path, "s2.txt", "s2\n", "s2", &lane_date(4 * LANE_DAY));
+    git_in(path, &["switch", &branch]);
+    commit_file_at(path, "m2.txt", "m2\n", "m2", &lane_date(2 * LANE_DAY));
+    git_in(path, &["switch", "-c", LANE_FEATURE]);
+    commit_file_at(path, "f1.txt", "f1\n", "f1", &lane_date(4 * LANE_DAY));
+    commit_file_at(path, "f2.txt", "f2\n", "f2", &lane_date(6 * LANE_DAY - LANE_HOUR));
+    git_in(path, &["switch", &branch]);
+    commit_file_at(path, "m3.txt", "m3\n", "m3", &lane_date(4 * LANE_DAY));
+    commit_file_at(path, "m4.txt", "m4\n", "m4", &lane_date(6 * LANE_DAY));
+    let date = lane_date(7 * LANE_DAY);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["merge", "--no-ff", "side", "-m", "merge"])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let tips = [branch.as_str(), LANE_FEATURE, "old"]
+        .iter()
+        .map(|name| git_stdout(path, &["rev-parse", name]))
+        .collect();
+    Lanes { branch, tips }
+}
+
+fn topo_selection<'a>(selection: &[&'a str]) -> Vec<&'a str> {
+    selection.iter().copied().chain(["--topo-order"]).collect()
+}
+
+fn next_cursor(page: &serde_json::Value) -> Option<String> {
+    page["nextCursor"].as_object().map(|value| {
+        format!("{}:{}", value["snapshotId"].as_str().unwrap(), value["position"].as_str().unwrap())
+    })
+}
+
+fn remove_loose_commit(directory: &Path, sha: &str) {
+    let path = directory.join(".git").join("objects").join(&sha[..2]).join(&sha[2..]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn multi_tip_hidden_log_pages_match_git_without_reading_emitted_commits() {
+    let fixture = common::repository();
+    let lanes = lanes(&fixture);
+    let selection = [lanes.branch.as_str(), LANE_FEATURE, LANE_HIDDEN];
+    let expected = git_log_shas(&fixture.path, &selection);
+    assert_eq!(expected.len(), LANE_COMMITS);
+    assert_ne!(expected, git_log_shas(&fixture.path, &topo_selection(&selection)));
+    let kept = lanes.tips.iter().cloned().collect::<HashSet<_>>();
+    let mut actual = Vec::new();
+    let mut deleted = HashSet::new();
+    let mut pages = 0;
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = vec!["log", "--limit", LANE_PAGE_LIMIT];
+        args.extend(selection);
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let (exit, reply) = json_in(&fixture.path, &args);
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+        actual.extend(nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()));
+        pages += 1;
+        assert!(pages <= LANE_COMMITS);
+        assert_eq!(actual, expected[..actual.len()], "page {pages}");
+        cursor = next_cursor(page);
+        if cursor.is_none() {
+            break;
+        }
+        let mut remaining = vec!["rev-list"];
+        remaining.extend(expected[actual.len()..].iter().map(String::as_str));
+        let needed = git_stdout(&fixture.path, &remaining)
+            .lines()
+            .map(str::to_owned)
+            .collect::<HashSet<_>>();
+        for sha in &actual {
+            if !kept.contains(sha) && !needed.contains(sha) && deleted.insert(sha.clone()) {
+                remove_loose_commit(&fixture.path, sha);
+            }
+        }
+    }
+    assert_eq!(actual, expected);
+    assert!(pages >= MIN_LANE_PAGES);
+    assert!(!deleted.is_empty());
+}
+
+#[test]
+fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
+    let fixture = common::repository();
+    let lanes = lanes(&fixture);
+    let selection = [lanes.branch.as_str(), LANE_FEATURE, LANE_HIDDEN];
+    let flags = ["--graph", "--oneline"];
+    let expected = git_log_shas(&fixture.path, &topo_selection(&selection));
+    assert_eq!(expected.len(), LANE_COMMITS);
+    let mut actual = Vec::new();
+    let mut text = String::new();
+    let mut pages = 0;
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = vec!["log", "--limit", LANE_PAGE_LIMIT];
+        args.extend(flags);
+        args.extend(selection);
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let output = gv_in(&fixture.path, &args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let rendered = String::from_utf8(output.stdout).unwrap();
+        let (exit, reply) = json_in(&fixture.path, &args);
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+        let skip = format!("--skip={}", actual.len());
+        actual.extend(nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()));
+        pages += 1;
+        assert!(pages <= LANE_COMMITS);
+        assert_eq!(actual, expected[..actual.len()], "page {pages}");
+        let count = format!("--max-count={}", nodes.len());
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "--no-decorate"])
+            .args(flags)
+            .args([count.as_str(), skip.as_str()])
+            .args(selection)
+            .output()
+            .unwrap();
+        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+        let expected_text = String::from_utf8(stock.stdout).unwrap();
+        assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
+        text.push_str(&expected_text);
+        cursor = next_cursor(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(actual, expected);
+    assert!(pages >= MIN_LANE_PAGES);
+    assert!(!text.is_empty());
+}
+
+#[test]
+fn graph_log_with_until_resumes_and_matches_git() {
+    let fixture = common::repository();
+    let lanes = lanes(&fixture);
+    let args = ["log", "--graph", LANE_UNTIL, "--limit", "1", lanes.branch.as_str()];
+    let expected =
+        git_log_shas(&fixture.path, &["--topo-order", LANE_UNTIL, lanes.branch.as_str()]);
+    assert!(expected.len() > 1);
+    let mut actual = Vec::new();
+    let mut cursor = None;
+    loop {
+        let mut page_args = args.to_vec();
+        if let Some(value) = cursor.as_deref() {
+            page_args.extend(["--cursor", value]);
+        }
+        let (exit, reply) = json_in(&fixture.path, &page_args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        let skip = format!("--skip={}", actual.len());
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "--no-decorate", "--graph", LANE_UNTIL, "--max-count=1"])
+            .arg(&skip)
+            .arg(lanes.branch.as_str())
+            .output()
+            .unwrap();
+        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+        let rendered = gv_in(&fixture.path, &page_args);
+        assert!(rendered.status.success(), "{}", String::from_utf8_lossy(&rendered.stderr));
+        assert!(rendered.stdout.starts_with(&stock.stdout));
+        actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+        assert_eq!(actual, expected[..actual.len()]);
+        cursor = next_cursor(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(actual, expected);
 }

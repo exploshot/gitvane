@@ -48,6 +48,7 @@ fn finding_key_lookup_bounds_duplicate_comparisons() {
 }
 use dependency_insights::matcher::{match_insight, match_pair};
 use dependency_insights::npm::{parse_manifest, NpmLockfile, RegistryContext, RegistryProvenance};
+use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::*;
 use store::advisory::{AdvisoryPackage, AdvisoryStore};
 
@@ -379,6 +380,21 @@ fn limit_ranges_exclude_the_endpoint_without_claiming_a_fix() {
     );
     advisory.affected_ranges[0].limit = Some("*".into());
     assert_eq!(matched(HEAD_VERSION, &[advisory]).status, DependencyInsightStatus::Vulnerable);
+}
+
+#[test]
+fn limits_at_or_before_introduced_are_refused_instead_of_clear() {
+    let input = dependency(PACKAGE, BASE_VERSION);
+    let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
+    for limit in [BASE_VERSION, HEAD_VERSION] {
+        advisory.affected_ranges[0].limit = Some(limit.into());
+        assert!(matches!(
+            match_insight(&input, std::slice::from_ref(&advisory), &provenance()),
+            Err(Error::DependencyInsights {
+                reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. }
+            })
+        ));
+    }
 }
 
 #[test]

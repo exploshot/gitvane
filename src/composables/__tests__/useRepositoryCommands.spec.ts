@@ -57,6 +57,17 @@ describe('repository commands', () => {
     expect(refresh).not.toHaveBeenCalled()
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
+  it('preserves successful commit hook output and clears it for the next commit', async () => {
+    const { actions } = setup()
+    mocks.createCommit.mockResolvedValueOnce({ status: 'ok', data: {
+      commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',
+    } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.commitOutput.value).toEqual(['stdout warning\n', 'stderr warning\n'])
+    mocks.createCommit.mockResolvedValueOnce({ status: 'error', error: { code: 'commit', message: 'refused' } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
+    expect(actions.commitOutput.value).toEqual([])
+  })
   it('does not refresh or show old completion on another repository', async () => {
     const { actions, repository, refresh } = setup()
     let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void

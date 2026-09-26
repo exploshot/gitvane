@@ -11,6 +11,7 @@ use syn::{ExprMethodCall, ExprPath, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
 const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
+const EXPECTED_EARLY_FORK_BRANCHES: usize = 3;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
 const MANY_RECENT_BRANCHES: usize = 24;
@@ -249,6 +250,66 @@ fn listing_stops_at_shared_history_with_multiple_divergent_tips() {
 }
 
 #[test]
+fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let early_fork = fixture.commit("early-fork", &[&old]);
+    let later_base = fixture.commit("later-base", &[&early_fork]);
+    let remote = fixture.commit("remote", &[&later_base]);
+    let recent = fixture.commit("recent", &[&later_base]);
+    let earlier = fixture.commit("earlier", &[&early_fork]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", remote.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("a-recent", &recent);
+    fixture.tracked_branch("z-earlier", &earlier);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let expected: Vec<_> = ["a-recent", "z-earlier"]
+        .into_iter()
+        .map(|name| {
+            let output = Command::new("git")
+                .args(["-C", path, "rev-list", "--left-right", "--count"])
+                .arg(format!("refs/heads/{name}...refs/remotes/origin/main"))
+                .output()
+                .expect("stock git must run");
+            assert!(output.status.success(), "git rev-list must succeed: {output:?}");
+            let stdout = String::from_utf8(output.stdout).expect("git counts must be UTF-8");
+            let counts: Vec<u32> = stdout
+                .split_whitespace()
+                .map(|count| count.parse().expect("git count must be a number"))
+                .collect();
+            assert_eq!(counts.len(), 2);
+            (name, (counts[0], counts[1]))
+        })
+        .collect();
+
+    let root_name = root.id().to_string();
+    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    let object_path = fixture.repo.path().join("objects").join(object_prefix).join(object_suffix);
+    std::fs::remove_file(object_path).expect("deep ancestor must be removable");
+
+    let branches = list_branches(path).expect("earlier fork must remain bounded");
+    let tracked: Vec<_> = branches
+        .iter()
+        .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
+        .collect();
+    assert_eq!(branches.len(), EXPECTED_EARLY_FORK_BRANCHES);
+    assert_eq!(tracked.len(), EXPECTED_EARLY_FORK_BRANCHES - 1);
+    for (name, counts) in expected {
+        let branch = tracked.iter().find(|branch| branch.name == name).expect("tracked branch");
+        assert_eq!((branch.ahead, branch.behind), counts, "{name}");
+    }
+}
+
+#[test]
 fn listing_counts_both_sides_without_a_shared_deep_ancestor_object() {
     let fixture = Fixture::new();
     let root = fixture.commit("root", &[]);
@@ -382,9 +443,9 @@ fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     let file = syn::parse_file(source).expect("branch source must parse");
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
-    assert_eq!(calls.octopus_bases, 0);
+    assert_eq!(calls.octopus_bases, 1);
     assert_eq!(calls.pair_bases, 0);
-    assert_eq!(calls.batched_bases, 1);
+    assert_eq!(calls.batched_bases, 0);
     assert_eq!(calls.pair_walks, 0);
     let functions: Vec<_> = file
         .items

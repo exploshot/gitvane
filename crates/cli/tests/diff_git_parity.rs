@@ -112,6 +112,62 @@ fn patch_with_repository_root_and_file_prints_nothing_when_clean() {
 }
 
 #[test]
+fn patch_with_repository_root_and_file_omits_untracked_files() {
+    const UNTRACKED: &str = "untracked.txt";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", ".", TRACKED]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock_text.matches("diff --git ").count(), 1);
+
+    let human = gv_in(&fixture.path, ["diff", "--", ".", TRACKED]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(&format!("diff --git a/{TRACKED} b/{TRACKED}")), "{text}");
+    assert!(!text.contains(UNTRACKED), "{text}");
+    assert_eq!(text.matches("diff --git ").count(), 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", ".", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
+fn patch_with_tracked_and_explicit_untracked_file_omits_untracked_file() {
+    const UNTRACKED: &str = "untracked.txt";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", TRACKED, UNTRACKED]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock_text.matches("diff --git ").count(), 1);
+
+    let human = gv_in(&fixture.path, ["diff", "--", TRACKED, UNTRACKED]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(&format!("diff --git a/{TRACKED} b/{TRACKED}")), "{text}");
+    assert!(!text.contains(UNTRACKED), "{text}");
+    assert_eq!(text.matches("diff --git ").count(), 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", TRACKED, UNTRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
 fn patch_with_unchanged_paths_prints_nothing() {
     const OTHER: &str = "other.txt";
 

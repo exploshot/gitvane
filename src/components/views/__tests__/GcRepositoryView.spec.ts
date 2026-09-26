@@ -28,6 +28,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
@@ -67,6 +68,25 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('shows a refresh failure reason and associates it with Retry refresh', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ refreshState: 'error', refreshError: { code: 'validation', message: REFRESH_COPY.invalid } })
+    await nextTick()
+
+    const alert = wrapper.get('[data-ui="repo.refresh-error"]')
+    const retry = wrapper.get('[data-ui="repo.refresh-retry"]')
+    expect(alert.isVisible()).toBe(true)
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toBe(REFRESH_COPY.invalid)
+    expect(alert.attributes('id')).toBeTruthy()
+    expect(retry.attributes('aria-describedby')).toBe(alert.attributes('id'))
+
+    store.$patch({ refreshState: 'ready', refreshError: null })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.refresh-retry"]').exists()).toBe(false)
+  })
+
   it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })

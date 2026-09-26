@@ -12,6 +12,7 @@ const TOPIC_FILE_2: &str = "topic2.txt";
 const UPSTREAM_FILE: &str = "upstream.txt";
 const COLLISION_CONTENT: &str = "untracked collision\n";
 const REBASE_REFUSAL_EXIT_CODE: i32 = 1;
+const REBASE_CONFLICT_EXIT_CODE: i32 = 5;
 const BASE_MESSAGE: &str = "base";
 const TOPIC1_MESSAGE: &str = "topic1";
 const TOPIC2_MESSAGE: &str = "topic2";
@@ -517,6 +518,131 @@ fn rebase_conflict_can_continue_and_replay_later_commits() {
     assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "resolved\n");
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn rebase_skip_discards_conflicted_commit_and_replays_later_commit_like_git() {
+    let stock = build(true);
+    let fixture = build(true);
+    let stock_run = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["rebase", UPSTREAM_BRANCH])
+        .output()
+        .unwrap();
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(stock_run.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
+    assert_eq!(run_exit, REBASE_CONFLICT_EXIT_CODE, "{run_reply}");
+    fs::write(stock.path.join(SHARED_FILE), "staged resolution\n").unwrap();
+    let stock_stage =
+        Command::new("git").arg("-C").arg(&stock.path).args(["add", SHARED_FILE]).output().unwrap();
+    assert!(stock_stage.status.success());
+    fs::write(fixture.path.join(SHARED_FILE), "staged resolution\n").unwrap();
+    let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", SHARED_FILE]);
+    assert_eq!(stage_exit, 0, "{stage_reply}");
+
+    let stock_skip =
+        Command::new("git").arg("-C").arg(&stock.path).args(["rebase", "--skip"]).output().unwrap();
+    let (skip_exit, skip_reply) = json_in(&fixture.path, ["rebase", "skip"]);
+
+    assert_eq!(skip_exit, stock_skip.status.code().unwrap(), "{skip_reply}");
+    common::assert_success(&skip_reply, "rebase.skip", "skipNativeRebase");
+    assert_eq!(fixture.repo.state(), stock.repo.state());
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(
+        fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id(),
+        stock.repo.head().unwrap().peel_to_commit().unwrap().tree_id()
+    );
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "upstream-change\n");
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
+    assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
+    let stock = build(true);
+    let fixture = build(true);
+    for candidate in [&stock, &fixture] {
+        commit_on_head(
+            &candidate.repo,
+            &candidate.path,
+            SHARED_FILE,
+            "topic-second\n",
+            TOPIC2_MESSAGE,
+            candidate.topic2,
+        );
+    }
+    let stock_run = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["rebase", UPSTREAM_BRANCH])
+        .output()
+        .unwrap();
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(stock_run.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
+    assert_eq!(run_exit, REBASE_CONFLICT_EXIT_CODE, "{run_reply}");
+
+    for (expected_exit, expected_state) in [
+        (REBASE_CONFLICT_EXIT_CODE, git2::RepositoryState::RebaseInteractive),
+        (0, git2::RepositoryState::Clean),
+    ] {
+        let stock_skip = Command::new("git")
+            .arg("-C")
+            .arg(&stock.path)
+            .args(["rebase", "--skip"])
+            .output()
+            .unwrap();
+        let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
+        assert_eq!(exit, expected_exit, "{reply}");
+        assert_eq!(exit, stock_skip.status.code().unwrap(), "{reply}");
+        assert_eq!(fixture.repo.state(), expected_state);
+        assert_eq!(fixture.repo.state(), stock.repo.state());
+        if exit == 0 {
+            common::assert_success(&reply, "rebase.skip", "skipNativeRebase");
+        } else {
+            common::assert_failure(&reply, "rebase_conflict", "conflict");
+            assert!(!on_disk_conflicts(&fixture.repo).is_empty());
+        }
+    }
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.upstream1);
+    assert_eq!(topic_tip(&stock.repo), stock.upstream1);
+    assert_eq!(
+        fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id(),
+        stock.repo.head().unwrap().peel_to_commit().unwrap().tree_id()
+    );
+}
+
+#[test]
+fn rebase_skip_without_a_paused_rebase_is_refused() {
+    let fixture = build(false);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn rebase_skip_refuses_an_older_retained_pause_without_changing_it() {
+    let fixture = build(false);
+    let path = fixture.path.to_str().unwrap();
+    let mut plan = git_engine::build_rebase_plan(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    plan.steps[0].action = shared_types::RebaseAction::Edit;
+    let pause = git_engine::execute_rebase_plan(path, plan).unwrap().pause.unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
+
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    assert_eq!(git_engine::list_rebase_recoveries(path).unwrap().entries.len(), 1);
+    git_engine::cleanup_rebase_session(path, pause).unwrap();
 }
 
 // NGG-596

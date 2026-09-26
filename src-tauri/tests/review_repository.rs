@@ -35,7 +35,7 @@ fn command_registrations(tokens: TokenStream, registrations: &mut Vec<String>) {
 }
 
 #[test]
-fn ipc_inventory_remains_243_commands() {
+fn ipc_inventory_remains_244_commands() {
     let source = include_str!("../src/lib.rs");
     syn::parse_file(source).expect("IPC source must parse");
     let mut registrations = Vec::new();

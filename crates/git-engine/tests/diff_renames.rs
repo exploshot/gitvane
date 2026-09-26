@@ -139,6 +139,80 @@ fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
 }
 
 #[test]
+fn first_selected_workdir_rename_crosses_directories() {
+    const SOURCE: &str = "src/a.txt";
+    const DESTINATION: &str = "docs/a.txt";
+
+    for selected in [SOURCE, DESTINATION] {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = Repository::init(temp.path()).unwrap();
+        std::fs::create_dir(temp.path().join("src")).unwrap();
+        std::fs::create_dir(temp.path().join("docs")).unwrap();
+        std::fs::write(temp.path().join(SOURCE), ORIGINAL).unwrap();
+        stage(&repo, SOURCE);
+        let old = commit(&repo, None);
+        std::fs::rename(temp.path().join(SOURCE), temp.path().join(DESTINATION)).unwrap();
+        std::fs::write(temp.path().join(DESTINATION), EDITED).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new(SOURCE)).unwrap();
+        index.add_path(Path::new(DESTINATION)).unwrap();
+        index.write().unwrap();
+        let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+        let path = temp.path().to_str().unwrap();
+        let file = git_engine::get_diff_file(path, &target, selected).unwrap();
+        assert_eq!(file.status, DiffFileStatus::Renamed);
+        assert_eq!(file.old_path.as_deref(), Some(SOURCE));
+        assert_eq!(file.new_path.as_deref(), Some(DESTINATION));
+    }
+}
+
+#[test]
+fn staged_outside_symlink_can_be_listed_and_opened() {
+    use std::os::unix::fs::symlink;
+
+    const LINK: &str = "external-link";
+
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    symlink(outside.path(), temp.path().join(LINK)).unwrap();
+    stage(&repo, LINK);
+    let path = temp.path().to_str().unwrap();
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let listed = git_engine::list_diff_files(path, &target).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, DiffFileStatus::Added);
+    let file = git_engine::get_diff_file(path, &target, LINK).unwrap();
+    assert_eq!(file.status, DiffFileStatus::Added);
+    assert_eq!(file.new_path.as_deref(), Some(LINK));
+}
+
+#[test]
+fn cached_selected_rename_ignores_unrelated_worktree_socket() {
+    use std::os::unix::net::UnixListener;
+
+    const SOCKET: &str = "unrelated.socket";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let old = commit(&repo, None);
+    rename(&repo, temp.path());
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let path = temp.path().to_str().unwrap();
+    let first = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
+    assert_eq!(first.status, DiffFileStatus::Renamed);
+    let _socket = UnixListener::bind(temp.path().join(SOCKET)).unwrap();
+    let second = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
+    assert_eq!(second.status, DiffFileStatus::Renamed);
+    assert_eq!(second.new_path.as_deref(), Some(NEW_PATH));
+}
+
+#[test]
 fn selected_added_rename_does_not_open_unrelated_subtree() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();

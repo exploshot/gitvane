@@ -88,7 +88,7 @@ fn rename_stamp(
     path: &str,
     partner: Option<&str>,
 ) -> Result<RenameStamp, Error> {
-    let selected = crate::validation::validated_repo_path(repo, path)?;
+    let selected = crate::validation::validated_index_entry_path(repo, path)?;
     let parent = selected.parent().ok_or_else(missing_diff_file)?;
     let index = repo.index().map_err(|error| git_err("rename_index", error))?;
     let index_path = index.path().ok_or_else(missing_diff_file)?;
@@ -97,7 +97,7 @@ fn rename_stamp(
         directory: rename_metadata(parent)?,
         selected: rename_metadata(&selected)?,
         partner: partner
-            .map(|path| crate::validation::validated_repo_path(repo, path))
+            .map(|path| crate::validation::validated_index_entry_path(repo, path))
             .transpose()?
             .map(|path| rename_metadata(&path))
             .transpose()?
@@ -202,6 +202,7 @@ fn workdir_rename_candidates(
     sha: &str,
     path: &str,
     selected: Delta,
+    cross_directory: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let tree = resolve_tree(repo, sha)?;
@@ -209,66 +210,103 @@ fn workdir_rename_candidates(
     let mut candidates = Vec::new();
     let requested = validated_diff_path(path)?;
     let parent = requested.parent().ok_or_else(missing_diff_file)?;
-    if selected == Delta::Added {
-        let directory = if parent.as_os_str().is_empty() {
-            Some(tree)
-        } else {
-            match tree.get_path(parent) {
-                Ok(entry) if entry.kind() == Some(ObjectType::Tree) => {
-                    Some(repo.find_tree(entry.id()).map_err(|err| git_err("rename_tree", err))?)
+    if !cross_directory {
+        if selected == Delta::Added {
+            let directory = if parent.as_os_str().is_empty() {
+                Some(tree)
+            } else {
+                match tree.get_path(parent) {
+                    Ok(entry) if entry.kind() == Some(ObjectType::Tree) => Some(
+                        repo.find_tree(entry.id()).map_err(|err| git_err("rename_tree", err))?,
+                    ),
+                    Ok(_) => None,
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                    Err(error) => return Err(git_err("rename_tree_path", error)),
                 }
-                Ok(_) => None,
-                Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-                Err(error) => return Err(git_err("rename_tree_path", error)),
+            };
+            if let Some(directory) = directory {
+                deleted_tree_candidates(
+                    repo,
+                    &directory,
+                    &index,
+                    parent,
+                    false,
+                    checkpoint,
+                    &mut candidates,
+                )?;
             }
-        };
-        if let Some(directory) = directory {
-            for entry in directory.iter() {
-                checkpoint()?;
-                if entry.kind() == Some(ObjectType::Tree) {
+        } else {
+            for entry in index.iter() {
+                let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(&entry.path));
+                if relative.parent() != Some(parent) {
                     continue;
                 }
-                let path = parent.join(std::ffi::OsStr::from_bytes(entry.name_bytes()));
-                let path = path.as_os_str().as_bytes();
-                let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
-                if index.get_path(relative, 0).is_none()
-                    || existing_repo_file_metadata_raw(repo, path)?.is_none()
-                {
-                    candidates.push(crate::path_identity::encode(path));
-                }
-            }
-        }
-    } else {
-        let selected = crate::validation::validated_repo_path(repo, path)?;
-        let directory = selected.parent().ok_or_else(missing_diff_file)?;
-        let entries = match std::fs::read_dir(directory) {
-            Ok(entries) => Some(entries),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(Error::Diff {
-                    detail: format!("Rename directory is unavailable: {error}"),
-                });
-            }
-        };
-        for entry in entries.into_iter().flatten() {
-            checkpoint()?;
-            let entry = entry.map_err(|error| Error::Diff {
-                detail: format!("Rename directory is unavailable: {error}"),
-            })?;
-            let relative = parent.join(entry.file_name());
-            if index.get_path(&relative, 0).is_some() {
-                match tree.get_path(&relative) {
+                match tree.get_path(relative) {
                     Ok(_) => {}
                     Err(err) if err.code() == git2::ErrorCode::NotFound => {
-                        candidates
-                            .push(crate::path_identity::encode(relative.as_os_str().as_bytes()));
+                        if existing_repo_file_metadata_raw(repo, &entry.path)?.is_some() {
+                            checkpoint()?;
+                            candidates.push(crate::path_identity::encode(&entry.path));
+                        }
                     }
                     Err(err) => return Err(git_err("rename_tree_path", err)),
                 }
             }
         }
+        return Ok(candidates);
+    }
+    if selected == Delta::Added {
+        deleted_tree_candidates(
+            repo,
+            &tree,
+            &index,
+            std::path::Path::new(""),
+            true,
+            checkpoint,
+            &mut candidates,
+        )?;
+    } else {
+        for entry in index.iter() {
+            let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(&entry.path));
+            match tree.get_path(relative) {
+                Ok(_) => {}
+                Err(err) if err.code() == git2::ErrorCode::NotFound => {
+                    if existing_repo_file_metadata_raw(repo, &entry.path)?.is_some() {
+                        checkpoint()?;
+                        candidates.push(crate::path_identity::encode(&entry.path));
+                    }
+                }
+                Err(err) => return Err(git_err("rename_tree_path", err)),
+            }
+        }
     }
     Ok(candidates)
+}
+
+fn deleted_tree_candidates(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    index: &git2::Index,
+    parent: &std::path::Path,
+    recursive: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    candidates: &mut Vec<String>,
+) -> Result<(), Error> {
+    for entry in tree.iter() {
+        let relative = parent.join(std::ffi::OsStr::from_bytes(entry.name_bytes()));
+        if entry.kind() == Some(ObjectType::Tree) && recursive {
+            let child = repo.find_tree(entry.id()).map_err(|err| git_err("rename_tree", err))?;
+            deleted_tree_candidates(repo, &child, index, &relative, true, checkpoint, candidates)?;
+        } else if entry.kind() != Some(ObjectType::Tree)
+            && (index.get_path(&relative, 0).is_none()
+                || existing_repo_file_metadata_raw(repo, relative.as_os_str().as_bytes())?
+                    .is_none())
+        {
+            checkpoint()?;
+            candidates.push(crate::path_identity::encode(relative.as_os_str().as_bytes()));
+        }
+    }
+    Ok(())
 }
 
 fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
@@ -809,20 +847,23 @@ pub fn get_diff_path_with_checkpoint(
                 let partner = match cached_rename_partner(&repo, repo_path, sha, path)? {
                     Some(partner) => partner,
                     None => {
-                        let candidates = workdir_rename_candidates(
-                            &repo,
-                            sha,
-                            path,
-                            delta.status(),
-                            checkpoint,
-                        )?;
-                        let mut paths = Vec::with_capacity(candidates.len() + 1);
-                        paths.push(path);
-                        paths.extend(candidates.iter().map(String::as_str));
-                        let candidate_diff = pathspec_diff(&repo, target, &paths)?;
-                        let candidate_index = selected_delta_index(&candidate_diff, Some(path))?;
-                        let partner = match candidate_index {
-                            Some(candidate_index) => {
+                        let mut partner = None;
+                        for cross_directory in [false, true] {
+                            let candidates = workdir_rename_candidates(
+                                &repo,
+                                sha,
+                                path,
+                                delta.status(),
+                                cross_directory,
+                                checkpoint,
+                            )?;
+                            let mut paths = Vec::with_capacity(candidates.len() + 1);
+                            paths.push(path);
+                            paths.extend(candidates.iter().map(String::as_str));
+                            let candidate_diff = pathspec_diff(&repo, target, &paths)?;
+                            let candidate_index =
+                                selected_delta_index(&candidate_diff, Some(path))?;
+                            if let Some(candidate_index) = candidate_index {
                                 let candidate = candidate_diff
                                     .get_delta(candidate_index)
                                     .ok_or_else(missing_diff_file)?;
@@ -833,13 +874,11 @@ pub fn get_diff_path_with_checkpoint(
                                         candidate.new_file().path_bytes()
                                     }
                                     .ok_or_else(missing_diff_file)?;
-                                    Some(crate::path_identity::encode(other))
-                                } else {
-                                    None
+                                    partner = Some(crate::path_identity::encode(other));
+                                    break;
                                 }
                             }
-                            None => None,
-                        };
+                        }
                         cache_selected_rename(&repo, repo_path, sha, path, partner.as_deref())?;
                         partner
                     }

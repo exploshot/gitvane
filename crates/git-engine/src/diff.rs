@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -540,7 +541,7 @@ pub fn get_diff_path_with_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    crate::validation::validated_path(path)?;
+    validated_diff_path(path)?;
     get_diff_path_validated(repo_path, target, path, checkpoint)
 }
 
@@ -563,7 +564,9 @@ fn get_diff_path_validated(
         let mut paths = vec![path.to_owned()];
         for (old, new) in pairs {
             checkpoint()?;
-            if path_component_matches(&old, path)? || path_component_matches(&new, path)? {
+            if path_component_matches(&old, &requested, path.ends_with('/'))?
+                || path_component_matches(&new, &requested, path.ends_with('/'))?
+            {
                 paths.push(old);
                 paths.push(new);
             }
@@ -628,40 +631,37 @@ fn rename_pairs(
     snapshot: Option<Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<(String, String)>, Error> {
-    let mut state = Vec::new();
-    match target {
+    let state = match target {
         DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
-            state.push(snapshot.ok_or_else(missing_diff_file)?);
+            vec![snapshot.ok_or_else(missing_diff_file)?]
         }
         DiffTarget::TreeToTree { old_sha, new_sha } => {
-            state.push(resolve_tree(repo, old_sha)?.id());
-            state.push(resolve_tree(repo, new_sha)?.id());
+            vec![resolve_tree(repo, old_sha)?.id(), resolve_tree(repo, new_sha)?.id()]
         }
-        DiffTarget::EmptyTreeToTree { new_sha } => {
-            state.push(resolve_tree(repo, new_sha)?.id());
-        }
+        DiffTarget::EmptyTreeToTree { new_sha } => vec![resolve_tree(repo, new_sha)?.id()],
         DiffTarget::TreeToWorkdir { sha } => {
-            state.push(resolve_tree(repo, sha)?.id());
-            state.push(crate::staging::rename_snapshot(repo)?);
+            vec![resolve_tree(repo, sha)?.id(), crate::staging::rename_snapshot(repo)?]
         }
-    }
+    };
     let config = repo.config().map_err(|error| git_err("diff_rename_config", error))?;
     let settings = RENAME_CONFIG
         .iter()
         .map(|key| config_identity_value(&config, key))
         .collect::<Result<Vec<_>, _>>()?;
-    let cache = RENAME_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
-    let mut entries = cache
-        .lock()
-        .map_err(|_| Error::Diff { detail: "Rename cache is unavailable".to_string() })?;
     let target_key = format!("{target:?}");
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry.repository == repo.path()
-            && entry.target == target_key
-            && entry.state == state
-            && entry.config == settings
-    }) {
-        return Ok(entry.pairs.clone());
+    let cache = RENAME_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
+    {
+        let entries = cache
+            .lock()
+            .map_err(|_| Error::Diff { detail: "Rename cache is unavailable".to_string() })?;
+        if let Some(entry) = entries.iter().find(|entry| {
+            entry.repository == repo.path()
+                && entry.target == target_key
+                && entry.state == state
+                && entry.config == settings
+        }) {
+            return Ok(entry.pairs.clone());
+        }
     }
     checkpoint()?;
     let listed = match target {
@@ -680,6 +680,17 @@ fn rename_pairs(
             pairs.push((crate::path_identity::encode(old), crate::path_identity::encode(new)));
         }
     }
+    let mut entries = cache
+        .lock()
+        .map_err(|_| Error::Diff { detail: "Rename cache is unavailable".to_string() })?;
+    if let Some(entry) = entries.iter().find(|entry| {
+        entry.repository == repo.path()
+            && entry.target == target_key
+            && entry.state == state
+            && entry.config == settings
+    }) {
+        return Ok(entry.pairs.clone());
+    }
     if entries.len() == RENAME_CACHE_CAPACITY {
         entries.pop_front();
     }
@@ -693,16 +704,15 @@ fn rename_pairs(
     Ok(pairs)
 }
 
-fn path_component_matches(candidate: &str, path: &str) -> Result<bool, Error> {
+fn path_component_matches(
+    candidate: &str,
+    requested: &std::path::Path,
+    directory: bool,
+) -> Result<bool, Error> {
     let candidate = crate::path_identity::decode(candidate)?;
-    let path = crate::path_identity::decode(path)?;
-    let mut requested = path.as_slice();
-    let directory = requested.ends_with(b"/");
-    while requested.ends_with(b"/") {
-        requested = &requested[..requested.len() - 1];
-    }
-    Ok(candidate.as_slice() == requested && !directory
-        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with(b"/")))
+    let requested = requested.as_os_str().as_bytes();
+    Ok((!directory && candidate == requested)
+        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.first() == Some(&b'/')))
 }
 
 fn pathspec_diff<'repo>(

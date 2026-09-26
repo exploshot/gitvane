@@ -1,6 +1,6 @@
 use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_capture;
-use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{add_pinned_host, add_port, quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -9,6 +9,7 @@ use shared_types::daemon_bootstrap::{
     DAEMON_BOOTSTRAP_SCHEMA_VERSION,
 };
 use shared_types::daemon_probe::DaemonProbeIdentity;
+use shared_types::remote_connect::valid_ssh_host;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{
     RemoteDeploymentTarget, LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT,
@@ -46,6 +47,9 @@ pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub intent: RemoteConnectIntent,
+    pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Trust {
@@ -54,6 +58,9 @@ struct Trust {
     host: String,
     user: Option<String>,
     port: u16,
+    pinned_host: Option<String>,
+    pinned_proxy_command: Option<String>,
+    pinned_proxy_jump: Option<String>,
 }
 pub struct SshHostCapabilities {
     trust: Trust,
@@ -132,6 +139,7 @@ pub async fn discover_ssh_host(
 
 pub async fn discover_ssh_host_for_consent(
     target: &RemoteDeploymentTarget,
+    resolved: &RemoteDeploymentTarget,
     ssh_binary: PathBuf,
     known_hosts: PathBuf,
 ) -> Result<SshHostCapabilities> {
@@ -139,9 +147,13 @@ pub async fn discover_ssh_host_for_consent(
         executable: ssh_binary,
         known_hosts,
         host: target.host().to_owned(),
-        user: target.user().map(str::to_owned),
-        port: target.port(),
+        user: resolved.user().map(str::to_owned),
+        port: resolved.port(),
+        pinned_host: Some(resolved.host().to_owned()),
+        pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
     };
+    validate_pinned_host(&trust)?;
     validate_trust_paths(&trust)?;
     discover_with_trust(trust).await
 }
@@ -503,9 +515,19 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
         host: config.intent.host().to_owned(),
         user: config.intent.user().map(str::to_owned),
         port: config.intent.port(),
+        pinned_host: config.pinned_host.clone(),
+        pinned_proxy_command: config.pinned_proxy_command.clone(),
+        pinned_proxy_jump: config.pinned_proxy_jump.clone(),
     };
+    validate_pinned_host(&trust)?;
     validate_trust_paths(&trust)?;
     Ok(trust)
+}
+fn validate_pinned_host(trust: &Trust) -> Result<()> {
+    if trust.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
+    Ok(())
 }
 fn validate_trust_paths(trust: &Trust) -> Result<()> {
     ssh_capture::trusted_anchor(&trust.known_hosts).map_err(|_| invalid("known_hosts"))?;
@@ -528,6 +550,14 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     command.args(HARDENED_SSH_ARGUMENTS);
+    if let Some(host) = &trust.pinned_host {
+        add_pinned_host(
+            &mut command,
+            host,
+            trust.pinned_proxy_command.as_deref(),
+            trust.pinned_proxy_jump.as_deref(),
+        );
+    }
     add_port(&mut command, trust.port);
     if let Some(user) = &trust.user {
         command.arg("-l").arg(user);
@@ -629,6 +659,9 @@ impl StagedDaemon {
             host: trust.host.clone(),
             user: trust.user.clone(),
             port: trust.port,
+            pinned_host: trust.pinned_host.clone(),
+            pinned_proxy_command: trust.pinned_proxy_command.clone(),
+            pinned_proxy_jump: trust.pinned_proxy_jump.clone(),
             graceful_timeout: OWNER_GRACE,
         })
     }

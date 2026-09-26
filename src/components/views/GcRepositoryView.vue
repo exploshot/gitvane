@@ -32,6 +32,8 @@ import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
@@ -71,6 +73,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
+const historyPurge = useHistoryPurgeStore()
 const refreshErrorId = useId()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
@@ -592,6 +595,8 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   if (!current()) return null
   let missing = false
   const scopedTab = repository.activeTabId
+  const worktreeLoadState = repository.worktreeLoadState
+  const worktreeRows = repository.worktreeRows
   inspection.close()
   graphReveal.value = null
   search.value = state.search
@@ -601,16 +606,23 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   workingRowKey.value = null
   if (state.inspection !== null) {
     repository.selectUncommitted(scopedTab)
-    await inspection.inspect(state.inspection.path, state.inspection)
-    if (!current()) return null
-    if (inspectionError.value?.code === 'repository_path_unavailable') {
-      inspection.close()
-      missing = true
-    } else if (inspectionError.value !== null) {
-      inspectionSelectedPath.value = state.inspection.selectedPath
-    } else {
-      if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
-      else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
+    const candidate = worktreeRows.find(row => row.worktree.path === state.inspection?.path)
+    if (candidate !== undefined || worktreeLoadState !== 'ready') {
+      await inspection.inspect(state.inspection.path, state.inspection)
+      if (!current()) return null
+      if (worktreeLoadState !== 'ready' || candidate?.error !== null) missing = true
+      if (inspectionError.value !== null) missing = true
+      if (inspectionError.value?.code === 'repository_path_unavailable') {
+        inspection.close()
+        missing = true
+      } else if (inspectionError.value !== null) {
+        inspectionSelectedPath.value = state.inspection.selectedPath
+      } else if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) {
+        inspectionSelectedPath.value = state.inspection.selectedPath
+      } else if (state.inspection.selectedPath !== null) {
+        inspectionSelectedPath.value = null
+        missing = true
+      }
     }
   } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
     await repository.selectCommit(state.selectedSha, scopedTab)
@@ -647,10 +659,14 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   tab.value = state.surface
   if (state.graphReveal !== null) {
     const reveal = state.graphReveal
-    const exists = reveal.kind === 'commit' ? repository.commitGraph.some(commit => commit.sha === reveal.sha)
-      : repository.worktreeRows.some(row => row.worktree.path === reveal.path)
-    if (!exists) missing = true
-    if (exists || reveal.kind === 'commit') graphReveal.value = reveal
+    if (reveal.kind === 'commit') {
+      if (!repository.commitGraph.some(commit => commit.sha === reveal.sha)) missing = true
+      graphReveal.value = reveal
+    } else {
+      const row = worktreeRows.find(entry => entry.worktree.path === reveal.path)
+      if (worktreeLoadState !== 'ready' || (row !== undefined && row.error !== null)) missing = true
+      if (worktreeLoadState !== 'ready' || row !== undefined) graphReveal.value = reveal
+    }
   }
   await restoreScroll(state, current)
   return missing ? VIEW_STATE_COPY.missing : null
@@ -789,6 +805,7 @@ watch(tab, async value => {
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />

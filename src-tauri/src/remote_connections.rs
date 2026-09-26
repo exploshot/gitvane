@@ -1336,6 +1336,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "revert_conflict" => Ok(IpcErrorCode::RevertConflict),
         "revert_mainline_invalid" => Ok(IpcErrorCode::RevertMainlineInvalid),
         "history_edit_refused" => Ok(IpcErrorCode::HistoryEditRefused),
+        "history_purge_refused" => Ok(IpcErrorCode::HistoryPurgeRefused),
+        "history_purge_ref_moved" => Ok(IpcErrorCode::HistoryPurgeRefMoved),
         "worktree_removal_partially_succeeded" => {
             Ok(IpcErrorCode::WorktreeRemovalPartiallySucceeded)
         }

@@ -34,3 +34,23 @@ pub(crate) fn add_port(command: &mut Command, port: u16) {
         command.arg("-p").arg(port.to_string());
     }
 }
+
+pub(crate) fn add_pinned_host(
+    command: &mut Command,
+    host: &str,
+    proxy_command: Option<&str>,
+    proxy_jump: Option<&str>,
+) {
+    command.arg("-o").arg(format!("HostName={host}"));
+    match (proxy_command, proxy_jump) {
+        (Some(proxy_command), _) => {
+            command.arg("-o").arg(format!("ProxyCommand={proxy_command}"));
+        }
+        (None, Some(proxy_jump)) => {
+            command.arg("-o").arg(format!("ProxyJump={proxy_jump}"));
+        }
+        (None, None) => {
+            command.arg("-o").arg("ProxyCommand=none");
+        }
+    }
+}

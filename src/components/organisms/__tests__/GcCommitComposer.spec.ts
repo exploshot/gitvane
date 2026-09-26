@@ -76,6 +76,19 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('GcCommitComposer', () => {
+  it('shows warnings from a successful commit hook', async () => {
+    commands.createCommit.mockResolvedValue({ status: 'ok', data: {
+      commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',
+    } })
+    const { wrapper } = composer()
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Commit with warning')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get(field('output')).text()).toContain('stdout warning')
+    expect(wrapper.get(field('output')).text()).toContain('stderr warning')
+  })
+
   it('uses effective Git identity with collapsed options and joins summary and description', async () => {
     const { wrapper, refresh } = composer()
     await flushPromises()

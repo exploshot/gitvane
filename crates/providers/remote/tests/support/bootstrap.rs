@@ -88,7 +88,18 @@ impl Fixture {
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();
-        Self { root, config: SshStagingConfig { ssh_binary, known_hosts, intent }, artifact }
+        Self {
+            root,
+            config: SshStagingConfig {
+                ssh_binary,
+                known_hosts,
+                intent,
+                pinned_host: None,
+                pinned_proxy_command: None,
+                pinned_proxy_jump: None,
+            },
+            artifact,
+        }
     }
     fn token(&self) -> DeploymentConsentToken {
         let target = RemoteDeploymentTarget::new(

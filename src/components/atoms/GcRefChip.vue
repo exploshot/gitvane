@@ -7,7 +7,7 @@ import type { RefTone } from '@/constants/repositoryView'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { BranchRef } from '@/types/generated/bindings'
 
-const props = defineProps<{ label: string; tone: RefTone; branch?: BranchRef }>()
+const props = defineProps<{ label: string; tone: RefTone; branch?: BranchRef; worktreeTitle?: string }>()
 const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
 const local = () => props.branch?.kind === 'localBranch'
 
@@ -44,5 +44,6 @@ function drop(event: DragEvent): void {
   >
     <GcIcon class="shrink-0" :name="REF_ICONS[tone]" size="chip" />
     <span class="min-w-0 truncate">{{ label }}</span>
+    <span v-if="worktreeTitle" :title="worktreeTitle" data-worktree-marker class="text-teal"><GcIcon name="worktree" size="tiny" /></span>
   </span>
 </template>

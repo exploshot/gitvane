@@ -285,9 +285,6 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
-    if has_local_changes && rebase_touches_local_changes(&repo, previous, target.id())? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
     let rebase = if has_local_changes { run_native_rebase_autostash } else { run_native_rebase };
     let execution = match rebase(repo_path, &target.id().to_string(), &previous.to_string()) {
         Ok(execution) => {
@@ -340,46 +337,6 @@ fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
-}
-
-fn rebase_touches_local_changes(
-    repo: &Repository,
-    previous: Oid,
-    target: Oid,
-) -> Result<bool, Error> {
-    let base = repo.merge_base(previous, target).map_err(|error| git_err(PULL, error))?;
-    let base_tree = repo
-        .find_commit(base)
-        .map_err(|error| git_err(PULL, error))?
-        .tree()
-        .map_err(|error| git_err(PULL, error))?;
-    let target_tree = repo
-        .find_commit(target)
-        .map_err(|error| git_err(PULL, error))?
-        .tree()
-        .map_err(|error| git_err(PULL, error))?;
-    let mut changed_paths = Vec::new();
-    let diff = repo
-        .diff_tree_to_tree(Some(&base_tree), Some(&target_tree), None)
-        .map_err(|error| git_err(PULL, error))?;
-    for delta in diff.deltas() {
-        for path in
-            [delta.old_file().path_bytes(), delta.new_file().path_bytes()].into_iter().flatten()
-        {
-            changed_paths.push(path.to_vec());
-        }
-    }
-    let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(PULL, error))?;
-    Ok(statuses.iter().any(|entry| {
-        let local = entry.path_bytes();
-        changed_paths.iter().any(|changed| {
-            local == changed.as_slice()
-                || local.strip_prefix(changed.as_slice()).is_some_and(|rest| rest.starts_with(b"/"))
-                || changed.strip_prefix(local).is_some_and(|rest| rest.starts_with(b"/"))
-        })
-    }))
 }
 
 fn validation(reason: &str) -> Error {

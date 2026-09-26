@@ -218,7 +218,7 @@ const graphRows = computed(() => {
   for (const group of mapping.value.groups) {
     const position = group.commitPosition
     if (included.has(position)) continue
-    const node = history.indexedCount.value > 0 ? history.nodes.value.get(position) : props.commits[position]
+    const node = history.indexedCount.value > 0 ? history.nodes.value.get(position) : position < GRAPH_HOVER_NODE_LIMIT ? props.commits[position] : undefined
     if (node === undefined || !group.worktrees.some(tree => tree.headOid === node.sha)) continue
     entries.push([position, node])
     included.add(position)
@@ -250,7 +250,20 @@ watch(scrollbar, width => emit('scrollbarWidth', width), { immediate: true })
 watch(railWidthPx, width => emit('railWidth', width), { immediate: true })
 watch([first, visibleCount, () => history.indexedCount.value, mapping], () => history.request(Math.max(0, commitIndexForDisplayRow(first.value)), visibleCount.value), { immediate: true })
 watch(() => props.contextKey, () => { scroll.value = 0; focused.value = 0; if (container.value !== null) container.value.scrollTop = 0 })
-const revealSha = computed(() => props.revealTarget?.kind === 'commit' ? props.revealTarget : null)
+const selectedWorktreeHead = computed(() => props.worktrees.find(tree => tree.path === props.selectedWorktree)?.headOid)
+const selectedWorktreeHasRow = computed(() => mapping.value.groups.some(group => group.worktrees.some(tree => tree.path === props.selectedWorktree)))
+let fallbackReveal: { source: Extract<GraphRevealTarget, { kind: 'worktree' }>; head: string; target: Extract<GraphRevealTarget, { kind: 'commit' }> } | null = null
+const revealSha = computed(() => {
+  const target = props.revealTarget
+  if (target?.kind === 'commit') return target
+  if (target?.kind !== 'worktree' || mapping.value.groups.some(group => group.worktrees.some(tree => tree.path === target.path))) return null
+  const head = props.worktrees.find(tree => tree.path === target.path)?.headOid
+  if (head === undefined) return null
+  if (fallbackReveal?.source === target && fallbackReveal.head === head) return fallbackReveal.target
+  const resolved: Extract<GraphRevealTarget, { kind: 'commit' }> = { kind: 'commit', sha: head }
+  fallbackReveal = { source: target, head, target: resolved }
+  return resolved
+})
 function revealRow(index: number): void {
   focused.value = index
   scroll.value = physicalScroll(Math.max(0, (index - 1) * INDEX_ROW_HEIGHT), count.value, viewport.value)
@@ -283,7 +296,7 @@ watch([() => props.revealTarget, revealedWorktreeHead, mapping, container, () =>
   if (target?.kind !== 'worktree') { revealedWorktree = null; return }
   if (element === null) return
   const groupIndex = activeMapping.groups.findIndex(group => group.worktrees.some(tree => tree.path === target.path))
-  if (groupIndex < 0) return
+  if (groupIndex < 0) { revealedWorktree = null; return }
   const offset = activeMapping.groups[groupIndex].worktrees.findIndex(tree => tree.path === target.path)
   const row = activeMapping.worktreeRow(groupIndex, offset)
   if (revealedWorktree !== null && revealedWorktree.target === target && revealedWorktree.path === target.path && revealedWorktree.context === contextKey
@@ -339,8 +352,8 @@ async function keydown(event: KeyboardEvent): Promise<void> {
         <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.top + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
-          <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :branch-name="row.worktree.branchName" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null && selectedSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" :aria-label="INDEX_COPY.loadingCommit">{{ INDEX_COPY.loadingCommit }} {{ row.commitIndex + 1 }}…</div>
         </template>
       </div>

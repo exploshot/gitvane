@@ -558,6 +558,9 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         ssh_binary: ssh_binary.clone(),
         known_hosts: env.known_hosts.clone(),
         intent: intent.clone(),
+        pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
     };
     let consent_artifact = artifacts
         .first()

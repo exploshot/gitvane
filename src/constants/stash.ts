@@ -20,10 +20,12 @@ export const STASH_COPY = {
   noMessage: '(no message)',
   entryMoved: 'This stash changed since it was listed. The list has been refreshed — try again.',
   repoStateInsertMissing: 'Stash repo state was not readable immediately after insertion.',
+  jobSequenceExhausted: 'Stash job sequence exhausted.',
 } as const
 
 export const STASH_LIST_JOB_PREFIX = 'stash-list-'
 export const STASH_FIRST_JOB_SEQUENCE = 0
 export const STASH_JOB_SEQUENCE_STEP = 1
+export const STASH_MAX_JOB_SEQUENCE = 2 ** 32 - 1
 
 // see NGG-296: identity refusals are handled in the stash store.

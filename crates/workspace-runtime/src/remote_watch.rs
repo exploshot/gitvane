@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -26,7 +26,7 @@ pub struct RemoteWatchBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteInvalidation {
-    Changed { sequence: u64 },
+    Changed { sequence: u64, ref_changes: Option<Vec<String>> },
     ResyncRequired { sequence: u64 },
 }
 
@@ -69,6 +69,14 @@ impl RemoteWatchQueue {
     }
 
     pub fn publish(&self, binding: &RemoteWatchBinding) -> Result<()> {
+        self.publish_changes(binding, None)
+    }
+
+    pub fn publish_changes(
+        &self,
+        binding: &RemoteWatchBinding,
+        ref_changes: Option<Vec<String>>,
+    ) -> Result<()> {
         self.validate_binding(binding)?;
         let mut state = self.lock()?;
         self.validate_admission(&mut state)?;
@@ -85,7 +93,7 @@ impl RemoteWatchQueue {
             state.events.push_back(RemoteInvalidation::ResyncRequired { sequence });
             state.closed = true;
         } else {
-            state.events.push_back(RemoteInvalidation::Changed { sequence });
+            state.events.push_back(RemoteInvalidation::Changed { sequence, ref_changes });
         }
         drop(state);
         self.changed.notify_waiters();
@@ -142,6 +150,15 @@ impl RemoteWatchQueue {
         }
     }
 
+    pub async fn next_coalesced(&self, binding: &RemoteWatchBinding) -> Result<RemoteInvalidation> {
+        let mut latest = self.next(binding).await?;
+        let mut state = self.lock()?;
+        while let Some(event) = state.events.pop_front() {
+            latest = merge_invalidations(latest, event);
+        }
+        Ok(latest)
+    }
+
     pub fn close(&self, binding: &RemoteWatchBinding) -> Result<()> {
         self.validate_binding(binding)?;
         let mut state = self.lock()?;
@@ -171,6 +188,33 @@ impl RemoteWatchQueue {
 
     fn lock(&self) -> Result<MutexGuard<'_, QueueState>> {
         self.state.lock().map_err(|_| invalid("remote watch state lock poisoned"))
+    }
+}
+
+fn merge_invalidations(
+    first: RemoteInvalidation,
+    second: RemoteInvalidation,
+) -> RemoteInvalidation {
+    match (first, second) {
+        (
+            RemoteInvalidation::Changed { ref_changes: Some(first), .. },
+            RemoteInvalidation::Changed { sequence, ref_changes: Some(second) },
+        ) => {
+            let changes: BTreeSet<_> = first.into_iter().chain(second).collect();
+            RemoteInvalidation::Changed {
+                sequence,
+                ref_changes: Some(changes.into_iter().collect()),
+            }
+        }
+        (RemoteInvalidation::Changed { .. }, RemoteInvalidation::Changed { sequence, .. }) => {
+            RemoteInvalidation::Changed { sequence, ref_changes: None }
+        }
+        (_, RemoteInvalidation::ResyncRequired { sequence }) => {
+            RemoteInvalidation::ResyncRequired { sequence }
+        }
+        (RemoteInvalidation::ResyncRequired { sequence }, _) => {
+            RemoteInvalidation::ResyncRequired { sequence }
+        }
     }
 }
 

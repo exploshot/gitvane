@@ -28,6 +28,73 @@ function layoutFor(count: number): GraphLayoutRow[] {
   return Array.from({ length: count }, (_, index) => layoutAt(index))
 }
 
+it('reveals and selects a clean worktree through its indexed HEAD commit', async () => {
+  const head = commitAt(OLD_POSITION)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
+  } }))
+  const worktree = { path: '/clean', headOid: head.sha, branchName: 'topic', changeCount: 0, isCurrent: false }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'clean-worktree', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null,
+      revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: worktree.path,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit', 'selected'], template: '<div :data-rendered-sha="commit.sha" :data-selected="selected">{{ commit.summary }}</div>' },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'million', head.sha)
+  expect(wrapper.findAll('[data-uncommitted-row]')).toHaveLength(0)
+  const scroll = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]').element.scrollTop
+  expect(logicalScroll(scroll, TOTAL, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(OLD_POSITION - 1)
+  expect(wrapper.get(`[data-rendered-sha="${head.sha}"]`).attributes('data-selected')).toBe('true')
+})
+
+it('does not repeat a clean worktree reveal after a status refresh', async () => {
+  const head = commitAt(OLD_POSITION)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
+  } }))
+  const worktree = { path: '/clean', headOid: head.sha, branchName: 'topic', changeCount: 0, isCurrent: false }
+  const revealTarget = { kind: 'worktree' as const, path: worktree.path }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'stable-clean-reveal', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, revealTarget, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: worktree.path,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  const manualScroll = physicalScroll((OLD_POSITION + 1000) * INDEX_ROW_HEIGHT, TOTAL, 560)
+  surface.element.scrollTop = manualScroll
+  await surface.trigger('scroll')
+  await wrapper.setProps({ worktrees: [{ ...worktree }] })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
+  expect(surface.element.scrollTop).toBe(manualScroll)
+  await wrapper.setProps({ revealTarget: { ...revealTarget } })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
+  expect(logicalScroll(surface.element.scrollTop, TOTAL, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(OLD_POSITION - 1)
+})
+
 it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated commits', async () => {
   commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
   const commits = Array.from({ length: 3 }, (_, index) => commitAt(index))
@@ -624,7 +691,7 @@ it('re-reveals the same worktree path after a snapshot relocates its group to a 
   expect(surface.element.scrollTop).toBeLessThan(scrolled)
 })
 
-it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundary, shrinking without stale min', async () => {
+it('keeps the rail aligned to the HEAD lane with 18 WIP rows', async () => {
   const commits = [commitAt(0)]
   const worktrees = Array.from({ length: 18 }, (_, index) => ({
     path: `/work/${index}`,
@@ -644,17 +711,17 @@ it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundar
   })
   const emitted = wrapper.emitted('railWidth')
   expect(emitted).toBeDefined()
-  expect(emitted?.at(-1)).toEqual([144])
+  expect(emitted?.at(-1)).toEqual([GRAPH_COLUMN_DEFAULTS.graph])
 
   const uncommittedRows = wrapper.findAll('[data-uncommitted-row]')
   expect(uncommittedRows.length).toBe(worktrees.length)
   for (const row of uncommittedRows) {
     const style = (row.element as HTMLElement).style.gridTemplateColumns
-    expect(style.startsWith('160px 144px')).toBe(true)
+    expect(style.startsWith(`${GRAPH_COLUMN_DEFAULTS.refs}px ${GRAPH_COLUMN_DEFAULTS.graph}px`)).toBe(true)
   }
 
   await wrapper.setProps({ worktrees: [] })
-  expect(wrapper.emitted('railWidth')?.at(-1)).toEqual([80])
+  expect(wrapper.emitted('railWidth')?.at(-1)).toEqual([GRAPH_COLUMN_DEFAULTS.graph])
 })
 
 it.each([false, true])('preserves million-row delayed WIP anchor and respects intervening focus movement: %s', async moveFocus => {

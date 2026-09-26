@@ -234,6 +234,38 @@ describe('savedPrViews store', () => {
     expect(store.mutationPending).toBe(false)
   })
 
+  it('keeps a save unsuccessful when its reload fails', async () => {
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'reload failed' },
+    })
+
+    const saved = await store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2)
+    expect(saved).toBe(false)
+    expect(store.loadState).toBe('error')
+    expect(store.loadError).toBe('reload failed')
+    expect(store.mutationPending).toBe(false)
+  })
+
+  it('invalidates a save when a newer load supersedes its reload', async () => {
+    const reload = deferred<unknown>()
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(reload.promise)
+
+    const saving = store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    await vi.waitFor(() => expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2))
+    await store.load()
+
+    reload.resolve({ status: 'ok', data: savedPrViewPage() })
+    expect(await saving).toBe(false)
+    expect(store.loadState).toBe('ready')
+    expect(store.mutationPending).toBe(false)
+  })
+
   it('reports a save as stale when the account changes during its reload', async () => {
     const oldReload = deferred<unknown>()
     const store = await loadedStore()

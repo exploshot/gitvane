@@ -107,6 +107,10 @@ pub enum DispatchPhase {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("history purge refused: {reason}")]
+    HistoryPurgeRefused { reason: String },
+    #[error("history purge ref moved: {ref_name}")]
+    HistoryPurgeRefMoved { ref_name: String },
     #[error("branch integration refused: {reason}")]
     BranchIntegration { reason: BranchIntegrationRejection },
     #[error("{source}")]
@@ -583,7 +587,9 @@ mod ssh_host_specs;
 pub use ssh_host_specs::SshHostSpecsError;
 
 mod worker;
-pub use worker::{WorkerError, WorkerResult};
+pub use worker::{
+    WorkerError, WorkerProcessWaitError, WorkerResult, AGENT_LEASE_ADVISORY_OPERATION,
+};
 
 mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;

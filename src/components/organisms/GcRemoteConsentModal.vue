@@ -20,6 +20,8 @@ const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.titl
 const cleanupText = computed(() => request.value === null
   ? ''
   : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
+const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
+const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
 
 watch(() => props.open, async (isOpen) => {
   digestFeedback.value = {}
@@ -44,8 +46,16 @@ function onDecline(): void {
 }
 
 async function onApprove(): Promise<void> {
-  if (props.target === null) return
-  const granted = await grant(props.target)
+  if (request.value === null) return
+  const target: RemoteDeploymentTarget & { proxyCommand?: string | null; proxyJump?: string | null } = {
+    schemaVersion: request.value.schemaVersion,
+    host: request.value.host,
+    user: request.value.user,
+    port: request.value.port,
+    ...(proxyCommand.value === null ? {} : { proxyCommand: proxyCommand.value }),
+    ...(proxyJump.value === null ? {} : { proxyJump: proxyJump.value }),
+  }
+  const granted = await grant(target)
   if (granted === null) return
   emit('approve')
 }
@@ -70,6 +80,8 @@ async function onApprove(): Promise<void> {
             <dt class="text-tx3">{{ copy.host }}</dt><dd data-ui="remote-consent.host" class="text-tx">{{ request.host }}</dd>
             <dt class="text-tx3">{{ copy.user }}</dt><dd data-ui="remote-consent.user" class="text-tx">{{ request.user ?? copy.defaultUser }}</dd>
             <dt class="text-tx3">{{ copy.port }}</dt><dd data-ui="remote-consent.port" class="text-tx">{{ request.port === SSH_CONFIG_PORT ? copy.configuredPort : request.port }}</dd>
+            <template v-if="proxyCommand"><dt class="text-tx3">{{ copy.proxyCommand }}</dt><dd data-ui="remote-consent.proxy-command" class="break-all font-mono text-tx">{{ proxyCommand }}</dd></template>
+            <template v-if="proxyJump"><dt class="text-tx3">{{ copy.proxyJump }}</dt><dd data-ui="remote-consent.proxy-jump" class="break-all font-mono text-tx">{{ proxyJump }}</dd></template>
           </dl>
         </section>
 

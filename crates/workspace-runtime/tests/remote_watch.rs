@@ -52,9 +52,15 @@ async fn ownership_and_epoch_refusal_preserves_current_subscription() -> TestRes
         assert!(queue.next(&stale).await.is_err());
     }
     queue.publish(&binding)?;
-    assert_eq!(queue.next(&binding).await?, RemoteInvalidation::Changed { sequence: 1 });
+    assert_eq!(
+        queue.next(&binding).await?,
+        RemoteInvalidation::Changed { sequence: 1, ref_changes: None }
+    );
     queue.publish(&binding)?;
-    assert_eq!(queue.next(&binding).await?, RemoteInvalidation::Changed { sequence: 2 });
+    assert_eq!(
+        queue.next(&binding).await?,
+        RemoteInvalidation::Changed { sequence: 2, ref_changes: None }
+    );
     Ok(())
 }
 
@@ -75,7 +81,7 @@ async fn bounded_overflow_requires_resynchronization_and_replacement_epoch() -> 
     replacement.publish(replacement.binding())?;
     assert_eq!(
         replacement.next(replacement.binding()).await?,
-        RemoteInvalidation::Changed { sequence: 1 }
+        RemoteInvalidation::Changed { sequence: 1, ref_changes: None }
     );
     Ok(())
 }
@@ -120,5 +126,43 @@ async fn closing_wakes_a_waiting_receiver_and_rejects_future_events() -> TestRes
     queue.close(queue.binding())?;
     assert!(tokio::time::timeout(Duration::from_secs(1), task).await??.is_err());
     assert!(queue.publish(queue.binding()).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn coalesced_queue_delivers_latest_sequence_once_per_backlog() -> TestResult {
+    let (_root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    let published = 4;
+    for _ in 0..published {
+        queue.publish(&binding)?;
+    }
+    assert_eq!(
+        queue.next_coalesced(&binding).await?,
+        RemoteInvalidation::Changed { sequence: published, ref_changes: None }
+    );
+    assert!(tokio::time::timeout(Duration::from_millis(20), queue.next(&binding)).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn coalesced_queue_combines_ref_changes_and_preserves_full_scan_hint() -> TestResult {
+    let (_root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    queue.publish_changes(&binding, Some(vec!["refs/heads/one".to_owned()]))?;
+    queue.publish_changes(&binding, Some(vec!["refs/heads/two".to_owned()]))?;
+    assert_eq!(
+        queue.next_coalesced(&binding).await?,
+        RemoteInvalidation::Changed {
+            sequence: 2,
+            ref_changes: Some(vec!["refs/heads/one".to_owned(), "refs/heads/two".to_owned()]),
+        }
+    );
+    queue.publish_changes(&binding, Some(vec!["refs/heads/three".to_owned()]))?;
+    queue.publish(&binding)?;
+    assert_eq!(
+        queue.next_coalesced(&binding).await?,
+        RemoteInvalidation::Changed { sequence: 4, ref_changes: None }
+    );
     Ok(())
 }

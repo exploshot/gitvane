@@ -1310,12 +1310,37 @@ fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
     let used = temp.path().join("agent-used");
     script(
         &temp.path().join("ssh"),
-        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*'IdentityFile=none'*'IdentityAgent='*) ;; *) exit 1 ;; esac\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", socket.display(), used.display(), fixture.remote.path().display()),
+        &format!("#!/bin/sh\ncase \"$*\" in *'IdentityAgent='*) ;; *) exit 1 ;; esac\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", socket.display(), used.display(), fixture.remote.path().display()),
     );
     let result = fetch_remote(fixture_path(&fixture), &request(), &AgentCredential);
     assert!(result.is_ok());
     assert!(used.exists());
     assert!(!blocked.exists());
+}
+
+#[test]
+fn agent_policy_preserves_required_host_configuration() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-agent-host-config");
+    fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
+    let ssh_directory = temp.path().join("home/.ssh");
+    std::fs::create_dir(&ssh_directory).unwrap();
+    let config = ssh_directory.join("config");
+    let key = temp.path().join("required-key");
+    std::fs::write(&key, "fixture").unwrap();
+    std::fs::write(&config, format!("Host example.test\n  HostName required.example.test\n  IdentityFile {}\n  IdentitiesOnly yes\n", key.display())).unwrap();
+    let socket = temp.path().join("agent.sock");
+    std::env::set_var("SSH_AUTH_SOCK", &socket);
+    let used = temp.path().join("host-config-used");
+    let resolved = temp.path().join("host-config-resolved");
+    script(
+        &temp.path().join("ssh"),
+        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", resolved.display(), resolved.display(), key.display(), resolved.display(), resolved.display(), used.display(), fixture.remote.path().display()),
+    );
+    let result = fetch_remote(fixture_path(&fixture), &request(), &AgentCredential);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(used.exists());
 }
 
 #[test]

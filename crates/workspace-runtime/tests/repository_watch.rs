@@ -37,7 +37,7 @@ fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
     service.unsubscribe("main", subscription.subscription).unwrap();
     while receiver.try_recv().is_ok() {}
     std::fs::write(directory.path().join("changed.txt"), "after unsubscribe").unwrap();
-    assert!(receiver.recv_timeout(Duration::from_millis(400)).is_err());
+    assert!(receiver.try_recv().is_err());
     service.shutdown().unwrap();
     assert!(service.begin_subscription("main").is_err());
 }

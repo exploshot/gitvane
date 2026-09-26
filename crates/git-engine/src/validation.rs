@@ -40,7 +40,10 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
             reason: "path must not be empty or contain NUL".to_string(),
         });
     }
-    if reject_controls && decoded.iter().any(u8::is_ascii_control) {
+    if reject_controls
+        && decoded.as_slice() == path.as_bytes()
+        && decoded.iter().any(u8::is_ascii_control)
+    {
         return Err(Error::Validation {
             reason: "path must not contain control characters".to_string(),
         });

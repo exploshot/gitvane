@@ -8,6 +8,7 @@ use shared_types::DiffTarget;
 const FIRST_PATH: &[u8] = b"invalid-\xff.txt";
 const SECOND_PATH: &[u8] = b"invalid-\xfe.txt";
 const PREFIX_COLLISION_PATH: &[u8] = b"git-raw-path:696e76616c69642dff2e747874";
+const CONTROL_PATH: &[u8] = b"invalid-\x1f\xff.txt";
 const ORIGINAL: &[u8] = b"before\n";
 const CHANGED: &[u8] = b"after\n";
 const EXPECTED_CHANGED_PATHS: usize = 3;
@@ -99,4 +100,88 @@ fn status_and_diff_paths_select_distinct_non_utf8_files() {
     let staged = git_engine::list_diff_files(repo_path, &DiffTarget::IndexToHead).unwrap();
     assert_eq!(staged.len(), 1);
     assert_eq!(staged[0].new_path.as_deref(), Some(first));
+}
+
+#[test]
+fn listed_control_byte_identity_can_be_selected_and_staged() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    let relative = Path::new(std::ffi::OsStr::from_bytes(CONTROL_PATH));
+    std::fs::write(temp.path().join(relative), ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(relative).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Raw path test", "raw@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    std::fs::write(temp.path().join(relative), CHANGED).unwrap();
+
+    let repo_path = temp.path().to_str().unwrap();
+    let status = git_engine::get_repository_status(repo_path).unwrap();
+    assert_eq!(status.entries.len(), 1);
+    let identity = &status.entries[0].path;
+    assert!(identity.starts_with("git-raw-path:"));
+    let target = DiffTarget::WorkdirToIndex;
+    let listed = git_engine::list_diff_files(repo_path, &target).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].new_path.as_deref(), Some(identity.as_str()));
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, identity, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].new_path.as_deref(), Some(identity.as_str()));
+    git_engine::stage_file(repo_path, identity).unwrap();
+    let staged = git_engine::list_diff_files(repo_path, &DiffTarget::IndexToHead).unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].new_path.as_deref(), Some(identity.as_str()));
+}
+
+#[test]
+fn non_utf8_hunk_selection_can_be_applied() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    let relative = Path::new(std::ffi::OsStr::from_bytes(FIRST_PATH));
+    std::fs::write(temp.path().join(relative), ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(relative).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Raw path test", "raw@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    std::fs::write(temp.path().join(relative), CHANGED).unwrap();
+
+    let repo_path = temp.path().to_str().unwrap();
+    let target = DiffTarget::WorkdirToIndex;
+    let listed = git_engine::list_diff_files(repo_path, &target).unwrap();
+    assert_eq!(listed.len(), 1);
+    let identity = listed[0].new_path.as_deref().unwrap();
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, identity, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].hunks.len(), 1);
+    let selection = selected[0].hunks[0].selection.as_ref().unwrap();
+    git_engine::stage_hunk(repo_path, selection).unwrap();
+    let staged = git_engine::get_diff_file(repo_path, &DiffTarget::IndexToHead, identity).unwrap();
+    assert_eq!(staged.hunks.len(), 1);
+    let staged_selection = git_engine::get_diff_path_with_checkpoint(
+        repo_path,
+        &DiffTarget::IndexToHead,
+        identity,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(staged_selection.len(), 1);
+    assert_eq!(staged_selection[0].hunks.len(), 1);
+    git_engine::unstage_hunk(repo_path, staged_selection[0].hunks[0].selection.as_ref().unwrap())
+        .unwrap();
+    let discard_selection =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, identity, &|| Ok(()))
+            .unwrap();
+    assert_eq!(discard_selection.len(), 1);
+    assert_eq!(discard_selection[0].hunks.len(), 1);
+    assert_eq!(std::fs::read(temp.path().join(relative)).unwrap(), CHANGED);
+    git_engine::discard_hunk(repo_path, discard_selection[0].hunks[0].selection.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(std::fs::read(temp.path().join(relative)).unwrap(), ORIGINAL);
 }

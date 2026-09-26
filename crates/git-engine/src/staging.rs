@@ -489,13 +489,17 @@ fn apply_selection(
     {
         return Err(unsupported_partial());
     }
-    let path = delta.new_file().path().and_then(Path::to_str).ok_or_else(unsupported_partial)?;
-    validated_repo_path(&repo, path)?;
-    validate_partial_path(&repo, path)?;
+    let path = delta
+        .new_file()
+        .path_bytes()
+        .map(crate::path_identity::encode)
+        .ok_or_else(unsupported_partial)?;
+    validated_repo_path(&repo, &path)?;
+    validate_partial_path(&repo, &path)?;
     let patch = Patch::from_diff(&diff, file_index)
         .map_err(|err| staging_err("selection_patch", err))?
         .ok_or_else(unsupported_partial)?;
-    let context = PartialContext { repo: &repo, path, staged, reverse, location, before };
+    let context = PartialContext { repo: &repo, path: &path, staged, reverse, location, before };
     match &selection.lines {
         HunkLineSelection::WholeHunk => apply_whole_hunk(&context, &delta, &patch, hunk_index),
         HunkLineSelection::Lines { line_indices } => {
@@ -831,8 +835,9 @@ fn append_line(output: &mut Vec<u8>, line: &[u8]) -> Result<(), Error> {
 }
 
 fn write_partial_index(repo: &Repository, path: &str, content: &[u8]) -> Result<(), Error> {
+    let relative = crate::validation::validated_path(path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    let mut entry = index.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let mut entry = index.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     entry.id = repo.blob(content).map_err(|err| staging_err("partial_blob_write", err))?;
     entry.file_size = u32::try_from(content.len()).map_err(|_| unsupported_partial())?;
     entry.ctime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
@@ -864,8 +869,9 @@ fn discard_selected_diff(
 ) -> Result<(), Error> {
     let target = validated_repo_path(repo, path)?;
     let content = std::fs::read(&target).map_err(snapshot_io)?;
+    let relative = crate::validation::validated_path(path)?;
     let index = repo.index().map_err(|err| staging_err("repo_index", err))?;
-    let mut entry = index.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let mut entry = index.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     entry.id = repo.blob(&content).map_err(|err| staging_err("discard_preimage", err))?;
     let mut preimage = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
     preimage.add(&entry).map_err(|err| staging_err("index_add", err))?;
@@ -875,7 +881,7 @@ fn discard_selected_diff(
     let postimage = repo
         .apply_to_tree(&tree, diff, Some(options))
         .map_err(|err| staging_err("apply_selected_hunk", err))?;
-    let entry = postimage.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let entry = postimage.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     let blob = repo.find_blob(entry.id).map_err(|err| staging_err("discard_postimage", err))?;
     if *before != snapshot(repo)? {
         return Err(selection_error());
@@ -1093,9 +1099,9 @@ fn staging_io_err(operation: &'static str, err: std::io::Error) -> Error {
 
 fn validate_partial_path(repo: &Repository, path: &str) -> Result<(), Error> {
     let mut target = repo.workdir().ok_or_else(unsupported_partial)?.to_path_buf();
-    for component in Path::new(path).components() {
-        let name = component.as_os_str().to_str().ok_or_else(unsupported_partial)?;
-        if name.eq_ignore_ascii_case(".git") {
+    let relative = crate::validation::validated_path(path)?;
+    for component in relative.components() {
+        if component.as_os_str().as_encoded_bytes().eq_ignore_ascii_case(b".git") {
             return Err(unsupported_partial());
         }
         target.push(component);

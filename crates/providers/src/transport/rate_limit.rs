@@ -9,7 +9,7 @@ use crate::{
         bounded::BoundedFifoMap,
         diagnostics::is_secondary_rate_limit,
         headers::{
-            decimal, read_first_numeric_header, HeaderReading,
+            decimal, read_first_numeric_header, retry_after_date_seconds, HeaderReading,
             MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS, RATE_LIMIT_LIMIT_HEADERS,
             RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
         },
@@ -44,7 +44,7 @@ impl RetryAdvice {
     }
 }
 
-pub fn retry_advice(headers: &HeaderMap) -> RetryAdvice {
+pub fn retry_advice(headers: &HeaderMap, now: &Timestamp) -> RetryAdvice {
     let Some(value) = headers.get(RETRY_AFTER_HEADER) else {
         return RetryAdvice::Absent;
     };
@@ -52,13 +52,17 @@ pub fn retry_advice(headers: &HeaderMap) -> RetryAdvice {
     if raw.is_empty() || raw.first() == Some(&NEGATIVE_SIGN) {
         return RetryAdvice::Rejected;
     }
-    if !raw.iter().all(u8::is_ascii_digit) {
-        return RetryAdvice::Rejected;
-    }
-    if raw.len() > MAX_RATE_LIMIT_HEADER_DIGITS {
-        return RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true };
-    }
-    let seconds = decimal(raw);
+    let seconds = if raw.iter().all(u8::is_ascii_digit) {
+        if raw.len() > MAX_RATE_LIMIT_HEADER_DIGITS {
+            return RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true };
+        }
+        decimal(raw)
+    } else {
+        match retry_after_date_seconds(raw, now) {
+            Some(seconds) => seconds,
+            None => return RetryAdvice::Rejected,
+        }
+    };
     if seconds > MAX_RETRY_AFTER_SECONDS {
         return RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true };
     }
@@ -127,7 +131,7 @@ pub fn cool_off_seconds(
     now: &Timestamp,
     faults: &mut Vec<RateLimitHeaderFault>,
 ) -> u64 {
-    match retry_advice(headers).seconds() {
+    match retry_advice(headers, now).seconds() {
         Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
         None => reset_wait(headers, now, faults),
     }
@@ -223,7 +227,7 @@ impl RateLimitLedger {
             RateLimitHeaderFault::Remaining,
             &mut header_faults,
         );
-        let cool_off = match retry_advice(headers).seconds() {
+        let cool_off = match retry_advice(headers, now).seconds() {
             Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
             None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
         };

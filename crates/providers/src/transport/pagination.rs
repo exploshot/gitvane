@@ -1,10 +1,12 @@
 use reqwest::{header::HeaderMap, Url};
 use shared_errors::{Error, Result};
 
+use crate::contract::time::Timestamp;
 use crate::transport::{
     headers::{
-        first_numeric_header, numeric_header, RATE_LIMIT_LIMIT_HEADERS,
-        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
+        first_numeric_header, read_numeric_header, retry_after_date_seconds, HeaderReading,
+        MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
+        RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
     },
     origin::InstanceOrigin,
 };
@@ -58,13 +60,29 @@ pub struct RateLimit {
 }
 
 impl RateLimit {
-    pub fn from_headers(headers: &HeaderMap) -> Result<Self> {
-        Ok(Self {
-            limit: first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?,
-            remaining: first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?,
-            reset_epoch_seconds: first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?,
-            retry_after_seconds: numeric_header(headers, RETRY_AFTER_HEADER)?,
-        })
+    pub fn from_headers(
+        headers: &HeaderMap,
+        now: impl FnOnce() -> Result<Timestamp>,
+    ) -> Result<Self> {
+        let limit = first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?;
+        let remaining = first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?;
+        let reset_epoch_seconds = first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?;
+        let retry_after_seconds = match read_numeric_header(headers, RETRY_AFTER_HEADER) {
+            HeaderReading::Absent => None,
+            HeaderReading::Value(seconds) => Some(seconds),
+            HeaderReading::Malformed => {
+                let raw = headers.get(RETRY_AFTER_HEADER).ok_or_else(malformed)?;
+                match retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?) {
+                    Some(seconds) => Some(seconds),
+                    None => {
+                        return Err(Error::Validation {
+                            reason: MALFORMED_NUMERIC_HEADER.to_owned(),
+                        });
+                    }
+                }
+            }
+        };
+        Ok(Self { limit, remaining, reset_epoch_seconds, retry_after_seconds })
     }
 
     pub fn exhausted(&self) -> bool {

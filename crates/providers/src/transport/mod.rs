@@ -572,7 +572,7 @@ impl ApiClient {
             }
             return Ok(ConditionalOutcome::NotModified { poll_interval });
         }
-        let rate_limit = RateLimit::from_headers(&response.headers)?;
+        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
         let value = decode_response(&response)?;
         let validator = ValidatorCache::capture(
             &self.scope().id(),
@@ -596,7 +596,7 @@ impl ApiClient {
             return Ok(ConditionalOutcome::Unavailable);
         };
         let poll_interval = read_poll_interval(&response.headers)?;
-        let rate_limit = RateLimit::from_headers(&response.headers)?;
+        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
         let value = decode_response(&response)?;
         let observed = fingerprint(&value, &response.headers)?;
         if let Some(current) = &observed {
@@ -911,7 +911,11 @@ impl ApiClient {
             }
             _ => crate::wire::root_list(&value, "items")?.clone(),
         };
-        Ok(Page { items, next, rate_limit: RateLimit::from_headers(&response.headers)? })
+        Ok(Page {
+            items,
+            next,
+            rate_limit: RateLimit::from_headers(&response.headers, || self.clock.now())?,
+        })
     }
 
     pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
@@ -1086,7 +1090,8 @@ impl ApiClient {
             }
             None => {
                 self.check_status(&attempted.response)?;
-                let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
+                let rate_limit =
+                    RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
                 let value = decode_response(&attempted.response)?;
                 validate_graphql_envelope(&value, operation, self.scope().instance().kind())?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
@@ -1210,7 +1215,7 @@ impl ApiClient {
                 RateLimitStatus::Available { .. }
                     if failure == ConnectionFailure::ServerUnavailable =>
                 {
-                    retry_advice(&response.headers)
+                    retry_advice(&response.headers, &now)
                 }
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };

@@ -12,6 +12,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
 
 const NOW_SECONDS: i64 = 1_700_000_000;
+const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
+const RETRY_AFTER_DATE_WAIT_SECONDS: u64 = 120;
 
 fn now() -> Timestamp {
     Timestamp::from_epoch_seconds(NOW_SECONDS).unwrap()
@@ -73,13 +75,12 @@ fn assert_covers_classes(classes: &[usize], expected: &[usize]) {
 
 #[test]
 fn a_hostile_retry_after_header_is_rejected_or_clamped() {
-    let cases: [(&str, RetryAdvice); 12] = [
+    let cases: [(&str, RetryAdvice); 11] = [
         ("", RetryAdvice::Rejected),
         ("   ", RetryAdvice::Rejected),
         ("-1", RetryAdvice::Rejected),
         ("-999999999999999999999", RetryAdvice::Rejected),
         ("nan", RetryAdvice::Rejected),
-        ("Wed, 21 Oct 2015 07:28:00 GMT", RetryAdvice::Rejected),
         ("3.5", RetryAdvice::Rejected),
         ("1e9", RetryAdvice::Rejected),
         (
@@ -99,7 +100,7 @@ fn a_hostile_retry_after_header_is_rejected_or_clamped() {
     assert_covers_classes(&classes, &[1, 2, 3]);
     let mut evaluated = 0;
     for (raw, want) in cases {
-        let advice = retry_advice(&headers(&[("retry-after", raw)]));
+        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now());
         assert_eq!(advice, want, "retry-after {raw:?}");
         if let Some(seconds) = advice.seconds() {
             assert!(seconds <= MAX_RETRY_AFTER_SECONDS, "retry-after {raw:?} yielded {seconds}");
@@ -119,7 +120,7 @@ fn a_well_formed_retry_after_header_is_honoured_verbatim() {
     waits.dedup();
     assert_eq!(waits.len(), cases.len(), "the accepted header population repeats a wait");
     for (raw, want) in cases {
-        let advice = retry_advice(&headers(&[("retry-after", raw)]));
+        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now());
         assert_eq!(advice, RetryAdvice::Wait { seconds: want, clamped: false }, "{raw:?}");
         assert_eq!(advice.seconds(), Some(want));
         assert_ne!(advice, RetryAdvice::Rejected);
@@ -127,8 +128,41 @@ fn a_well_formed_retry_after_header_is_honoured_verbatim() {
 }
 
 #[test]
+fn an_http_date_retry_after_sets_the_cool_off() {
+    let dated = headers(&[("retry-after", RETRY_AFTER_DATE)]);
+    assert_eq!(
+        retry_advice(&dated, &now()),
+        RetryAdvice::Wait { seconds: RETRY_AFTER_DATE_WAIT_SECONDS, clamped: false }
+    );
+    assert_eq!(cool_off(&dated), RETRY_AFTER_DATE_WAIT_SECONDS);
+    let ledger = RateLimitLedger::new().unwrap();
+    let verdict =
+        ledger.observe(&scope("dated"), StatusCode::TOO_MANY_REQUESTS, &dated, &now()).unwrap();
+    assert!(matches!(
+        verdict.status,
+        RateLimitStatus::Limited {
+            retry_in_seconds: RETRY_AFTER_DATE_WAIT_SECONDS,
+            clamped: false,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn past_and_distant_http_dates_are_bounded() {
+    let past = headers(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]);
+    assert_eq!(retry_advice(&past, &now()), RetryAdvice::Wait { seconds: 0, clamped: false });
+    assert_eq!(cool_off(&past), MIN_RATE_LIMIT_COOLOFF_SECONDS);
+    let distant = headers(&[("retry-after", "Tue, 14 Nov 2023 22:23:20 GMT")]);
+    assert_eq!(
+        retry_advice(&distant, &now()),
+        RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true }
+    );
+}
+
+#[test]
 fn an_absent_retry_after_header_is_absent() {
-    let advice = retry_advice(&HeaderMap::new());
+    let advice = retry_advice(&HeaderMap::new(), &now());
     assert_eq!(advice, RetryAdvice::Absent);
     assert_eq!(advice.seconds(), None);
     assert_eq!(advice_class(advice), 0);

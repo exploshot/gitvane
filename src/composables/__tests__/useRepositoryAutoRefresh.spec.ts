@@ -246,6 +246,15 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+  it('preserves the message of a rejected token check with an unfamiliar code', async () => {
+    const failure = { code: 'future_error_code', message: 'Authentication expired' }
+    getToken.mockRejectedValueOnce(failure)
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError).toEqual({ code: 'ipc', message: failure.message })
+    expect(refresh).not.toHaveBeenCalled()
+  })
   it('keeps a refresh error when staging blocks a token-triggered retry', async () => {
     const { store, refresh } = setup()
     await flushPromises()

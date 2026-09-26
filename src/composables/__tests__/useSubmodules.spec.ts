@@ -119,6 +119,15 @@ describe('submodule listing', () => {
     expect(submodules.entries.value).toEqual([])
   })
 
+  it('preserves the code and message of a rejected listing', async () => {
+    const { submodules } = setup()
+    const failure = { code: 'git', message: 'Repository is unavailable' }
+    listSubmodules.mockRejectedValueOnce(failure)
+    await submodules.load()
+    expect(submodules.listState.value).toBe('error')
+    expect(submodules.listError.value).toEqual(failure)
+  })
+
   it.each([
     ['a duplicate path', listing({ entries: [entry(), entry()] })],
     ['a malformed object id', listing({ entries: [entry({ headPin: { kind: 'pinned', oid: 'not-an-oid' } })] })],

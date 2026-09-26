@@ -37,6 +37,7 @@ const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v6";
 const STREAMED_CURSOR_FIELDS: usize = 4;
 const SHA1_HEX_LENGTH: usize = 40;
+const MIN_ABBREVIATED_OID_LENGTH: usize = 4;
 const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -476,17 +477,25 @@ pub fn render_stock_log(
         None
     };
     let page_oids = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-    let walk_frontier =
-        portable && (graph || position.as_ref().is_none_or(|state| state.emitted.is_empty()));
+    let walk_frontier = portable && position.as_ref().is_none_or(|state| state.emitted.is_empty());
     let starts = if walk_frontier {
         position.as_ref().map_or(positive_refs, |position| &position.frontier)
     } else {
         &page_oids
     };
+    let graph_start = position.as_ref().map_or(0, |state| state.index);
+    let command_limit = if graph && portable {
+        graph_start
+            .checked_add(limit)
+            .and_then(|count| count.checked_add(1))
+            .ok_or_else(|| invalid("log rendering limit overflow"))?
+    } else {
+        limit
+    };
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, &repo)?;
-    command.arg("log").arg("--no-decorate").arg(format!("--max-count={limit}"));
-    if !walk_frontier {
+    command.arg("log").arg("--no-decorate").arg(format!("--max-count={command_limit}"));
+    if !(graph && portable) && !walk_frontier {
         command.arg("--no-walk=unsorted");
     }
     if graph {
@@ -504,8 +513,12 @@ pub fn render_stock_log(
     if let Some(until) = &filter.until {
         command.arg(format!("--until={until}"));
     }
-    command.args(starts);
-    if walk_frontier {
+    if graph && portable {
+        command.args(positive_refs);
+    } else {
+        command.args(starts);
+    }
+    if walk_frontier || graph && portable {
         command.args(hidden_refs.iter().map(|reference| format!("^{reference}")));
     }
     let output = command
@@ -516,8 +529,67 @@ pub fn render_stock_log(
             reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });
     }
-    String::from_utf8(output.stdout)
-        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() })?;
+    if graph && portable {
+        slice_graph_page(&text, graph_start, page, oneline)
+    } else {
+        Ok(text)
+    }
+}
+
+fn slice_graph_page(
+    text: &str,
+    start: usize,
+    page: &GraphPage,
+    oneline: bool,
+) -> Result<String, Error> {
+    let end =
+        start.checked_add(page.nodes.len()).ok_or_else(|| invalid("log rendering overflow"))?;
+    let mut commits = 0;
+    let mut begin_byte = None;
+    let mut end_byte = text.len();
+    let mut byte = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some(oid) = graph_commit_oid(line, oneline) {
+            if commits == start {
+                begin_byte = Some(byte);
+            }
+            if commits == end {
+                end_byte = byte;
+                break;
+            }
+            if commits >= start {
+                let node = &page.nodes[commits - start];
+                if !node.sha.starts_with(oid) {
+                    return Err(invalid("log graph differs from the selected page"));
+                }
+            }
+            commits += 1;
+        }
+        byte += line.len();
+    }
+    let begin = begin_byte.ok_or_else(|| invalid("log graph omits the selected page"))?;
+    if commits < end {
+        return Err(invalid("log graph omits a selected commit"));
+    }
+    Ok(text[begin..end_byte].to_owned())
+}
+
+fn graph_commit_oid(line: &str, oneline: bool) -> Option<&str> {
+    let (rails, commit) = line.split_once('*')?;
+    if !rails.bytes().all(|byte| matches!(byte, b' ' | b'|' | b'/' | b'\\' | b'_')) {
+        return None;
+    }
+    let content = commit.trim_start();
+    let content = if oneline { content } else { content.strip_prefix("commit ")? };
+    let oid = content.split_whitespace().next()?;
+    if !(MIN_ABBREVIATED_OID_LENGTH..=SHA1_HEX_LENGTH).contains(&oid.len())
+        || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(oid)
 }
 
 fn validate_log_hidden_refs(seed_filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
@@ -629,20 +701,33 @@ impl GraphPageStore {
             .map_err(|_| invalid("log page limit is not representable"))?
             .checked_add(1)
             .ok_or_else(|| invalid("log page limit overflow"))?;
-        let starts = if position.resume_from_last {
+        let starts = if graph {
+            if positive_refs.is_empty() {
+                &position.frontier
+            } else {
+                positive_refs
+            }
+        } else if position.resume_from_last {
             std::slice::from_ref(&position.last)
         } else {
             &position.frontier
         };
-        let requested = if position.resume_from_last {
+        let requested = if graph {
+            position.index.checked_add(count).ok_or_else(|| invalid("log page limit overflow"))?
+        } else if position.resume_from_last {
             count.checked_add(1).ok_or_else(|| invalid("log page limit overflow"))?
         } else {
             count
         }
-        .checked_add(position.emitted.len())
+        .checked_add(if graph { 0 } else { position.emitted.len() })
         .ok_or_else(|| invalid("log page limit overflow"))?;
         let mut oids = log_commit_order_window(&repo, starts, hidden, filter, graph, requested)?;
-        if position.resume_from_last {
+        if graph {
+            if oids.len() < position.index {
+                return Err(invalid("log cursor exceeds the revision walk"));
+            }
+            oids.drain(..position.index);
+        } else if position.resume_from_last {
             let anchor = Oid::from_str(&position.last)
                 .map_err(|_| invalid("log cursor anchor is invalid"))?;
             if oids.first() != Some(&anchor) {
@@ -650,7 +735,9 @@ impl GraphPageStore {
             }
             oids.remove(0);
         }
-        oids.retain(|oid| !position.emitted.iter().any(|emitted| emitted == &oid.to_string()));
+        if !graph {
+            oids.retain(|oid| !position.emitted.iter().any(|emitted| emitted == &oid.to_string()));
+        }
         checkpoint()?;
         let available = oids.len().min(request.limit as usize);
         let mut nodes = Vec::new();
@@ -730,58 +817,64 @@ impl GraphPageStore {
         let next_cursor = if has_more {
             let next =
                 position.index.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
-            let mut frontier = position.frontier;
-            let mut emitted = position.emitted;
-            for node in &nodes {
-                frontier.retain(|oid| oid != &node.sha);
-                if !frontier.is_empty() {
-                    let ancestor = Oid::from_str(&node.sha)
-                        .map_err(|_| invalid("log page commit is invalid"))?;
-                    for tip in &frontier {
-                        let tip = Oid::from_str(tip)
-                            .map_err(|_| invalid("log cursor frontier is invalid"))?;
-                        if repo
-                            .graph_descendant_of(tip, ancestor)
-                            .map_err(|error| git_err(PAGE_OPERATION, error))?
-                        {
-                            emitted.push(node.sha.clone());
-                            break;
+            let (frontier, pending_emitted) = if graph {
+                (position.frontier, Vec::new())
+            } else {
+                let mut frontier = position.frontier;
+                let mut emitted = position.emitted;
+                for node in &nodes {
+                    frontier.retain(|oid| oid != &node.sha);
+                    if !frontier.is_empty() {
+                        let ancestor = Oid::from_str(&node.sha)
+                            .map_err(|_| invalid("log page commit is invalid"))?;
+                        for tip in &frontier {
+                            let tip = Oid::from_str(tip)
+                                .map_err(|_| invalid("log cursor frontier is invalid"))?;
+                            if repo
+                                .graph_descendant_of(tip, ancestor)
+                                .map_err(|error| git_err(PAGE_OPERATION, error))?
+                            {
+                                emitted.push(node.sha.clone());
+                                break;
+                            }
+                        }
+                    }
+                    for parent in &node.parents {
+                        if !frontier.contains(parent) && !emitted.contains(parent) {
+                            frontier.push(parent.clone());
                         }
                     }
                 }
-                for parent in &node.parents {
-                    if !frontier.contains(parent) && !emitted.contains(parent) {
-                        frontier.push(parent.clone());
+                let frontier_oids = frontier
+                    .iter()
+                    .map(|oid| {
+                        Oid::from_str(oid).map_err(|_| invalid("log cursor frontier is invalid"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut pending_emitted = Vec::new();
+                for oid in emitted {
+                    let ancestor = Oid::from_str(&oid)
+                        .map_err(|_| invalid("log cursor emitted commit is invalid"))?;
+                    let mut reachable = false;
+                    for tip in &frontier_oids {
+                        if repo
+                            .graph_descendant_of(*tip, ancestor)
+                            .map_err(|error| git_err(PAGE_OPERATION, error))?
+                        {
+                            reachable = true;
+                            break;
+                        }
+                    }
+                    if reachable {
+                        pending_emitted.push(oid);
                     }
                 }
-            }
-            let frontier_oids = frontier
-                .iter()
-                .map(|oid| {
-                    Oid::from_str(oid).map_err(|_| invalid("log cursor frontier is invalid"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut pending_emitted = Vec::new();
-            for oid in emitted {
-                let ancestor = Oid::from_str(&oid)
-                    .map_err(|_| invalid("log cursor emitted commit is invalid"))?;
-                let mut reachable = false;
-                for tip in &frontier_oids {
-                    if repo
-                        .graph_descendant_of(*tip, ancestor)
-                        .map_err(|error| git_err(PAGE_OPERATION, error))?
-                    {
-                        reachable = true;
-                        break;
-                    }
-                }
-                if reachable {
-                    pending_emitted.push(oid);
-                }
-            }
+                (frontier, pending_emitted)
+            };
             let last =
                 nodes.last().ok_or_else(|| invalid("missing log cursor anchor"))?.sha.clone();
-            let resume_from_last = frontier.len() == 1
+            let resume_from_last = !graph
+                && frontier.len() == 1
                 && nodes.last().is_some_and(|node| node.parents.first() == frontier.first());
             Some(GraphCursor {
                 snapshot_id: id.clone(),

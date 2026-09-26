@@ -667,6 +667,69 @@ fn filtered_streamed_log_keeps_both_parents_of_an_unmatched_merge() {
 }
 
 #[test]
+fn filtered_graph_text_pages_match_unpaged_merge_rendering() {
+    let fixture = Fixture::new();
+    let root = fixture.commit_as(1, &[], "root", "Bob");
+    let left = fixture.commit_as(2, &[root], "left", "Alice");
+    let right = fixture.commit_as(3, &[root], "right", "Alice");
+    let merge = fixture.commit_as(4, &[left, right], "merge", "Bob");
+    fixture.tip("refs/heads/main", merge);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let filter = LogFilter { author: Some("Alice".to_owned()), ..LogFilter::default() };
+    let positive = vec![merge.to_string()];
+    let mut cursor = None;
+    let mut rendered = String::new();
+    let mut nodes = Vec::new();
+    loop {
+        let page = store
+            .streamed_log_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor: cursor.clone(),
+                    limit: 1,
+                },
+                &positive,
+                &filter,
+                true,
+                || Ok(()),
+            )
+            .unwrap();
+        rendered.push_str(
+            &git_engine::render_stock_log(
+                fixture.path(),
+                true,
+                false,
+                &page,
+                cursor.as_ref(),
+                true,
+                &positive,
+                &[],
+                &filter,
+            )
+            .unwrap(),
+        );
+        nodes.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(nodes.len() <= 2);
+    }
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes, [right.to_string(), left.to_string()]);
+    let output = std::process::Command::new("git")
+        .args(["log", "--graph", "--topo-order", "--no-decorate", "--author=Alice"])
+        .arg(merge.to_string())
+        .current_dir(fixture.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(rendered, String::from_utf8(output.stdout).unwrap());
+}
+
+#[test]
 fn stock_log_rendering_resumes_from_the_cursor_frontier() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "first");

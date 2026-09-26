@@ -23,7 +23,6 @@ export const EXPLORER_COPY = {
   settings: 'Repository settings',
   providerUnknown: 'Provider unknown',
   providerGitHub: 'GitHub',
-  remoteDetailsUnavailable: 'Remote URL and host are not available from the core yet.',
   remoteDetails: (host: string, url: string) => `${host} · ${url}`,
   statusUnknown: 'Status unavailable',
   statusUnknownMarker: '…',

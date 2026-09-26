@@ -8,15 +8,16 @@ import { RAIL_DESTINATIONS } from '@/constants/shell'
 enableAutoUnmount(afterEach)
 
 describe('GcAgentsView', () => {
-  it('names the ticket blocking the agent runtime and renders no dispatch control that cannot work', () => {
+  it('shows agent availability without tracker IDs and renders no dispatch control that cannot work', () => {
     const agents = RAIL_DESTINATIONS.find(destination => destination.view === 'agents')
     expect(agents).toBeDefined()
-    expect(agents?.blockedBy).not.toBeNull()
+    expect(agents?.comingSoon).toBe(true)
 
     const wrapper = mount(GcAgentsView)
 
-    expect(wrapper.text()).toContain(agents!.blockedBy as string)
+    expect(wrapper.text()).not.toMatch(/NGG-\d+/)
     expect(wrapper.text()).toContain(SETTINGS_COPY.unavailableReason)
+    expect(wrapper.text()).not.toMatch(/not implemented/i)
     expect(wrapper.findAll('button')).toHaveLength(0)
   })
 })

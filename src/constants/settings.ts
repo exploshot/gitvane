@@ -21,7 +21,7 @@ export interface SettingsSection {
   id: SettingsSectionId
   label: string
   group: SettingsGroupId
-  blockedBy: string | null
+  comingSoon: boolean
 }
 
 export const SETTINGS_GROUPS = [
@@ -33,19 +33,19 @@ export const SETTINGS_GROUPS = [
 ] as const satisfies readonly { id: SettingsGroupId; label: string }[]
 
 export const SETTINGS_SECTIONS = [
-  { id: 'general', label: 'General', group: 'application', blockedBy: null },
-  { id: 'appearance', label: 'Appearance', group: 'application', blockedBy: null },
-  { id: 'keyboard', label: 'Keyboard', group: 'application', blockedBy: null },
-  { id: 'engine', label: 'Engine & remotes', group: 'git', blockedBy: null },
-  { id: 'signing', label: 'Commit signing', group: 'git', blockedBy: 'NGG-131' },
-  { id: 'worktrees', label: 'Worktrees', group: 'git', blockedBy: 'NGG-133' },
-  { id: 'accounts', label: 'Git host accounts', group: 'connections', blockedBy: null },
-  { id: 'agents', label: 'Agents & MCP', group: 'orchestration', blockedBy: 'NGG-46' },
-  { id: 'providers', label: 'Model providers', group: 'orchestration', blockedBy: 'NGG-39' },
-  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', blockedBy: 'NGG-68' },
-  { id: 'storage', label: 'Storage & cache', group: 'system', blockedBy: null },
-  { id: 'performance', label: 'Performance', group: 'system', blockedBy: 'NGG-37' },
-  { id: 'about', label: 'About', group: 'system', blockedBy: null },
+  { id: 'general', label: 'General', group: 'application', comingSoon: false },
+  { id: 'appearance', label: 'Appearance', group: 'application', comingSoon: false },
+  { id: 'keyboard', label: 'Keyboard', group: 'application', comingSoon: false },
+  { id: 'engine', label: 'Engine & remotes', group: 'git', comingSoon: false },
+  { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: true },
+  { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: true },
+  { id: 'accounts', label: 'Git host accounts', group: 'connections', comingSoon: false },
+  { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: true },
+  { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: true },
+  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: true },
+  { id: 'storage', label: 'Storage & cache', group: 'system', comingSoon: false },
+  { id: 'performance', label: 'Performance', group: 'system', comingSoon: true },
+  { id: 'about', label: 'About', group: 'system', comingSoon: false },
 ] as const satisfies readonly SettingsSection[]
 
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = 'general'
@@ -75,13 +75,15 @@ export const SETTINGS_COPY = {
   restoreSessionHint: 'Reopens the tabs that were open when GitVane last closed.',
   densityLabel: 'Interface density',
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
-  keyboardHint: 'Every shortcut GitVane currently binds. Rebinding is not implemented yet (NGG-157).',
+  keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
   sessionSaveFailed: 'Could not save the workspace session.',
   sessionLoadFailed: 'Could not read the saved workspace session.',
   sessionTabUnavailable: 'Restored tab is unavailable —',
   sessionUnavailable: 'unavailable',
   unavailableTitle: 'Not available yet',
-  unavailableReason: 'The subsystem this section configures is not implemented. Tracked by',
+  comingSoonTitle: 'Coming soon',
+  unavailableReason: 'This feature is coming soon.',
+  soonBadge: 'Soon',
   storeFile: 'Store file',
   storeSchema: 'Schema version',
   storeGraphRows: 'Commit graph cache rows',
@@ -133,7 +135,7 @@ export const SETTINGS_DETAIL_COPY = {
   sessionEffect: 'The next launch will restore the saved workspace tabs.',
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
-  shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcut rebinding is not available yet (NGG-157).',
+  shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',
   storeRecords: 'Durable records', application: 'This installation',
   telemetry: 'Runtime data unavailable', telemetryReason: 'This section has no connected telemetry source yet.',
   disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',
@@ -173,7 +175,7 @@ export const SETTINGS_ENGINE_COPY = {
   loading: 'Loading remotes…',
   retry: 'Retry loading remotes',
   noRemotes: 'This repository has no configured remotes.',
-  noRemotesHint: 'Adding, editing and removing remotes is not implemented yet.',
+  noRemotesHint: 'Use Git to add, edit or remove remotes.',
   remote: 'Remote',
   chooseRemote: 'Choose a remote',
   optionsNote: 'These options apply to the next operation only. They are not saved.',

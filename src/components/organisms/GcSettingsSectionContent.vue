@@ -16,11 +16,11 @@ const { store, application, busy, loaded, density, restoreSessionOnLaunch } = st
 </script>
 
 <template>
-  <GcSettingsGroup v-if="section.blockedBy !== null" :title="SETTINGS_DETAIL_COPY.unavailableGroup">
+  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_DETAIL_COPY.unavailableGroup">
     <div class="gc-settings-row" aria-disabled="true">
       <div>
-        <h4 class="gc-settings-label">{{ SETTINGS_COPY.unavailableTitle }}</h4>
-        <p class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }} {{ section.blockedBy }}.</p>
+        <h4 class="gc-settings-label">{{ SETTINGS_COPY.comingSoonTitle }}</h4>
+        <p class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }}</p>
       </div>
     </div>
   </GcSettingsGroup>

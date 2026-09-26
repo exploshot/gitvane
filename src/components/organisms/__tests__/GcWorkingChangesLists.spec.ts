@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
@@ -54,6 +57,7 @@ afterEach(async () => {
   await flushPromises()
   await vi.runAllTimersAsync()
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 function contextMenuItems(): HTMLButtonElement[] {
@@ -63,6 +67,40 @@ function contextMenuItems(): HTMLButtonElement[] {
 }
 
 describe('working changes groups', () => {
+  it('bounds mounted file rows and menus while scrolling and filtering both groups', async () => {
+    const viewportHeight = COMMIT_ROW_HEIGHT_PX * 10
+    const populationSize = 2_000
+    const maxMounted = Math.ceil(viewportHeight / COMMIT_ROW_HEIGHT_PX) + 1 + WORKING_CHANGES_OVERSCAN_ROWS * 2
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(viewportHeight)
+    const wrapper = create()
+    const active = Array.from({ length: populationSize }, (_, index) => file(`active-${index}.ts`))
+    const peer = Array.from({ length: populationSize }, (_, index) => file(`peer-${index}.ts`))
+    await wrapper.setProps({ entries: active, selectedPath: active[populationSize - 1].newPath })
+    await resolve(0, peer)
+    const activeList = wrapper.get<HTMLElement>(`${groupSelector('workdirToIndex')} .changes-files`)
+    const peerList = wrapper.get<HTMLElement>(`${groupSelector('indexToHead')} .changes-files`)
+    for (const comparison of ['workdirToIndex', 'indexToHead'] as const) {
+      const mounted = rows(wrapper, comparison)
+      expect(mounted.length).toBeGreaterThan(0)
+      expect(mounted.length).toBeLessThanOrEqual(maxMounted)
+      expect(mounted.length).toBeLessThan(populationSize)
+    }
+    expect(wrapper.findAllComponents(GcContextMenu)).toHaveLength(rows(wrapper, 'workdirToIndex').length + rows(wrapper, 'indexToHead').length)
+    for (const [list, comparison, prefix] of [[activeList, 'workdirToIndex', 'active'], [peerList, 'indexToHead', 'peer']] as const) {
+      list.element.scrollTop = (populationSize - 10) * COMMIT_ROW_HEIGHT_PX
+      await list.trigger('scroll')
+      const mounted = rows(wrapper, comparison)
+      expect(mounted.length).toBeGreaterThan(0)
+      expect(mounted.length).toBeLessThanOrEqual(maxMounted)
+      expect(mounted.some(row => row.attributes('data-commit-file-path') === `${prefix}-${populationSize - 1}.ts`)).toBe(true)
+    }
+    await wrapper.setProps({ query: 'active-1999' })
+    expect(rows(wrapper, 'workdirToIndex').map(row => row.attributes('data-commit-file-path'))).toEqual(['active-1999.ts'])
+    expect(rows(wrapper, 'indexToHead')).toHaveLength(0)
+    await rows(wrapper, 'workdirToIndex')[0].trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['active-1999.ts', 'workdirToIndex']])
+  })
+
   it('renders active rows immediately, reads only the peer, and emits its comparison without changing selection', async () => {
     const wrapper = create()
     await wrapper.setProps({ activeUpdating: new Set(['active.ts']) })
@@ -219,7 +257,8 @@ describe('working changes groups', () => {
     const wrapper = create()
     const population = Array.from({ length: DIFF_FILE_STATS.batchSize * 3 }, (_, index) => file(`peer-${index}.ts`))
     await resolve(0, population)
-    expect(rows(wrapper, 'indexToHead')).toHaveLength(population.length)
+    expect(rows(wrapper, 'indexToHead').length).toBeGreaterThan(0)
+    expect(rows(wrapper, 'indexToHead').length).toBeLessThan(population.length)
     expect(wrapper.findAll('.changes-group')).toHaveLength(2)
     expect(viewport).toHaveBeenCalledTimes(2)
     const peerContainer = viewport.mock.calls[0][0] as Ref<HTMLElement | null>

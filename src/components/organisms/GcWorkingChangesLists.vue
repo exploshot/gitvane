@@ -11,13 +11,15 @@ import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffF
 import type { PathDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
+import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { STAGING_COPY } from '@/constants/staging'
+import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
@@ -75,10 +77,21 @@ const groups = computed(() => comparisons.map(comparison => {
 }))
 const total = computed(() => groups.value.reduce((count, group) => count + group.total, 0))
 const matched = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0))
+const virtualRows = {
+  workdirToIndex: useFixedRowVirtualizer(
+    computed(() => groups.value.flatMap(group => group.comparison === 'workdirToIndex' ? group.rows : [])),
+    COMMIT_ROW_HEIGHT_PX, WORKING_CHANGES_OVERSCAN_ROWS,
+  ),
+  indexToHead: useFixedRowVirtualizer(
+    computed(() => groups.value.flatMap(group => group.comparison === 'indexToHead' ? group.rows : [])),
+    COMMIT_ROW_HEIGHT_PX, WORKING_CHANGES_OVERSCAN_ROWS,
+  ),
+}
 
 function setViewport(comparison: WorkingComparison, element: Element | ComponentPublicInstance | null): void {
   const target = comparison === 'workdirToIndex' ? unstagedViewport : stagedViewport
   target.value = element instanceof HTMLElement ? element : null
+  virtualRows[comparison].containerRef.value = target.value
 }
 function prioritizePeer(): void {
   const group = groups.value.find(group => !group.active)
@@ -216,22 +229,24 @@ onScopeDispose(() => { generation += 1 })
         <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.stageAll }}</button>
         <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.unstageAll }}</button>
       </div>
-      <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list>
-        <GcContextMenu v-for="row in group.rows" :key="row.path" :actions="fileActions(group.comparison, row.path)" @select="chooseFileAction($event, row.path, group.comparison)">
-          <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
-            <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
-            <button
-              type="button"
-              class="changes-file-action"
-              :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
-              :disabled="stagingEnabled !== true || bulkPending || group.updating?.has(row.path) === true"
-              :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
-              :title="stagingEnabled === true ? undefined : CONTEXT_MENU_COPY.unavailable.historyReadOnly"
-              :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
-              @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
-            >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
-          </div>
-        </GcContextMenu>
+      <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">
+        <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">
+          <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
+            <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
+              <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
+              <button
+                type="button"
+                class="changes-file-action"
+                :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
+                :disabled="stagingEnabled !== true || bulkPending || group.updating?.has(row.path) === true"
+                :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
+                :title="stagingEnabled === true ? undefined : CONTEXT_MENU_COPY.unavailable.historyReadOnly"
+                :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
+                @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
+              >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
+            </div>
+          </GcContextMenu>
+        </div>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message">{{ query.trim() ? FILE_SEARCH_COPY.empty : copy.empty }}</p>
       </div>
       <div v-if="group.error" class="changes-error" role="alert">
@@ -256,6 +271,8 @@ onScopeDispose(() => { generation += 1 })
 .changes-count { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-loading { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-files { flex: 1; min-height: 0; overflow: auto; }
+.changes-virtual-space { position: relative; }
+.changes-virtual-row { position: absolute; inset-inline: 0; }
 .changes-file-action-row { display: flex; min-width: 0; align-items: center; }
 .changes-file-action-row :deep([data-commit-file-row]) { min-width: 0; flex: 1; }
 .changes-file-action { width: 0; height: var(--gc-size-28); flex: none; margin-right: 0; overflow: hidden; border: 0 solid currentColor; border-radius: var(--gc-size-4); background: var(--gc-panel); font-size: var(--gc-size-15); font-weight: 700; line-height: 1; opacity: 0; pointer-events: none; transition: width 140ms ease, margin-right 140ms ease, opacity 100ms ease, border-width 140ms ease; }

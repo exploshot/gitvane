@@ -1,5 +1,7 @@
 import type { HunkLineSelection } from '@/types/generated/bindings'
 
+export const WORKING_CHANGES_OVERSCAN_ROWS = 8
+
 export const STAGING_COPY = {
   stage: 'Stage',
   unstage: 'Unstage',

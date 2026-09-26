@@ -283,7 +283,9 @@ pub enum AdvisorySeverityScale {
     EcosystemSpecific,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -295,14 +297,18 @@ pub enum AdvisorySeverity {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AdvisoryRangeKind {
     Semver,
     Ecosystem,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryVersionRange {
     pub kind: AdvisoryRangeKind,
@@ -312,7 +318,9 @@ pub struct AdvisoryVersionRange {
     pub fixed: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryFinding {
     pub identifier: AdvisoryIdentifier,

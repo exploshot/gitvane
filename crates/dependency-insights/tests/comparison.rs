@@ -1,5 +1,51 @@
 use dependency_insights::cargo::{analyze_cargo, CargoAnalysisInput, CargoLockfile};
-use dependency_insights::compare::compare_dependencies;
+use dependency_insights::compare::{compare_dependencies, OrderedFindingKeys};
+use std::cmp::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+static KEY_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone)]
+struct CountedKey(usize);
+
+impl PartialEq for CountedKey {
+    fn eq(&self, other: &Self) -> bool {
+        KEY_COMPARISONS.fetch_add(1, AtomicOrdering::Relaxed);
+        self.0 == other.0
+    }
+}
+
+impl Eq for CountedKey {}
+
+impl Ord for CountedKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        KEY_COMPARISONS.fetch_add(1, AtomicOrdering::Relaxed);
+        self.0.cmp(&other.0)
+    }
+}
+
+impl PartialOrd for CountedKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[test]
+fn finding_key_lookup_bounds_duplicate_comparisons() {
+    const UNIQUE_KEYS: usize = 256;
+    const COMPARISON_LIMIT: usize = 20_000;
+    let mut keys = OrderedFindingKeys::default();
+    KEY_COMPARISONS.store(0, AtomicOrdering::Relaxed);
+    for value in 0..UNIQUE_KEYS {
+        let key = CountedKey(value);
+        assert!(!keys.contains(&key));
+        keys.insert(key);
+    }
+    for value in 0..UNIQUE_KEYS {
+        assert!(keys.contains(&CountedKey(value)));
+    }
+    assert!(KEY_COMPARISONS.load(AtomicOrdering::Relaxed) < COMPARISON_LIMIT);
+}
 use dependency_insights::matcher::{match_insight, match_pair};
 use dependency_insights::npm::{parse_manifest, NpmLockfile, RegistryContext, RegistryProvenance};
 use shared_types::dependency_insights::*;

@@ -9,6 +9,26 @@ const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds
 type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
 type DependencyRows<'a> = BTreeMap<IdentityKey, Vec<&'a DependencyInsight>>;
 
+pub struct OrderedFindingKeys<T: Ord> {
+    keys: BTreeSet<T>,
+}
+
+impl<T: Ord> Default for OrderedFindingKeys<T> {
+    fn default() -> Self {
+        Self { keys: BTreeSet::new() }
+    }
+}
+
+impl<T: Ord> OrderedFindingKeys<T> {
+    pub fn contains(&self, value: &T) -> bool {
+        self.keys.contains(value)
+    }
+
+    pub fn insert(&mut self, value: T) {
+        self.keys.insert(value);
+    }
+}
+
 pub fn compare_dependencies(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
@@ -30,6 +50,8 @@ pub fn compare_dependencies(
     let keys: BTreeSet<_> = base_groups.keys().chain(head_groups.keys()).collect();
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut before_keys = OrderedFindingKeys::default();
+    let mut after_keys = OrderedFindingKeys::default();
     let mut revisions = BTreeMap::new();
     let mut mismatched = BTreeSet::new();
     for row in base.iter().chain(head) {
@@ -66,14 +88,14 @@ pub fn compare_dependencies(
             continue;
         }
         for row in left.into_iter().flatten() {
-            extend_findings(&mut before, &row.findings)?;
+            extend_findings(&mut before, &mut before_keys, &row.findings)?;
         }
         for row in right.into_iter().flatten() {
-            extend_findings(&mut after, &row.findings)?;
+            extend_findings(&mut after, &mut after_keys, &row.findings)?;
         }
     }
     let mut findings = before.clone();
-    extend_findings(&mut findings, &after)?;
+    extend_findings(&mut findings, &mut before_keys, &after)?;
     for identifier in identifier_groups(&findings)? {
         let in_base = before.iter().any(|finding| identifier.matches(&finding.identifier.primary));
         let in_head = after.iter().any(|finding| identifier.matches(&finding.identifier.primary));
@@ -88,15 +110,20 @@ pub fn compare_dependencies(
     Ok(result)
 }
 
-fn extend_findings(target: &mut Vec<AdvisoryFinding>, findings: &[AdvisoryFinding]) -> Result<()> {
+fn extend_findings(
+    target: &mut Vec<AdvisoryFinding>,
+    keys: &mut OrderedFindingKeys<AdvisoryFinding>,
+    findings: &[AdvisoryFinding],
+) -> Result<()> {
     if findings.len() > MAX_ADVISORY_FINDINGS {
         return Err(invalid(INVALID_COMPARISON));
     }
     for finding in findings {
-        if !finding.withdrawn && !target.contains(finding) {
+        if !finding.withdrawn && !keys.contains(finding) {
             if target.len() >= MAX_ADVISORY_FINDINGS {
                 return Err(invalid(INVALID_COMPARISON));
             }
+            keys.insert(finding.clone());
             target.push(finding.clone());
         }
     }

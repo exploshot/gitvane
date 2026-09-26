@@ -2,6 +2,8 @@ mod input;
 mod lockfile;
 mod manifest;
 
+use std::collections::{btree_map::Entry, BTreeMap};
+
 use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -25,10 +27,66 @@ pub struct CargoAnalysisInput<'a> {
     pub lockfile: Option<CargoLockfile<'a>>,
 }
 
+pub struct ParsedCargoManifest(manifest::Manifest);
+
+pub struct ParsedCargoLockfile(lockfile::LockedPackages);
+
+pub trait CargoDocumentParser {
+    fn parse_manifest(&mut self, text: &str, path: &str) -> Result<ParsedCargoManifest>;
+    fn parse_lockfile(&mut self, input: CargoLockfile<'_>) -> Result<ParsedCargoLockfile>;
+}
+
+pub struct StandardCargoDocumentParser;
+
+impl CargoDocumentParser for StandardCargoDocumentParser {
+    fn parse_manifest(&mut self, text: &str, path: &str) -> Result<ParsedCargoManifest> {
+        manifest::document(text, path).map(ParsedCargoManifest)
+    }
+
+    fn parse_lockfile(&mut self, input: CargoLockfile<'_>) -> Result<ParsedCargoLockfile> {
+        lockfile::parse(input).map(ParsedCargoLockfile)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct CargoDocumentCache {
+    manifests: BTreeMap<String, ParsedCargoManifest>,
+    lockfiles: BTreeMap<String, ParsedCargoLockfile>,
+}
+
+impl CargoDocumentCache {
+    pub(crate) fn has_workspace(
+        &mut self,
+        text: &str,
+        path: &str,
+        parser: &mut impl CargoDocumentParser,
+    ) -> Result<bool> {
+        manifest::cached_has_workspace(text, path, &mut self.manifests, parser)
+    }
+}
+
 pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsight>> {
+    analyze_cargo_cached(
+        input,
+        &mut CargoDocumentCache::default(),
+        &mut StandardCargoDocumentParser,
+    )
+}
+
+pub(crate) fn analyze_cargo_cached(
+    input: CargoAnalysisInput<'_>,
+    cache: &mut CargoDocumentCache,
+    parser: &mut impl CargoDocumentParser,
+) -> Result<Vec<DependencyInsight>> {
     input::validate_scope(&input)?;
-    let declarations = manifest::parse(&input)?;
-    let locked = input.lockfile.map(lockfile::parse).transpose()?;
+    let declarations = manifest::parse(&input, &mut cache.manifests, parser)?;
+    let locked = input
+        .lockfile
+        .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => Ok(entry.insert(parser.parse_lockfile(lock)?)),
+        })
+        .transpose()?;
     let mut insights = Vec::new();
     for declaration in declarations {
         let base = DependencyInsight {
@@ -56,13 +114,13 @@ pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsi
             push(&mut insights, unsupported(base), input.manifest_path)?;
             continue;
         }
-        let Some(packages) = &locked else {
+        let Some(packages) = locked else {
             let mut insight = base;
             insight.resolution_state = ResolutionState::LockfileMissing;
             push(&mut insights, insight, input.manifest_path)?;
             continue;
         };
-        let matches = lockfile::resolve(&declaration, packages, input.manifest_path)?;
+        let matches = lockfile::resolve(&declaration, &packages.0, input.manifest_path)?;
         if matches.is_empty() {
             push(&mut insights, base, input.manifest_path)?;
         } else {
@@ -98,8 +156,4 @@ fn push(
     }
     insights.push(insight);
     Ok(())
-}
-
-pub fn has_workspace(text: &str, path: &str) -> Result<bool> {
-    manifest::has_workspace(text, path)
 }

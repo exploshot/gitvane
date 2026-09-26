@@ -14,7 +14,7 @@ use shared_types::{
     HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
-    LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalMergeStrategy,
+    LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
 use shared_types::{
@@ -860,6 +860,7 @@ fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalP
             MergeLocalPullRequestOutcome::Merged {
                 merge_oid: LocalCommitOid::new(merge_oid),
                 target_branch,
+                projection: LocalMergeProjection::RebuildPending,
             }
         }
         git_engine::MergeLocalPullRequestOutcome::Refused(reason) => {

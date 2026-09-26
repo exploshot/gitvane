@@ -2,7 +2,7 @@ use git_engine::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal as EngineRefusal, LocalMergeStrategy,
     MergeLocalPullRequestOutcome as EngineOutcome, MergeLocalPullRequestRequest as EngineRequest,
 };
-use shared_types::{LocalMergeRefusal, MergeLocalPullRequestOutcome};
+use shared_types::{LocalMergeProjection, LocalMergeRefusal, MergeLocalPullRequestOutcome};
 
 const COMMAND_SOURCE: &str = include_str!("../src/local_merge_commands.rs");
 const REGISTRY_SOURCE: &str = include_str!("../src/lib.rs");
@@ -49,6 +49,22 @@ fn unavailable_check_state_is_a_typed_refusal() {
     let value = serde_json::to_value(outcome).expect("serialize refusal");
     assert_eq!(value["kind"], "Refused");
     assert_eq!(value["data"]["reason"]["kind"], "CheckStateUnavailable");
+}
+
+#[test]
+fn committed_merge_reports_projection_recovery_on_the_wire() {
+    for projection in [LocalMergeProjection::Current, LocalMergeProjection::RebuildPending] {
+        let outcome = MergeLocalPullRequestOutcome::Merged {
+            merge_oid: shared_types::LocalCommitOid::new(COMMIT_OID),
+            target_branch: TARGET_BRANCH.to_owned(),
+            projection,
+        };
+        let value = serde_json::to_value(&outcome).expect("serialize merge");
+        assert_eq!(value["kind"], "Merged");
+        assert_eq!(value["data"]["mergeOid"], COMMIT_OID);
+        assert_eq!(value["data"]["projection"], serde_json::to_value(projection).unwrap());
+        assert_eq!(serde_json::from_value::<MergeLocalPullRequestOutcome>(value).unwrap(), outcome);
+    }
 }
 
 #[test]

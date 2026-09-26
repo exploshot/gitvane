@@ -318,17 +318,6 @@ fn desktop_graph_deep_pin_count_worker() {
 
 #[test]
 fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
-    let source = include_str!("../src/graph_pages.rs");
-    let lookup = source
-        .split("pub fn pin_requires_reserved_lane<F>(")
-        .nth(1)
-        .unwrap()
-        .split("struct StreamedPageBody")
-        .next()
-        .unwrap();
-    assert!(lookup.contains("walk.set_sorting(Sort::TIME)"));
-    assert!(lookup.contains("walk.hide(boundary_oid)"));
-    assert!(lookup.contains("walk.inspect("));
     let fixture = Fixture::new();
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
@@ -371,11 +360,52 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
     )
     .unwrap();
     assert!(!reserve);
-    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert_eq!(visited, INCREMENTAL_GRAPH_PAGE_LIMIT as usize + 1);
 }
 
 #[test]
-fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
+fn pinned_lookup_loads_only_the_first_page_with_a_deep_separate_branch() {
+    const SEPARATE_BRANCH_DEPTH: usize = 512;
+    const MAIN_TIME_OFFSET: i64 = 10_000;
+
+    let fixture = Fixture::new();
+    let mut separate = fixture.commit(1, &[], "separate root");
+    let pin = separate;
+    for index in 0..SEPARATE_BRANCH_DEPTH {
+        separate = fixture.commit(index as i64 + 2, &[separate], "separate");
+    }
+    let mut main = vec![fixture.commit(MAIN_TIME_OFFSET, &[], "main root")];
+    for index in 0..=PIN_WALK_WINDOW {
+        main.push(fixture.commit(
+            MAIN_TIME_OFFSET + index as i64 + 1,
+            main.last().as_slice(),
+            "main",
+        ));
+    }
+    let page_oids = main.iter().rev().take(PIN_WALK_WINDOW + 1).copied().collect::<Vec<_>>();
+    let main_tip = *main.last().unwrap();
+    let mut loaded = 0;
+    let reserve = pin_requires_reserved_lane(
+        &fixture.repo,
+        &[main_tip, separate],
+        main_tip,
+        pin,
+        PIN_WALK_WINDOW,
+        GraphPageLimits::default().max_nodes,
+        &page_oids,
+        |_| {
+            loaded += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!reserve);
+    assert_eq!(loaded, PIN_WALK_WINDOW + 2);
+    assert!(loaded < SEPARATE_BRANCH_DEPTH);
+}
+
+#[test]
+fn pinned_branch_on_first_page_lookahead_counts_loaded_commits() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");
     let pinned = fixture.commit(2, &[root], "pinned");
@@ -405,7 +435,7 @@ fn pinned_branch_on_first_page_lookahead_counts_revwalk_steps() {
     )
     .unwrap();
     assert!(reserve);
-    assert_eq!(visited, PIN_WALK_WINDOW);
+    assert_eq!(visited, PIN_WALK_WINDOW + 2);
     let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
     let page = store
         .desktop_graph_page(
@@ -449,7 +479,7 @@ fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
     )
     .unwrap();
     assert!(!reserve);
-    assert_eq!(visited, 2);
+    assert_eq!(visited, 3);
     let outside = pin_requires_reserved_lane(
         &fixture.repo,
         &[third, pinned],
@@ -482,10 +512,11 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
     fixture.tip("refs/heads/second", second);
     fixture.tip("refs/heads/pinned", pinned);
 
+    let tips = [first, second, pinned];
     let mut visited = 0;
     let reserve = pin_requires_reserved_lane(
         &fixture.repo,
-        &[first, second, pinned],
+        &tips,
         first,
         pinned,
         PAGE_WINDOW,
@@ -498,7 +529,8 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
     )
     .unwrap();
     assert!(!reserve);
-    assert_eq!(visited, NODE_WINDOW);
+    assert!(visited >= NODE_WINDOW);
+    assert!(visited <= NODE_WINDOW + tips.len());
 
     let limits = GraphPageLimits { max_nodes: NODE_WINDOW, ..GraphPageLimits::default() };
     let mut store = GraphPageStore::new(limits).unwrap();

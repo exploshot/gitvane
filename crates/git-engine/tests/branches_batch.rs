@@ -10,6 +10,7 @@ use syn::visit::Visit;
 use syn::{ExprMethodCall, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
+const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
@@ -139,6 +140,43 @@ fn listing_stops_at_shared_history_with_missing_deep_ancestor() {
     let ahead = branches.iter().find(|branch| branch.name == "ahead").expect("ahead branch");
     assert_eq!((equal.ahead, equal.behind), (0, 0));
     assert_eq!((ahead.ahead, ahead.behind), (1, 0));
+}
+
+#[test]
+fn listing_stops_at_shared_history_with_multiple_divergent_tips() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    let first = fixture.commit("first", &[&base]);
+    let second = fixture.commit("second", &[&base]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", base.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("first", &first);
+    fixture.tracked_branch("second", &second);
+    fixture.tracked_branch("equal", &base);
+
+    let root_name = root.id().to_string();
+    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    let object_path = fixture.repo.path().join("objects").join(object_prefix).join(object_suffix);
+    std::fs::remove_file(object_path).expect("deep ancestor must be removable");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("shared deep history must not be walked");
+    assert_eq!(branches.len(), EXPECTED_BOUNDED_DIVERGENT_BRANCHES);
+    for name in ["first", "second"] {
+        let branch = branches.iter().find(|branch| branch.name == name).expect("divergent branch");
+        assert_eq!((branch.ahead, branch.behind), (1, 0), "{name}");
+    }
+    let equal = branches.iter().find(|branch| branch.name == "equal").expect("equal branch");
+    assert_eq!((equal.ahead, equal.behind), (0, 0));
 }
 
 #[test]

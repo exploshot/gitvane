@@ -175,12 +175,10 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         mask[index / TIP_MASK_BITS] |= 1 << (index % TIP_MASK_BITS);
         walk.push(oid).map_err(|err| git_err("branches_push", err))?;
     }
-    if tips.len() == 2 {
-        match repo.merge_base(tips[0], tips[1]) {
-            Ok(common) => walk.hide(common).map_err(|err| git_err("branches_hide", err))?,
-            Err(err) if err.code() == ErrorCode::NotFound => {}
-            Err(err) => return Err(git_err("branches_common_base", err)),
-        }
+    match repo.merge_base_octopus(&tips) {
+        Ok(common) => walk.hide(common).map_err(|err| git_err("branches_hide", err))?,
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => return Err(git_err("branches_common_base", err)),
     }
 
     let pair_indices: Vec<_> = pairs

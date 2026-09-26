@@ -25,11 +25,11 @@ const EVICTED_QUERY: &str = "gitvane:evicted-mutation";
 const EVICTION_QUERY: &str = "gitvane:eviction-trigger";
 const EVICTION_CAPACITY: usize = 1;
 const EVICTION_RESULT_BYTES: usize = 1024;
-const SEQUENCE_MARK_CAPACITY: usize = 256;
+const FORMER_SEQUENCE_MARK_CAPACITY: usize = 256;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 
 #[tokio::test]
-async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
+async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
@@ -38,7 +38,7 @@ async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
     .unwrap();
     let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
     scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
-    for index in 1..SEQUENCE_MARK_CAPACITY {
+    for index in 1..FORMER_SEQUENCE_MARK_CAPACITY {
         let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
         scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
     }
@@ -55,16 +55,9 @@ async fn sequence_marks_are_bounded_without_allowing_evicted_replays() {
     assert!(matches!(replay, Err(Error::Validation { .. })));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
-    let overflow = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
-    let rejected =
-        scheduler.run(GitOperationKind::Read, None, Some(overflow.clone()), |_| Ok(())).await;
-    assert!(matches!(
-        rejected,
-        Err(Error::SchedulerSaturated { queued, capacity })
-            if queued as usize == SEQUENCE_MARK_CAPACITY
-                && capacity as usize == SEQUENCE_MARK_CAPACITY
-    ));
-    assert!(matches!(scheduler.poll(&overflow), Err(Error::JobNotFound { .. })));
+    let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Read, None, Some(next.clone()), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&next), Ok(progress) if progress.phase == JobPhase::Succeeded));
 
     let called = Arc::clone(&executions);
     let replay = scheduler

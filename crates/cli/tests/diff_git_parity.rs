@@ -15,6 +15,96 @@ fn stock_diff(repository: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn directory_patch_includes_all_descendants_and_excludes_siblings() {
+    const DIRECTORY_PATH: &str = "nested/";
+    const FIRST: &str = "nested/first.txt";
+    const SECOND: &str = "nested/deeper/second.txt";
+    const SIBLING: &str = "nested-sibling.txt";
+    const UNTRACKED: &str = "nested/untracked.txt";
+
+    let fixture = common::repository();
+    std::fs::create_dir_all(fixture.path.join("nested/deeper")).unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        std::fs::write(fixture.path.join(path), "base\n").unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        std::fs::write(fixture.path.join(path), "changed\n").unwrap();
+    }
+    std::fs::write(fixture.path.join(UNTRACKED), "untracked\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", DIRECTORY_PATH]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock_text.matches("diff --git ").count(), 2);
+    let human = gv_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    for path in [FIRST, SECOND] {
+        assert!(stock_text.contains(&format!("diff --git a/{path} b/{path}")));
+        assert!(text.contains(&format!("diff --git a/{path} b/{path}")), "{text}");
+    }
+    assert_eq!(text.matches("diff --git ").count(), 2);
+    assert!(!text.contains(SIBLING));
+    assert!(!text.contains(UNTRACKED));
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+
+    let (hunk_exit, hunk_reply) = json_in(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH]);
+    assert_eq!(hunk_exit, 0);
+    assert_success(&hunk_reply, "diff", "diffHunks");
+    let hunks = hunk_reply["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), 2);
+    for path in [FIRST, SECOND] {
+        assert!(hunks.iter().any(|entry| entry["path"] == path));
+    }
+}
+
+#[test]
+fn positional_hunk_range_matches_two_revisions_and_explicit_range() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let new = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "changed", &tree, &[&parent])
+        .unwrap();
+    let old = fixture.head.to_string();
+    let new = new.to_string();
+    let range = format!("{old}..{new}");
+
+    let (range_exit, range_reply) = json_in(&fixture.path, ["diff", "--hunks", &range]);
+    let (pair_exit, pair_reply) = json_in(&fixture.path, ["diff", "--hunks", &old, &new]);
+    let (explicit_exit, explicit_reply) =
+        json_in(&fixture.path, ["diff", "--hunks", "--range", &range]);
+    assert_eq!(range_exit, 0);
+    assert_eq!(pair_exit, range_exit);
+    assert_eq!(explicit_exit, range_exit);
+    assert_success(&range_reply, "diff", "diffHunks");
+    let entries = range_reply["result"]["data"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(pair_reply["result"], range_reply["result"]);
+    assert_eq!(explicit_reply["result"], range_reply["result"]);
+}
+
+#[test]
 fn range_rename_matches_git_status_and_keeps_only_the_edit() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), RENAME_BASE).unwrap();

@@ -399,3 +399,37 @@ fn cached_renames_keep_unrelated_missing_blob_out_of_selected_diff() {
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].new_path.as_deref(), Some(SELECTED));
 }
+
+#[test]
+fn uncached_rename_lookup_keeps_unrelated_missing_blob_out_of_selected_diff() {
+    const SELECTED: &str = "selected-addition.txt";
+    const VANISHED: &str = "unrelated-source.txt";
+    const RENAMED: &str = "unrelated-destination.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(VANISHED), ORIGINAL).unwrap();
+    stage(&repo, VANISHED);
+    let old = commit(&repo, None);
+    let blob = repo.index().unwrap().get_path(Path::new(VANISHED), 0).unwrap().id;
+    std::fs::rename(temp.path().join(VANISHED), temp.path().join(RENAMED)).unwrap();
+    std::fs::write(temp.path().join(SELECTED), OTHER_ORIGINAL).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(VANISHED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.add_path(Path::new(SELECTED)).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&blob.to_string()[..OBJECT_PREFIX_HEX_LEN])
+        .join(&blob.to_string()[OBJECT_PREFIX_HEX_LEN..]);
+    assert!(object.exists());
+    std::fs::remove_file(object).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let selected = git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, SELECTED)
+        .expect("selected addition must not depend on unrelated missing object");
+    assert_eq!(selected.status, DiffFileStatus::Added);
+    assert_eq!(selected.new_path.as_deref(), Some(SELECTED));
+}

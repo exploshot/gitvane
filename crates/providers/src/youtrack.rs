@@ -119,7 +119,7 @@ impl IssueClient {
             )
             .await?;
         let value = read_json(response).await?;
-        wire::root_list(&value, "issues")?.iter().map(parse_issue_preview).collect()
+        parse_search_results(&value, top)
     }
 
     async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<Response> {
@@ -160,6 +160,11 @@ fn bounded_top(top: u32) -> Result<u32> {
         });
     }
     Ok(top)
+}
+
+pub fn parse_search_results(value: &Value, top: u32) -> Result<Vec<IssuePreviewDto>> {
+    let top = bounded_top(top)?;
+    wire::root_list(value, "issues")?.iter().take(top as usize).map(parse_issue_preview).collect()
 }
 
 fn valid_search_query(raw: &str) -> Result<&str> {

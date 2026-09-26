@@ -1,6 +1,7 @@
 use providers::contract::auth::{ApiToken, REDACTED};
 use providers::youtrack::{
-    parse_issue_preview, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS,
+    parse_issue_preview, parse_search_results, YOUTRACK_MAX_QUERY_BYTES,
+    YOUTRACK_MAX_SEARCH_RESULTS,
 };
 use serde_json::{json, Value};
 use shared_errors::Error;
@@ -36,6 +37,25 @@ fn parses_and_normalizes_an_assigned_issue() {
 fn parses_an_unassigned_issue_without_error() {
     let dto = parse_issue_preview(&issue(None)).expect("unassigned issue parses");
     assert_eq!(dto.assignee, None);
+}
+
+#[test]
+fn search_results_stop_at_the_requested_limit() {
+    const REQUESTED_LIMIT: u32 = 2;
+    const RESPONSE_COUNT: usize = 3;
+    let mut first = issue(None);
+    first["idReadable"] = json!("NGG-1");
+    let mut second = issue(None);
+    second["idReadable"] = json!("NGG-2");
+    let mut extra = issue(None);
+    extra["idReadable"] = json!("NGG-3");
+    let response = json!([first, second, extra]);
+    assert_eq!(response.as_array().expect("issue list").len(), RESPONSE_COUNT);
+
+    let results = parse_search_results(&response, REQUESTED_LIMIT).expect("search results");
+    assert_eq!(results.len(), REQUESTED_LIMIT as usize);
+    assert_eq!(results[0].id, "NGG-1");
+    assert_eq!(results[1].id, "NGG-2");
 }
 
 #[test]

@@ -22,6 +22,7 @@ mod worktrees;
 
 pub use branch::created as branch_created;
 pub use branch::deleted as branch_deleted;
+pub use branch::hygiene as branch_hygiene;
 pub use branch::renamed as branch_renamed;
 pub use branch::render as branches;
 pub use branch::upstream_set as branch_upstream_set;

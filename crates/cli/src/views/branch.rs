@@ -1,5 +1,5 @@
 use super::{render_table, sanitize};
-use shared_types::{BranchRef, RefKind};
+use shared_types::{BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind};
 
 const TITLE: &str = "Branches";
 const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
@@ -9,6 +9,26 @@ const LOCAL: &str = "local";
 const REMOTE: &str = "remote";
 const TAG: &str = "tag";
 const HEAD_MARKER: &str = "*";
+const HYGIENE_TITLE: &str = "Branch hygiene";
+const HYGIENE_HEADERS: [&str; 2] = ["BRANCH", "VERDICT"];
+
+pub fn hygiene(report: &BranchHygieneReport) -> String {
+    let rows = report
+        .entries
+        .iter()
+        .map(|entry| {
+            let verdict = match &entry.verdict {
+                BranchHygieneVerdict::Landed { .. } => "landed",
+                BranchHygieneVerdict::Superseded { .. } => "superseded",
+                BranchHygieneVerdict::Diverged { .. } => "diverged",
+                BranchHygieneVerdict::Gone { .. } => "gone",
+                BranchHygieneVerdict::Unclassified { .. } => "unclassified",
+            };
+            [sanitize(&entry.branch_name), verdict.to_owned()]
+        })
+        .collect();
+    render_table(HYGIENE_TITLE, HYGIENE_HEADERS, rows)
+}
 
 pub fn render(branches: &[BranchRef]) -> String {
     if branches.is_empty() {

@@ -75,7 +75,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
             })?;
             let report = gitvane_core::branch_hygiene::classify_branch_hygiene_impl(path, &base)?;
-            Output::new(HYGIENE_COMMAND, &report, format!("{} branches", report.entries.len()))
+            Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
         }
         BranchCommand::List => list(target).await,
         BranchCommand::Create { name, start, checkout } => {

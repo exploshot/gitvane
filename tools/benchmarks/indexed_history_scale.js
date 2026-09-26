@@ -15,6 +15,7 @@
   const seekToleranceRows = 100
   const frame = () => new Promise(requestAnimationFrame)
   const results = { userAgent: navigator.userAgent, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, runs: [] }
+  const opening = { kind: 'idle' }
 
   async function waitForIndex(path) {
     const started = performance.now()
@@ -34,6 +35,18 @@
 
   window.gitvaneScaleBenchmark = {
     results,
+    startOpen(path, profile) {
+      if (opening.kind !== 'idle') throw Error('History benchmark already started')
+      opening.kind = 'pending'
+      this.open(path, profile).then(
+        result => Object.assign(opening, result),
+        error => Object.assign(opening, { kind: 'failed', error: String(error) }),
+      )
+      return { kind: opening.kind }
+    },
+    openStatus() {
+      return { ...opening }
+    },
     async open(path, profile) {
       if (typeof path !== 'string' || !path || typeof profile !== 'string' || !profile) {
         throw Error('A repository path and build profile are required')

@@ -3,11 +3,15 @@ import argparse
 import importlib.util
 import json
 import os
+import time
 from pathlib import Path
 
 
 MINIMUM_COMMITS = 1_000_000
 SEEK_BUDGET_MS = 500
+INDEXING_TIMEOUT_SECONDS = 300
+INDEXING_POLL_SECONDS = 0.25
+SUPPORTED_PROFILE = 'debug'
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / 'tauri-mcp' / 'headless_driver.py'
 BENCHMARK_PATH = Path(__file__).resolve().parents[1] / 'benchmarks' / 'indexed_history_scale.js'
 
@@ -45,9 +49,30 @@ def execute(driver, script):
     return driver.request('execute_js', {'script': script, 'windowLabel': 'main'})
 
 
+def wait_for_open(driver):
+    deadline = time.monotonic() + INDEXING_TIMEOUT_SECONDS
+    script = 'return window.gitvaneScaleBenchmark.openStatus()'
+    while True:
+        status = execute(driver, script)
+        if not isinstance(status, dict):
+            raise RuntimeError('indexed history benchmark returned invalid status')
+        if status.get('kind') == 'open':
+            return validate_result('open', status)
+        if status.get('kind') == 'failed':
+            raise RuntimeError(str(status.get('error')))
+        if status.get('kind') != 'pending':
+            raise RuntimeError('indexed history benchmark returned unknown status')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('History indexing did not complete before the benchmark timeout')
+        time.sleep(min(INDEXING_POLL_SECONDS, remaining))
+
+
 def run(repository_path, profile):
     if not repository_path or not profile:
         raise ValueError('repository path and profile are required')
+    if profile != SUPPORTED_PROFILE:
+        raise ValueError('scale UI probe requires a debug build')
     if not BENCHMARK_PATH.is_file():
         raise RuntimeError('indexed history browser benchmark is unavailable')
     bridge = load_bridge()
@@ -60,8 +85,10 @@ def run(repository_path, profile):
         if not isinstance(ready, dict) or ready.get('ready') is not True:
             raise RuntimeError('indexed history benchmark did not initialize')
         arguments = json.dumps([repository_path, profile])
-        opened = execute(driver, f'return await window.gitvaneScaleBenchmark.open(...{arguments})')
-        validate_result('open', opened)
+        started = execute(driver, f'return window.gitvaneScaleBenchmark.startOpen(...{arguments})')
+        if not isinstance(started, dict) or started.get('kind') not in ('pending', 'open'):
+            raise RuntimeError('indexed history benchmark did not start')
+        opened = wait_for_open(driver)
         sought = execute(driver, f'return await window.gitvaneScaleBenchmark.seek({json.dumps(repository_path)})')
         validate_result('seek', sought)
         print(json.dumps({'profile': profile, 'open': opened, 'seek': sought}, sort_keys=True))

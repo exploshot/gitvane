@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_ui.py'
@@ -10,6 +11,55 @@ SPEC.loader.exec_module(auto_scale_ui)
 
 
 class AutoScaleUiTests(unittest.TestCase):
+    def test_release_profile_is_rejected_before_connecting(self):
+        with patch.object(auto_scale_ui, 'load_bridge') as bridge:
+            with self.assertRaisesRegex(ValueError, 'debug'):
+                auto_scale_ui.run('/tmp/large.git', 'release')
+        bridge.assert_not_called()
+
+    def test_indexing_is_polled_across_short_bridge_calls(self):
+        driver = Mock()
+        driver.request.side_effect = [
+            {'kind': 'pending'},
+            {'kind': 'pending'},
+            {'kind': 'open', 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS},
+        ]
+        with patch.object(auto_scale_ui.time, 'sleep'):
+            result = auto_scale_ui.wait_for_open(driver)
+        self.assertEqual(result['kind'], 'open')
+        self.assertEqual(driver.request.call_count, 3)
+        for call in driver.request.call_args_list:
+            self.assertNotIn('await', call.args[1]['script'])
+
+    def test_indexing_failure_is_reported(self):
+        driver = Mock()
+        driver.request.return_value = {'kind': 'failed', 'error': 'History indexing failed'}
+        with self.assertRaisesRegex(RuntimeError, 'History indexing failed'):
+            auto_scale_ui.wait_for_open(driver)
+
+    def test_run_starts_indexing_without_awaiting_a_bridge_call(self):
+        driver = Mock()
+        driver.request.side_effect = [
+            {'ready': True},
+            {'kind': 'pending'},
+            {'kind': 'open', 'profile': 'debug', 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS},
+            {'kind': 'seek', 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS,
+             'milliseconds': 1, 'mounted': 1, 'maximumMounted': 2,
+             'focused': True, 'visible': True},
+        ]
+        bridge = Mock()
+        bridge.Driver.return_value = driver
+        with patch.object(auto_scale_ui, 'load_bridge', return_value=bridge):
+            with patch.object(auto_scale_ui.time, 'sleep'):
+                auto_scale_ui.run('/tmp/large.git', 'debug')
+        scripts = [call.args[1]['script'] for call in driver.request.call_args_list]
+        self.assertEqual(len(scripts), 4)
+        self.assertIn('startOpen', scripts[1])
+        self.assertNotIn('await', scripts[1])
+        self.assertIn('openStatus', scripts[2])
+        driver.verify_repository.assert_called_once()
+        bridge.connect.return_value.close.assert_called_once_with()
+
     def test_deep_seek_requires_million_commit_population(self):
         result = {
             'kind': 'seek', 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS,

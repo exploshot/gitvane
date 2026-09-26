@@ -48,10 +48,13 @@ generators over a pinned SSH connection inside the Docker fixture. Build the
 binary first with `make build-e2e-fixtures`. The probe enforces a 60-second
 runtime and waits for SSH session processes to exit before auditing the guest.
 
-`make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=release`
+`make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=debug`
 uses an already running debug app with the MCP bridge and an indexed repository
 containing at least one million commits. It checks that a deep seek renders in
 less than 500 ms with a bounded row window and a focused, visible viewport.
+Indexing may take up to 300 seconds; the MCP bridge is polled with short calls.
+The probe rejects any profile other than `debug` because the bridge is
+restricted to debug builds.
 The fixture probe and UI probe are separate checks. The full NGG-280 fast and
 scale acceptance targets still require automated app startup, the Incus scale
 fixture, release daemon push timing, and remote staging and process audits.

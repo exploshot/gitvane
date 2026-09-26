@@ -198,6 +198,13 @@ pub(super) struct TransportTarget<'a> {
     pub(super) url: &'a str,
 }
 
+pub(super) struct FetchControl<'a> {
+    pub(super) tag_policy: AutotagOption,
+    pub(super) cancelled: &'a dyn Fn() -> bool,
+    pub(super) checkpoint: Option<&'a dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
+    pub(super) source: &'a dyn CredentialSource,
+}
+
 pub(super) fn effective_fetch_url(repo_path: &str, remote_name: &str) -> Result<String, Error> {
     let urls = configured_urls(repo_path, remote_name, false)?;
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
@@ -242,11 +249,9 @@ pub(super) fn fetch(
     target: TransportTarget<'_>,
     refspecs: &[String],
     request: &FetchRequest,
-    tag_policy: AutotagOption,
-    cancelled: &dyn Fn() -> bool,
-    checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
-    source: &dyn CredentialSource,
+    control: FetchControl<'_>,
 ) -> Result<(FetchOutcome, bool), Error> {
+    let FetchControl { tag_policy, cancelled, checkpoint, source } = control;
     let TransportTarget { repo_path, url } = target;
     let remote_name = &request.remote_name;
     let outcome = || FetchOutcome { remote_name: remote_name.to_owned(), updates: Vec::new() };

@@ -266,9 +266,7 @@ fn add_worktree_with_placement_internal(
         return Err(with_rollback(original, rollback_add(&repo, &rollback)));
     }
     if run_hook {
-        if let Err(original) = run_post_checkout_hook(&target_path, &git_dir) {
-            return Err(original);
-        }
+        run_post_checkout_hook(&target_path, &git_dir)?;
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
@@ -538,9 +536,7 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    if let Err(error) = run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir) {
-        return Err(error);
-    }
+    run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir)?;
     get_worktree_state(repo_path, &state.worktree.path)
 }
 

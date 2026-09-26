@@ -239,6 +239,21 @@ it('waits for startup branches before fetching the pinned graph and retains bran
   wrapper.unmount()
 })
 
+it('keeps a rejected startup branch read out of the pinned graph error', async () => {
+  commands.getCommitGraph.mockClear()
+  setActivePinia(createPinia())
+  seedGraphPin('/pinned-rejected-branches', makeBranch('main', childCommit.sha).fullName)
+  commands.listBranches.mockRejectedValueOnce(new Error('Branch IPC rejected'))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  await store.loadRepository('/pinned-rejected-branches')
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.loadState).toBe('error')
+  expect(store.branchLoadError).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
+  expect(store.graphLoadError).toBeNull()
+})
+
 it('shares one startup branch read between branch state and the pinned graph request', async () => {
   commands.getCommitGraph.mockClear()
   commands.listBranches.mockClear()

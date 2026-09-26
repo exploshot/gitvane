@@ -1571,6 +1571,9 @@ export const useRepositoryStore = defineStore('repository', {
             : { status: 'error' as const, error: { code: 'validation' as const, message: SHELL_COPY.invalidDto } }
         }
         return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
+      }, (reason: unknown) => {
+        graphBlockedByBranches = true
+        return { status: 'error' as const, error: toIpcError(reason, SHELL_COPY.ipcFailed) }
       })
       const graphPromise = graphRead.then(result => {
         const live = current()

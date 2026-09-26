@@ -313,6 +313,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
   else if (event.key === 'Home') next = 0
   else if (event.key === 'End') next = count.value - 1
   else if (event.key === 'Enter') {
+    if (event.target instanceof HTMLButtonElement) return
     const row = rows.value.find(row => row.index === focused.value)
     if (row?.node !== undefined) select(row.node)
     else if (row?.worktree !== undefined) emit('inspectWorktree', row.worktree.path)

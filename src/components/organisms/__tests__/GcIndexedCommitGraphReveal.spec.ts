@@ -7,6 +7,7 @@ import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
+import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
@@ -402,6 +403,30 @@ it('inspects a focused WIP exactly once for Enter or Space and isolates its inli
   await open.trigger('click')
   expect(wrapper.emitted('inspectWorktree')).toHaveLength(2)
   expect(wrapper.emitted('openWorktree')).toEqual([[{ path: '/worker', contextKey: 'keyboard', repositoryKey: '/repo' }]])
+})
+
+it('selects a focused indexed commit only once when Enter activates its button', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const commits = [commitAt(0), commitAt(1)]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'keyboard-commit', seedFilter: null,
+      commits, layout: layoutFor(commits.length), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const button = wrapper.get<HTMLButtonElement>(`[${COMMIT_ROW_SELECT_ATTRIBUTE}="${commits[1]!.sha}"]`)
+  button.element.focus()
+  expect(document.activeElement).toBe(button.element)
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  button.element.dispatchEvent(enter)
+  if (!enter.defaultPrevented) button.element.click()
+  await nextTick()
+  expect(wrapper.emitted('select')).toEqual([[commits[1]!.sha]])
+  expect(wrapper.emitted('hydrate')).toEqual([[commits[1]]])
 })
 
 

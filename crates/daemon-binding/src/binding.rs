@@ -12,11 +12,13 @@ use shared_types::remote_workers::{
     WorkerProfile, WorkerProfileId, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
     MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION,
 };
+use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
-    hold_repository_lease, inspect_repository_lease, RepositoryLeaseHold, RepositoryLeaseState,
+    break_repository_lease, hold_repository_lease, inspect_repository_lease,
+    retire_broken_repository_lease, RepositoryLeaseHold, RepositoryLeaseState,
 };
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
@@ -85,6 +87,7 @@ const WORKER_SEQUENCE_EXHAUSTED: &str = "remote worker output sequence is exhaus
 const WORKER_AGENT: &str = "remote-worker";
 const WORKER_LAUNCH_OPERATION: &str = "remote_worker_launch";
 const WORKER_OWNER_PREFIX: &str = "remote";
+const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -187,6 +190,8 @@ struct Forwarder {
     key: RequestId,
     stream: Option<FrameStream>,
     process: Arc<OwnedProcess>,
+    leases: Arc<LeaseService>,
+    scope: Arc<RepositoryScope>,
     repository_lease: Arc<RepositoryLeaseHold>,
     output: WorkerOutputReceiver,
     activation: oneshot::Receiver<()>,
@@ -754,14 +759,63 @@ impl DaemonReadBinding {
         self.scope.validate_repository_admission(&admission)?;
         match operation {
             LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
-                leases: RemoteLeaseList::try_from(list_admitted_leases(&admission, &self.leases)?)?,
+                leases: RemoteLeaseList::try_from(self.list_worker_leases(admission)?)?,
             }),
             LeaseControlOperation::Break { lease_id } => {
                 stop.checkpoint()?;
-                break_admitted_lease(&admission, lease_id.as_str(), &self.leases)?;
+                let local = list_admitted_leases(&admission, &self.leases)?
+                    .iter()
+                    .any(|lease| lease.lease_id == lease_id.as_str());
+                if local {
+                    break_admitted_lease(&admission, lease_id.as_str(), &self.leases)?;
+                } else {
+                    let shared =
+                        inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
+                    if !shared.as_ref().is_some_and(|view| {
+                        view.lease_id == lease_id.as_str()
+                            && view.state == RepositoryLeaseState::Active
+                    }) {
+                        return Err(Error::AgentLeaseNotFound {
+                            lease_id: lease_id.as_str().to_owned(),
+                        });
+                    }
+                    break_repository_lease(
+                        Arc::clone(&self.scope),
+                        Arc::clone(&admission),
+                        lease_id.as_str(),
+                    )?;
+                }
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }
         }
+    }
+
+    fn list_worker_leases(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Vec<AgentWorktreeLease>> {
+        let mut listed = list_admitted_leases(&admission, &self.leases)?;
+        let shared = inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        if let Some(view) = shared {
+            if listed.is_empty() {
+                let status = match view.state {
+                    RepositoryLeaseState::Active => Some(AgentLeaseStatus::Active),
+                    RepositoryLeaseState::Broken => Some(AgentLeaseStatus::Broken),
+                    RepositoryLeaseState::Released => None,
+                };
+                if let Some(status) = status {
+                    listed.push(AgentWorktreeLease {
+                        lease_id: view.lease_id,
+                        worktree_path: admission.canonical().display().to_string(),
+                        owner: view.owner,
+                        task_id: view.task_id,
+                        remaining_ms: 0,
+                        status,
+                    });
+                }
+            }
+        }
+        Ok(listed)
     }
 
     fn worker_control(
@@ -857,6 +911,8 @@ impl DaemonReadBinding {
             key,
             stream,
             process,
+            leases: Arc::clone(&self.leases),
+            scope: Arc::clone(&self.scope),
             repository_lease,
             output,
             activation,
@@ -901,6 +957,8 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         key,
         mut stream,
         process,
+        leases,
+        scope,
         repository_lease,
         mut output,
         activation,
@@ -912,7 +970,27 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         stream = None;
     }
     let mut terminal = None;
-    while let Some(update) = output.recv().await {
+    loop {
+        let update = tokio::select! {
+            update = output.recv() => update,
+            _ = tokio::time::sleep(SHARED_LEASE_CHECK_INTERVAL) => {
+                let current = inspect_repository_lease(
+                    Arc::clone(&scope),
+                    bound.admission(),
+                );
+                if !matches!(current, Ok(Some(view))
+                    if view.lease_id == repository_lease.view().lease_id
+                        && view.state == RepositoryLeaseState::Active)
+                {
+                    if let Err(error) = leases.break_lease(process.id()) {
+                        eprintln!("remote worker lease fence: {error}");
+                    }
+                    process.cancel();
+                }
+                continue;
+            }
+        };
+        let Some(update) = update else { break };
         if update.is_terminal() {
             terminal = Some(update);
             continue;
@@ -929,10 +1007,28 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
-    let failed = worker_completion_failed(terminal.as_ref(), &waited);
+    let retired = match leases.snapshot() {
+        Ok(snapshot)
+            if snapshot
+                .iter()
+                .any(|entry| entry.common.as_path() == bound.admission().common()) =>
+        {
+            Ok(())
+        }
+        Ok(_) => retire_broken_repository_lease(
+            scope,
+            bound.admission(),
+            &repository_lease.view().lease_id,
+        ),
+        Err(error) => Err(worker_error(WorkerError::Lease(error))),
+    };
+    let failed = worker_completion_failed(terminal.as_ref(), &waited) || retired.is_err();
     drop(repository_lease);
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
+    }
+    if let Err(error) = retired {
+        eprintln!("remote worker lease retirement: {error}");
     }
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);

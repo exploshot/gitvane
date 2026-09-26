@@ -428,6 +428,86 @@ async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> T
 }
 
 #[tokio::test]
+async fn independent_connection_lists_and_breaks_another_connections_worker() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-shared-control", "shared-control").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, other_leases) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-independent-control")?;
+    other.session_opened(&welcome)?;
+    let other_grant = agent_grant(&other, &welcome)?;
+    let other_main = other
+        .repository_grants(&welcome)?
+        .ok_or("missing independent grants")?
+        .repositories
+        .into_iter()
+        .find(|grant| grant.label.as_str() == MAIN)
+        .ok_or("missing independent main grant")?
+        .grant_id;
+    let list = request(
+        &welcome,
+        other_grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let listed = match other.execute(list, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+            leases.leases().to_vec()
+        }
+        result => return Err(format!("unexpected independent list {result:?}").into()),
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].worktree_path, daemon.repository.agents[0].display().to_string());
+    assert_eq!(listed[0].task_id, "task-shared-control");
+    assert_eq!(listed[0].status, AgentLeaseStatus::Active);
+    assert!(other_leases.snapshot()?.is_empty());
+    let shared_id = RemoteLeaseId::try_from(listed[0].lease_id.clone())?;
+    let main_list = request(
+        &welcome,
+        other_main.clone(),
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    assert!(matches!(
+        other.execute(main_list, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().len() == 1
+                && leases.leases()[0].lease_id == shared_id.as_str()
+                && leases.leases()[0].worktree_path == daemon.repository.main.display().to_string()
+    ));
+    let breaking = request(
+        &welcome,
+        other_main,
+        3,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
+            lease_id: shared_id.clone(),
+        }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { lease_id })
+            if lease_id == shared_id
+    ));
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    let after = request(
+        &welcome,
+        other_grant,
+        4,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    assert!(matches!(
+        other.execute(after, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().is_empty()
+    ));
+    other.session_closed(&welcome.session_id);
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
 async fn advisory_release_failure_preserves_remote_exit_and_output() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
@@ -473,7 +553,7 @@ async fn fifth_launch_is_refused_before_spawn_and_disconnect_drains_all_four() -
     assert!(refused.data.is_none());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
     assert_eq!(daemon.leases.snapshot()?.len(), launched.len());
-    assert!(daemon.listed(&fifth).await?.is_empty());
+    assert_eq!(daemon.listed(&fifth).await?.len(), 1);
     assert_eq!(daemon.listed(&daemon.agent(0)?).await?.len(), 1);
     assert_eq!(markers(daemon.markers.path())?, before);
     assert!(!daemon.markers.path().join("w-fifth").exists());
@@ -491,8 +571,8 @@ async fn foreign_leases_unknown_profiles_and_unknown_ids_are_refused() -> TestRe
     let lease = daemon.launched(&agent, SLEEPER, "task-scoped", "scoped").await?;
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.listed(&agent).await?.len(), 1);
-    assert!(daemon.listed(&main).await?.is_empty());
-    assert!(daemon.listed(&daemon.agent(1)?).await?.is_empty());
+    assert_eq!(daemon.listed(&main).await?.len(), 1);
+    assert_eq!(daemon.listed(&daemon.agent(1)?).await?.len(), 1);
     let second = daemon.request(&agent, launch(SLEEPER, "task-second", "second")?).await?;
     let occupied = failure(second)?;
     assert_eq!(occupied.code, RpcFailureCode::WorktreeOccupiedByAgent);

@@ -1,11 +1,12 @@
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use shared_errors::SshProbeError;
 use shared_types::daemon_probe::{DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES};
 use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
@@ -18,7 +19,6 @@ const PROBE_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const STDERR_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
-const PATH_LIMIT: usize = 4096;
 const MISSING: &[u8] = b"GITVANE_DAEMON_ABSENT_V1\n";
 const PROBE_SCRIPT: &str = "if [ ! -d \"$2\" ] || [ ! -x \"$2\" ]; then exit 126; fi; if [ -L \"$1\" ]; then exit 126; fi; if [ ! -e \"$1\" ]; then printf \"GITVANE_DAEMON_ABSENT_V1\\n\"; exit 0; fi; if [ ! -f \"$1\" ] || [ ! -x \"$1\" ]; then exit 126; fi; exec \"$1\" --probe";
 
@@ -267,11 +267,7 @@ fn validate(config: &SshProbeConfig) -> ProbeResult<()> {
 
 fn safe_path(path: &Path, field: &'static str) -> ProbeResult<()> {
     let text = path.to_str().ok_or_else(|| invalid(field))?;
-    if !path.is_absolute()
-        || text.len() > PATH_LIMIT
-        || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-        || text.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || b"/._-".contains(&byte)))
-    {
+    if !is_valid_ssh_absolute_path(text) {
         return Err(invalid(field));
     }
     Ok(())

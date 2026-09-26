@@ -1,4 +1,5 @@
 use crate::daemon_artifact::{decode_daemon_artifact_manifest, DaemonArtifactManifest};
+use crate::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
 use crate::remote_protocol::ProtocolText;
 use serde::{Deserialize, Serialize};
 use shared_errors::DaemonBootstrapError;
@@ -11,7 +12,6 @@ pub const BOOTSTRAP_TOKEN_BYTES: usize = 32;
 pub const MAX_BOOTSTRAP_FRAME_BYTES: usize =
     4 + MAX_BOOTSTRAP_REQUEST_BYTES + BOOTSTRAP_TOKEN_BYTES;
 const MAX_REPOSITORIES: usize = 64;
-const MAX_PATH_BYTES: usize = 4096;
 const MAX_CONFIG_BYTES: usize = 32 * 1024;
 const MAX_SOCKET_BYTES: usize = 103;
 const SESSION_HEX_BYTES: usize = 32;
@@ -122,8 +122,8 @@ pub fn decode_bootstrap_request(
     if wire.schema_version != DAEMON_BOOTSTRAP_SCHEMA_VERSION {
         return Err(DaemonBootstrapError::UnsupportedSchema);
     }
-    if !safe_path(&wire.managed_home)
-        || !safe_path(&wire.runtime_base)
+    if !is_valid_ssh_absolute_path(&wire.managed_home)
+        || !is_valid_ssh_absolute_path(&wire.runtime_base)
         || wire.session_id.len() != SESSION_HEX_BYTES
         || !lower_hex(&wire.session_id)
     {
@@ -134,7 +134,8 @@ pub fn decode_bootstrap_request(
     }
     let mut unique = BTreeSet::new();
     for repository in &wire.repositories {
-        if !safe_path(&repository.path) || !unique.insert(repository.path.as_str()) {
+        if !is_valid_ssh_absolute_path(&repository.path) || !unique.insert(repository.path.as_str())
+        {
             return Err(DaemonBootstrapError::InvalidRepositories);
         }
     }
@@ -151,7 +152,7 @@ pub fn decode_bootstrap_request(
     if request.socket_path().len() > MAX_SOCKET_BYTES {
         return Err(DaemonBootstrapError::SocketPathTooLong);
     }
-    if request.executable_path().len() > MAX_PATH_BYTES {
+    if request.executable_path().len() > MAX_SSH_ABSOLUTE_PATH_BYTES {
         return Err(DaemonBootstrapError::InvalidPath);
     }
     encode_bootstrap_receipt(&DaemonBootstrapReceipt::prepared(
@@ -293,13 +294,6 @@ pub fn decode_bootstrap_receipt(
     Ok(DaemonBootstrapReceipt(wire))
 }
 
-fn safe_path(value: &str) -> bool {
-    value.starts_with('/')
-        && value.len() > 1
-        && value.len() <= MAX_PATH_BYTES
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
-        && value[1..].split('/').all(|part| !part.is_empty() && part != "." && part != "..")
-}
 fn lower_hex(value: &str) -> bool {
     value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

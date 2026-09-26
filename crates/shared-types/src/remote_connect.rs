@@ -1,5 +1,6 @@
 use crate::remote_catalog::RepositoryGrants;
 use crate::remote_events::{InvalidationKind, RepositoryInvalidation};
+use crate::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
 use crate::remote_protocol::{
     ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, ServerWelcome,
     REMOTE_PROTOCOL_VERSION,
@@ -15,7 +16,7 @@ pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
 pub const USER_BYTES: usize = 64;
-const PATH_BYTES: usize = 4096;
+const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;
 const SINGLE_REPOSITORY: usize = 1;
 pub const SSH_CONFIG_SCHEMA_VERSION: u16 = 1;
 pub const MAX_SSH_CONFIG_HOSTS: usize = 512;
@@ -77,7 +78,7 @@ impl TryFrom<WireConnectIntent> for RemoteConnectIntent {
         if wire.port == 0 {
             return Err(invalid("port"));
         }
-        if !safe_path(&wire.repository.path) {
+        if !is_valid_ssh_absolute_path(&wire.repository.path) {
             return Err(invalid("repository.path"));
         }
         Ok(Self {
@@ -289,13 +290,6 @@ pub fn ssh_label(value: &str, maximum: usize) -> bool {
         && value.len() <= maximum
         && !value.starts_with('-')
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-}
-fn safe_path(value: &str) -> bool {
-    value.starts_with('/')
-        && value.len() > 1
-        && value.len() <= PATH_BYTES
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
-        && value[1..].split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }

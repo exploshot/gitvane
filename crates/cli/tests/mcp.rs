@@ -86,16 +86,7 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
     }
     for keyword in ["anyOf", "oneOf"] {
         if let Some(choices) = schema[keyword].as_array() {
-            let matches = choices
-                .iter()
-                .filter(|choice| {
-                    choice["required"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .all(|name| object.contains_key(name.as_str().unwrap()))
-                })
-                .count();
+            let matches = choices.iter().filter(|choice| schema_accepts(choice, input)).count();
             if matches == 0 || (keyword == "oneOf" && matches != 1) {
                 return false;
             }
@@ -107,7 +98,15 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
     object.iter().all(|(name, value)| {
         let field = &schema["properties"][name];
         if field.is_null() {
+            return schema["additionalProperties"] != false;
+        }
+        if !field["const"].is_null() && field["const"] != *value {
             return false;
+        }
+        if let Some(minimum) = field["minimum"].as_u64() {
+            if !value.as_u64().is_some_and(|number| number >= minimum) {
+                return false;
+            }
         }
         if let Some(items) = value.as_array() {
             if let Some(minimum) = field["minItems"].as_u64() {
@@ -251,13 +250,6 @@ fn every_tool_schema_rejects_clap_conflicts() {
                 "{name}: {first} with {second} should conflict"
             );
             assert!(
-                tool["inputSchema"]["allOf"].as_array().unwrap().iter().any(|clause| {
-                    clause["not"]["required"] == json!([first, second])
-                        || clause["not"]["required"] == json!([second, first])
-                }),
-                "{name}: missing conflict for {first} and {second}"
-            );
-            assert!(
                 !schema_accepts(&tool["inputSchema"], &input),
                 "{name} accepts {first} with {second}"
             );
@@ -321,6 +313,44 @@ fn lease_take_schema_rejects_an_empty_command() {
     let no_command = json!({"owner": "agent", "task": "task", "command": []});
     assert!(command.try_get_matches_from(["take", "--owner=agent", "--task=task", "--"]).is_err());
     assert!(!schema_accepts(&lease["inputSchema"], &no_command));
+}
+
+#[test]
+fn false_flag_does_not_conflict_with_a_commit_selector() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 94, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let diff = tools.iter().find(|tool| tool["name"] == "diff").unwrap();
+    let arguments = json!({"staged": false, "commit": "HEAD"});
+    let command = Cli::command().find_subcommand("diff").unwrap().clone();
+    assert!(command.try_get_matches_from(["diff", "--commit=HEAD"]).is_ok());
+    assert!(schema_accepts(&diff["inputSchema"], &arguments));
+    let (_, expected) = json_in(&fixture.path, ["diff", "--commit", "HEAD"]);
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 95, "method": "tools/call",
+        "params": {"name": "diff", "arguments": arguments}
+    }));
+    assert_eq!(actual["result"]["structuredContent"], expected);
+}
+
+#[test]
+fn empty_path_arrays_are_rejected_like_clap() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 96, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let root = Cli::command();
+    let arguments = json!({"paths": []});
+    for name in ["stage", "unstage"] {
+        let command = root.find_subcommand(name).unwrap().clone();
+        assert!(command.try_get_matches_from([name]).is_err(), "{name} accepts no paths");
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["paths"]["minItems"], 1);
+        assert!(!schema_accepts(&tool["inputSchema"], &arguments));
+    }
 }
 
 #[test]

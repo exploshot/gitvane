@@ -13,6 +13,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 pub const MAX_LINE_BYTES: usize = 65_536;
 pub const MAX_ARGUMENTS: usize = 64;
+const MIN_EMITTED_VALUES: usize = 1;
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "gv";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -132,17 +133,17 @@ fn tool_schema(command: &clap::Command) -> Value {
             ArgAction::SetTrue | ArgAction::SetFalse => json!({"type": "boolean"}),
             ArgAction::Count => json!({"type": "integer", "minimum": 0, "maximum": MAX_ARGUMENTS}),
             ArgAction::Append => {
-                json!({"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS})
+                json!({"type": "array", "items": {"type": "string"}, "minItems": MIN_EMITTED_VALUES, "maxItems": MAX_ARGUMENTS})
             }
             _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
-                json!({"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS})
+                json!({"type": "array", "items": {"type": "string"}, "minItems": MIN_EMITTED_VALUES, "maxItems": MAX_ARGUMENTS})
             }
             _ if numeric_arg(arg) => json!({"type": "integer"}),
             _ => json!({"type": "string"}),
         };
         if field["type"] == "array" {
             if let Some(range) = arg.get_num_args() {
-                field["minItems"] = json!(range.min_values());
+                field["minItems"] = json!(range.min_values().max(MIN_EMITTED_VALUES));
             }
         }
         if rejects_empty_value(arg) {
@@ -171,8 +172,12 @@ fn tool_schema(command: &clap::Command) -> Value {
         .get_groups()
         .filter(|group| group.is_required_set())
         .map(|group| {
-            let choices: Vec<_> =
-                group.get_args().map(|arg| json!({"required": [arg.as_str()]})).collect();
+            let names: BTreeSet<_> = group.get_args().map(|arg| arg.as_str()).collect();
+            let choices: Vec<_> = command
+                .get_arguments()
+                .filter(|arg| names.contains(arg.get_id().as_str()))
+                .map(emitted_arg_clause)
+                .collect();
             (choices, group.clone().is_multiple())
         })
         .filter(|(choices, _)| !choices.is_empty())
@@ -194,29 +199,32 @@ fn tool_schema(command: &clap::Command) -> Value {
             })
             .collect::<Vec<_>>());
     }
-    let mut conflicts = BTreeSet::new();
+    let mut conflicts = BTreeMap::new();
     for arg in command.get_arguments() {
-        let name = arg.get_id().as_str();
         for other in command.get_arg_conflicts_with(arg) {
-            add_conflict(&mut conflicts, name, other.get_id().as_str());
+            add_conflict(&mut conflicts, arg, other);
         }
         if arg.is_exclusive_set() {
             for other in command.get_arguments() {
-                add_conflict(&mut conflicts, name, other.get_id().as_str());
+                add_conflict(&mut conflicts, arg, other);
             }
         }
     }
     for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
-        let members: Vec<_> = group.get_args().map(|arg| arg.as_str()).collect();
-        for (index, name) in members.iter().enumerate() {
+        let names: BTreeSet<_> = group.get_args().map(|arg| arg.as_str()).collect();
+        let members: Vec<_> =
+            command.get_arguments().filter(|arg| names.contains(arg.get_id().as_str())).collect();
+        for (index, first) in members.iter().enumerate() {
             for other in members.iter().skip(index + 1) {
-                add_conflict(&mut conflicts, name, other);
+                add_conflict(&mut conflicts, first, other);
             }
         }
     }
     let exclusions: Vec<_> = conflicts
         .into_iter()
-        .map(|(first, second)| json!({"not": {"required": [first, second]}}))
+        .map(|(_, (first, second))| {
+            json!({"not": {"allOf": [emitted_arg_clause(first), emitted_arg_clause(second)]}})
+        })
         .collect();
     if !exclusions.is_empty() {
         if let Some(all_of) = schema["allOf"].as_array_mut() {
@@ -228,10 +236,30 @@ fn tool_schema(command: &clap::Command) -> Value {
     schema
 }
 
-fn add_conflict(conflicts: &mut BTreeSet<(String, String)>, first: &str, second: &str) {
-    if first != second {
-        let pair = if first < second { (first, second) } else { (second, first) };
-        conflicts.insert((pair.0.to_owned(), pair.1.to_owned()));
+fn emitted_arg_clause(arg: &Arg) -> Value {
+    let name = arg.get_id().as_str();
+    match arg.get_action() {
+        ArgAction::SetTrue => json!({"required": [name], "properties": {(name): {"const": true}}}),
+        ArgAction::SetFalse => {
+            json!({"required": [name], "properties": {(name): {"const": false}}})
+        }
+        ArgAction::Count => {
+            json!({"required": [name], "properties": {(name): {"minimum": MIN_EMITTED_VALUES}}})
+        }
+        _ => json!({"required": [name]}),
+    }
+}
+
+fn add_conflict<'a>(
+    conflicts: &mut BTreeMap<(String, String), (&'a Arg, &'a Arg)>,
+    first: &'a Arg,
+    second: &'a Arg,
+) {
+    let first_name = first.get_id().as_str();
+    let second_name = second.get_id().as_str();
+    if first_name != second_name {
+        let pair = if first_name < second_name { (first, second) } else { (second, first) };
+        conflicts.insert((pair.0.get_id().to_string(), pair.1.get_id().to_string()), pair);
     }
 }
 

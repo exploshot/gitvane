@@ -10,6 +10,9 @@ use tempfile::TempDir;
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
 const NEGATIVE_ONLY_WALK_CHECKPOINTS: usize = 3;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
+const WIDE_GRAPH_BRANCHES: usize = 600;
+const WIDE_GRAPH_PAGE_NODES: u32 = 300;
+const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -400,6 +403,66 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
             .unwrap();
     }
     assert_eq!(population, 5);
+}
+
+#[test]
+fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
+    let fixture = Fixture::new();
+    for index in 0..WIDE_GRAPH_BRANCHES {
+        let root = fixture.commit(index as i64, &[], "root");
+        let tip = fixture.commit((WIDE_GRAPH_BRANCHES + index) as i64, &[root], "tip");
+        fixture.tip(&format!("refs/heads/branch-{index:03}"), tip);
+    }
+    let reference_limits = GraphPageLimits::default();
+    let mut reference_store = GraphPageStore::new(reference_limits.clone()).unwrap();
+    let first =
+        reference_store.insert(fixture.session(reference_limits), WIDE_GRAPH_PAGE_NODES).unwrap();
+    assert_eq!(first.nodes.len(), WIDE_GRAPH_PAGE_NODES as usize);
+    let second = reference_store
+        .page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: first.next_cursor.clone(),
+                limit: WIDE_GRAPH_PAGE_NODES,
+            },
+        )
+        .unwrap();
+    assert_eq!(second.nodes.len(), WIDE_GRAPH_PAGE_NODES as usize);
+    assert_eq!(
+        second.opening_rails.iter().filter(|rail| rail.is_some()).count(),
+        first.nodes.len()
+    );
+    let estimated_size = |page: &GraphPage| {
+        GRAPH_RESPONSE_ENVELOPE_BYTES
+            + serde_json::to_vec(&page.nodes).unwrap().len()
+            + serde_json::to_vec(&page.layout).unwrap().len()
+            + serde_json::to_vec(&Vec::<Option<usize>>::new()).unwrap().len()
+    };
+    let budget = estimated_size(&first).max(estimated_size(&second));
+    assert!(serde_json::to_vec(&first).unwrap().len() <= budget);
+    assert!(serde_json::to_vec(&second).unwrap().len() > budget);
+    let limits = GraphPageLimits { max_response_bytes: budget, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits.clone()).unwrap();
+    let first = store.insert(fixture.session(limits), WIDE_GRAPH_PAGE_NODES).unwrap();
+    assert_eq!(first.nodes.len(), WIDE_GRAPH_PAGE_NODES as usize);
+    let second = store
+        .page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: first.next_cursor,
+                limit: WIDE_GRAPH_PAGE_NODES,
+            },
+        )
+        .unwrap();
+    assert!(!second.nodes.is_empty());
+    assert!(second.nodes.len() < WIDE_GRAPH_PAGE_NODES as usize);
+    assert!(second.next_cursor.is_some());
+    assert!(matches!(second.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+    assert!(serde_json::to_vec(&second).unwrap().len() <= budget);
 }
 
 #[test]

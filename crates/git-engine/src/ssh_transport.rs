@@ -883,8 +883,15 @@ pub(super) fn delete(
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));
     if let Err(error) = run_push(&gate, &mut command, interactive, true, checkpoint) {
         if matches!(&error, Error::Git { .. } | Error::RemoteTransport { .. }) {
-            let current_oid =
-                advertised(repo, repo_path, remote_name, url, branch_ref, interactive, &policy)?;
+            let current_oid = advertised(
+                repo,
+                repo_path,
+                remote_name,
+                url,
+                AdvertisedRef { name: branch_ref, is_tag: false },
+                interactive,
+                &policy,
+            )?;
             if current_oid != Some(deleted_oid) {
                 return Err(Error::RemoteBranchDeleteRefused {
                     remote_name: remote_name.to_owned(),

@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::sync::OnceLock;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -12,13 +12,13 @@ use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
-use crate::structural_match::{match_structural_triplet, StructuralMatchOutcome};
-use crate::structural_merge::{merge_structural_triplet, StructuralMergeOutcome};
+use crate::structural_match::{StructuralMatchOutcome, match_structural_triplet};
+use crate::structural_merge::{StructuralMergeOutcome, merge_structural_triplet};
 use crate::structural_parse::{
-    parse_structural_triplet, StructuralDeclineReason, StructuralParseOutcome,
-    MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES,
+    MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES, StructuralDeclineReason,
+    StructuralParseOutcome, parse_structural_triplet,
 };
-use crate::structural_print::{print_merge_plan, PrintOutcome};
+use crate::structural_print::{PrintOutcome, print_merge_plan};
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVSR";
 const RESPONSE_MAGIC: &[u8; 4] = b"GVSP";
@@ -478,7 +478,7 @@ fn compute(request: &Request) -> StructuralResolution {
     ) {
         Ok(StructuralParseOutcome::Parsed(parsed)) => parsed,
         Ok(StructuralParseOutcome::Declined(reason)) => {
-            return declined(classify_parse(reason.reason))
+            return declined(classify_parse(reason.reason));
         }
         Err(_) => return declined(StructuralAttemptDecline::HelperFailed),
     };
@@ -502,7 +502,7 @@ fn compute(request: &Request) -> StructuralResolution {
     let plan = match merge_structural_triplet(&request.path, &parsed) {
         Ok(StructuralMergeOutcome::Merged(plan)) => plan,
         Ok(StructuralMergeOutcome::Conflicted(_)) => {
-            return declined(StructuralAttemptDecline::Merge)
+            return declined(StructuralAttemptDecline::Merge);
         }
         Ok(StructuralMergeOutcome::Declined(reason)) => {
             return declined(if reason.reason == StructuralDeclineReason::ComparisonBudget {
@@ -720,7 +720,7 @@ mod linux_sandbox {
 
 #[cfg(target_os = "macos")]
 mod macos_sandbox {
-    use std::ffi::{c_char, c_int, CString};
+    use std::ffi::{CString, c_char, c_int};
 
     #[link(name = "sandbox")]
     unsafe extern "C" {

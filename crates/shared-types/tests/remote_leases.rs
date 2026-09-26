@@ -1,9 +1,9 @@
 use serde_json::json;
 use shared_types::remote_leases::{
-    LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList, MAX_REMOTE_LEASES,
+    LeaseControlOperation, LeaseControlResult, MAX_REMOTE_LEASES, RemoteLeaseId, RemoteLeaseList,
 };
 use shared_types::remote_protocol::{
-    RpcFailure, RpcFailureCode, RpcMethod, RpcOperation, REMOTE_PROTOCOL_VERSION,
+    REMOTE_PROTOCOL_VERSION, RpcFailure, RpcFailureCode, RpcMethod, RpcOperation,
 };
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -92,8 +92,8 @@ fn occupied_failure_is_typed_and_cannot_be_mislabeled_as_unknown_outcome() {
     assert!(unknown.data.is_none());
 }
 
-fn handshake(
-) -> (shared_types::remote_protocol::ClientHello, shared_types::remote_protocol::ServerWelcome) {
+fn handshake()
+-> (shared_types::remote_protocol::ClientHello, shared_types::remote_protocol::ServerWelcome) {
     use shared_types::remote_protocol::*;
     let nonce = HandshakeNonce::try_from("client-nonce-fixture-1".to_owned()).unwrap();
     (
@@ -142,7 +142,7 @@ fn version_three_handshakes_are_refused_in_both_directions() {
 #[test]
 fn previous_protocol_version_is_rejected_at_handshake() {
     use shared_types::remote_codec::*;
-    const PREVIOUS_VERSION: u16 = 9;
+    const PREVIOUS_VERSION: u16 = 10;
     let (mut hello, mut welcome) = handshake();
     assert_eq!(REMOTE_PROTOCOL_VERSION, PREVIOUS_VERSION + 1);
     hello.protocol_version = PREVIOUS_VERSION;

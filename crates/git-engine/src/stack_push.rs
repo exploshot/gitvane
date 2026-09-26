@@ -8,11 +8,12 @@ use crate::{
     credentials::{CredentialSource, RemoteIntent},
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
-        filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
-        validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision, RemoteSession,
+        AdvertisedPush, PushDecision, RemoteSession, filesystem_push_path, find_remote,
+        force_push_ref_under_lease, local_branch_oid, push_url, validated_branch_name,
+        validated_remote_name,
     },
     repository::{git_err, open_repository},
-    stack_graph::{rejected, STACK_MAX_NODES},
+    stack_graph::{STACK_MAX_NODES, rejected},
     validation::canonical_oid,
 };
 

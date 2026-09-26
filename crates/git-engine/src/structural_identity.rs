@@ -6,8 +6,8 @@ use git2::{ObjectType, Oid};
 use shared_errors::{Error, Result, StructuralIdentityRejection};
 
 use crate::structural_parse::{
-    language_for_path, BlobSide, ParsedBlob, ParsedTriplet, StructuralLanguage,
-    MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES,
+    BlobSide, MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES, ParsedBlob, ParsedTriplet,
+    StructuralLanguage, language_for_path,
 };
 use crate::validation::is_canonical_oid_hex;
 

@@ -371,7 +371,7 @@ pub fn open_local_pull_request(
     let reference = match repository.find_reference(&name) {
         Ok(reference) => reference,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(OpenLocalPullRequestOutcome::Missing)
+            return Ok(OpenLocalPullRequestOutcome::Missing);
         }
         Err(error) => return Err(git_err("open_local_pull_request_ref", error)),
     };
@@ -395,7 +395,7 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
             Err(_) => {
                 return Ok(corrupt_list(LocalPullRequestCorruption::MalformedReference {
                     reference: sanitized_rejected_ref_name(LOCAL_PULL_REQUEST_REF_PREFIX),
-                }))
+                }));
             }
         };
         let name = reference.name_bytes();
@@ -420,7 +420,7 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
             Err(_) => {
                 return Ok(corrupt_list(LocalPullRequestCorruption::MalformedReference {
                     reference: sanitized_rejected_ref_name(&String::from_utf8_lossy(&raw_name)),
-                }))
+                }));
             }
         };
         let suffix = match name.strip_prefix(LOCAL_PULL_REQUEST_REF_PREFIX) {
@@ -428,7 +428,7 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
             None => {
                 return Ok(corrupt_list(LocalPullRequestCorruption::MalformedReference {
                     reference: sanitized_rejected_ref_name(name),
-                }))
+                }));
             }
         };
         if !valid_id(suffix) {
@@ -442,7 +442,7 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
             Err(error) if error.code() == ErrorCode::NotFound => {
                 return Ok(corrupt_list(LocalPullRequestCorruption::MissingTarget {
                     reference: sanitized_rejected_ref_name(name),
-                }))
+                }));
             }
             Err(error) => return Err(git_err("read_local_pull_request_ref", error)),
         };
@@ -493,14 +493,14 @@ where
                                 reference: sanitized_rejected_ref_name(&name),
                             },
                         ),
-                    ))
+                    ));
                 }
             }
         }
         Err(error) if error.code() == ErrorCode::NotFound => {
             return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
                 LocalPullRequestAdvanceRefusal::Missing,
-            ))
+            ));
         }
         Err(error) => return Err(git_err("open_local_pull_request_ref", error)),
     };
@@ -517,7 +517,7 @@ where
         Err(ReadFailure::Corrupt(cause)) => {
             return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
                 LocalPullRequestAdvanceRefusal::Corrupt(cause),
-            ))
+            ));
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
@@ -531,7 +531,7 @@ where
         None => {
             return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
                 LocalPullRequestAdvanceRefusal::RevisionExhausted,
-            ))
+            ));
         }
     };
     let head = resolve_input_commit(&repository, &request.head, OBJECT_HEAD)?;
@@ -622,7 +622,7 @@ pub fn create_local_review_thread(
         None => {
             return Ok(LocalReviewThreadMutationOutcome::Refused(
                 LocalReviewThreadRefusal::AnchorOutsideDiff,
-            ))
+            ));
         }
     };
     let thread = LocalReviewThread {
@@ -661,7 +661,7 @@ pub fn reply_local_review_thread(
             None => {
                 return Ok(LocalReviewThreadMutationOutcome::Refused(
                     LocalReviewThreadRefusal::ThreadMissing,
-                ))
+                ));
             }
         };
     if thread.comments.len() >= MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD {
@@ -695,7 +695,7 @@ pub fn set_local_review_thread_resolution(
             None => {
                 return Ok(LocalReviewThreadMutationOutcome::Refused(
                     LocalReviewThreadRefusal::ThreadMissing,
-                ))
+                ));
             }
         };
     thread.resolved = request.resolved;
@@ -716,7 +716,7 @@ pub fn list_local_review_threads(
         Err(error) if error.code() == ErrorCode::NotFound => {
             return Ok(ListLocalReviewThreadsOutcome::Refused(
                 LocalReviewThreadRefusal::PullRequestMissing,
-            ))
+            ));
         }
         Err(error) => return Err(git_err("list_local_review_threads_ref", error)),
     };
@@ -731,7 +731,7 @@ pub fn list_local_review_threads(
         Err(ReadFailure::Corrupt(cause)) => {
             return Ok(ListLocalReviewThreadsOutcome::Refused(LocalReviewThreadRefusal::Corrupt(
                 cause,
-            )))
+            )));
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
@@ -773,7 +773,7 @@ fn thread_mutation_context(
     let observed = match repository.find_reference(&name) {
         Ok(reference) => reference.target(),
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(Err(LocalReviewThreadRefusal::PullRequestMissing))
+            return Ok(Err(LocalReviewThreadRefusal::PullRequestMissing));
         }
         Err(error) => return Err(git_err("open_local_review_thread_ref", error)),
     };
@@ -786,7 +786,7 @@ fn thread_mutation_context(
     let metadata = match read_metadata_revision(&repository, expected, id, true) {
         Ok(metadata) => metadata,
         Err(ReadFailure::Corrupt(cause)) => {
-            return Ok(Err(LocalReviewThreadRefusal::Corrupt(cause)))
+            return Ok(Err(LocalReviewThreadRefusal::Corrupt(cause)));
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
@@ -815,7 +815,7 @@ fn write_thread_mutation(
                 LocalReviewThreadRefusal::Corrupt(
                     LocalPullRequestCorruption::InconsistentPredecessor,
                 ),
-            ))
+            ));
         }
     };
     validate_threads(&context.manifest.threads)?;
@@ -991,7 +991,7 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
             LocalReviewAnchorOutcome::Orphaned { .. } => {
                 return Err(Error::Validation {
                     reason: "local review orphan reason is invalid".to_string(),
-                })
+                });
             }
         }
         if !thread_ids.insert(thread.id.as_str()) {
@@ -1525,12 +1525,12 @@ fn require_comparison_commit(
         Ok(_) => {
             return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::WrongObjectKind {
                 object,
-            }))
+            }));
         }
         Err(_) => {
             return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::MissingComparisonCommit {
                 object,
-            }))
+            }));
         }
     }
     repository.find_commit(oid).map_err(|_| {
@@ -1552,7 +1552,7 @@ fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
         _ => {
             return Err(Error::Validation {
                 reason: "local pull request state is unsupported".to_string(),
-            })
+            });
         }
     };
     Ok(LocalPullRequest {
@@ -1583,7 +1583,7 @@ pub(crate) fn local_pull_request_for_merge(
     let reference = match repository.find_reference(&name) {
         Ok(reference) => reference,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(LocalPullRequestForMerge::Missing)
+            return Ok(LocalPullRequestForMerge::Missing);
         }
         Err(error) => return Err(git_err("open_local_pull_request_ref", error)),
     };
@@ -1608,7 +1608,7 @@ pub(crate) fn mark_local_pull_request_merged(
         Ok(metadata) => metadata,
         Err(ReadFailure::Unexpected(error)) => return Err(error),
         Err(ReadFailure::Corrupt(cause)) => {
-            return Ok(MarkLocalPullRequestMergedOutcome::Corrupt(cause))
+            return Ok(MarkLocalPullRequestMergedOutcome::Corrupt(cause));
         }
     };
     let manifest = Manifest {

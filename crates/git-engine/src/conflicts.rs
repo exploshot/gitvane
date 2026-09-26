@@ -1,13 +1,13 @@
 mod index_paths;
 
 pub(crate) use index_paths::{
-    conflicted_index_paths, first_conflict_side_entry, ConflictPathsError, NON_UTF8_CONFLICT_PATH,
+    ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
 };
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
+use git2::{IndexConflict, IndexEntry, Repository, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,

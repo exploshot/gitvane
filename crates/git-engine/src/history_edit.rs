@@ -9,7 +9,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     rebase::{
-        build_rebase_plan, execute_rebase_plan, source_has_pending_changes, MERGE_PARENT_THRESHOLD,
+        MERGE_PARENT_THRESHOLD, build_rebase_plan, execute_rebase_plan, source_has_pending_changes,
     },
     repository::{git_err, open_repository},
     validation::validated_oid,

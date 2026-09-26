@@ -1,4 +1,4 @@
-use std::collections::{hash_map::RandomState, HashMap};
+use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,10 +13,10 @@ use shared_types::{
 };
 
 use crate::commit_graph::{
-    capture_commit_graph_refs_for_log, commit_node, order_commit_window, CommitFrontier,
+    CommitFrontier, capture_commit_graph_refs_for_log, commit_node, order_commit_window,
 };
 use crate::repository::{git_err, open_repository};
-use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
+use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -43,6 +43,28 @@ pub struct LogFilter {
     pub author: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
+}
+
+pub struct LogPageSelection<'a> {
+    pub positive_refs: &'a [String],
+    pub filter: &'a LogFilter,
+    pub graph: bool,
+}
+
+pub struct StockLogOptions {
+    pub graph: bool,
+    pub oneline: bool,
+    pub limit: usize,
+    pub skip: usize,
+}
+
+struct CaptureSelection<'a> {
+    seed_filter: Option<&'a GraphSeedFilter>,
+    positive_refs: &'a [String],
+    pinned_sha: Option<&'a str>,
+    log_exclusions: bool,
+    log_graph: bool,
+    log_filter: &'a LogFilter,
 }
 
 #[derive(Debug, Clone)]
@@ -140,12 +162,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            &[],
-            pinned_sha,
-            false,
-            false,
-            &LogFilter::default(),
+            CaptureSelection {
+                seed_filter,
+                positive_refs: &[],
+                pinned_sha,
+                log_exclusions: false,
+                log_graph: false,
+                log_filter: &LogFilter::default(),
+            },
             checkpoint,
         )
     }
@@ -155,9 +179,7 @@ impl GraphPageSession {
         limits: GraphPageLimits,
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
-        positive_refs: &[String],
-        log_filter: &LogFilter,
-        graph: bool,
+        selection: LogPageSelection<'_>,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -172,12 +194,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            positive_refs,
-            None,
-            true,
-            graph,
-            log_filter,
+            CaptureSelection {
+                seed_filter,
+                positive_refs: selection.positive_refs,
+                pinned_sha: None,
+                log_exclusions: true,
+                log_graph: selection.graph,
+                log_filter: selection.filter,
+            },
             checkpoint,
         )
     }
@@ -205,12 +229,14 @@ impl GraphPageSession {
         Self::capture_filtered_pinned(
             repo_path,
             limits,
-            seed_filter,
-            &[],
-            None,
-            false,
-            false,
-            &LogFilter::default(),
+            CaptureSelection {
+                seed_filter,
+                positive_refs: &[],
+                pinned_sha: None,
+                log_exclusions: false,
+                log_graph: false,
+                log_filter: &LogFilter::default(),
+            },
             checkpoint,
         )
     }
@@ -218,17 +244,20 @@ impl GraphPageSession {
     fn capture_filtered_pinned<F>(
         repo_path: &str,
         limits: GraphPageLimits,
-        seed_filter: Option<&GraphSeedFilter>,
-        positive_refs: &[String],
-        pinned_sha: Option<&str>,
-        log_exclusions: bool,
-        log_graph: bool,
-        log_filter: &LogFilter,
+        selection: CaptureSelection<'_>,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
+        let CaptureSelection {
+            seed_filter,
+            positive_refs,
+            pinned_sha,
+            log_exclusions,
+            log_graph,
+            log_filter,
+        } = selection;
         limits.validate()?;
         if let Some(sha) = pinned_sha {
             Oid::from_str(sha).map_err(|_| invalid("pinned commit is not an object id"))?;
@@ -418,14 +447,12 @@ fn log_commit_order(
 
 pub fn render_stock_log(
     repo_path: &str,
-    graph: bool,
-    oneline: bool,
-    limit: usize,
-    skip: usize,
+    options: StockLogOptions,
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
 ) -> Result<String, Error> {
+    let StockLogOptions { graph, oneline, limit, skip } = options;
     if limit == 0 {
         return Ok(String::new());
     }
@@ -619,9 +646,7 @@ impl GraphPageStore {
                     self.limits.clone(),
                     request.limit,
                     request.seed_filter.as_ref(),
-                    positive_refs,
-                    log_filter,
-                    log_graph,
+                    LogPageSelection { positive_refs, filter: log_filter, graph: log_graph },
                     || Ok(()),
                 )?
             } else {

@@ -4,7 +4,7 @@ use git2::{Index, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 
 use super::limits::MAX_CHILD_INDEX_BYTES;
-use super::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
+use super::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
 
 const INDEX_FILE: &str = "index";
 const MAX_COMMIT_BYTES: usize = 1_048_576;

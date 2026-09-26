@@ -713,10 +713,7 @@ fn dispatch_read(
                     .map_or(&[][..], |filter| filter.hidden_refs.as_slice());
                 Some(git_engine::render_stock_log(
                     path,
-                    graph,
-                    oneline,
-                    page.nodes.len(),
-                    skip,
+                    git_engine::StockLogOptions { graph, oneline, limit: page.nodes.len(), skip },
                     &positive_refs,
                     hidden,
                     &filter,
@@ -769,9 +766,7 @@ fn log_page(
             git_engine::GraphPageLimits::default(),
             request.limit,
             request.seed_filter.as_ref(),
-            positive_refs,
-            filter,
-            graph,
+            git_engine::LogPageSelection { positive_refs, filter, graph },
             checkpoint,
         )?;
         let mut pages =

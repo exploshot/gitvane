@@ -13,28 +13,28 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackPauseReason, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
+    PauseRefs, base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
     mark_repause_picked, pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref,
-    write_pause_site, write_repause_intent, PauseRefs,
+    write_pause_site, write_repause_intent,
 };
 use super::replay::{
-    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
-    replay_commits, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine,
-    FIRST_PARENT,
+    FIRST_PARENT, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine, commit_like,
+    conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
+    replay_commits,
 };
 use super::synthetic_anchor::Anchors;
 use super::{
-    record_dropped_entities, validate_stack_resolution_oid, StackOperationJournal,
-    StackResolutionKey,
+    StackOperationJournal, StackResolutionKey, record_dropped_entities,
+    validate_stack_resolution_oid,
 };
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::structural_parse::{
-    language_for_path, parse_structural_triplet_with_cancel, StructuralParseOutcome,
-    MAX_STRUCTURAL_BLOB_BYTES,
+    MAX_STRUCTURAL_BLOB_BYTES, StructuralParseOutcome, language_for_path,
+    parse_structural_triplet_with_cancel,
 };
 use crate::structural_replay::{
-    inspect_dropped_entities_with_absence, DroppedEntity, MAX_STRUCTURAL_STEP_BYTES,
+    DroppedEntity, MAX_STRUCTURAL_STEP_BYTES, inspect_dropped_entities_with_absence,
 };
 
 const OPERATION: &str = "stack_restack_pause";

@@ -3,11 +3,11 @@ use std::ops::Range;
 use shared_errors::Result;
 
 use crate::structural_merge::{
-    ChildRole, MergePlan, MergedChild, MergedNode, Separator, STRUCTURAL_MERGE_VERSION,
+    ChildRole, MergePlan, MergedChild, MergedNode, STRUCTURAL_MERGE_VERSION, Separator,
 };
 use crate::structural_parse::{
-    parse_structural_triplet, BlobSide, ParsedBlob, ParsedTriplet, StructuralDeclineReason,
-    StructuralLanguage, StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES,
+    BlobSide, MAX_STRUCTURAL_BLOB_BYTES, ParsedBlob, ParsedTriplet, StructuralDeclineReason,
+    StructuralLanguage, StructuralParseOutcome, parse_structural_triplet,
 };
 
 const RUST_PATH: &str = "candidate.rs";

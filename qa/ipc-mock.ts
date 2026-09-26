@@ -810,7 +810,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_commit_position: (): null => null,
   get_commit_graph_page: (): GraphPage => ({
-    snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, nextCursor: null, hasMore: false, truncation: null,
+    snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),
   get_job_progress: (): JobProgress => ({
     job: { queryKey: '', sequence: 0 }, phase: { kind: 'succeeded' }, completedUnits: 0, totalUnits: null,

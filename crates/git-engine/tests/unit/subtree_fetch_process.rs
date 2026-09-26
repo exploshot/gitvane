@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 
-use super::{fetch, run, FETCH_REF, STDERR_LIMIT};
+use super::{FETCH_REF, STDERR_LIMIT, fetch, run};
 
 const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
@@ -135,9 +135,12 @@ fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
 #[test]
 fn stderr_capture_is_bounded_and_failure_has_no_leftover_private_ref() {
     let directory = tempfile::tempdir().unwrap();
-    let script = program(directory.path(), &format!(
-        "printf '{STDERR_OUTPUT_PREFIX}' >&2\ni=0; while [ $i -lt 20000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n"
-    ));
+    let script = program(
+        directory.path(),
+        &format!(
+            "printf '{STDERR_OUTPUT_PREFIX}' >&2\ni=0; while [ $i -lt 20000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n"
+        ),
+    );
     let repo = Repository::init_bare(directory.path().join("repository")).unwrap();
     let error = run(
         OPERATION,
@@ -284,7 +287,7 @@ fn scratch_import_refuses_repository_url_rewrite_before_connecting() {
 
 #[test]
 fn observing_child_exit_does_not_reap_before_group_cleanup() {
-    use rustix::process::{waitid, WaitId, WaitIdOptions};
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut child = Command::new("sh")

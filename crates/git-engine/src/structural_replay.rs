@@ -3,9 +3,9 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::repository::git_err;
-use crate::structural_helper::{resolve_structurally, StructuralBlobs, StructuralResolution};
-use crate::structural_identity::{index_triplet, EntityKey, RegionIndex};
-use crate::structural_parse::{parse_structural_triplet_with_cancel, StructuralParseOutcome};
+use crate::structural_helper::{StructuralBlobs, StructuralResolution, resolve_structurally};
+use crate::structural_identity::{EntityKey, RegionIndex, index_triplet};
+use crate::structural_parse::{StructuralParseOutcome, parse_structural_triplet_with_cancel};
 
 const OPERATION: &str = "stack_restack_structural";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";

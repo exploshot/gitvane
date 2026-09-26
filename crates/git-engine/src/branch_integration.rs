@@ -5,8 +5,8 @@ use std::{
 };
 
 use git2::{
-    build::CheckoutBuilder, ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState,
-    StatusOptions, WorktreeAddOptions, WorktreePruneOptions,
+    ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState, StatusOptions,
+    WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
 };
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{

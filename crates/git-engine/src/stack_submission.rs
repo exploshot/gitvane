@@ -12,7 +12,7 @@ use crate::{
     remotes::{find_remote, local_branch_oid, validated_remote_name},
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
-    stack_graph::{rejected, ValidatedStack},
+    stack_graph::{ValidatedStack, rejected},
     validation::{canonical_oid, validated_oid},
 };
 

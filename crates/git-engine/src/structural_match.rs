@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, StructuralIdentityRejection};
 
 use crate::structural_identity::{
-    base_entity_id, index_triplet, BaseEntityId, EntityKey, RegionIndex, TripletRegions,
+    BaseEntityId, EntityKey, RegionIndex, TripletRegions, base_entity_id, index_triplet,
 };
 use crate::structural_parse::{
     BlobSide, ParsedBlob, ParsedNode, ParsedTriplet, StructuralDecline, StructuralDeclineReason,

@@ -119,7 +119,9 @@ pub fn repository_recovery_ref_watch_root(repo_path: &str) -> Result<PathBuf, Er
 fn insert(paths: &mut BTreeSet<PathBuf>, path: PathBuf) -> Result<(), Error> {
     paths.insert(path);
     if paths.len() > MAX_DIRECTORIES {
-        return Err(invalid("repository exceeds the native watcher directory budget; token polling remains available"));
+        return Err(invalid(
+            "repository exceeds the native watcher directory budget; token polling remains available",
+        ));
     }
     Ok(())
 }

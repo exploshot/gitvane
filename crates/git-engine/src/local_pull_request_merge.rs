@@ -3,13 +3,13 @@ use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
 use crate::local_pull_request::{
-    local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
-    MarkLocalPullRequestMergedOutcome,
+    LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome, local_pull_request_for_merge,
+    mark_local_pull_request_merged,
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::validation::canonical_oid;
-use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};
+use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
 pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;
@@ -84,12 +84,12 @@ pub fn merge_local_pull_request(
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing))
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
         }
         LocalPullRequestForMerge::Corrupt(cause) => {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
                 cause: format!("{cause:?}"),
-            }))
+            }));
         }
     };
     if pull_request.state != LocalPullRequestState::Open {
@@ -113,7 +113,7 @@ pub fn merge_local_pull_request(
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: request.expected_base_oid.clone(),
                 observed: None,
-            }))
+            }));
         }
         Err(error) => return Err(git_err("find_local_merge_target", error)),
     };
@@ -187,7 +187,7 @@ pub fn merge_local_pull_request(
             }));
         }
         Err(error) if error.code() == ErrorCode::Locked => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy));
         }
         Err(error) => return Err(git_err("update_local_merge_target", error)),
     }

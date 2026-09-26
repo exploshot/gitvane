@@ -84,6 +84,7 @@ async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {
 async cancelJob(request: JobCancelRequest) : Promise<Result<JobProgress, IpcError>> {
 async listBranches(repoPath: string) : Promise<Result<BranchRef[], IpcError>> {
 async checkoutBranch(repoPath: string, request: CheckoutRequest) : Promise<Result<CheckoutOutcome, IpcError>> {
+async checkoutCommit(repoPath: string, commitOid: string) : Promise<Result<CheckoutOutcome, IpcError>> {
 async getCommitIdentity(repoPath: string) : Promise<Result<CommitIdentity | null, IpcError>> {
 async createCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async amendCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
@@ -139,6 +140,7 @@ async stageHunk(repoPath: string, selection: HunkSelection) : Promise<Result<nul
 async unstageHunk(repoPath: string, selection: HunkSelection) : Promise<Result<null, IpcError>> {
 async discardHunk(repoPath: string, selection: HunkSelection) : Promise<Result<null, IpcError>> {
 async applyPatch(repoPath: string, request: PatchApplyRequest) : Promise<Result<PatchApplyOutcome, IpcError>> {
+async createPatchFromCommit(repoPath: string, commitOid: string) : Promise<Result<string, IpcError>> {
 async buildRebasePlan(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebasePlan, IpcError>> {
 async parseRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebasePlan, IpcError>> {
 async executeRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebaseExecution, IpcError>> {
@@ -149,6 +151,7 @@ async getMergeConflicts(repoPath: string) : Promise<Result<MergeConflict[], IpcE
 async resolveMergeConflicts(repoPath: string, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
 async listWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {
 async addWorktree(repoPath: string, name: string, worktreePath: string, branchName: string) : Promise<Result<WorktreeState, IpcError>> {
+async addDetachedWorktree(repoPath: string, name: string, worktreePath: string, commitOid: string) : Promise<Result<WorktreeState, IpcError>> {
 async removeWorktree(repoPath: string, worktreePath: string, force: boolean) : Promise<Result<WorktreeState, IpcError>> {
 async removeWorktreeWithBranch(repoPath: string, request: WorktreeRemoveWithBranchRequest) : Promise<Result<WorktreeState, IpcError>> {
 async setWorktreeLock(repoPath: string, request: WorktreeLockRequest) : Promise<Result<WorktreeState, IpcError>> {
@@ -158,6 +161,7 @@ async breakAgentWorktreeLease(repoPath: string, leaseId: string) : Promise<Resul
 async listRemoteWorkerProfiles(repoPath: string) : Promise<Result<RemoteWorkerProfile[], IpcError>> {
 async launchRemoteWorker(repoPath: string, profileId: string, taskId: string, input: string) : Promise<Result<RemoteWorkerLaunch, IpcError>> {
 async getWorktreeState(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
+async getWorktreeStates(repoPath: string, paths: string[]) : Promise<Result<WorktreeStateRead[], IpcError>> {
 async getWorktreeViewState(repoPath: string) : Promise<Result<WorktreeViewRead, IpcError>> {
 async saveWorktreeViewState(view: WorktreeViewState) : Promise<Result<null, IpcError>> {
 async getRepositoryConfiguration(repoPath: string) : Promise<Result<RepositoryConfigurationRead, IpcError>> {

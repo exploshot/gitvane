@@ -10,6 +10,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, Ch
 use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
+    status::worktree_has_local_changes,
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
@@ -31,6 +32,23 @@ const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
+const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
+
+pub fn checkout_commit(repo_path: &str, commit_oid: &str) -> Result<CheckoutOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_clean_operation(&repo)?;
+    if repo.workdir().is_none() {
+        return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
+    }
+    if worktree_has_local_changes(repo_path)? {
+        return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
+    }
+    let oid = validated_oid(commit_oid)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
+    safe_checkout(&repo, commit.as_object(), commit_oid)?;
+    repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
+    Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
+}
 
 pub fn checkout_branch(
     repo_path: &str,

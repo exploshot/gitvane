@@ -4,6 +4,10 @@ export const COMMIT_ACTION_IDS = {
   select: 'select',
   copySha: 'copy-sha',
   createBranch: 'create-branch',
+  checkoutCommit: 'checkout-commit',
+  createWorktree: 'create-worktree',
+  applyPatch: 'apply-patch',
+  createPatch: 'create-patch',
   resetSoft: RESET_ACTION_IDS.soft,
   resetMixed: RESET_ACTION_IDS.mixed,
   resetHard: RESET_ACTION_IDS.hard,
@@ -19,6 +23,10 @@ export const COMMIT_ACTION_IDS = {
 
 export const EMITTED_COMMIT_ACTIONS = [
   COMMIT_ACTION_IDS.createBranch,
+  COMMIT_ACTION_IDS.checkoutCommit,
+  COMMIT_ACTION_IDS.createWorktree,
+  COMMIT_ACTION_IDS.applyPatch,
+  COMMIT_ACTION_IDS.createPatch,
   COMMIT_ACTION_IDS.resetSoft,
   COMMIT_ACTION_IDS.resetMixed,
   COMMIT_ACTION_IDS.resetHard,
@@ -46,13 +54,15 @@ export interface CommitActionRequest {
   action: EmittedCommitAction
 }
 
-export const COMMIT_PROMPT_KINDS = ['branch', 'reword', 'tag', 'annotatedTag'] as const
+export const COMMIT_PROMPT_KINDS = ['branch', 'worktree', 'patch', 'reword', 'tag', 'annotatedTag'] as const
 export type CommitPromptKind = typeof COMMIT_PROMPT_KINDS[number]
 
 export const COMMIT_MESSAGE_SEPARATOR = '\n\n'
 
 export const COMMIT_PROMPT_BY_ACTION = {
   [COMMIT_ACTION_IDS.createBranch]: 'branch',
+  [COMMIT_ACTION_IDS.createWorktree]: 'worktree',
+  [COMMIT_ACTION_IDS.applyPatch]: 'patch',
   [COMMIT_ACTION_IDS.editMessage]: 'reword',
   [COMMIT_ACTION_IDS.tag]: 'tag',
   [COMMIT_ACTION_IDS.annotatedTag]: 'annotatedTag',
@@ -68,6 +78,8 @@ export interface CommitActionPrompt {
 export const COMMIT_ACTION_COPY = {
   prompts: {
     branch: { title: 'Create branch here', field: 'Branch name', annotationField: null, multiline: false, submit: 'Create branch' },
+    worktree: { title: 'Create detached worktree here', field: 'Worktree name', annotationField: 'Relative path', multiline: false, submit: 'Create worktree' },
+    patch: { title: 'Apply patch', field: 'Patch text', annotationField: null, multiline: true, submit: 'Apply patch' },
     reword: HISTORY_PROMPT_COPY.reword,
     tag: HISTORY_PROMPT_COPY.tag,
     annotatedTag: HISTORY_PROMPT_COPY.annotatedTag,
@@ -79,6 +91,10 @@ export const COMMIT_ACTION_COPY = {
   },
   outcomes: {
     branchCreated: (name: string) => `Created branch ${name}.`,
+    detachedCheckout: 'Checked out commit with detached HEAD.',
+    worktreeCreated: (name: string) => `Created detached worktree ${name}.`,
+    patchApplied: 'Applied patch to the working directory.',
+    patchCopied: 'Copied commit patch to clipboard.',
   },
   failed: 'The commit action failed.',
   outcomeTitle: 'Commit action',

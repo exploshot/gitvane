@@ -98,6 +98,11 @@ pub enum MutationOperation {
         worktree_path: String,
         start_point: String,
     },
+    AddDetachedWorktree {
+        name: String,
+        worktree_path: String,
+        commit_oid: String,
+    },
     RemoveWorktree {
         worktree_path: String,
         #[serde(default)]
@@ -165,6 +170,9 @@ pub enum MutationOperation {
     },
     Checkout {
         request: CheckoutRequest,
+    },
+    CheckoutCommit {
+        commit_oid: String,
     },
     CreateBranch {
         request: BranchCreateRequest,
@@ -251,6 +259,7 @@ pub enum MutationResult {
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),
     AddWorktreeAtRevision(WorktreeState),
+    AddDetachedWorktree(WorktreeState),
     RemoveWorktree(WorktreeState),
     WorktreeLock(WorktreeState),
     RemoveWorktreeWithBranch(WorktreeState),
@@ -275,6 +284,7 @@ pub enum MutationResult {
     CreateCommit(CommitOutcome),
     AmendCommit(CommitOutcome),
     Checkout(CheckoutOutcome),
+    CheckoutCommit(CheckoutOutcome),
     CreateBranch(()),
     DeleteBranch(()),
     RenameBranch(()),
@@ -325,6 +335,7 @@ impl MutationOperation {
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
             Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
+            Self::AddDetachedWorktree { .. } => "add_detached_worktree",
             Self::RemoveWorktree { .. } => "remove_worktree",
             Self::WorktreeLock { .. } => "set_worktree_lock",
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
@@ -347,6 +358,7 @@ impl MutationOperation {
             Self::CreateCommit { .. } => "create_commit",
             Self::AmendCommit { .. } => "amend_commit",
             Self::Checkout { .. } => "checkout_branch",
+            Self::CheckoutCommit { .. } => "checkout_commit",
             Self::CreateBranch { .. } => "create_branch",
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
@@ -384,6 +396,7 @@ impl MutationResult {
         into_resolve_merge_conflicts => ResolveConflicts: (),
         into_abort_rebase => AbortRebase: RebaseRecovery,
         into_add_worktree => AddWorktree: WorktreeState,
+        into_add_detached_worktree => AddDetachedWorktree: WorktreeState,
         into_remove_worktree => RemoveWorktree: WorktreeState,
         into_set_worktree_lock => WorktreeLock: WorktreeState,
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
@@ -407,6 +420,7 @@ impl MutationResult {
         into_create_commit => CreateCommit: CommitOutcome,
         into_amend_commit => AmendCommit: CommitOutcome,
         into_checkout_branch => Checkout: CheckoutOutcome,
+        into_checkout_commit => CheckoutCommit: CheckoutOutcome,
         into_create_branch => CreateBranch: (),
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
@@ -447,6 +461,7 @@ impl MutationResult {
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
                 | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
+                | (Self::AddDetachedWorktree(_), MutationOperation::AddDetachedWorktree { .. })
                 | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
                 | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
                 | (
@@ -475,6 +490,7 @@ impl MutationResult {
                 | (Self::CreateCommit(_), MutationOperation::CreateCommit { .. })
                 | (Self::AmendCommit(_), MutationOperation::AmendCommit { .. })
                 | (Self::Checkout(_), MutationOperation::Checkout { .. })
+                | (Self::CheckoutCommit(_), MutationOperation::CheckoutCommit { .. })
                 | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
@@ -678,6 +694,10 @@ fn dispatch_mutation(
             git_engine::add_worktree_at_revision(path, &name, &worktree_path, &start_point)
                 .map(MutationResult::AddWorktreeAtRevision)
         }
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
+            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid)
+                .map(MutationResult::AddDetachedWorktree)
+        }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
             git_engine::remove_worktree(path, &worktree_path, force)
                 .map(MutationResult::RemoveWorktree)
@@ -767,6 +787,9 @@ fn dispatch_mutation(
         }
         MutationOperation::Checkout { request } => {
             git_engine::checkout_branch(path, &request).map(MutationResult::Checkout)
+        }
+        MutationOperation::CheckoutCommit { commit_oid } => {
+            git_engine::checkout_commit(path, &commit_oid).map(MutationResult::CheckoutCommit)
         }
         MutationOperation::CreateBranch { request } => {
             git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)

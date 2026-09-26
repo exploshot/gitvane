@@ -76,6 +76,42 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     return run(repo => commands.createBranch(repo, { branchName, startPoint }), () => COMMIT_ACTION_COPY.outcomes.branchCreated(branchName))
   }
 
+  async function checkoutCommit(commitOid: string): Promise<boolean> {
+    return run(repo => commands.checkoutCommit(repo, commitOid), () => COMMIT_ACTION_COPY.outcomes.detachedCheckout)
+  }
+
+  async function createWorktreeAt(name: string, path: string, commitOid: string): Promise<boolean> {
+    return run(repo => commands.addDetachedWorktree(repo, name, path, commitOid), () => COMMIT_ACTION_COPY.outcomes.worktreeCreated(name))
+  }
+
+  async function applyPatch(patchText: string): Promise<boolean> {
+    return run(repo => commands.applyPatch(repo, { patchText }), () => COMMIT_ACTION_COPY.outcomes.patchApplied)
+  }
+
+  async function copyPatch(commitOid: string): Promise<boolean> {
+    const repo = repoPath.value
+    if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
+    if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
+    const attempt = ++epoch
+    pending.value = true
+    error.value = null
+    notice.value = null
+    try {
+      const result = await commands.createPatchFromCommit(repo, commitOid)
+      if (attempt !== epoch) return false
+      if (result.status === 'error') { error.value = result.error.message; return false }
+      await navigator.clipboard.writeText(result.data)
+      if (attempt !== epoch) return false
+      notice.value = COMMIT_ACTION_COPY.outcomes.patchCopied
+      return true
+    } catch (reason: unknown) {
+      if (attempt === epoch) error.value = reason instanceof Error ? reason.message : COMMIT_ACTION_COPY.failed
+      return false
+    } finally {
+      if (attempt === epoch) pending.value = false
+    }
+  }
+
   async function createTagAt(tagName: string, targetOid: string, annotation: TagAnnotation | null): Promise<boolean> {
     return run(repo => commands.createTag(repo, { tagName, targetOid, annotation }), outcome => HISTORY_ACTION_COPY.outcomes.tagCreated(outcome.tagName))
   }
@@ -87,6 +123,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   return {
     pending, error, notice, reset, dismiss,
     resetBranchTo, revertCommit, dropCommit, rewordCommit, moveCommitDown,
-    createBranchAt, createTagAt, createAnnotatedTagAt,
+    createBranchAt, checkoutCommit, createWorktreeAt, applyPatch, copyPatch,
+    createTagAt, createAnnotatedTagAt,
   }
 }

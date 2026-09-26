@@ -181,6 +181,26 @@ pub async fn checkout_branch(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn checkout_commit(
+    repo_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CheckoutOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CheckoutCommit { commit_oid },
+        None,
+    )
+    .await?
+    .into_checkout_commit()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_repository_status(
     repo_path: String,
     window: tauri::Window,
@@ -560,6 +580,27 @@ pub async fn apply_patch(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn create_patch_from_commit(
+    repo_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<String, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::CommitPatch { commit_oid },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_create_patch_from_commit()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn build_rebase_plan(
     repo_path: String,
     upstream_oid: String,
@@ -720,6 +761,28 @@ pub async fn add_worktree(
     )
     .await?
     .into_add_worktree()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_detached_worktree(
+    repo_path: String,
+    name: String,
+    worktree_path: String,
+    commit_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<WorktreeState, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid },
+        None,
+    )
+    .await?
+    .into_add_detached_worktree()
     .map_err(IpcError::from)
 }
 

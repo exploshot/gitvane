@@ -16,6 +16,10 @@ const OUTSIDE_FILE_PATH: &str = "deep/tracked.txt";
 const ORIGINAL_BODY: &str = "before\n";
 const UPDATED_BODY: &str = "after\n";
 const OUTSIDE_BODY: &str = "outside metadata must not be read\n";
+const SYMLINK_PATH: &str = "linked.txt";
+const SYMLINK_TARGET: &str = "before-target";
+const SYMLINK_MODIFIED_BODY: &str = "after-target-modified";
+const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 
 fn modified_nested_repo() -> (tempfile::TempDir, Repository) {
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -121,4 +125,61 @@ fn whole_range_stats_do_not_follow_final_symlink_swapped_after_diff() {
     let relinked = std::fs::read_link(directory.path().join(FILE_PATH))
         .expect("symlink still in place, never resolved");
     assert_eq!(relinked, target);
+}
+
+#[test]
+fn whole_range_stats_honour_core_symlinks_false_for_modified_tracked_symlink() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    symlink(SYMLINK_TARGET, directory.path().join(SYMLINK_PATH)).expect("create tracked symlink");
+    let mut index = repo.index().expect("index");
+    index.add_path(Path::new(SYMLINK_PATH)).expect("stage symlink");
+    index.write().expect("write index");
+    commit_all(&repo, "add symlink", None);
+    let mut config = repo.config().expect("repository config");
+    config.set_bool(CORE_SYMLINKS_KEY, false).expect("disable core.symlinks");
+    std::fs::remove_file(directory.path().join(SYMLINK_PATH)).expect("remove tracked symlink");
+    write_file(directory.path(), SYMLINK_PATH, SYMLINK_MODIFIED_BODY);
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
+        .expect("core.symlinks=false must not misreport a modified tracked symlink as replaced");
+    assert_eq!(stats.len(), 1);
+    assert!(matches!(
+        stats.as_slice(),
+        [DiffFileStats::Ready { path, .. }] if path.as_str() == SYMLINK_PATH
+    ));
+}
+
+#[test]
+fn whole_range_stats_detect_symlink_swap_between_check_and_patch_build() {
+    let (directory, repo) = modified_nested_repo();
+    let outside = tempfile::tempdir().expect("outside directory");
+    let target = outside.path().join(OUTSIDE_FILE_PATH);
+    let outside_body = "symlink target content must never be read or counted\n";
+    write_file(outside.path(), OUTSIDE_FILE_PATH, outside_body);
+    let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
+    assert_eq!(diff.deltas().len(), 1);
+    let checkpoints = Cell::new(0usize);
+    let result = git_engine::get_diff_file_stats_with_checkpoint(
+        directory.path().to_str().expect("UTF-8 path"),
+        &DiffTarget::WorkdirToIndex,
+        &[],
+        false,
+        &|| {
+            let next = checkpoints.get() + 1;
+            checkpoints.set(next);
+            if next == 3 {
+                std::fs::remove_file(directory.path().join(FILE_PATH))
+                    .expect("remove checked file");
+                symlink(&target, directory.path().join(FILE_PATH))
+                    .expect("swap checked file for a symlink after the check");
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(checkpoints.get(), 3);
+    match result {
+        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, FILE_PATH),
+        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
+    }
 }

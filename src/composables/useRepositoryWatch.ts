@@ -5,13 +5,12 @@ import type { Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
-import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryWatchStatus } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 
 const EVENT_NAME = 'repository-invalidated'
-const FALLBACK = `Native change notifications unavailable; checking for changes every ${REPOSITORY_REFRESH.intervalMs / 1000} seconds.`
 interface Subscription { subscription: number; repoPath: string; generation: number; watchedDirectories: number }
 interface Invalidation { subscription: number; repoPath: string; generation: number; sequence: number; error: string | null }
 
@@ -44,7 +43,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   function unavailable(reason: unknown): void {
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
-    setStatus({ kind: 'polling', message: `${FALLBACK} ${detail}` })
+    setStatus({ kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${detail}` })
   }
 
   async function remove(value: Subscription | null): Promise<void> {
@@ -64,34 +63,34 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     if (!active || requestEpoch !== epoch || repoPath.value === null || stopListening === undefined) return
     const path = repoPath.value
     const generation = revision.value
-    setStatus({ kind: 'starting', message: 'Starting native change notifications…' })
+    setStatus({ kind: 'starting', message: REPOSITORY_WATCH_COPY.starting })
     try {
       const result = await commands.watchRepository(path, generation, tabId)
       if (result.status === 'error') {
         if (active && requestEpoch === epoch) unavailable(result.error)
         return
       }
-      if (!subscription(result.data)) throw new Error('Invalid native watcher subscription.')
+      if (!subscription(result.data)) throw new Error(REPOSITORY_WATCH_COPY.invalidSubscription)
       if (!active || requestEpoch !== epoch || path !== repoPath.value || generation !== revision.value) {
         await remove(result.data)
         return
       }
       if (result.data.repoPath !== path || result.data.generation !== generation) {
         await remove(result.data)
-        throw new Error('Native watcher subscription does not match the repository.')
+        throw new Error(REPOSITORY_WATCH_COPY.mismatchedSubscription)
       }
       current = result.data
-      setStatus({ kind: 'active', message: 'Native change notifications active; periodic reconciliation enabled.' })
+      setStatus({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     } catch (reason: unknown) { if (active && requestEpoch === epoch) unavailable(reason) }
   }
 
   function start(): void {
     if (!isTauri()) {
-      setStatus({ kind: 'polling', message: FALLBACK })
+      setStatus({ kind: 'polling', message: REPOSITORY_WATCH_COPY.polling })
       return
     }
     void listen<unknown>(EVENT_NAME, event => {
-      if (!invalidation(event.payload)) { unavailable(new Error('Invalid native watcher event.')); return }
+      if (!invalidation(event.payload)) { unavailable(new Error(REPOSITORY_WATCH_COPY.invalidEvent)); return }
       const value = event.payload
       if (!active || current === null || value.subscription !== current.subscription
         || value.repoPath !== repoPath.value || value.generation !== revision.value || value.sequence <= lastSequence) return

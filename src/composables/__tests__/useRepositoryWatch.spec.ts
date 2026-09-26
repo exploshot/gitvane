@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
-import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), native: vi.fn(), stop: vi.fn() }))
@@ -47,12 +47,24 @@ function event(overrides: Record<string, unknown> = {}) {
 }
 
 describe('native repository invalidations', () => {
+  it('uses the shared copy while starting, active, and polling', async () => {
+    mocks.watch.mockReturnValueOnce(new Promise(() => {}))
+    setup()
+    await flushPromises()
+    expect(status()).toEqual({ kind: 'starting', message: REPOSITORY_WATCH_COPY.starting })
+    handle?.stop(); handle = undefined
+
+    mocks.native.mockReturnValue(false)
+    setup()
+    expect(status()).toEqual({ kind: 'polling', message: REPOSITORY_WATCH_COPY.polling })
+  })
+
   it('accepts only the current subscription, repository, generation and newer sequence', async () => {
     const { changed } = setup()
     await flushPromises()
     expect(mocks.listen).toHaveBeenCalledWith('repository-invalidated', expect.any(Function))
     expect(mocks.watch).toHaveBeenCalledWith('/repo', 1, TAB_ID)
-    expect(status().kind).toBe('active')
+    expect(status()).toEqual({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     event({ generation: 0 }); event({ repoPath: '/other' }); event({ subscription: 50 })
     expect(changed).not.toHaveBeenCalled()
     event(); event(); event({ sequence: 2 })
@@ -80,7 +92,7 @@ describe('native repository invalidations', () => {
     await flushPromises()
     event({ error: 'Native watch limit reached.' })
     expect(status().kind).toBe('polling')
-    expect(status().message).toContain(`every ${REPOSITORY_REFRESH.intervalMs / 1000} seconds`)
+    expect(status().message).toBe(`${REPOSITORY_WATCH_COPY.polling} Native watch limit reached.`)
     expect(changed).toHaveBeenCalledTimes(1)
     handle?.stop()
     await flushPromises()
@@ -89,6 +101,24 @@ describe('native repository invalidations', () => {
     expect(status().kind).toBe('idle')
     event({ sequence: 2 })
     expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses shared error copy for malformed native watcher data', async () => {
+    mocks.watch.mockResolvedValue({ status: 'ok', data: { subscription: -1 } })
+    setup()
+    await flushPromises()
+    expect(status().message).toBe(`${REPOSITORY_WATCH_COPY.polling} ${REPOSITORY_WATCH_COPY.invalidSubscription}`)
+    event({ subscription: -1 })
+    expect(status().message).toBe(`${REPOSITORY_WATCH_COPY.polling} ${REPOSITORY_WATCH_COPY.invalidEvent}`)
+  })
+
+  it('uses shared error copy for a subscription to another repository', async () => {
+    mocks.watch.mockResolvedValue({
+      status: 'ok', data: { subscription: 1, repoPath: '/other', generation: 1, watchedDirectories: 3 },
+    })
+    setup()
+    await flushPromises()
+    expect(status().message).toBe(`${REPOSITORY_WATCH_COPY.polling} ${REPOSITORY_WATCH_COPY.mismatchedSubscription}`)
   })
 
   it('uses explicit polling mode outside Tauri or when native registration fails', async () => {

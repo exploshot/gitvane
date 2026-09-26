@@ -50,6 +50,7 @@ const BRANCH_B: &str = "stack/b";
 const BRANCH_C: &str = "stack/c";
 const BRANCH_D: &str = "stack/d";
 const REF_PREFIX: &str = "refs/heads/";
+const REFLOG_BLOCKER: &str = "nonempty";
 const REF_LOG: &str = "stack restack fixture";
 const FILE_MODE: i32 = 0o100644;
 const REPOSITORY_IDENTITY: &str = "directory:stack-restack-fixture";
@@ -8026,6 +8027,25 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     assert_eq!(journal.listed_drops().len(), 1);
 }
 
+fn pending_ref_update(operation: &StackOperation, branch_name: &str, expected: Oid) -> Oid {
+    let targets: Vec<Oid> = operation
+        .steps
+        .iter()
+        .filter(|step| step.branch_name == branch_name && step.state == StackStepState::Pending)
+        .filter_map(|step| match &step.action {
+            StackStepAction::RefUpdate { expected_oid, new_oid, .. }
+                if *expected_oid == expected.to_string() =>
+            {
+                Some(Oid::from_str(new_oid).unwrap())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 1);
+    assert_ne!(targets[0], expected);
+    targets[0]
+}
+
 fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOperation, Oid, Oid) {
     const SOURCE_PATH: &str = "module.rs";
     const DESCENDANT_PATH: &str = "descendant.rs";
@@ -8050,10 +8070,13 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
 
     let mut journal = RecordingJournal::default();
     let paused_operation = apply_conflicted(&scenario, &mut journal);
+    let carried = tip(scenario.repo(), BRANCH_B);
+    assert_ne!(carried, descendant);
     resolve_pause_file(&paused_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, BRANCH);
     let blocked_reflog = scenario.repo().path().join("logs/refs/heads/stack/b");
     fs::remove_file(&blocked_reflog).unwrap();
     fs::create_dir(&blocked_reflog).unwrap();
+    fs::write(blocked_reflog.join(REFLOG_BLOCKER), b"").unwrap();
     let root = scenario.pause_root();
     let failed = continue_restack_with_drops(
         context(scenario.repo_path(), &root),
@@ -8064,19 +8087,33 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
     );
     assert!(failed.operation.is_err());
     assert!(matches!(journal.recorded().state, StackOperationState::Paused { .. }));
+    assert_eq!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), carried);
+    // see NGG-402: libgit2 commits refs/heads/stack/a after stack/b, so the
+    // corpus half of the partial move is replayed from its pending step
+    let moved = pending_ref_update(journal.recorded(), SOURCE_CORPUS_BRANCH, original);
+    scenario
+        .repo()
+        .reference_matching(
+            &format!("{REF_PREFIX}{SOURCE_CORPUS_BRANCH}"),
+            moved,
+            true,
+            original,
+            REF_LOG,
+        )
+        .unwrap();
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
-    assert_eq!(tip(scenario.repo(), BRANCH_B), descendant);
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.dropped[0].entity.dropped_text, UPSTREAM.trim_end());
-    fs::remove_dir(&blocked_reflog).unwrap();
-    (scenario, journal, paused_operation, original, descendant)
+    fs::remove_dir_all(&blocked_reflog).unwrap();
+    (scenario, journal, paused_operation, original, carried)
 }
 
 #[test]
 fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
     const SOURCE_PATH: &str = "module.rs";
     const UPSTREAM: &str = "fn value() { upstream(); }\n";
-    let (scenario, mut journal, _, original, descendant) =
+    let (scenario, mut journal, _, original, carried) =
         failed_partial_drop_move("restack-partial-ref-commit-drops");
     let retry_operation = journal.recorded().clone();
     resolve_pause_file(&retry_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, UPSTREAM);
@@ -8090,14 +8127,21 @@ fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
     );
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
-    assert_ne!(tip(scenario.repo(), BRANCH_B), descendant);
+    assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
+    assert!(scenario
+        .repo()
+        .graph_descendant_of(
+            tip(scenario.repo(), BRANCH_B),
+            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+        )
+        .unwrap());
     assert!(journal.dropped.is_empty());
     assert!(journal.listed_drops().is_empty());
 }
 
 #[test]
 fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
-    let (scenario, mut journal, _, original, descendant) =
+    let (scenario, mut journal, _, original, carried) =
         failed_partial_drop_move("restack-partial-ref-retained-drops");
     let retry_operation = journal.recorded().clone();
     let root = scenario.pause_root();
@@ -8110,7 +8154,14 @@ fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
     );
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
-    assert_ne!(tip(scenario.repo(), BRANCH_B), descendant);
+    assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
+    assert!(scenario
+        .repo()
+        .graph_descendant_of(
+            tip(scenario.repo(), BRANCH_B),
+            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+        )
+        .unwrap());
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.listed_drops().len(), 1);
     assert_eq!(
@@ -8342,6 +8393,7 @@ fn partially_committed_apply_ref_move_restores_moved_branches() {
         let blocked_reflog = scenario.repo().path().join("logs").join(&blocked_ref);
         fs::remove_file(&blocked_reflog).unwrap();
         fs::create_dir(&blocked_reflog).unwrap();
+        fs::write(blocked_reflog.join(REFLOG_BLOCKER), b"").unwrap();
         let mut journal = RecordingJournal::default();
         let root = scenario.pause_root();
         let result = apply_restack_with_drops(
@@ -8365,7 +8417,7 @@ fn partially_committed_apply_ref_move_restores_moved_branches() {
         assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
         scenario.assert_refs_at_originals();
         assert!(journal.dropped.is_empty());
-        fs::remove_dir(&blocked_reflog).unwrap();
+        fs::remove_dir_all(&blocked_reflog).unwrap();
         assert_no_restack_residue(&scenario, &[]);
         if moved_before_failure {
             observed_partial_move = true;

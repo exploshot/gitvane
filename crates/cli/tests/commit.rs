@@ -89,7 +89,7 @@ fn commit_creates_commit_from_staged_tree() {
     common::assert_success(&reply, "commit", "createCommit");
     let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
     let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
-    assert_eq!(commit.message().unwrap(), MESSAGE);
+    assert_eq!(commit.message().unwrap(), format!("{MESSAGE}\n"));
     assert_eq!(commit.parent_id(0).unwrap(), fixture.head);
 }
 
@@ -126,7 +126,7 @@ fn commit_amend_replaces_head_message_and_tree() {
     let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
     assert_ne!(new_oid, fixture.head.to_string());
     let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
-    assert_eq!(commit.message().unwrap(), AMENDED_MESSAGE);
+    assert_eq!(commit.message().unwrap(), format!("{AMENDED_MESSAGE}\n"));
     assert_eq!(commit.parent_count(), 0);
     let tree = commit.tree().unwrap();
     assert!(tree.get_path(Path::new(NEW_FILE)).is_ok());

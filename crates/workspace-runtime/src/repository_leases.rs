@@ -267,6 +267,14 @@ impl RepositoryLocalLeasePermit {
         })
     }
 }
+impl Drop for RepositoryLocalLeasePermit {
+    fn drop(&mut self) {
+        if !self.inherited {
+            let _ = flock(&self.control, FlockOperation::Unlock);
+            let _ = flock(&self.lock, FlockOperation::Unlock);
+        }
+    }
+}
 pub struct RepositoryLocalPublicationPermit<'a> {
     permit: &'a RepositoryLocalLeasePermit,
 }
@@ -387,7 +395,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     let (replacement, replacement_state) = existing_lock(self)?;
                     lock = replacement;
                     flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
-                    return self.acquire_locked(request, lock, replacement_state);
+                    return self.acquire_held(request, lock, replacement_state);
                 }
                 return Err(LeaseError::RepositoryLeaseOccupied {
                     owner: incumbent.record.holder().owner().to_owned(),
@@ -396,7 +404,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             }
             Err(error) => return Err(io(error)),
         }
-        self.acquire_locked(request, lock, state)
+        self.acquire_held(request, lock, state)
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
         self.validate()?;
@@ -445,6 +453,21 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
     }
 }
 impl RepositoryLocalLeaseBackend {
+    fn acquire_held(
+        &self,
+        request: RepositoryLeaseAcquire,
+        lock: File,
+        state: LockState,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
+        let held = lock.try_clone().map_err(|_| LeaseError::StateUnavailable)?;
+        match self.acquire_locked(request, lock, state) {
+            Ok(permit) => Ok(permit),
+            Err(error) => {
+                flock(&held, FlockOperation::Unlock).map_err(io)?;
+                Err(error)
+            }
+        }
+    }
     fn acquire_locked(
         &self,
         request: RepositoryLeaseAcquire,

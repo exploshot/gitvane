@@ -30,6 +30,11 @@ use shared_types::{
     DeleteRemoteBranchOutcome, FetchOutcome, FetchRequest, PushOutcome, PushWarning, RefUpdate,
 };
 
+#[path = "ssh_transport/terminal_resume.rs"]
+mod terminal_resume;
+
+use terminal_resume::{resume_process_group, ChildResume, SSH_TRANSPORT_FAILED};
+
 const GIT: &str = "git";
 const SSH: &str = "ssh";
 const FETCH: &str = "fetch";
@@ -119,7 +124,6 @@ const SSH_CONFIG_UNAVAILABLE: &str = "SSH configuration could not be resolved";
 const SSH_LOCAL_USER_UNAVAILABLE: &str = "local account name could not be resolved";
 const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
 const SSH_HOOK_GATE_INACCESSIBLE: &str = "SSH push hook checkpoint is not accessible";
-const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 const SSH_ADVERTISEMENT_INVALID: &str = "SSH remote advertised an invalid branch";
 const SSH_REF_SNAPSHOT_FAILED: &str = "SSH reference snapshot failed";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
@@ -1008,7 +1012,8 @@ fn run(
         _ => transport_failed(),
     })?;
     let mut foreground = if interactive {
-        match TerminalForeground::new(&mut child) {
+        match TerminalForeground::new(&mut child, ChildResume::AfterTerminalAccessStop, checkpoint)
+        {
             Ok(foreground) => foreground,
             Err(error) => {
                 terminate(&mut child)?;
@@ -1141,7 +1146,11 @@ struct TerminalForeground {
 }
 
 impl TerminalForeground {
-    fn new(child: &mut Child) -> Result<Option<Self>, Error> {
+    fn new(
+        child: &mut Child,
+        resume: ChildResume,
+        checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+    ) -> Result<Option<Self>, Error> {
         let terminal = match File::open(CONTROLLING_TERMINAL) {
             Ok(terminal) => terminal,
             Err(error) if error.raw_os_error() == Some(libc::ENXIO) => return Ok(None),
@@ -1154,6 +1163,9 @@ impl TerminalForeground {
         if original_group != unsafe { libc::getpgrp() } {
             return Ok(None);
         }
+        if let Some(checkpoint) = checkpoint {
+            checkpoint()?;
+        }
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
         if set_terminal_group(&terminal, group).is_err() {
             if child.try_wait().map_err(|_| transport_failed())?.is_some() {
@@ -1162,11 +1174,7 @@ impl TerminalForeground {
             return Err(transport_failed());
         }
         let foreground = Self { terminal, original_group };
-        let resumed =
-            child_pid(child).and_then(|pid| match kill_process_group(pid, Signal::CONT) {
-                Ok(()) | Err(Errno::SRCH) => Ok(()),
-                Err(_) => Err(transport_failed()),
-            });
+        let resumed = child_pid(child).and_then(|pid| resume_process_group(pid, resume));
         if let Err(error) = resumed {
             foreground.restore()?;
             return Err(error);
@@ -1179,7 +1187,6 @@ impl TerminalForeground {
     }
 
     fn suspend_child(&self, child: &Child) -> Result<(), Error> {
-        self.restore()?;
         suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
         set_terminal_group(&self.terminal, group)?;
@@ -1290,7 +1297,7 @@ fn drive(
             }
             if interactive {
                 suspend_background_job()?;
-                *foreground = TerminalForeground::new(child)?;
+                *foreground = TerminalForeground::new(child, ChildResume::Always, None)?;
                 if foreground.is_some() {
                     last_progress = Instant::now();
                     continue;

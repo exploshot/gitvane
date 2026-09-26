@@ -142,6 +142,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
+    GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
+
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
 

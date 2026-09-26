@@ -204,9 +204,7 @@ where
                 admission.local(),
                 repository_scope().validate_repository_admission(&admission),
             )?;
-            git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
-                operation(repository_identity)
-            })
+            admission.with_binding(|| operation(repository_identity))
         })
         .await
 }
@@ -229,9 +227,7 @@ where
                 admission.local(),
                 repository_scope().validate_repository_admission(&admission),
             )?;
-            git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
-                operation(context)
-            })
+            admission.with_binding(|| operation(context))
         })
         .await
 }
@@ -425,11 +421,9 @@ where
                         operation.take().ok_or_else(|| shared_errors::Error::Validation {
                             reason: CUSTOM_MUTATION_OPERATION_REPEATED.to_owned(),
                         })?;
-                    outcome = Some(git_engine::with_repository_binding(
-                        admission.canonical(),
-                        admission.metadata(),
-                        || operation(admission.canonical().to_path_buf(), &checkpoint),
-                    )?);
+                    outcome = Some(admission.with_binding(|| {
+                        operation(admission.canonical().to_path_buf(), &checkpoint)
+                    })?);
                     Ok(())
                 },
             )?;

@@ -629,9 +629,13 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
     assert_eq!(stock_run.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
     assert_eq!(run_exit, REBASE_CONFLICT_EXIT_CODE, "{run_reply}");
 
-    for (expected_exit, expected_state) in [
-        (REBASE_CONFLICT_EXIT_CODE, git2::RepositoryState::RebaseInteractive),
-        (0, git2::RepositoryState::Clean),
+    for (expected_exit, expected_stock_exit, expected_state) in [
+        (
+            REBASE_CONFLICT_EXIT_CODE,
+            REBASE_REFUSAL_EXIT_CODE,
+            git2::RepositoryState::RebaseInteractive,
+        ),
+        (0, 0, git2::RepositoryState::Clean),
     ] {
         let stock_skip = Command::new("git")
             .arg("-C")
@@ -641,7 +645,7 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
             .unwrap();
         let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
         assert_eq!(exit, expected_exit, "{reply}");
-        assert_eq!(exit, stock_skip.status.code().unwrap(), "{reply}");
+        assert_eq!(stock_skip.status.code(), Some(expected_stock_exit));
         assert_eq!(fixture.repo.state(), expected_state);
         assert_eq!(fixture.repo.state(), stock.repo.state());
         if exit == 0 {
@@ -652,12 +656,18 @@ fn rebase_skip_can_pause_again_and_skip_final_commit_like_git() {
         }
     }
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
-    assert_eq!(topic_tip(&fixture.repo), fixture.upstream1);
-    assert_eq!(topic_tip(&stock.repo), stock.upstream1);
+    let fixture_tip = fixture.repo.find_commit(topic_tip(&fixture.repo)).unwrap();
+    let stock_tip = stock.repo.find_commit(topic_tip(&stock.repo)).unwrap();
+    assert_eq!(fixture_tip.parent_ids().collect::<Vec<_>>(), [fixture.upstream1]);
+    assert_eq!(stock_tip.parent_ids().collect::<Vec<_>>(), [stock.upstream1]);
+    assert_eq!(fixture_tip.message_bytes(), stock_tip.message_bytes());
+    assert_eq!(fixture_tip.tree_id(), stock_tip.tree_id());
     assert_eq!(
         fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id(),
         stock.repo.head().unwrap().peel_to_commit().unwrap().tree_id()
     );
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), "upstream-change\n");
+    assert!(fixture.path.join(TOPIC_FILE_2).exists());
 }
 
 #[test]

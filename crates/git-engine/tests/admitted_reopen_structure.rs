@@ -4,6 +4,7 @@ use syn::visit::Visit;
 
 const ADMITTED_READ_MODULES: [&str; 3] = ["graph_pages.rs", "commit_graph.rs", "history_stream.rs"];
 const MIN_CHECKED_REOPENS: usize = 4;
+const CHECKED_OPENS: [&str; 2] = ["open_repository", "open_captured_repository"];
 const MIN_SOURCE_FILES: usize = 40;
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 5] = [
     ("repository.rs", 7),
@@ -24,7 +25,7 @@ impl<'ast> Visit<'ast> for RepositoryOpens {
         if let syn::Expr::Path(path) = call.func.as_ref() {
             let segments =
                 path.path.segments.iter().map(|part| part.ident.to_string()).collect::<Vec<_>>();
-            if segments.last().is_some_and(|name| name == "open_repository") {
+            if segments.last().is_some_and(|name| CHECKED_OPENS.contains(&name.as_str())) {
                 self.checked += 1;
             }
             if segments.len() >= 2

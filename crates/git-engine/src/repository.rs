@@ -308,6 +308,13 @@ pub(crate) fn open_repository_directory(
     Ok(repository)
 }
 
+pub(crate) fn open_captured_repository(
+    repository_id: &str,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    open_repository_directory(Path::new(repository_id), operation)
+}
+
 pub(crate) fn open_repository_worktree(
     path: &Path,
     operation: &'static str,

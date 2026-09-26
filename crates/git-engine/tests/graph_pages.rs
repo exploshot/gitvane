@@ -28,6 +28,7 @@ const DEEP_PAGE_LIMIT: u32 = 2;
 const MIN_DEEP_PAGES: usize = 3;
 const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
+const MULTI_NODE_RESPONSE_BYTES: usize = 2 * GRAPH_RESPONSE_ENVELOPE_BYTES;
 
 struct Fixture {
     directory: TempDir,
@@ -484,8 +485,11 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
 fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
     let fixture = Fixture::new();
     fixture.chain(12);
-    let limits =
-        GraphPageLimits { max_nodes: 5, max_response_bytes: 1_500, ..GraphPageLimits::default() };
+    let limits = GraphPageLimits {
+        max_nodes: 5,
+        max_response_bytes: MULTI_NODE_RESPONSE_BYTES,
+        ..GraphPageLimits::default()
+    };
     let session = fixture.session(limits.clone());
     assert_eq!(session.node_count(), 5);
     let mut store = GraphPageStore::new(limits).unwrap();
@@ -495,7 +499,7 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
     let mut page = first;
     let mut population = 0;
     loop {
-        assert!(serde_json::to_vec(&page).unwrap().len() <= 1_500);
+        assert!(serde_json::to_vec(&page).unwrap().len() <= MULTI_NODE_RESPONSE_BYTES);
         population += page.nodes.len();
         let Some(cursor) = page.next_cursor else {
             assert!(matches!(page.truncation, Some(GraphTruncation::NodeBudgetExhausted)));
@@ -1325,12 +1329,8 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
         .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
         .collect::<Vec<_>>();
     assert_eq!(positive.len(), TIP_COUNT);
-    let case = LogCase {
-        positive,
-        hidden: Vec::new(),
-        filter: LogFilter::default(),
-        commits: TIP_COUNT,
-    };
+    let case =
+        LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: TIP_COUNT };
     let expected: Vec<String> = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case)
         .lines()
         .map(str::to_owned)

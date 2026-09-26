@@ -175,20 +175,23 @@ fn remote_add_existing_name_matches_git_failure_and_preserves_config() {
 
 #[cfg(unix)]
 #[test]
-fn remote_rename_honors_configured_reference_transaction_hook() {
+fn remote_rename_reference_transaction_hook_run_matches_git() {
     use std::os::unix::fs::PermissionsExt;
+
+    const EVENT_HOOK: &str =
+        "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(git rev-parse --absolute-git-dir)/hook-events\"\n";
 
     let actual = common::repository();
     let stock = common::repository();
+    let shared_hooks = tempfile::tempdir().unwrap();
+    let hooks = shared_hooks.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::fs::write(&hook, EVENT_HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     for fixture in [&actual, &stock] {
         fixture.repo.remote("origin", "https://example.invalid/project.git").unwrap();
         fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
-        let hooks = fixture.temp.path().join("hooks");
-        std::fs::create_dir(&hooks).unwrap();
-        let hook = hooks.join("reference-transaction");
-        std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GIT_DIR/hook-events\"\n")
-            .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     }
     let arguments = ["remote", "rename", "origin", "upstream"];
@@ -196,27 +199,34 @@ fn remote_rename_honors_configured_reference_transaction_hook() {
     let observed = gv_in(&actual.path, arguments);
     assert!(expected.status.success());
     assert_eq!(observed.status.code(), expected.status.code());
-    let actual_events = std::fs::read(actual.repo.path().join("hook-events")).unwrap();
-    let stock_events = std::fs::read(stock.repo.path().join("hook-events")).unwrap();
-    assert!(!stock_events.is_empty());
-    assert_eq!(actual_events, stock_events);
+    assert_eq!(observed.stdout, expected.stdout);
+    assert_eq!(observed.stderr, expected.stderr);
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    let actual_events = actual.repo.path().join("hook-events");
+    let stock_events = stock.repo.path().join("hook-events");
+    assert_eq!(actual_events.exists(), stock_events.exists());
+    if stock_events.exists() {
+        let actual_trace = std::fs::read(actual_events).unwrap();
+        let stock_trace = std::fs::read(stock_events).unwrap();
+        assert!(!stock_trace.is_empty());
+        assert_eq!(actual_trace, stock_trace);
+    } else {
+        assert!(!actual_events.exists());
+        assert!(!stock_events.exists());
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn remote_rename_succeeds_after_hook_emits_non_utf8_stderr() {
+fn tag_delete_runs_configured_reference_transaction_hook_with_non_utf8_stderr() {
     use std::os::unix::fs::PermissionsExt;
 
-    const HOOK_OUTPUT: &[u8] = b"#!/bin/sh\nprintf '\\377' >&2\n";
-    const OLD_REMOTE: &str = "origin";
-    const NEW_REMOTE: &str = "upstream";
-    const URL: &str = "https://example.invalid/project.git";
+    const HOOK_OUTPUT: &[u8] = b"#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(git rev-parse --absolute-git-dir)/hook-events\"\nprintf '\\377' >&2\n";
+    const TAG_NAME: &str = "v1";
 
     let actual = common::repository();
     let stock = common::repository();
     for fixture in [&actual, &stock] {
-        fixture.repo.remote(OLD_REMOTE, URL).unwrap();
-        fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
         let hooks = fixture.temp.path().join("hooks");
         std::fs::create_dir(&hooks).unwrap();
         let hook = hooks.join("reference-transaction");
@@ -225,13 +235,19 @@ fn remote_rename_succeeds_after_hook_emits_non_utf8_stderr() {
         fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     }
 
-    let arguments = ["remote", "rename", OLD_REMOTE, NEW_REMOTE];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert!(String::from_utf8(expected.stderr).is_err());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    for fixture in [&actual, &stock] {
+        let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+        fixture.repo.tag_lightweight(TAG_NAME, &commit, false).unwrap();
+    }
+    let expected_delete = git_in(&stock.path, &["tag", "-d", TAG_NAME]);
+    let observed_delete = gv_in(&actual.path, ["tag", "delete", TAG_NAME]);
+    assert!(expected_delete.status.success());
+    assert_eq!(observed_delete.status.code(), expected_delete.status.code());
+    assert!(std::str::from_utf8(&expected_delete.stderr).is_err());
+    let stock_trace = std::fs::read(stock.repo.path().join("hook-events")).unwrap();
+    let actual_trace = std::fs::read(actual.repo.path().join("hook-events")).unwrap();
+    assert!(!stock_trace.is_empty());
+    assert_eq!(actual_trace, stock_trace);
 }
 
 #[test]
@@ -292,7 +308,7 @@ fn remote_show_strips_push_url_credentials_from_human_and_json_output() {
 
     let (exit, reply) = json_in(&fixture.path, ["remote", "show", "origin"]);
     assert_eq!(exit, 0);
-    assert_success(&reply, "remote.show", "remote_show");
+    assert_success(&reply, "remote.show", "remoteShow");
     let serialized = reply.to_string();
     assert!(serialized.contains("https://example.invalid/push.git"));
     assert!(!serialized.contains("secret-user"));

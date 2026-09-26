@@ -581,11 +581,10 @@ where
                     external_checkpoint()?;
                     publication()
                 };
-                result = Some(git_engine::with_repository_binding(
-                    admission.canonical(),
-                    admission.metadata(),
-                    || dispatch_mutation(path, operation.clone(), &checkpoint),
-                )?);
+                result =
+                    Some(admission.with_binding(|| {
+                        dispatch_mutation(path, operation.clone(), &checkpoint)
+                    })?);
                 Ok(())
             })?;
             result.ok_or_else(|| Error::Validation {

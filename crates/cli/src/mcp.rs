@@ -41,6 +41,8 @@ const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [A
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
 const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
 const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
+const NESTED_COMMAND_ARG: &str = "command";
+const FIRST_POSITIONAL_INDEX: usize = 1;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,10 +112,11 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
             if child.get_subcommands().next().is_some() {
                 collect_tools(child, path, result);
             } else {
+                let name = path.join(".");
                 result.push(Tool {
-                    name: path.join("."),
+                    input_schema: tool_schema(&name, child),
+                    name,
                     description: child.get_about().map(ToString::to_string),
-                    input_schema: tool_schema(child),
                     command: child.clone(),
                 });
             }
@@ -122,12 +125,12 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
     }
 }
 
-fn tool_schema(command: &clap::Command) -> Value {
+fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
-        if arg.is_required_set() {
+        if required_in_tool(tool, arg) {
             required.push(name.to_owned());
         }
         let mut field = match arg.get_action() {
@@ -147,7 +150,7 @@ fn tool_schema(command: &clap::Command) -> Value {
             _ => json!({"type": "string"}),
         };
         if field["type"] == "array" {
-            let minimum = if arg.is_required_set() {
+            let minimum = if required_in_tool(tool, arg) {
                 match arg.get_num_args() {
                     Some(range) => range.min_values().max(MIN_EMITTED_VALUES),
                     None => MIN_EMITTED_VALUES,
@@ -156,7 +159,7 @@ fn tool_schema(command: &clap::Command) -> Value {
                 0
             };
             field["minItems"] = json!(minimum);
-            field["maxItems"] = json!(max_array_items(command, arg));
+            field["maxItems"] = json!(max_array_items(tool, command, arg));
         }
         if rejects_empty_value(arg) {
             if field["type"] == "array" {
@@ -268,23 +271,41 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
     }
 }
 
-fn max_array_items(command: &clap::Command, arg: &Arg) -> usize {
+fn required_in_tool(tool: &str, arg: &Arg) -> bool {
+    arg.is_required_set() || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+}
+
+fn positional_index(command: &clap::Command, arg: &Arg) -> Option<usize> {
+    if !arg.is_positional() {
+        return None;
+    }
+    if let Some(index) = arg.get_index() {
+        return Some(index);
+    }
+    command
+        .get_positionals()
+        .filter(|other| other.get_index().is_none())
+        .position(|other| other.get_id() == arg.get_id())
+        .map(|position| position + FIRST_POSITIONAL_INDEX)
+}
+
+fn max_array_items(tool: &str, command: &clap::Command, arg: &Arg) -> usize {
     let other_words: usize = command
         .get_arguments()
         .filter(|other| other.get_id() != arg.get_id())
         .map(|other| match other.get_action() {
             ArgAction::Count => MAX_FORCE_FLAGS,
-            _ => match (other.is_required_set(), other.get_num_args()) {
+            _ => match (required_in_tool(tool, other), other.get_num_args()) {
                 (true, Some(range)) => range.min_values().max(MIN_EMITTED_VALUES),
                 _ => MIN_EMITTED_VALUES,
             },
         })
         .sum();
     let positional_separator = usize::from(
-        arg.get_index().is_some()
+        arg.is_positional()
             || command
                 .get_arguments()
-                .any(|other| other.get_id() != arg.get_id() && other.get_index().is_some()),
+                .any(|other| other.get_id() != arg.get_id() && other.is_positional()),
     );
     MAX_ARGUMENTS.saturating_sub(other_words + positional_separator)
 }
@@ -456,7 +477,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
                 value.as_str().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_owned(),
             ),
         }
-        if let Some(index) = arg.get_index() {
+        if let Some(index) = positional_index(&tool.command, arg) {
             positionals.insert(index, words);
         } else if matches!(arg.get_action(), ArgAction::Append | ArgAction::Set) {
             let flag = option_name(arg).map_err(argument_error)?;

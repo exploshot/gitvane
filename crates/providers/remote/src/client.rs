@@ -496,6 +496,7 @@ fn unavailable_response<P: RpcOperation, R>(
         grant_id: request.grant_id.clone(),
         error: RpcFailure {
             data: None,
+            git_exit: None,
             code: RpcFailureCode::OutcomeUnknown,
             message: ProtocolText::try_from(OUTCOME_UNKNOWN.to_owned())?,
         },

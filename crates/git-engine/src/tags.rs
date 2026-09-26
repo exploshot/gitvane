@@ -38,6 +38,7 @@ const GIT_CONFIG_TRUE: &[u8] = b"true\n";
 const GIT_CONFIG_FALSE: &[u8] = b"false\n";
 const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
+const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
@@ -58,7 +59,21 @@ pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
         .args([GIT_TAG, GIT_DELETE, tag_name])
         .output()
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
-    successful_output(&output, DELETE_TAG)
+    let status = output.status.code().ok_or_else(|| Error::Git {
+        operation: DELETE_TAG,
+        detail: DELETE_EXIT_UNAVAILABLE.to_owned(),
+    })?;
+    let exit_code = u8::try_from(status)
+        .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
+    if !output.status.success() {
+        return Err(Error::GitExit {
+            operation: DELETE_TAG,
+            exit_code,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn git_command(repo_path: &str, repo: &Repository) -> Result<Command, Error> {

@@ -200,3 +200,17 @@ fn inherited_handoff_refuses_forged_fd_wrong_fence_and_other_repository() {
     other_hold.release().unwrap();
     hold.release().unwrap();
 }
+
+#[test]
+fn dropped_hold_unlocks_while_a_duplicate_lock_descriptor_survives() {
+    let (_root, scope, admission) = setup();
+    let hold =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let fence = hold.view().fence;
+    let duplicate = hold.in_process_handoff().unwrap();
+    drop(hold);
+    let next = hold_repository_lease(scope, admission, HOLD_OWNER, HOLD_TASK).unwrap();
+    assert!(next.view().fence > fence);
+    next.release().unwrap();
+    drop(duplicate);
+}

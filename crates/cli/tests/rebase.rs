@@ -447,6 +447,8 @@ fn rebase_conflict_can_continue_and_replay_later_commits() {
     assert_ne!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
+// NGG-596: a native rebase pause has no legacy ngg-rebase-recoveries registration,
+// so plan/run/abort answer the native-pause contract, not the legacy exit 4.
 #[test]
 fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     let fixture = build(true);
@@ -482,4 +484,49 @@ fn rebase_continue_and_abort_without_a_paused_rebase_are_refused() {
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
     assert_eq!(abort_exit, 2);
     common::assert_failure(&abort_reply, "validation", "invalid_input");
+}
+
+// NGG-596: rebase run onto an upstream HEAD already matches (zero commits
+// in range) must succeed as a no-op, like stock git, not error.
+#[test]
+fn rebase_run_onto_identical_upstream_matches_stock_git_no_op() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", TOPIC_BRANCH]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert!(reply["result"]["data"]["pause"].is_null());
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+
+    let git_fixture = build(false);
+    let git_original_tip = topic_tip(&git_fixture.repo);
+    let git_output = Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .arg("rebase")
+        .arg(TOPIC_BRANCH)
+        .output()
+        .unwrap();
+    assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+    assert_eq!(topic_tip(&git_fixture.repo), git_original_tip);
+}
+
+// NGG-596: an upstream that is a strict ancestor of HEAD (not merely equal to
+// it) also makes git replay nothing ("up to date"); appliedStepCount must
+// report 0, not the pre-existing ahead count of HEAD over that ancestor.
+#[test]
+fn rebase_run_onto_ancestor_upstream_reports_zero_applied_steps() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", &fixture.topic1.to_string()]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert!(reply["result"]["data"]["pause"].is_null());
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
 }

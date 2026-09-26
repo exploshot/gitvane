@@ -10,7 +10,7 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
     git_environment::scrub_repository_location,
-    rebase::list_rebase_recoveries,
+    rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     validation::validated_oid,
 };
@@ -30,6 +30,7 @@ const OPERATION_IN_PROGRESS: &str = "complete the current Git operation before s
 const OLDER_REBASE_ACTIVE: &str =
     "an older paused rebase must be recovered before starting a native rebase";
 const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
+const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
@@ -63,6 +64,7 @@ pub fn run_native_rebase(
     }) {
         return Err(Error::Validation { reason: OLDER_REBASE_ACTIVE.to_owned() });
     }
+    ensure_no_active_rebase_in(&repo)?;
     match run(&repo, repo_path, upstream_oid) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
@@ -79,11 +81,17 @@ pub fn run_native_rebase(
         .peel_to_commit()
         .map_err(|error| rebase_error(error.to_string()))?
         .id();
-    let (applied, _) = repo
-        .graph_ahead_behind(after, upstream)
+    let replayed_nothing = repo
+        .graph_descendant_of(actual_head, upstream)
         .map_err(|error| rebase_error(error.to_string()))?;
-    let applied_step_count =
-        u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?;
+    let applied_step_count = if replayed_nothing {
+        NO_STEPS_APPLIED
+    } else {
+        let (applied, _) = repo
+            .graph_ahead_behind(after, upstream)
+            .map_err(|error| rebase_error(error.to_string()))?;
+        u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
+    };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
 }
 

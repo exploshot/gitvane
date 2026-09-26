@@ -1209,6 +1209,36 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }
 
+// NGG-596: dropping the BuildRebase pre-read from `gv rebase run` must not drop
+// the ensure_no_active_rebase_in gate with it (git-engine/src/rebase.rs:551).
+#[test]
+fn native_rebase_run_is_refused_while_a_legacy_recovery_is_temporarily_unavailable() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let lock_path = Path::new(&pause.sequencer_path).join(OPERATION_LOCK);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 0);
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+
+    let before = fixture.snapshot();
+    let result = git_engine::run_native_rebase(
+        fixture.path(),
+        &fixture.plan.upstream_oid,
+        &fixture.plan.head_oid,
+    );
+    assert!(matches!(result, Err(shared_errors::Error::RebaseInProgress)), "{result:?}");
+    assert_eq!(fixture.snapshot(), before);
+
+    lock.unlock().unwrap();
+}
+
 #[test]
 fn explicit_cleanup_removes_only_the_bound_session_and_its_registration() {
     let fixture = Fixture::new();

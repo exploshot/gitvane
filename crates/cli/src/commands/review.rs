@@ -120,15 +120,23 @@ fn open_review(
 
 fn detail_text(detail: &LocalReviewDetail) -> String {
     let mut lines = vec![
-        format!("{}\t{}", detail.record.id, detail.record.title),
-        format!("base\t{}", detail.record.base_oid),
-        format!("head\t{}", detail.record.head_oid),
-        format!("revision\t{}", detail.record.revision_oid),
+        format!(
+            "{}\t{}",
+            views::sanitize(&detail.record.id),
+            views::sanitize(&detail.record.title)
+        ),
+        format!("base\t{}", views::sanitize(&detail.record.base_oid)),
+        format!("head\t{}", views::sanitize(&detail.record.head_oid)),
+        format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
     ];
     for thread in &detail.threads {
-        lines.push(format!("thread\t{}", thread.id));
+        lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
         for comment in &thread.comments {
-            lines.push(format!("  {}\t{}", comment.id, views::sanitize(&comment.body)));
+            lines.push(format!(
+                "  {}\t{}",
+                views::sanitize(&comment.id),
+                views::sanitize(&comment.body)
+            ));
         }
     }
     lines.join("\n")
@@ -239,7 +247,9 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             };
             let text = records
                 .iter()
-                .map(|record| format!("{}\t{}", record.id, record.title))
+                .map(|record| {
+                    format!("{}\t{}", views::sanitize(&record.id), views::sanitize(&record.title))
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             Output::new(LIST_COMMAND, &LocalReviewResult::List(records), text)

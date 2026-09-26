@@ -80,6 +80,7 @@ const INVALID_REFLOG_MESSAGE_DETAIL: &str = "rebase reflog message contains a NU
 pub(crate) const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
 const RECOVERY_OLD_SUFFIX: &str = "original";
 const RECOVERY_NEW_SUFFIX: &str = "result";
+const RECOVERY_REF_SUFFIXES: [&str; 2] = [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX];
 const SQUASH_POSITION_DETAIL: &str = "squash and fixup steps require a preceding applied commit";
 const REWORD_MESSAGE_DETAIL: &str = "reword steps require a non-empty replacement message";
 const UNEXPECTED_MESSAGE_DETAIL: &str = "only reword steps may include a replacement message";
@@ -433,6 +434,13 @@ fn run_session(
             applied_step_count: session.applied_step_count,
             pause: None,
         }),
+        SessionPhase::Replay if session.publication_only => {
+            ReplayResult::Completed(RebaseExecution {
+                sequencer_head_oid: session.plan.upstream_oid.clone(),
+                applied_step_count: session.applied_step_count,
+                pause: None,
+            })
+        }
         _ => match replay_plan(source, repository, session) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
@@ -1362,6 +1370,10 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
 #[path = "../tests/unit/rebase_session_lock.rs"]
 mod session_lock_tests;
 
+#[cfg(test)]
+#[path = "../tests/unit/rebase_publication.rs"]
+mod publication_tests;
+
 impl SequencerRepository {
     fn new(
         source_repository: &Repository,
@@ -1759,6 +1771,7 @@ fn validate_rebase_session(
         let target = validate_publication_plan(source_repository, &session.plan)?;
         if !matches!(&session.phase, SessionPhase::Complete { head_oid }
             if *head_oid == target.to_string())
+            && !matches!(session.phase, SessionPhase::Replay)
         {
             return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
         }
@@ -1952,7 +1965,7 @@ fn sequencer_recovery_ref(directory: &Path, suffix: &str) -> Result<String, Erro
 }
 
 fn remove_recovery_refs(source: &Repository, sequencer: &Path) -> Result<(), Error> {
-    for suffix in [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX] {
+    for suffix in RECOVERY_REF_SUFFIXES {
         let name = sequencer_recovery_ref(sequencer, suffix)?;
         match source.find_reference(&name) {
             Ok(mut reference) => {
@@ -1968,12 +1981,12 @@ fn remove_recovery_refs(source: &Repository, sequencer: &Path) -> Result<(), Err
 fn persist_rebase_result(
     source_repository: &Repository,
     sequencer_repository: &Repository,
-    session: &RebaseSession,
+    session: &mut RebaseSession,
     head: Oid,
-) -> Result<(), Error> {
+) -> Result<(), SessionFailure> {
     let expected = parse_oid(&session.plan.head_oid)?;
     if source_branch(source_repository)? != session.source_branch {
-        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
     let mut transaction =
         source_repository.transaction().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
@@ -1984,7 +1997,7 @@ fn persist_rebase_result(
         .lock_ref(&session.source_branch)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if source_branch(source_repository)? != session.source_branch {
-        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
     let result_ref = recovery_ref(sequencer_repository, RECOVERY_NEW_SUFFIX)?;
     let original_ref = recovery_ref(sequencer_repository, RECOVERY_OLD_SUFFIX)?;
@@ -1996,12 +2009,12 @@ fn persist_rebase_result(
                     .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?
                     != expected
             {
-                return Err(rebase_error(REBASE_CAS_STEP, SESSION_MISMATCH_DETAIL));
+                return Err(rebase_error(REBASE_CAS_STEP, SESSION_MISMATCH_DETAIL).into());
             }
             true
         }
         Err(error) if error.code() == git2::ErrorCode::NotFound => false,
-        Err(error) => return Err(rebase_git_error(REBASE_CAS_STEP, error)),
+        Err(error) => return Err(rebase_git_error(REBASE_CAS_STEP, error).into()),
     };
     let already_checked_out = if recovering {
         let tree = source_repository
@@ -2016,7 +2029,7 @@ fn persist_rebase_result(
         .refname_to_id(&session.source_branch)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if recovering && actual == head && already_checked_out {
-        return require_clean_source(source_repository);
+        return require_clean_source(source_repository).map_err(Into::into);
     }
     validate_source_tip(source_repository, &session.source_branch, expected)?;
     if !already_checked_out {
@@ -2050,18 +2063,70 @@ fn persist_rebase_result(
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if !already_checked_out {
         match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
-            Ok(_) => return Err(rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL)),
+            Ok(_) => {
+                return rollback_checkout_failure(
+                    source_repository,
+                    sequencer_repository,
+                    session,
+                    rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL),
+                )
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
+            Err(error) => {
+                return rollback_checkout_failure(
+                    source_repository,
+                    sequencer_repository,
+                    session,
+                    rebase_error(REBASE_CHECKOUT_STEP, error.to_string()),
+                )
+            }
         }
-        checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)?;
+        if let Err(error) =
+            checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)
+        {
+            return rollback_checkout_failure(
+                source_repository,
+                sequencer_repository,
+                session,
+                error,
+            );
+        }
     }
-    if !checkout_matches(source_repository, &result_tree)? {
-        return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
+    match checkout_matches(source_repository, &result_tree) {
+        Ok(true) => {}
+        Ok(false) => {
+            return rollback_checkout_failure(
+                source_repository,
+                sequencer_repository,
+                session,
+                rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL),
+            )
+        }
+        Err(error) => {
+            return rollback_checkout_failure(
+                source_repository,
+                sequencer_repository,
+                session,
+                error,
+            )
+        }
     }
     transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
-    require_clean_source(source_repository)
+    require_clean_source(source_repository).map_err(Into::into)
+}
+
+fn rollback_checkout_failure(
+    source: &Repository,
+    sequencer: &Repository,
+    session: &mut RebaseSession,
+    error: Error,
+) -> Result<(), SessionFailure> {
+    let path = sequencer.workdir().ok_or_else(invalid_sequencer_path)?;
+    remove_recovery_refs(source, path)?;
+    session.phase = SessionPhase::Replay;
+    write_rebase_session(sequencer, session)?;
+    Err(SessionFailure::SafeRefusal(error))
 }
 
 fn preflight_rebase_checkout(
@@ -2070,13 +2135,17 @@ fn preflight_rebase_checkout(
     session: &RebaseSession,
     head: Oid,
 ) -> Result<(), Error> {
-    for suffix in [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX] {
+    let mut present = 0;
+    for suffix in RECOVERY_REF_SUFFIXES {
         let reference = recovery_ref(sequencer, suffix)?;
         match source.find_reference(&reference) {
-            Ok(_) => return Ok(()),
+            Ok(_) => present += 1,
             Err(error) if error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(rebase_git_error(REBASE_CHECKOUT_STEP, error)),
         }
+    }
+    if present == RECOVERY_REF_SUFFIXES.len() {
+        return Ok(());
     }
     let source_objects =
         source.odb().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;

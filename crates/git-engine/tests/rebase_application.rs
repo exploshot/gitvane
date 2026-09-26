@@ -270,7 +270,7 @@ fn conflicted_edit_pauses_before_replaying_remaining_steps() {
 }
 
 #[test]
-fn checkout_failure_retains_completed_session_and_retries_without_replay() {
+fn checkout_failure_rolls_back_publication_and_retries() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     let repository = Repository::open(&pause.sequencer_path).unwrap();
@@ -286,12 +286,17 @@ fn checkout_failure_retains_completed_session_and_retries_without_replay() {
         &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),
     )
     .unwrap();
-    let result = state["phase"]["Complete"]["head_oid"].as_str().unwrap();
-    fixture.repository.find_commit(Oid::from_str(result).unwrap()).unwrap();
+    assert_eq!(state["phase"], "Replay");
+    let name = Path::new(&pause.sequencer_path).file_name().unwrap().to_str().unwrap();
+    for suffix in ["original", "result"] {
+        assert!(fixture
+            .repository
+            .find_reference(&format!("refs/ngg/rebase/{name}/{suffix}"))
+            .is_err());
+    }
     fs::remove_file(lock).unwrap();
     let retry = session_pause(Path::new(&pause.sequencer_path));
     let completed = git_engine::continue_rebase_plan(fixture.path(), retry).unwrap();
-    assert_eq!(completed.sequencer_head_oid, result);
     assert_complete(&fixture, &completed, "four\n");
 }
 
@@ -324,6 +329,42 @@ fn paused_rebase_checkout_collision_remains_abortable() {
             .phase,
         RebaseRecoveryPhase::Aborted
     );
+}
+
+#[test]
+fn interrupted_original_recovery_ref_does_not_skip_collision_preflight() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let sequencer = Repository::open(&pause.sequencer_path).unwrap();
+    stage(&sequencer, "edited.txt", "replayed\n");
+    drop(sequencer);
+    let name = Path::new(&pause.sequencer_path).file_name().unwrap().to_str().unwrap();
+    let original_ref = format!("refs/ngg/rebase/{name}/original");
+    let result_ref = format!("refs/ngg/rebase/{name}/result");
+    let original = Oid::from_str(&fixture.plan.head_oid).unwrap();
+    fixture
+        .repository
+        .reference(&original_ref, original, false, "interrupted publication")
+        .unwrap();
+    assert!(fixture.repository.find_reference(&result_ref).is_err());
+    let collider = fixture.directory.path().join("edited.txt");
+    fs::write(&collider, "untracked\n").unwrap();
+    let snapshot = fixture.snapshot();
+
+    let error = git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+
+    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("edited.txt")));
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(fs::read_to_string(&collider).unwrap(), "untracked\n");
+    assert!(fixture.repository.find_reference(&result_ref).is_err());
+    let listing = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let RebaseRecoveryEntry::Available(recovery) = &listing.entries[0] else {
+        panic!("expected available recovery");
+    };
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Replay);
+    assert!(recovery.can_abort);
+    git_engine::abort_rebase(fixture.path(), pause).unwrap();
 }
 
 #[test]

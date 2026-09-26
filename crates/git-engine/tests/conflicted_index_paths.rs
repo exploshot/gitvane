@@ -1,9 +1,13 @@
 pub mod common;
 
+#[allow(dead_code)]
+#[path = "../src/conflicts/index_paths.rs"]
+mod index_paths;
+
 use std::path::Path;
 
 use common::{bare_remote::BareRemoteFixture, commit_all, write_file};
-use git2::{Oid, Repository};
+use git2::{Index, Oid, Repository};
 use shared_errors::Error;
 use shared_types::RevertRequest;
 
@@ -16,6 +20,15 @@ const USER_EMAIL_KEY: &str = "user.email";
 const USER_NAME: &str = "Conflict Path Tester";
 const USER_EMAIL: &str = "conflict-paths@example.test";
 const MAINLINE_PARENT: u32 = 1;
+const CONFLICT_OPERATION: &str = "test_conflicted_index_paths";
+
+#[test]
+fn empty_index_has_no_conflicted_paths() {
+    let index = Index::new().expect("new index");
+    let paths = index_paths::conflicted_index_paths(&index, CONFLICT_OPERATION)
+        .expect("collect empty index");
+    assert!(paths.is_empty());
+}
 
 fn commit_paths(repo: &Repository, content: &str, parent: Oid) -> Oid {
     let workdir = repo.workdir().expect("workdir");
@@ -47,6 +60,19 @@ fn revert_reports_each_conflicted_path_in_sorted_order() {
     let population = index.conflicts().expect("index conflicts").count();
     assert!(population > 0);
     assert_eq!(population, CONFLICT_PATHS.len());
+    let first_conflict = index
+        .conflicts()
+        .expect("index conflicts")
+        .next()
+        .expect("first conflict")
+        .expect("read first conflict");
+    let first_side =
+        index_paths::first_conflict_side_entry(&first_conflict).expect("first conflict has a side");
+    assert_eq!(first_side.path, CONFLICT_PATHS[0].as_bytes());
+    let collected = index_paths::conflicted_index_paths(&index, CONFLICT_OPERATION)
+        .expect("collect conflicted paths");
+    assert_eq!(collected.len(), population);
+    assert_eq!(collected.iter().map(String::as_str).collect::<Vec<_>>(), CONFLICT_PATHS);
 
     let path = repo.workdir().expect("workdir").to_str().expect("UTF-8 workdir");
     let request = RevertRequest {

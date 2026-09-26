@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -2086,4 +2086,195 @@ fn background_tty_group_does_not_claim_the_foreground() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert!(status.success());
+}
+
+const JOB_CONTROL_STAGE: &str = "GITVANE_TEST_JOB_CONTROL_STAGE";
+const JOB_CONTROL_ROOT: &str = "GITVANE_TEST_JOB_CONTROL_ROOT";
+const JOB_CONTROL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const JOB_CONTROL_SSH_SLEEP_SECONDS: u64 = 3;
+
+fn wait_for_file(path: &Path) {
+    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    while !path.exists() {
+        assert!(std::time::Instant::now() < deadline, "missing {}", path.display());
+        std::thread::sleep(JOB_CONTROL_POLL);
+    }
+}
+
+fn wait_for_stop(pid: i32) {
+    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    loop {
+        let mut status = 0;
+        let result = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED | libc::WNOHANG) };
+        assert!(result >= 0);
+        if result == pid {
+            assert!(libc::WIFSTOPPED(status), "worker exited before stopping: {status}");
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "worker did not stop");
+        std::thread::sleep(JOB_CONTROL_POLL);
+    }
+}
+
+fn job_control_worker(root: &Path, background_prompt: bool) {
+    let _environment = Environment::new(root);
+    let repo = repository(root);
+    let ready = root.join("ssh-ready");
+    let body = if background_prompt {
+        format!("#!/bin/sh\nprintf ready > '{}'\nprintf 'Passphrase: ' > /dev/tty\nread answer < /dev/tty\n[ \"$answer\" = fixture-passphrase ] || exit 2\nexit 1\n", ready.display())
+    } else {
+        format!(
+            "#!/bin/sh\nprintf ready > '{}'\nsleep {JOB_CONTROL_SSH_SLEEP_SECONDS}\nexit 1\n",
+            ready.display()
+        )
+    };
+    let ssh = script(&root.join("job-control-ssh"), &body);
+    std::env::set_var("GIT_SSH_COMMAND", ssh);
+    std::env::set_var("GIT_SSH_VARIANT", "ssh");
+    let result =
+        fetch_remote(repo.workdir().unwrap().to_str().unwrap(), &request(), &InteractiveCredential);
+    assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
+}
+
+fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let shell_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut worker = Command::new(std::env::current_exe().unwrap());
+    worker
+        .arg("--exact")
+        .arg(name)
+        .arg("--nocapture")
+        .env(JOB_CONTROL_STAGE, "worker")
+        .env(JOB_CONTROL_ROOT, root)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .process_group(0);
+    let mut worker = worker.spawn().unwrap();
+    let worker_group = worker.id() as i32;
+    if !background_prompt {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+    }
+    wait_for_file(&root.join("ssh-ready"));
+    if background_prompt {
+        wait_for_stop(worker_group);
+        assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+        assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
+        std::fs::write(root.join("send-passphrase"), "ready").unwrap();
+    } else {
+        let ssh_group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+        assert_ne!(ssh_group, worker_group);
+        assert_eq!(unsafe { libc::kill(-ssh_group, libc::SIGTSTP) }, 0);
+        wait_for_stop(worker_group);
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
+        assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
+        assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
+        wait_for_stop(worker_group);
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
+        assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
+        assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
+    }
+    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    loop {
+        if let Some(status) = worker.try_wait().unwrap() {
+            assert!(status.success(), "PTY worker failed: {status}");
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGKILL) }, 0);
+            worker.wait().unwrap();
+            panic!("PTY worker did not finish");
+        }
+        std::thread::sleep(JOB_CONTROL_POLL);
+    }
+    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, worker_group);
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
+}
+
+fn job_control_pty(name: &str, background_prompt: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("child");
+    std::fs::create_dir(&root).unwrap();
+    let mut master = -1;
+    let mut slave = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let output = unsafe { libc::dup(slave) };
+    let error = unsafe { libc::dup(slave) };
+    assert!(output >= 0 && error >= 0);
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .arg("--exact")
+        .arg(name)
+        .arg("--nocapture")
+        .env(JOB_CONTROL_STAGE, "shell")
+        .env(JOB_CONTROL_ROOT, &root)
+        .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
+        .stdout(unsafe { Stdio::from(File::from_raw_fd(output)) })
+        .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut shell = command.spawn().unwrap();
+    let mut terminal = unsafe { File::from_raw_fd(master) };
+    if background_prompt {
+        wait_for_file(&root.join("send-passphrase"));
+        terminal.write_all(b"fixture-passphrase\n").unwrap();
+    }
+    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    loop {
+        if let Some(status) = shell.try_wait().unwrap() {
+            assert!(status.success(), "PTY shell failed: {status}");
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            unsafe { libc::kill(-((shell.id()) as i32), libc::SIGKILL) };
+            shell.wait().unwrap();
+            panic!("PTY shell did not finish");
+        }
+        std::thread::sleep(JOB_CONTROL_POLL);
+    }
+}
+
+fn job_control_case(name: &str, background_prompt: bool) {
+    match std::env::var(JOB_CONTROL_STAGE).as_deref() {
+        Ok("worker") => {
+            let root = PathBuf::from(std::env::var(JOB_CONTROL_ROOT).unwrap());
+            job_control_worker(&root, background_prompt);
+        }
+        Ok("shell") => {
+            let root = PathBuf::from(std::env::var(JOB_CONTROL_ROOT).unwrap());
+            job_control_shell(&root, name, background_prompt);
+        }
+        _ => job_control_pty(name, background_prompt),
+    }
+}
+
+#[test]
+fn suspended_ssh_resumed_in_background_keeps_the_shell_foreground() {
+    job_control_case("suspended_ssh_resumed_in_background_keeps_the_shell_foreground", false);
+}
+
+#[test]
+fn background_passphrase_prompt_stops_until_foregrounded() {
+    job_control_case("background_passphrase_prompt_stops_until_foregrounded", true);
 }

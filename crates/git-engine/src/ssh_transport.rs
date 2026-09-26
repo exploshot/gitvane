@@ -1007,7 +1007,7 @@ fn run(
         }
         _ => transport_failed(),
     })?;
-    let foreground = if interactive {
+    let mut foreground = if interactive {
         match TerminalForeground::new(&mut child) {
             Ok(foreground) => foreground,
             Err(error) => {
@@ -1018,7 +1018,7 @@ fn run(
     } else {
         None
     };
-    let result = drive(&mut child, cancelled, checkpoint, interactive, foreground.as_ref(), gate);
+    let result = drive(&mut child, cancelled, checkpoint, interactive, &mut foreground, gate);
     let cleanup = if result.as_ref().is_ok_and(|output| output.status.success()) {
         child.wait().map(|_| ()).map_err(|_| transport_failed())
     } else {
@@ -1180,9 +1180,7 @@ impl TerminalForeground {
 
     fn suspend_child(&self, child: &Child) -> Result<(), Error> {
         self.restore()?;
-        if unsafe { libc::kill(0, libc::SIGTSTP) } == -1 {
-            return Err(transport_failed());
-        }
+        suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
         set_terminal_group(&self.terminal, group)?;
         match kill_process_group(child_pid(child)?, Signal::CONT) {
@@ -1190,6 +1188,26 @@ impl TerminalForeground {
             Err(_) => Err(transport_failed()),
         }
     }
+}
+
+fn suspend_until_foreground(terminal: &File) -> Result<(), Error> {
+    loop {
+        if unsafe { libc::kill(0, libc::SIGTSTP) } == -1 {
+            return Err(transport_failed());
+        }
+        let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+        if group == -1 {
+            return Err(transport_failed());
+        }
+        if group == unsafe { libc::getpgrp() } {
+            return Ok(());
+        }
+    }
+}
+
+fn suspend_background_job() -> Result<(), Error> {
+    let terminal = File::open(CONTROLLING_TERMINAL).map_err(|_| transport_failed())?;
+    suspend_until_foreground(&terminal)
 }
 
 fn set_terminal_group(terminal: &File, group: libc::pid_t) -> Result<(), Error> {
@@ -1241,7 +1259,7 @@ fn drive(
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     interactive: bool,
-    foreground: Option<&TerminalForeground>,
+    foreground: &mut Option<TerminalForeground>,
     gate: Option<&HookGate>,
 ) -> Result<Output, Error> {
     let mut stdout = child.stdout.take().ok_or_else(transport_failed)?;
@@ -1265,10 +1283,18 @@ fn drive(
             return Ok(Output { status, stdout: out, stderr: err });
         }
         if child_stopped(child)? {
-            if let Some(foreground) = foreground {
+            if let Some(foreground) = foreground.as_ref() {
                 foreground.suspend_child(child)?;
                 last_progress = Instant::now();
                 continue;
+            }
+            if interactive {
+                suspend_background_job()?;
+                *foreground = TerminalForeground::new(child)?;
+                if foreground.is_some() {
+                    last_progress = Instant::now();
+                    continue;
+                }
             }
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
         }

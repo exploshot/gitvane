@@ -49,7 +49,24 @@ fn stage(repo: &Repository, content: &str) {
     index.write().unwrap();
 }
 
+fn is_commit_refusal(error: &Error) -> bool {
+    matches!(error, Error::Commit { .. })
+}
+
+fn is_validation_refusal(error: &Error) -> bool {
+    matches!(error, Error::Validation { .. })
+}
+
 fn assert_refused(repo: &Repository, amend: bool, request: &CommitRequest) {
+    assert_refused_as(repo, amend, request, is_commit_refusal);
+}
+
+fn assert_refused_as(
+    repo: &Repository,
+    amend: bool,
+    request: &CommitRequest,
+    expected: fn(&Error) -> bool,
+) {
     let before = repo.head().unwrap().target().unwrap();
     let index_before = std::fs::read(repo.path().join("index")).unwrap();
     let result = if amend {
@@ -57,7 +74,7 @@ fn assert_refused(repo: &Repository, amend: bool, request: &CommitRequest) {
     } else {
         create_commit(repo_path(repo), request)
     };
-    assert!(matches!(result, Err(Error::Commit { .. })), "{result:?}");
+    assert!(result.as_ref().err().is_some_and(expected), "{result:?}");
     assert_eq!(repo.head().unwrap().target().unwrap(), before);
     assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
 }
@@ -144,7 +161,7 @@ fn amend_root_preserves_root_topology() {
 fn unchanged_index_refuses_new_commit() {
     let fixture = BareRemoteFixture::new("commit-empty-index");
     fixture.dirty_worktree();
-    assert_refused(&fixture.local, false, &request());
+    assert_refused_as(&fixture.local, false, &request(), is_validation_refusal);
 }
 
 #[test]

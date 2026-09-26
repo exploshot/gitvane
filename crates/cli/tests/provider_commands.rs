@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, json_in};
-use gitvane_cli::{commands::Command, Cli};
+use gitvane_cli::{
+    commands::{review::ReviewCommand, Command},
+    Cli,
+};
 
 #[test]
 fn provider_command_tree_parses_all_requested_paths() {
@@ -15,6 +18,10 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "review", "draft"],
         &["gv", "review", "submit"],
         &["gv", "branch", "hygiene"],
+        &["gv", "review", "create"],
+        &["gv", "review", "list"],
+        &["gv", "review", "show"],
+        &["gv", "review", "comment"],
     ];
     let tree = Cli::command();
     let mut requested = BTreeSet::new();
@@ -43,6 +50,26 @@ fn provider_command_tree_parses_all_requested_paths() {
     assert!(matches!(
         Cli::try_parse_from(examples[5].iter().copied()).unwrap().command,
         Command::Branch { .. }
+    ));
+    assert!(Cli::try_parse_from(examples[6].iter().copied()).is_err());
+    assert!(matches!(
+        Cli::try_parse_from(examples[7].iter().copied()).unwrap().command,
+        Command::Review { command: ReviewCommand::List }
+    ));
+    assert!(Cli::try_parse_from(examples[8].iter().copied()).is_err());
+    assert!(Cli::try_parse_from(examples[9].iter().copied()).is_err());
+    assert!(matches!(
+        Cli::try_parse_from([
+            "gv", "review", "create", "local-1", "--title", "T", "--base", "main", "--head",
+            "topic"
+        ])
+        .unwrap()
+        .command,
+        Command::Review { command: ReviewCommand::Create { .. } }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["gv", "review", "show", "local-1"]).unwrap().command,
+        Command::Review { command: ReviewCommand::Show { .. } }
     ));
     assert!(Cli::try_parse_from(["gv", "pr", "list", "--connection-id", "github"]).is_err());
     assert!(Cli::try_parse_from(["gv", "review", "draft", "--payload", "{}"]).is_ok());

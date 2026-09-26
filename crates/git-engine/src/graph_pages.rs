@@ -420,7 +420,7 @@ fn log_commit_order(
         return Ok(Vec::new());
     }
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
+    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
     command.arg("log").arg("--format=%H").arg(format!("--max-count={}", MAX_NODES + 1));
     if graph {
         command.arg("--topo-order");
@@ -479,7 +479,7 @@ pub fn render_stock_log(
     }
     let repo = open_repository(repo_path)?;
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, &repo)?;
+    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, &repo)?;
     command.arg("log").arg("--no-decorate").arg(format!("--max-count={limit}"));
     if skip != 0 {
         command.arg(format!("--skip={skip}"));

@@ -32,7 +32,7 @@ pub(crate) fn scrub_repository_location(
     Ok(())
 }
 
-pub(crate) fn scrub_repository_location_for_read(
+pub(crate) fn scrub_repository_location_with_optional_worktree(
     command: &mut Command,
     repository: &Repository,
 ) -> Result<(), Error> {

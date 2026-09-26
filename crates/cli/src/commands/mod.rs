@@ -73,6 +73,7 @@ const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
 const PUSH_ABOUT: &str = "Push a branch to a remote, or delete one there";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
+const OID_VALUE: &str = "OID";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
@@ -262,7 +263,7 @@ pub enum Command {
         set_upstream: bool,
         #[arg(help = "Delete the branch on the remote", long)]
         delete: bool,
-        #[arg(help = "Require this remote branch tip before pushing", long, value_parser = crate::parse_text)]
+        #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
         #[command(flatten)]
         token: transport::TokenArgs,

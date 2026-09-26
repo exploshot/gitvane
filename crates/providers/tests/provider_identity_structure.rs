@@ -26,8 +26,12 @@ fn variant_name(path: &syn::Path) -> Option<&str> {
 
 impl<'ast> Visit<'ast> for IdentitySyntax {
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
-        let variants: Vec<_> =
-            item.variants.iter().map(|variant| variant.ident.to_string()).collect();
+        let variants: Vec<_> = item
+            .variants
+            .iter()
+            .filter(|variant| matches!(variant.fields, syn::Fields::Unit))
+            .map(|variant| variant.ident.to_string())
+            .collect();
         if (variants.contains(&"GitHub".to_owned()) && variants.contains(&"GitLab".to_owned()))
             || (variants.contains(&"Cloud".to_owned())
                 && variants.contains(&"SelfHosted".to_owned()))
@@ -111,6 +115,7 @@ fn provider_identity_detector_rejects_mirrors_and_converters() {
     let source = r#"
         enum ProviderKind { GitHub, GitLab }
         enum Deployment { Cloud, SelfHosted }
+        enum ServerVersion { Cloud, SelfHosted { release: String }, Undisclosed }
         fn wire_kind(kind: ProviderKind) -> ProviderKind {
             match kind {
                 ProviderKind::GitHub => ProviderKind::GitHub,

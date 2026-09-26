@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,9 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 REPO_ROOT = SCRIPT.parents[2]
 INVALID_FUTURE_MTIME_OFFSET_NS = 24 * 60 * 60 * 1_000_000_000
+PROCESS_START_TIMEOUT_SECONDS = 10
+SILENCE_SAMPLE_SECONDS = 0.5
+PIPE_READ_BYTES = 4096
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
@@ -62,6 +67,14 @@ else:
     artifact.parent.mkdir(parents=True, exist_ok=True)
     if not artifact.exists():
         artifact.write_text((root / 'crates' / 'shared-types' / 'lib.rs').read_text())
+    if '--message-format=json-render-diagnostics' in args:
+        for name in json.loads(os.environ.get('FAKE_ARTIFACTS', '[]')):
+            print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': name}}), flush=True)
+    if args[0] == 'test' and '--no-run' not in args and os.environ.get('HANG_TEST'):
+        print('fake test started', file=sys.stderr, flush=True)
+        (root / 'test-started').touch()
+        import time
+        time.sleep(30)
     if os.environ.get('FAIL_BUILD'):
         sys.exit(3)
 '''
@@ -103,6 +116,57 @@ class CargoSnapshotTests(unittest.TestCase):
                                 env=dict(self.env, **environment), capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return self.calls()
+
+    def test_build_reports_each_compiler_artifact_before_warm_build(self):
+        expected = ['first', 'second', 'third']
+        result = subprocess.run([sys.executable, str(SCRIPT), 'build', '--workspace'],
+                                cwd=self.root, env=dict(self.env, FAKE_ARTIFACTS=json.dumps(expected)),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        progress = [line for line in result.stderr.splitlines()
+                    if line.startswith('cargo snapshot: artifact ')]
+        self.assertEqual(progress, [f'cargo snapshot: artifact {name}' for name in expected])
+        builds = [call for call in self.calls() if call[0] == 'build']
+        self.assertEqual(builds, [
+            ['build', '--workspace', '--message-format=json-render-diagnostics'],
+            ['build', '--workspace'],
+        ])
+
+    def test_running_test_emits_no_progress_after_artifact_pass(self):
+        expected = ['test_one', 'test_two']
+        process = subprocess.Popen(
+            [sys.executable, str(SCRIPT), 'test', '--workspace', '--', '--skip', 'root-only'],
+            cwd=self.root, env=dict(self.env, FAKE_ARTIFACTS=json.dumps(expected), HANG_TEST='1'),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        observed = b''
+        try:
+            deadline = time.monotonic() + PROCESS_START_TIMEOUT_SECONDS
+            while b'fake test started\n' not in observed and time.monotonic() < deadline:
+                ready, _, _ = select.select([process.stderr], [], [], 0.1)
+                if ready:
+                    observed += os.read(process.stderr.fileno(), PIPE_READ_BYTES)
+                elif process.poll() is not None:
+                    break
+            self.assertTrue((self.root / 'test-started').exists())
+            self.assertIn(b'fake test started\n', observed)
+            ready, _, _ = select.select([process.stderr], [], [], SILENCE_SAMPLE_SECONDS)
+            self.assertFalse(ready, 'Snapshot produced progress while the test process was silent')
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual(stdout, b'')
+        progress = [line for line in (observed + stderr).decode().splitlines()
+                    if line.startswith('cargo snapshot: artifact ')]
+        self.assertEqual(progress, [f'cargo snapshot: artifact {name}' for name in expected])
+        tests = [call for call in self.calls() if call[0] == 'test']
+        self.assertEqual(tests, [
+            ['test', '--workspace', '--no-run', '--message-format=json-render-diagnostics'],
+            ['test', '--workspace', '--', '--skip', 'root-only'],
+        ])
 
     def calls(self):
         calls = [json.loads(line) for line in (self.root / 'calls.jsonl').read_text().splitlines()]

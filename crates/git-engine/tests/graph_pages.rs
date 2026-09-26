@@ -67,6 +67,7 @@ const BOUNDED_FILTERED_PAGE_LIMIT: u32 = 8;
 const MAX_BOUNDED_FILTERED_RECORDS: usize = BOUNDED_FILTERED_CHAIN_LENGTH / 3;
 const CONVERGED_FILTERED_PARENTS: usize = 64;
 const CONVERGED_FILTERED_CHAIN: usize = 256;
+const UNMATCHED_SHARED_ROOTS: usize = 12;
 const DELAYED_GRAPH_BRANCH_LENGTH: usize = 512;
 const MAX_DELAYED_GRAPH_PARENT_RECORDS: usize = 64;
 const EQUAL_DATE_MERGES: usize = 9;
@@ -4557,6 +4558,86 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     let merged = source.split("fn first_matching_merged_parents(").nth(1).unwrap();
     let merged = merged.split("fn exact_graph_parent(").next().unwrap();
     assert!(!merged.contains("Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "ambiguous_unmatched_chain_worker", "--nocapture"])
+        .env("GV_UNMATCHED_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_unmatched_chain_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_UNMATCHED_CHAIN_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "unmatched base", BOB);
+    let mut chain_tip = base;
+    for index in 0..CONVERGED_FILTERED_CHAIN {
+        chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
+    }
+    let mut tips = Vec::new();
+    for index in 0..UNMATCHED_SHARED_ROOTS {
+        let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
+        let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
+        let merge = fixture.commit_as(3, &[left, right, chain_tip], &format!("merge {index}"), BOB);
+        tips.push(fixture.commit_as(4, &[merge], &format!("tip {index}"), ALICE));
+    }
+    assert_eq!(tips.len(), UNMATCHED_SHARED_ROOTS);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        UNMATCHED_SHARED_ROOTS as u32,
+    );
+    assert_eq!(page.nodes.len(), UNMATCHED_SHARED_ROOTS);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("exact-queries");
+    let script = format!(
+        "#!/bin/sh\ninput=$(cat)\ncase \" $* \" in\n  *\" --max-count=1 \"*)\n    case \"$input\" in\n      *\"^{chain_tip}\"*) printf '1\\n' >> \"$GV_COUNT_FILE\" ;;\n      *) exit 86 ;;\n    esac ;;\nesac\nprintf '%s\\n' \"$input\" | \"$GV_REAL_GIT\" \"$@\"\n"
+    );
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let rendered =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    assert!(!rendered.is_empty());
+    let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
+    assert_eq!(queries, UNMATCHED_SHARED_ROOTS);
 }
 
 #[test]

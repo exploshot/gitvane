@@ -58,6 +58,18 @@ describe('history purge wizard state', () => {
     expect(store.step).toBe('result')
   })
 
+  it('previews a secret replacement without a path', async () => {
+    commands.purgeHistory.mockResolvedValue({ status: 'ok', data: PREVIEW })
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.secretsText = 'token=secret'
+    expect(store.validInput).toBe(true)
+    expect(await store.preview()).toBe(true)
+    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({
+      paths: [], replaceText: [{ kind: 'literal', bytes: Array.from(new TextEncoder().encode('token=secret')) }], dryRun: true,
+    }), expect.anything())
+  })
+
   it('refuses a stale preview after paths change', async () => {
     commands.purgeHistory.mockResolvedValue({ status: 'ok', data: PREVIEW })
     const store = useHistoryPurgeStore()

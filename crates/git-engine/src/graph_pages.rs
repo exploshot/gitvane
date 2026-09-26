@@ -1503,6 +1503,10 @@ fn read_matching_graph_parents(
             records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
         let mut cutoffs = Vec::new();
         for parent in parents {
+            if resolved.get(parent) == Some(&None) {
+                cutoffs.push(*parent);
+                continue;
+            }
             let Some(Some(candidate)) = unique_matches.get(parent) else {
                 continue;
             };

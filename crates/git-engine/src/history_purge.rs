@@ -703,8 +703,11 @@ impl Rewrite<'_> {
         let tree = self.tree(commit.tree_id(), b"")?;
         let mut parents = Vec::new();
         for original in commit.parent_ids() {
-            if let Some(mapped) = self.commit(original)? {
-                parents.push(mapped);
+            let mapped = self.commits.get(&original).ok_or_else(|| {
+                refused(format!("parent {original} is absent from the rewrite walk"))
+            })?;
+            if let Some(mapped) = mapped {
+                parents.push(*mapped);
             }
         }
         let original_parents: Vec<Oid> = commit.parent_ids().collect();

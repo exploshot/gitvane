@@ -12,7 +12,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
-use terminal_resume::{handoff_process_group, resume_process_group, ChildResume};
+use terminal_resume::{
+    handoff_process_group, resume_process_group, resume_terminal_stops, terminal_stops, ChildResume,
+};
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
@@ -140,6 +142,41 @@ fn handoff_window_session(root: &Path) {
     assert_eq!(stopped, Some(libc::SIGTSTP));
 }
 
+fn post_snapshot_stop_session(root: &Path) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let original_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut command = child_command("idle", root);
+    command.process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for_file(&root.join("idle"));
+    let pid = Pid::from_raw(child.id() as i32).unwrap();
+    let stops = terminal_stops(pid).unwrap();
+    #[cfg(target_os = "macos")]
+    assert!(stops.is_empty());
+    #[cfg(not(target_os = "macos"))]
+    assert!(!stops);
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), child.id() as i32) }, 0);
+    assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGTSTP) }, 0);
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = waitid(WaitId::Pid(pid), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTSTP) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "child did not stop after snapshot");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    resume_terminal_stops(pid, stops).unwrap();
+    let stopped =
+        waitid(WaitId::Pid(pid), options).unwrap().and_then(|status| status.stopping_signal());
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
+    assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
+    child.wait().unwrap();
+    assert_eq!(stopped, Some(libc::SIGTSTP));
+}
+
 fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) {
     let mut master = -1;
     let mut slave = -1;
@@ -211,6 +248,10 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
             handoff_window_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
+        Ok("post-snapshot-stop") => {
+            post_snapshot_stop_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
         Ok("idle") => {
             unsafe { libc::signal(libc::SIGTSTP, libc::SIG_DFL) };
             let root = PathBuf::from(std::env::var(ROOT_ENV).unwrap());
@@ -237,6 +278,12 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
 fn ctrl_z_during_foreground_handoff_stays_stopped() {
     let temp = tempfile::tempdir().unwrap();
     run_pty_session(temp.path(), "handoff-window", "idle", None);
+}
+
+#[test]
+fn ctrl_z_after_stop_snapshot_stays_stopped() {
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "post-snapshot-stop", "idle", None);
 }
 
 #[cfg(target_os = "macos")]

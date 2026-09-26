@@ -17,7 +17,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function largeHunk(): DiffHunk {
-  return { ...mixedHunk, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
+  return { ...mixedHunk, oldLines: 20_000, newLines: 20_000, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
 }
 
 function withoutVueScope(element: Element): string {

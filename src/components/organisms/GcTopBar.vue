@@ -44,7 +44,7 @@ function reopenCloneOnRemoteTab(): void {
     <GcGlobalSearch class="hidden lg:flex" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
     <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-36 divide-x divide-bd overflow-hidden rounded-gc-9 border border-bd">
-      <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0" :disabled="opening" @click="openRepository">
+      <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0" :disabled="opening" @click="() => openRepository()">
         <GcIcon name="folder" size="control" />
         {{ SHELL_COPY.open }}
       </GcButton>

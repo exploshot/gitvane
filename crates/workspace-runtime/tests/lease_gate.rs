@@ -314,7 +314,9 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
     assert!(refused.into_iter().all(|error| matches!(error, Error::RepositoryNotInSession { .. })));
     assert!(matches!(
         guard.execute_with_publication(&mut |checkpoint| checkpoint()),
-        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
+        Err(Error::LeaseSettlement { primary, cleanup, .. })
+            if matches!(primary.as_ref(), Error::RepositoryNotInSession { path: Some(refused) } if refused == &path)
+                && matches!(cleanup.as_ref(), Error::RepositoryNotInSession { path: Some(refused) } if refused == &path)
     ));
     let worktree = gate.register(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
@@ -399,7 +401,9 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     assert!(matches!(
         revoked.execute_with_publication(&mut |checkpoint| checkpoint()),
-        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
+        Err(Error::LeaseSettlement { primary, cleanup, .. })
+            if matches!(primary.as_ref(), Error::RepositoryNotInSession { path: Some(refused) } if refused == &path)
+                && matches!(cleanup.as_ref(), Error::RepositoryNotInSession { path: Some(refused) } if refused == &path)
     ));
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
     let current =

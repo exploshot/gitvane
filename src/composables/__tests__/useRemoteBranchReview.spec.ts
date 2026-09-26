@@ -55,6 +55,7 @@ describe('useRemoteBranchReview', () => {
   it('uses the shared copy for a selection that is not a remote branch', async () => {
     const state = fixture()
     state.selected.value = { ...branch(), kind: 'localBranch' }
+    await settle()
     await state.consumer.open()
     expect(state.consumer.unavailable.value).toBe(REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY.invalidRemoteReference)
     state.scope.stop()

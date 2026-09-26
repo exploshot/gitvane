@@ -13,6 +13,7 @@ import { rustEnumVariants } from '@/tests/support/rustSource'
 const ROOT = process.cwd()
 const REMOTE_CONNECT_RS = 'crates/shared-types/src/remote_connect.rs'
 const REMOTE_PROTOCOL_RS = 'crates/shared-types/src/remote_protocol.rs'
+const REMOTE_PATH_RS = 'crates/shared-types/src/remote_path.rs'
 const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8')
 
 function rustIntegerConst(source: string, name: string): number {
@@ -35,7 +36,8 @@ describe('NGG-244 remote-connect wire contract drift guard', () => {
     expect(rustIntegerConst(connect, 'REMOTE_CONNECT_SCHEMA_VERSION')).toBe(REMOTE_CONNECT_SCHEMA_VERSION)
     expect(rustIntegerConst(connect, 'HOST_BYTES')).toBe(REMOTE_CONNECT_LIMITS.hostBytes)
     expect(rustIntegerConst(connect, 'USER_BYTES')).toBe(REMOTE_CONNECT_LIMITS.userBytes)
-    expect(rustIntegerConst(connect, 'PATH_BYTES')).toBe(REMOTE_CONNECT_LIMITS.pathBytes)
+    expect(connect).toMatch(/const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;/)
+    expect(rustIntegerConst(read(REMOTE_PATH_RS), 'MAX_SSH_ABSOLUTE_PATH_BYTES')).toBe(REMOTE_CONNECT_LIMITS.pathBytes)
     expect(rustIntegerConst(connect, 'MAX_REMOTE_CONNECT_BYTES')).toBe(REMOTE_CONNECT_LIMITS.payloadBytes)
     expect(rustIntegerConst(protocol, 'MAX_DETAIL_CHARACTERS')).toBe(REMOTE_CONNECT_LIMITS.labelCharacters)
   })

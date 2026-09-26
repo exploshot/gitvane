@@ -7,7 +7,8 @@ CI_SOURCE = ROOT / 'ci/src/index.ts'
 SHIM_TOKEN = 'tools/shims'
 PATH_VARIABLE_NAME = 'PATH'
 ENV_VARIABLE_CALL_FLOOR = 10
-HOOK_SOURCE_DECLARATION = re.compile(r"const HOOK_SOURCE = \[.*?\]")
+SHIM_SOURCE_DECLARATIONS = re.compile(
+    r"const (?:HOOK_SOURCE = \[.*?\]|SHIM_TESTS = '[^']*')")
 ENV_VARIABLE_CALL = re.compile(r"withEnvVariable\(\s*'([^']*)'")
 
 
@@ -24,12 +25,13 @@ class GateContainerPathExcludesShimsTests(unittest.TestCase):
         self.assertNotIn(PATH_VARIABLE_NAME, names)
 
     def test_the_shim_directory_is_named_only_inside_the_hook_source_mount(self):
-        declaration = HOOK_SOURCE_DECLARATION.search(self.text)
-        self.assertIsNotNone(declaration)
+        declarations = list(SHIM_SOURCE_DECLARATIONS.finditer(self.text))
+        self.assertEqual(len(declarations), 2)
         occurrences = [m.start() for m in re.finditer(re.escape(SHIM_TOKEN), self.text)]
-        self.assertGreaterEqual(len(occurrences), 1)
+        self.assertEqual(len(occurrences), len(declarations))
         for index in occurrences:
-            self.assertTrue(declaration.start() <= index < declaration.end())
+            self.assertTrue(any(match.start() <= index < match.end()
+                                for match in declarations))
 
 
 if __name__ == '__main__':

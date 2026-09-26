@@ -44,7 +44,7 @@ describe('virtual remote navigation', () => {
     expect(alert.attributes('role')).toBe('alert')
     expect(alert.text()).toContain('remote config failed')
     expect(wrapper.get('[data-ui="explorer-remote-group"]').text()).toContain(EXPLORER_COPY.providerUnknown)
-    expect(wrapper.get('[data-ui="explorer-ref"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="explorer-ref"]').exists()).toBe(true)
     await wrapper.get('[data-ui="explorer-remotes-retry"]').trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
     await wrapper.setProps({ error: null })

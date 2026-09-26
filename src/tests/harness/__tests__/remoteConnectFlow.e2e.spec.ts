@@ -163,13 +163,17 @@ describe('remote connect flow, driven through the real App shell', () => {
 
     const pills = wrapper.findAll(HEALTH_PILL_SELECTOR)
     expect(pills).toHaveLength(1)
-    expect(pills[0]!.text()).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
+    expect(pills[0]!.attributes('aria-label')).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
 
     let resolveGraph!: (value: Awaited<ReturnType<typeof commands.getCommitGraph>>) => void
     vi.mocked(commands.getCommitGraph).mockImplementationOnce(() => new Promise(resolve => { resolveGraph = resolve }))
 
     const resting = await expectTransientStatusSettles({
-      read: () => wrapper.get(HEALTH_PILL_SELECTOR).text(),
+      read: () => {
+        const label = wrapper.get(HEALTH_PILL_SELECTOR).attributes('aria-label')
+        if (label === undefined) throw new Error('Workspace tab health label is missing')
+        return label
+      },
       transient: REMOTE_CONNECTION_PRESENTATION_COPY.syncing,
       trigger: () => { windowEvents.dispatch(REMOTE_EVENT_NAME, invalidatedEvent()) },
       settle: () => { resolveGraph({ status: 'ok', data: graphData(fixtureData.COMMITS) }) },

@@ -198,7 +198,7 @@ function showSeparatorBefore(index: number): boolean {
       :aria-label="WORKSPACE_TAB_COPY.newTabLabel"
       :disabled="opening"
       class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
-      @click="openRepository"
+      @click="() => openRepository()"
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
     </button>

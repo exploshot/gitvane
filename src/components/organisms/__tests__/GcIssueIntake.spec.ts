@@ -62,7 +62,7 @@ it('settles loading when a repository switch removes the issue mapping', async (
   let finish!: (value: unknown) => void
   ipc.listAssignedIssueTrackerIssues.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const wrapper = mount(GcIssueIntake)
-  expect(wrapper.vm.$.setupState.loading).toBe(true)
+  expect(wrapper.get('[role="status"]').text()).toBe(copy.loading)
 
   const tracker = useIssueTrackerStore()
   tracker.repoPath = '/two'
@@ -70,10 +70,10 @@ it('settles loading when a repository switch removes the issue mapping', async (
   await flushPromises()
 
   expect(wrapper.text()).toContain(copy.missingMapping)
-  expect(wrapper.vm.$.setupState.loading).toBe(false)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   finish({ status: 'ok', data: { kind: 'fresh', issues: [issue], nextOffset: null, fetchedAtMillis: 1 } })
   await flushPromises()
-  expect(wrapper.vm.$.setupState.loading).toBe(false)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   expect(wrapper.findAll('li')).toHaveLength(0)
 })
 

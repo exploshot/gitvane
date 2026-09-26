@@ -216,7 +216,7 @@ onScopeDispose(() => { generation += 1 })
         <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.stageAll }}</button>
         <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.unstageAll }}</button>
       </div>
-      <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files">
+      <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list>
         <GcContextMenu v-for="row in group.rows" :key="row.path" :actions="fileActions(group.comparison, row.path)" @select="chooseFileAction($event, row.path, group.comparison)">
           <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
             <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />

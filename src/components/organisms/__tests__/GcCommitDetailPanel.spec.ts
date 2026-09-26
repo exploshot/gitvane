@@ -180,6 +180,9 @@ describe('GcCommitDetailPanel', () => {
   })
 
   it('reprioritizes history statistics when its outer inspector scrolls', async () => {
+    const visibleFileIndex = 100
+    const rowHeight = 20
+    const viewportHeight = 80
     const frames: FrameRequestCallback[] = []
     vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => { frames.push(callback); return frames.length })
     vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {})
@@ -205,12 +208,14 @@ describe('GcCommitDetailPanel', () => {
     expect(commands.getDiffFileStats).toHaveBeenCalledTimes(2)
     expect(pending).toHaveLength(2)
     const scroll = wrapper.get<HTMLElement>('[data-inspector-scroll]')
-    vi.spyOn(scroll.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 80))
+    vi.spyOn(scroll.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, viewportHeight))
+    const list = wrapper.get<HTMLElement>('[data-diff-stats-list]')
+    vi.spyOn(list.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, viewportHeight))
     const rows = wrapper.findAll<HTMLElement>('[data-commit-file-path]')
     expect(rows).toHaveLength(entries.length)
-    rows.forEach(row => {
-      const top = row.attributes('data-commit-file-path') === 'file-100.txt' ? 10 : 200
-      vi.spyOn(row.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 200, 20))
+    rows.forEach((row, index) => {
+      const top = (index - visibleFileIndex) * rowHeight
+      vi.spyOn(row.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 200, rowHeight))
     })
     await scroll.trigger('scroll')
     expect(frames.length).toBeGreaterThan(0)
@@ -218,7 +223,7 @@ describe('GcCommitDetailPanel', () => {
     pending.forEach(resolve => resolve())
     await flushPromises()
     expect(commands.getDiffFileStats.mock.calls.length).toBeGreaterThan(2)
-    expect(commands.getDiffFileStats.mock.calls[2]![2][0]).toBe('file-100.txt')
+    expect(commands.getDiffFileStats.mock.calls[2]![2][0]).toBe(`file-${visibleFileIndex}.txt`)
   })
 
   it('previews the file the reader selects', async () => {

@@ -72,7 +72,7 @@ fn retained_blockers_survive_wire_roundtrip_with_bounded_validated_lists() {
 }
 #[test]
 fn occupied_failure_is_typed_and_cannot_be_mislabeled_as_unknown_outcome() {
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 11);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 12);
     let data = json!({"worktree":"/repo/worktree","owner":"agent","taskId":"run-243"});
     let value = json!({"code":-32003,"message":"Worktree occupied","data":data});
     let failure: RpcFailure = serde_json::from_value(value.clone()).unwrap();
@@ -142,7 +142,7 @@ fn version_three_handshakes_are_refused_in_both_directions() {
 #[test]
 fn previous_protocol_version_is_rejected_at_handshake() {
     use shared_types::remote_codec::*;
-    const PREVIOUS_VERSION: u16 = 10;
+    const PREVIOUS_VERSION: u16 = 11;
     let (mut hello, mut welcome) = handshake();
     assert_eq!(REMOTE_PROTOCOL_VERSION, PREVIOUS_VERSION + 1);
     hello.protocol_version = PREVIOUS_VERSION;
@@ -230,6 +230,7 @@ fn outbound_codec_rejects_invalid_failure_pairings_and_occupied_text() {
                 code,
                 message: ProtocolText::try_from("test".to_owned()).unwrap(),
                 data,
+                git_exit: None,
             },
         });
         assert!(binding.encode_response(&response, &request).is_err());

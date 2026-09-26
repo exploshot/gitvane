@@ -153,7 +153,7 @@ fn transport_crosses_version_seven_framing_with_bound_grant_and_response() {
         RemoteIncarnationId, RemoteSessionId, RequestId, RpcRequest, RpcResponse, RpcSuccess,
         ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
     };
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 11);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 12);
     let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
     let hello = ClientHello {
         protocol_version: REMOTE_PROTOCOL_VERSION,

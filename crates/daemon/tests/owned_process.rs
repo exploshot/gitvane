@@ -4,7 +4,7 @@ use providers_remote::{AuthSecret, ClientWorkerOutput, RemoteClient, TransportLi
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcFailure, RpcFailureCode,
-    RpcResponse, REMOTE_PROTOCOL_VERSION,
+    RpcResponse, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
 };
 use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerOutcome, WorkerOutputFrame,
@@ -26,6 +26,13 @@ const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
+const MISSING_TAG: &str = "missing-tag";
+const MISSING_TAG_EXIT_CODE: i32 = 128;
+const FLOODED_TAG: &str = "flooded-tag";
+const FLOODED_HOOK_EXIT_CODE: u8 = 128;
+const FLOODED_HOOK_EXTRA_BYTES: usize = 1;
+const GIT_EXIT_TEST_CAP_BYTES: usize = 64 * 1024;
+const UTF8_BOUNDARY_PREFIX_BYTES: usize = GIT_EXIT_TEST_CAP_BYTES - 1;
 const NONCE: &str = "owned-process-nonce-1234567";
 const FOREIGN_NONCE: &str = "owned-process-nonce-foreign";
 const MAIN_LABEL: &str = "Owned repository";
@@ -280,6 +287,86 @@ async fn owned_daemon_authenticates_reads_then_owner_eof_removes_only_runtime() 
     assert!(!fixture.runtime.exists());
     fixture.preserved_artifact();
     drop(client);
+}
+
+#[tokio::test]
+async fn missing_tag_delete_preserves_git_exit_and_stderr_through_daemon() {
+    let fixture = Fixture::new();
+    let repository = fixture.root.join("repository");
+    let stock = Command::new("git")
+        .args(["tag", "-d", MISSING_TAG])
+        .current_dir(&repository)
+        .env_clear()
+        .env("HOME", &fixture.root)
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(MISSING_TAG_EXIT_CODE));
+    assert!(!stock.stderr.is_empty());
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    let grant = client.repository_grants().repositories.first().unwrap().grant_id.clone();
+    let result = call(
+        &client,
+        &grant,
+        RepositoryOperation::Mutation(MutationOperation::DeleteTag {
+            name: MISSING_TAG.to_owned(),
+        }),
+    )
+    .await;
+    let error = failure(result);
+    assert_eq!(error.code, RpcFailureCode::GitExit);
+    let git_exit = error.git_exit.unwrap();
+    assert_eq!(i32::from(git_exit.exit_code), MISSING_TAG_EXIT_CODE);
+    assert_eq!(git_exit.stdout.as_bytes(), stock.stdout);
+    assert_eq!(git_exit.stderr.as_bytes(), stock.stderr);
+    assert!(!git_exit.stdout_truncated);
+    assert!(!git_exit.stderr_truncated);
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[tokio::test]
+async fn flooded_hook_stderr_preserves_git_exit_through_daemon() {
+    let fixture = Fixture::new();
+    let repository = git2::Repository::open(fixture.root.join("repository")).unwrap();
+    let commit = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.tag_lightweight(FLOODED_TAG, commit.as_object(), false).unwrap();
+    let hook = repository.path().join("hooks/reference-transaction");
+    let flood_bytes = MAX_RESPONSE_BYTES + FLOODED_HOOK_EXTRA_BYTES;
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  head -c {UTF8_BOUNDARY_PREFIX_BYTES} /dev/zero | tr '\\000' x >&2\n  printf 'é' >&2\n  head -c {flood_bytes} /dev/zero | tr '\\000' x >&2\n  exit 1\nfi\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    let grant = client.repository_grants().repositories.first().unwrap().grant_id.clone();
+    let error = failure(
+        call(
+            &client,
+            &grant,
+            RepositoryOperation::Mutation(MutationOperation::DeleteTag {
+                name: FLOODED_TAG.to_owned(),
+            }),
+        )
+        .await,
+    );
+    assert_eq!(error.code, RpcFailureCode::GitExit);
+    let git_exit = error.git_exit.unwrap();
+    assert_eq!(git_exit.exit_code, FLOODED_HOOK_EXIT_CODE);
+    assert!(git_exit.stderr_truncated);
+    assert!(!git_exit.stdout_truncated);
+    assert_eq!(git_exit.stderr.len(), UTF8_BOUNDARY_PREFIX_BYTES);
+    assert!(git_exit.stderr.bytes().all(|byte| byte == b'x'));
+    assert!(repository.find_reference(&format!("refs/tags/{FLOODED_TAG}")).is_ok());
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[tokio::test]

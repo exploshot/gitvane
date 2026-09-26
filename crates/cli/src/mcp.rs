@@ -217,7 +217,7 @@ fn tool_schema(command: &clap::Command) -> Value {
             }
         }
     }
-    for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
+    for group in command.get_groups().filter(|group| !(*group).clone().is_multiple()) {
         let names: BTreeSet<_> = group.get_args().map(|arg| arg.as_str()).collect();
         let members: Vec<_> =
             command.get_arguments().filter(|arg| names.contains(arg.get_id().as_str())).collect();

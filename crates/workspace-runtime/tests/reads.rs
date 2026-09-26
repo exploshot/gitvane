@@ -119,7 +119,9 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
             | ReadResult::Stashes(_)
-            | ReadResult::StatusSnapshot(_) => panic!("unexpected operation"),
+            | ReadResult::StatusSnapshot(_)
+            | ReadResult::RemoteShow(_)
+            | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);
                 assert!(!config.patch);
@@ -131,6 +133,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
+            ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }

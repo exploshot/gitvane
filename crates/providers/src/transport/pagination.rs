@@ -60,14 +60,10 @@ pub struct RateLimit {
 impl RateLimit {
     pub fn from_headers(headers: &HeaderMap) -> Result<Self> {
         Ok(Self {
-            limit: first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)
-                .map_err(|_| malformed())?,
-            remaining: first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
-                .map_err(|_| malformed())?,
-            reset_epoch_seconds: first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)
-                .map_err(|_| malformed())?,
-            retry_after_seconds: numeric_header(headers, RETRY_AFTER_HEADER)
-                .map_err(|_| malformed())?,
+            limit: first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?,
+            remaining: first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?,
+            reset_epoch_seconds: first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?,
+            retry_after_seconds: numeric_header(headers, RETRY_AFTER_HEADER)?,
         })
     }
 

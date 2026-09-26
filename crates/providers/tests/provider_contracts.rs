@@ -573,6 +573,22 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
 }
 
 #[test]
+fn malformed_rate_limit_headers_preserve_numeric_header_errors() {
+    let cases = ["x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"];
+    assert!(cases.len() >= 4);
+    for name in cases {
+        let mut headers = HeaderMap::new();
+        headers.insert(name, HeaderValue::from_static("invalid"));
+        match RateLimit::from_headers(&headers) {
+            Err(Error::Validation { reason }) => {
+                assert_eq!(reason, "provider numeric header is malformed", "{name}");
+            }
+            result => panic!("unexpected result for {name}: {result:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
     let signature = ErrorSignature {
         timeout: true,

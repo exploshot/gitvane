@@ -19,7 +19,7 @@ use crate::{
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
-const CONTENT_ATTRIBUTES: [&str; 6] = ["text", "eol", "crlf", "diff", "binary", "filter"];
+const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", "filter", "ident"];
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 
 fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {

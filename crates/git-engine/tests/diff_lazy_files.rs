@@ -20,6 +20,11 @@ const SURVIVING_FILE: &str = "surviving.txt";
 const OUTSIDE_FILE: &str = "outside.txt";
 const VANISHING_PARENT: &str = "vanishing";
 const NESTED_VANISHING_FILE: &str = "vanishing/changed.txt";
+const IDENT_FILE: &str = "tracked.txt";
+const IDENT_ORIGINAL: &str = "$Id$\nbefore\n";
+const IDENT_WORKDIR: &str = "$Id: expanded $\nafter\n";
+const IDENT_UNFILTERED_COUNTS: (u32, u32) = (2, 2);
+const IDENT_FILTERED_COUNTS: (u32, u32) = (1, 1);
 
 #[test]
 fn listing_a_large_unreadable_workdir_file_uses_metadata() {
@@ -711,4 +716,51 @@ fn whole_range_stats_stop_before_loading_a_blob_over_the_byte_budget() {
     let stats =
         git_engine::get_diff_file_stats(directory.path().to_str().unwrap(), &target, &[]).unwrap();
     assert!(matches!(stats.as_slice(), [DiffFileStats::Truncated { shown: 0, total: 1 }]));
+}
+
+#[test]
+fn summary_identity_refreshes_stats_when_ident_attribute_changes() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), IDENT_FILE, IDENT_ORIGINAL);
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new(IDENT_FILE)).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), IDENT_FILE, IDENT_WORKDIR);
+
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    let target = DiffTarget::WorkdirToIndex;
+    let snapshot = || {
+        let files = git_engine::list_diff_files(repo_path, &target).expect("list changed files");
+        assert!(!files.is_empty());
+        let identity = files
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(IDENT_FILE))
+            .expect("tracked file")
+            .identity
+            .clone()
+            .expect("file identity");
+        let stats = git_engine::get_diff_file_stats(repo_path, &target, &[IDENT_FILE.to_string()])
+            .expect("file stats");
+        assert_eq!(stats.len(), 1);
+        let counts = match stats.as_slice() {
+            [DiffFileStats::Ready { path, additions, deletions, binary: false, .. }]
+                if path == IDENT_FILE =>
+            {
+                (*additions, *deletions)
+            }
+            other => panic!("expected text stats for tracked file, got {other:?}"),
+        };
+        (identity, counts)
+    };
+
+    let plain = snapshot();
+    assert_eq!(plain.1, IDENT_UNFILTERED_COUNTS);
+    write_file(directory.path(), ".gitattributes", "tracked.txt ident\n");
+    let filtered = snapshot();
+    assert_eq!(filtered.1, IDENT_FILTERED_COUNTS);
+    assert_ne!(plain.0, filtered.0);
+    write_file(directory.path(), ".gitattributes", "");
+    assert_eq!(snapshot(), plain);
 }

@@ -30,7 +30,7 @@ make build-cli
 ./dist/cli/$(make --no-print-directory -s print-cli-target)/gv --help
 ```
 
-`gv` includes status, log and graph, diff, staging, commit, branch, worktree, stash, merge, rebase, PR, review, and MCP commands. Run `gv --help` for the command list and `gv <command> --help` for its options. The build exports to `dist/cli/<target>/gv`; `CLI_TARGET` selects `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. It defaults to `aarch64-apple-darwin` on every macOS host, including Intel Macs, and to the matching architecture on supported Linux hosts. Commands print human-readable output by default; add `--json` for versioned machine-readable output.
+`gv` includes status, log and graph, diff, staging, commit, branch, worktree, stash, merge, rebase, PR, review, and MCP commands. Run `gv --help` for the command list and `gv <command> --help` for its options. The [CLI guide](crates/cli/README.md) covers output formats, exit codes and repository scope. The build exports to `dist/cli/<target>/gv`; `CLI_TARGET` selects `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. It defaults to `aarch64-apple-darwin` on every macOS host, including Intel Macs, and to the matching architecture on supported Linux hosts. Commands print human-readable output by default; add `--json` for versioned machine-readable output.
 
 ## Development
 
@@ -38,7 +38,7 @@ Enter the [Nix development shell](flake.nix) with `nix develop`, or enable [dire
 
 | Command | Purpose |
 | --- | --- |
-| `TE_GATE_LOCK_WAIT=90 make verify-fast` | Rust formatting and Clippy check |
+| `TE_GATE_LOCK_WAIT=90 make verify-fast` | Rust formatting, Clippy and `tools/ci/tests` Python tests |
 | `make verify` | Full verification gate |
 | `make generate-types` | Generate local TypeScript IPC bindings |
 | `make build-cli` | Build and export `gv` |

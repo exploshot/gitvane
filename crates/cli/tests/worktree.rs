@@ -55,6 +55,38 @@ fn standalone_binary_lists_real_linked_worktree_without_changing_repository() {
 }
 
 #[test]
+fn worktree_add_from_a_linked_worktree_of_a_bare_repository_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let bare_path = temp.path().join("bare.git");
+    let repo = git2::Repository::init_bare(&bare_path).unwrap();
+    let tree_oid = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("CLI fixture", "cli@example.invalid").unwrap();
+    let oid = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let commit = repo.find_commit(oid).unwrap();
+    let branch = repo.branch("linked", &commit, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked_path = temp.path().join("linked");
+    repo.worktree("linked", &linked_path, Some(&options)).unwrap();
+    drop(branch);
+    drop(commit);
+    drop(tree);
+
+    let (exit, reply) = json_in(&linked_path, ["worktree", "add", "second", "main"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["headOid"], oid.to_string());
+    assert_eq!(data["worktree"]["branchName"], "main");
+
+    assert!(repo.find_worktree("second").is_ok());
+}
+
+#[test]
 fn human_table_and_json_describe_the_same_repository() {
     let fixture = common::repository();
     let human = gv_in(&fixture.path, ["worktree", "list"]);
@@ -215,26 +247,138 @@ fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.reference("refs/remotes/origin/feature", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature-stock", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature-gv", commit.id(), false, "").unwrap();
     drop(commit);
 
-    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tracking", "feature"]);
+    let stock_path = fixture.temp.path().join("stock-tracking");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "feature-stock"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(!stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().shorthand().unwrap(), "feature-stock");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tracking", "feature-gv"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
     let data = &reply["result"]["data"];
-    assert_eq!(data["worktree"]["branchName"], "feature");
+    assert_eq!(data["worktree"]["branchName"], "feature-gv");
     assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
 
     let worktree_path = data["worktree"]["path"].as_str().unwrap();
     let worktree_repo = git2::Repository::open(worktree_path).unwrap();
     assert!(!worktree_repo.head_detached().unwrap());
-    assert_eq!(worktree_repo.head().unwrap().shorthand().unwrap(), "feature");
+    assert_eq!(worktree_repo.head().unwrap().shorthand().unwrap(), "feature-gv");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("feature-gv", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+    let upstream = branch.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/feature-gv");
+}
+
+#[test]
+fn worktree_add_bare_start_point_prefers_a_tag_over_a_same_named_remote_tracking_branch_like_stock_git(
+) {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
+    let tag_target = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v2", tag_target.as_object(), false).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tree = tag_target.tree().unwrap();
+    let other_oid = fixture
+        .repo
+        .commit(None, &signature, &signature, "other tip", &tree, &[&tag_target])
+        .unwrap();
+    assert_ne!(other_oid, fixture.head);
+    fixture.repo.reference("refs/remotes/origin/v2", other_oid, false, "").unwrap();
+    drop(tag_target);
+    drop(tree);
+
+    let stock_path = fixture.temp.path().join("stock-tag-precedence");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "v2"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tag-precedence", "v2"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().target(), Some(fixture.head));
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("v2", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_add_bare_start_point_ambiguous_across_remotes_honours_checkout_default_remote() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture.repo.remote("upstream", "https://example.invalid/upstream.git").unwrap();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/upstream/feature", commit.id(), false, "").unwrap();
+    drop(commit);
+    fixture.repo.config().unwrap().set_str("checkout.defaultRemote", "origin").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-default-remote", "feature"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["branchName"], "feature");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let branch = repo.find_branch("feature", git2::BranchType::Local).unwrap();
-    assert_eq!(branch.get().target(), Some(fixture.head));
     let upstream = branch.upstream().unwrap();
     assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/feature");
+}
+
+#[test]
+fn worktree_add_bare_start_point_ambiguous_across_remotes_without_default_remote_fails_like_stock_git(
+) {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture.repo.remote("upstream", "https://example.invalid/upstream.git").unwrap();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/upstream/feature", commit.id(), false, "").unwrap();
+    drop(commit);
+
+    let stock_path = fixture.temp.path().join("stock-ambiguous");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "feature"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    assert!(!stock_path.exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-ambiguous", "feature"]);
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure", "{reply}");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("feature", git2::BranchType::Local).is_err());
 }
 
 #[test]
@@ -674,4 +818,27 @@ fn worktree_add_rejects_nonempty_target_and_repository_gitdir() {
     let branch_population = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
     assert!(branch_population > 0);
     assert!(fixture.repo.worktrees().unwrap().is_empty());
+}
+
+#[test]
+fn worktree_add_with_new_branch_succeeds_during_an_in_progress_merge_in_the_current_worktree() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(".git").join("MERGE_HEAD"), format!("{}\n", fixture.head))
+        .unwrap();
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Merge);
+
+    let start = fixture.head.to_string();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add", "gv-merge-new-branch", "-b", "merge-new-branch", &start],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeFromStart");
+    assert_eq!(reply["result"]["data"]["worktree"]["branchName"], "merge-new-branch");
+    assert_eq!(reply["result"]["data"]["worktree"]["headOid"], fixture.head.to_string());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.state(), git2::RepositoryState::Merge);
+    let branch = repo.find_branch("merge-new-branch", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
 }

@@ -772,7 +772,11 @@ extern "C" fn index_matched_path_cb(
 ) -> c_int {
     unsafe {
         let path = CStr::from_ptr(path).to_bytes();
-        let matched_pathspec = CStr::from_ptr(matched_pathspec).to_bytes();
+        let matched_pathspec = if matched_pathspec.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(matched_pathspec).to_bytes()
+        };
 
         panic::wrap(|| {
             let payload = payload as *mut &mut IndexMatchedPath<'_>;

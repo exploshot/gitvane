@@ -151,7 +151,7 @@ fn default_and_relative_hook_paths_run_with_worktree_git_environment() {
         let worktree_path = Path::new(&state.worktree.path);
         assert_eq!(
             std::fs::read_to_string(worktree_path.join("hook.args")).expect("hook ran"),
-            format!("{}|{expected_oid}|1|true|{}", git2::Oid::zero(), worktree_path.display())
+            format!("{}|{expected_oid}|1|true|{}", git2::Oid::ZERO_SHA1, worktree_path.display())
         );
     }
 }

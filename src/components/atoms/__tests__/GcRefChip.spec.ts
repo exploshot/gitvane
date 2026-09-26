@@ -31,6 +31,15 @@ describe('GcRefChip', () => {
     expect(wrapper.text()).toBe(label)
     expect(wrapper.find('script').exists()).toBe(false)
   })
+
+  it('lets a shrinking ancestor squeeze the chip instead of clipping it', () => {
+    const wrapper = mount(GcRefChip, { props: { label: 'origin/main', tone: 'remote' } })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['w-full', 'min-w-0']))
+    expect(wrapper.classes()).not.toContain('shrink-0')
+    const label = wrapper.get('span.truncate')
+    expect(label.classes()).toEqual(expect.arrayContaining(['min-w-0', 'truncate']))
+    expect(label.text()).toBe('origin/main')
+  })
 })
 
 describe('GcUserAvatar', () => {

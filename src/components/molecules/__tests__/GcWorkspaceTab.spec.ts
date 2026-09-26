@@ -69,17 +69,17 @@ describe('GcWorkspaceTab host and health presentation', () => {
     expect(wrapper.find(HEALTH_PILL_SELECTOR).exists()).toBe(false)
   })
 
-  it('shows a remote host chip and a Connected health pill for a connected remote tab', () => {
+  it('shows a remote host chip and an accessible Connected indicator for a connected remote tab', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get(HOST_CHIP_SELECTOR).text()).toBe(HOST)
-    expect(wrapper.get(HEALTH_PILL_SELECTOR).text()).toBe('Connected')
+    expect(wrapper.get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Connected')
     expect(wrapper.find(LOCAL_PILL_SELECTOR).exists()).toBe(false)
   })
 
   it('shows Syncing for an invalidated remote tab and Disconnected for a terminal disconnect', () => {
-    expect(mountTab(REMOTE_TAB, { status: 'invalidated', kind: 'changed' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Syncing')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Disconnected')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'invalidated', kind: 'changed' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Syncing')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
   })
 
   it('renders no status affordances at all for a review tab', () => {

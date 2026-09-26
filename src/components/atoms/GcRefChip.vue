@@ -39,10 +39,10 @@ function drop(event: DragEvent): void {
     :data-valid-drop="branch !== undefined && integration?.validTarget(branch.fullName) === true"
     :data-ref-tone="tone"
     :class="[REF_TONES[tone], branch !== undefined && integration?.validTarget(branch.fullName) === true ? 'ring-2 ring-teal' : '']"
-    class="inline-flex h-gc-19 shrink-0 items-center gap-gc-5 rounded-gc-5 border px-gc-7 text-gc-11 font-semibold leading-none"
+    class="inline-flex h-gc-19 w-full min-w-0 items-center gap-gc-5 rounded-gc-5 border px-gc-7 text-gc-11 font-semibold leading-none"
     @dragstart="start" @dragend="integration?.end()" @dragover="over" @drop="drop"
   >
-    <GcIcon :name="REF_ICONS[tone]" size="chip" />
-    {{ label }}
+    <GcIcon class="shrink-0" :name="REF_ICONS[tone]" size="chip" />
+    <span class="min-w-0 truncate">{{ label }}</span>
   </span>
 </template>

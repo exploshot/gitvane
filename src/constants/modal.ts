@@ -13,3 +13,5 @@ export const MODAL_FOCUSABLE_SELECTOR = [
 
 export const MODAL_FIRST_INDEX = 0
 export const MODAL_EMPTY_COUNT = 0
+
+export const MODAL_ROOT_SELECTOR = '[role="dialog"],[role="alertdialog"]'

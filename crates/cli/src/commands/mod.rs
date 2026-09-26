@@ -77,7 +77,7 @@ const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
-const REVIEW_ABOUT: &str = "Save and submit provider reviews";
+const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {

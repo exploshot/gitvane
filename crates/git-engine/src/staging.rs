@@ -160,6 +160,8 @@ pub fn stage_pathspec_with_retry(
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let mut original_index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        original_index.read(true).map_err(|err| staging_err("index_read", err))?;
         let mut touched: Vec<String> = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
@@ -180,7 +182,7 @@ pub fn stage_pathspec_with_retry(
             }
             if spec_touched.is_empty()
                 && !spec.is_empty()
-                && !pathspec_matches(&repo, &index, compiled)?
+                && !pathspec_matches(&repo, &original_index, compiled)?
             {
                 return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
             }
@@ -209,14 +211,26 @@ fn escaped_libgit2_pathspec(spec: &str) -> String {
 }
 
 fn escape_trailing_pathspec_spaces(spec: String) -> String {
-    let trimmed_len = spec.trim_end_matches(PATHSPEC_TRAILING_SPACE).len();
-    let trailing = spec.len() - trimmed_len;
-    if trailing == 0 {
+    let bytes = spec.as_bytes();
+    let mut end = bytes.len();
+    let mut trailing_spaces = 0usize;
+    loop {
+        if end >= 2 && bytes[end - 2] == PATHSPEC_ESCAPE as u8 && bytes[end - 1] == b' ' {
+            end -= 2;
+            trailing_spaces += 1;
+        } else if end >= 1 && bytes[end - 1] == b' ' {
+            end -= 1;
+            trailing_spaces += 1;
+        } else {
+            break;
+        }
+    }
+    if trailing_spaces == 0 {
         return spec;
     }
-    let mut escaped = String::with_capacity(spec.len() + trailing);
-    escaped.push_str(&spec[..trimmed_len]);
-    for _ in 0..trailing {
+    let mut escaped = String::with_capacity(end + trailing_spaces * 2);
+    escaped.push_str(&spec[..end]);
+    for _ in 0..trailing_spaces {
         escaped.push(PATHSPEC_ESCAPE);
         escaped.push(PATHSPEC_TRAILING_SPACE);
     }

@@ -764,6 +764,7 @@ fn hash_prefixed_pathspec_stages_the_literal_file_like_stock_git() {
     let git_fixture = repository();
     for fixture in [&gv_fixture, &git_fixture] {
         fs::write(fixture.path.join("#hash.txt"), "hash\n").unwrap();
+        fs::write(fixture.path.join("other.txt"), "other\n").unwrap();
     }
     let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "#hash.txt"]);
     assert_eq!(exit, 0, "{reply}");
@@ -778,6 +779,7 @@ fn hash_prefixed_pathspec_stages_the_literal_file_like_stock_git() {
     let git_staged = indexed_paths(&git_fixture.repo);
     assert_eq!(gv_staged, git_staged);
     assert!(gv_staged.iter().any(|path| path == "#hash.txt"), "{gv_staged:?}");
+    assert!(!gv_staged.iter().any(|path| path == "other.txt"), "{gv_staged:?}");
 }
 
 #[test]
@@ -790,4 +792,71 @@ fn stage_omits_staged_text_when_the_touched_set_is_empty() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(stdout, "", "{stdout:?}");
+}
+
+#[test]
+fn directory_and_its_deleted_file_pathspecs_together_stage_like_stock_git() {
+    let gv_fixture = tracked_directory_repository();
+    let git_fixture = tracked_directory_repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::remove_file(fixture.path.join("nested/a.txt")).unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "nested", "nested/a.txt"]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "nested", "nested/a.txt"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(!gv_staged.iter().any(|path| path == "nested/a.txt"), "{gv_staged:?}");
+    assert!(gv_staged.iter().any(|path| path == "nested/b.txt"), "{gv_staged:?}");
+}
+
+#[test]
+fn deleted_path_pathspec_given_twice_stages_like_stock_git() {
+    let gv_fixture = tracked_directory_repository();
+    let git_fixture = tracked_directory_repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::remove_file(fixture.path.join("nested/a.txt")).unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "nested/a.txt", "nested/a.txt"]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "nested/a.txt", "nested/a.txt"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(!gv_staged.iter().any(|path| path == "nested/a.txt"), "{gv_staged:?}");
+}
+
+#[test]
+fn escaped_trailing_space_pathspec_matches_the_file_without_double_escaping() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join("a "), "a\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "a\\ "]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "a\\ "])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == "a "), "{gv_staged:?}");
 }

@@ -527,6 +527,60 @@ fn transitioning_an_operation_to_a_terminal_state_prunes_retention_without_a_new
     assert_eq!(still_running[0].id, survivor_id);
 }
 
+// see NGG-593: migration 38's FK is ON DELETE CASCADE, so retention pruning
+// an operation must also remove its restore-edge snapshot, not just its row.
+#[test]
+fn retention_pruning_cascades_the_pruned_operations_restore_edge_snapshots() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let retention_limit = usize::try_from(STACK_OPERATION_RETENTION_LIMIT).expect("limit fits");
+    let extra_terminal = retention_limit + 3;
+    let mut ids = Vec::with_capacity(extra_terminal);
+    for offset in 0..extra_terminal {
+        let id = RecordId::generate().expect("generated operation id");
+        let mut operation = operation_with_id(id.clone(), StackOperationStateRecord::Completed);
+        operation.created_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        operation.updated_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        store::begin_stack_operation(&mut connection, &operation).expect("terminal op begun");
+        ids.push(id);
+    }
+    let pruned_ids = &ids[..extra_terminal - retention_limit];
+    let kept_ids = &ids[extra_terminal - retention_limit..];
+    assert!(!pruned_ids.is_empty());
+    assert_eq!(kept_ids.len(), retention_limit);
+
+    use store::sql_schema::stack_operation_restore_edge::dsl as restore_edge_dsl;
+
+    for id in pruned_ids {
+        assert_eq!(
+            store::find_stack_operation(&mut connection, id, STACK_REPOSITORY_IDENTITY)
+                .expect("pruned operation lookup"),
+            None
+        );
+        let remaining_edges: i64 = restore_edge_dsl::stack_operation_restore_edge
+            .filter(restore_edge_dsl::operation_id.eq(id))
+            .count()
+            .get_result(&mut connection)
+            .expect("pruned operation restore-edge count");
+        assert_eq!(remaining_edges, 0);
+    }
+
+    for id in kept_ids {
+        assert!(store::find_stack_operation(&mut connection, id, STACK_REPOSITORY_IDENTITY)
+            .expect("kept operation lookup")
+            .is_some());
+        let snapshot = store::load_stack_operation_restore_edges(
+            &mut connection,
+            id,
+            STACK_REPOSITORY_IDENTITY,
+        )
+        .expect("kept operation restore-edge snapshot");
+        assert_eq!(snapshot.len(), 1);
+    }
+}
+
 fn paused_state() -> StackOperationStateRecord {
     StackOperationStateRecord::Paused {
         pauses: vec![store::StoredStackPause {

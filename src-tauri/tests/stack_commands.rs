@@ -2698,6 +2698,69 @@ async fn restore_stack_backup_refuses_a_stack_whose_membership_changed_since_the
     );
 }
 
+// see NGG-593/NGG-501: an operation begun before migration 38 (or one whose
+// snapshot rows were otherwise lost) has no restore-edge snapshot, and
+// restore must refuse it exactly like a changed stack.
+#[tokio::test]
+async fn restore_stack_backup_refuses_an_operation_with_no_restore_edge_snapshot() {
+    let (_directory, store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(700).await;
+
+    let connection =
+        Connection::open(store_directory.path().join(store::SQL_DATABASE_FILE_NAME)).unwrap();
+    let deleted = connection
+        .execute(
+            "DELETE FROM stack_operation_restore_edge WHERE operation_id = ?1",
+            params![operation.id.as_str()],
+        )
+        .unwrap();
+    assert!(deleted > 0);
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(701),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreStackChanged })
+    );
+}
+
+// see NGG-593/NGG-501: the listing must refuse exactly what restore refuses,
+// so a missing restore-edge snapshot must not list as Restorable either.
+#[tokio::test]
+async fn list_stack_restore_points_refuses_an_operation_with_no_restore_edge_snapshot() {
+    let (_directory, store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(710).await;
+
+    let connection =
+        Connection::open(store_directory.path().join(store::SQL_DATABASE_FILE_NAME)).unwrap();
+    let deleted = connection
+        .execute(
+            "DELETE FROM stack_operation_restore_edge WHERE operation_id = ?1",
+            params![operation.id.as_str()],
+        )
+        .unwrap();
+    assert!(deleted > 0);
+
+    let listed =
+        ngg::stack_commands::list_stack_restore_points_impl(store.clone(), repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].operation_id, operation.id);
+    assert_eq!(
+        listed[0].status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged }
+    );
+}
+
 #[tokio::test]
 async fn restore_stack_backup_refuses_a_missing_restore_point() {
     let (directory, _store_directory, store, repo_path, _stack, operation) =
@@ -2894,6 +2957,7 @@ async fn restore_stack_backup_persists_the_restored_tips_so_show_matches_live_re
     assert_eq!(node_b.tip_oid, original_b.tip_oid);
 
     assert_eq!(after_restore.edges.len(), stack.edges.len());
+    assert!(!stack.edges.is_empty());
     for edge in &stack.edges {
         assert_eq!(
             edge_fork(&after_restore, &edge.child_branch, &edge.parent_branch),

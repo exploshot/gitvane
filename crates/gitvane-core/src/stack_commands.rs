@@ -829,7 +829,7 @@ fn classify_stored_restore_point(
     point: &git_engine::StackRestorePointRefs,
 ) -> shared_errors::Result<ClassifiedRestorePoint> {
     let Some(record) =
-        block_on(store.find_stack_operation(record_id, repository_identity.to_string()))?
+        block_on(store.find_stack_operation(record_id.clone(), repository_identity.to_string()))?
     else {
         return Ok(ClassifiedRestorePoint::refused(StackRestorePointRefusal::OperationUnavailable));
     };
@@ -843,13 +843,24 @@ fn classify_stored_restore_point(
         Some(stored_stack) => {
             let stack = stack_with_import_to_dto(services, stored_stack)?;
             match validated_stack(repo_path, &stack) {
-                Ok(validated) => git_engine::inspect_stack_restore_point(
-                    repo_path,
-                    point,
-                    &operation,
-                    &validated,
-                    &StoredOperationsInFlight { store, repository_identity },
-                )?,
+                Ok(validated) => {
+                    let inspected = git_engine::inspect_stack_restore_point(
+                        repo_path,
+                        point,
+                        &operation,
+                        &validated,
+                        &StoredOperationsInFlight { store, repository_identity },
+                    )?;
+                    match inspected {
+                        StackRestorePointStatus::Restorable => restore_point_edge_snapshot_status(
+                            store,
+                            repository_identity,
+                            record_id,
+                            &stack,
+                        )?,
+                        refused => refused,
+                    }
+                }
                 Err(error) => stack_restore_validation_refusal(error)?,
             }
         }
@@ -858,6 +869,24 @@ fn classify_stored_restore_point(
         }
     };
     Ok(ClassifiedRestorePoint { stack_id: Some(operation.stack_id), written_at_unix_ms, status })
+}
+
+// see NGG-501: listing must refuse exactly what restore refuses, so a
+// point the git-side inspection calls Restorable still checks the edge
+// snapshot restore itself consults before it is shown as restorable.
+fn restore_point_edge_snapshot_status(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    record_id: store::RecordId,
+    stack: &Stack,
+) -> shared_errors::Result<StackRestorePointStatus> {
+    let snapshot = block_on(
+        store.load_stack_operation_restore_edges(record_id, repository_identity.to_string()),
+    )?;
+    match restored_edges(stack, &snapshot) {
+        Ok(_) => Ok(StackRestorePointStatus::Restorable),
+        Err(error) => stack_restore_validation_refusal(error),
+    }
 }
 
 pub fn stack_restore_validation_refusal(

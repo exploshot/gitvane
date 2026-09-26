@@ -162,6 +162,7 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
+        expected_base: &str,
     ) -> Result<DiffVersion> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
@@ -177,6 +178,9 @@ impl GitlabAdapter {
         let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
         if head_oid != expected_head {
             return Err(wire::rejected("review diff head changed"));
+        }
+        if base_oid != wire::commit_oid(expected_base, "expected_base")? {
+            return Err(wire::rejected("review diff base changed"));
         }
         Ok(DiffVersion { head_oid, base_oid: Some(base_oid), start_oid: Some(start_oid) })
     }

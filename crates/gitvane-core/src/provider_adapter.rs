@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,6 +56,12 @@ const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate 
 const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
 const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
+const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
+const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
+const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a page";
+const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
+const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
+const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -559,6 +566,7 @@ pub fn review_permitted(kind: identity::ProviderKind, granted: Option<&[String]>
 pub struct ReviewSubmission {
     pub number: u64,
     pub expected_head: String,
+    pub expected_base: Option<String>,
     pub verdict: domain::ReviewVerdict,
     pub body: String,
     pub comments: Vec<domain::DraftComment>,
@@ -570,7 +578,8 @@ pub async fn submit_review(
     repository: &ProviderRepository,
     submission: ReviewSubmission,
 ) -> Result<ProviderReviewReceipt, Error> {
-    let ReviewSubmission { number, expected_head, verdict, body, comments } = submission;
+    let ReviewSubmission { number, expected_head, expected_base, verdict, body, comments } =
+        submission;
     if !can_review {
         return Err(invalid(READ_ONLY_OAUTH));
     }
@@ -609,13 +618,60 @@ pub async fn submit_review(
             let version = if comments.is_empty() {
                 None
             } else {
-                Some(adapter.review_diff_version(&repository, number, &expected_head).await?)
+                let expected_base =
+                    expected_base.as_deref().ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
+                Some(
+                    adapter
+                        .review_diff_version(&repository, number, &expected_head, expected_base)
+                        .await?,
+                )
             };
             let mut last_receipt = None;
             if let Some(version) = version {
+                let wanted: HashSet<&str> =
+                    comments.iter().map(|comment| comment.path.as_str()).collect();
+                let mut paths = HashMap::with_capacity(wanted.len());
+                let mut cursor = PageCursor::First;
+                let mut visited = HashSet::new();
+                let mut complete = false;
+                for _ in 0..MAX_GITLAB_REVIEW_FILE_PAGES {
+                    let page = adapter.changed_files(&repository, number, cursor).await?;
+                    for file in page.items {
+                        if wanted.contains(file.path.as_str())
+                            && paths.insert(file.path, file.previous_path).is_some()
+                        {
+                            return Err(invalid(GITLAB_REVIEW_PATH_DUPLICATE));
+                        }
+                    }
+                    match page.next {
+                        Some(next) if visited.insert(next.to_string()) => {
+                            cursor = PageCursor::Next(next)
+                        }
+                        Some(_) => return Err(invalid(GITLAB_REVIEW_PAGE_REPEATED)),
+                        None => {
+                            complete = true;
+                            break;
+                        }
+                    }
+                }
+                if !complete {
+                    return Err(invalid(GITLAB_REVIEW_PAGE_LIMIT));
+                }
+                if paths.len() != wanted.len() {
+                    return Err(invalid(GITLAB_REVIEW_PATH_MISSING));
+                }
                 for comment in comments {
+                    let previous_path = paths
+                        .get(&comment.path)
+                        .ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
                     let outcome = adapter
-                        .submit_discussion(&repository, number, &version, comment, None)
+                        .submit_discussion(
+                            &repository,
+                            number,
+                            &version,
+                            comment,
+                            previous_path.as_deref(),
+                        )
                         .await;
                     let outcome = match outcome {
                         Ok(outcome) => outcome,

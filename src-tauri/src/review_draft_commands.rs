@@ -34,6 +34,7 @@ impl ReviewDraftProvider for ProviderService {
         repository: ProviderRepository,
         number: u64,
         expected_head: String,
+        expected_base: String,
         verdict: ReviewVerdict,
         body: String,
         comments: Vec<DraftComment>,
@@ -41,7 +42,14 @@ impl ReviewDraftProvider for ProviderService {
         Box::pin(submit_review_to_provider(
             self,
             repository,
-            ReviewSubmission { number, expected_head, verdict, body, comments },
+            ReviewSubmission {
+                number,
+                expected_head,
+                expected_base: Some(expected_base),
+                verdict,
+                body,
+                comments,
+            },
         ))
     }
 }

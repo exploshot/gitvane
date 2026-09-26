@@ -17,6 +17,7 @@ use shared_types::provider::ProviderRepository;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const MOVED_BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 
 struct ScriptedTransport {
@@ -53,21 +54,17 @@ fn merge_request() -> Value {
     })
 }
 
-#[tokio::test]
-async fn gitlab_submission_posts_saved_inline_comment_to_the_retained_diff() {
+fn changed_file(new_path: &str, old_path: &str) -> Value {
+    json!({
+        "new_path": new_path, "old_path": old_path,
+        "new_file": false, "renamed_file": new_path != old_path,
+        "deleted_file": false, "diff": "@@ -7 +7 @@\n-old\n+new\n"
+    })
+}
+
+fn fixture(replies: Vec<TransportResult>) -> (Adapter, ProviderRepository, Arc<ScriptedTransport>) {
     let transport = Arc::new(ScriptedTransport {
-        replies: Mutex::new(VecDeque::from(vec![
-            response(merge_request()),
-            response(merge_request()),
-            response(json!({"id": "discussion-1", "notes": [{
-                "id": 1, "author": {"username": "reviewer"}, "body": "inline",
-                "created_at": CREATED, "resolvable": true, "resolved": false,
-                "position": {"position_type": "text", "head_sha": HEAD,
-                    "base_sha": BASE, "start_sha": BASE,
-                    "new_path": "src/main.rs", "old_path": "src/main.rs",
-                    "new_line": 7, "old_line": null}
-            }]})),
-        ])),
+        replies: Mutex::new(VecDeque::from(replies)),
         requests: Mutex::new(Vec::new()),
     });
     let instance = ProviderInstance::new(
@@ -96,32 +93,87 @@ async fn gitlab_submission_posts_saved_inline_comment_to_the_retained_diff() {
         web_url: "https://gitlab.com/group/project".into(),
         can_write: true,
     };
-    let result = submit_review(
-        &adapter,
-        true,
-        &repository,
-        ReviewSubmission {
-            number: 7,
-            expected_head: HEAD.into(),
-            verdict: ReviewVerdict::Commented,
-            body: String::new(),
-            comments: vec![DraftComment {
-                path: "src/main.rs".into(),
-                side: DiffSide::Modified,
-                line: 7,
-                body: "inline".into(),
-            }],
-        },
-    )
-    .await
-    .unwrap();
+    (adapter, repository, transport)
+}
+
+fn submission(path: &str) -> ReviewSubmission {
+    ReviewSubmission {
+        number: 7,
+        expected_head: HEAD.into(),
+        expected_base: Some(BASE.into()),
+        verdict: ReviewVerdict::Commented,
+        body: String::new(),
+        comments: vec![DraftComment {
+            path: path.into(),
+            side: DiffSide::Modified,
+            line: 7,
+            body: "inline".into(),
+        }],
+    }
+}
+
+fn discussion(path: &str, old_path: &str) -> Value {
+    json!({"id": "discussion-1", "notes": [{
+        "id": 1, "author": {"username": "reviewer"}, "body": "inline",
+        "created_at": CREATED, "resolvable": true, "resolved": false,
+        "position": {"position_type": "text", "head_sha": HEAD,
+            "base_sha": BASE, "start_sha": BASE,
+            "new_path": path, "old_path": old_path,
+            "new_line": 7, "old_line": null}
+    }]})
+}
+
+#[tokio::test]
+async fn gitlab_submission_posts_saved_inline_comment_to_the_retained_diff() {
+    let (adapter, repository, transport) = fixture(vec![
+        response(merge_request()),
+        response(json!([changed_file("src/main.rs", "src/main.rs")])),
+        response(merge_request()),
+        response(discussion("src/main.rs", "src/main.rs")),
+    ]);
+    let result =
+        submit_review(&adapter, true, &repository, submission("src/main.rs")).await.unwrap();
     assert!(result.confirmed);
     assert_eq!(result.receipt_id.as_deref(), Some("discussion-1"));
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     let submitted: Value =
-        serde_json::from_slice(requests[2].body().unwrap().as_bytes().unwrap()).unwrap();
+        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(submitted["position"]["head_sha"], HEAD);
     assert_eq!(submitted["position"]["base_sha"], BASE);
     assert_eq!(submitted["position"]["new_line"], 7);
+}
+
+#[tokio::test]
+async fn gitlab_submission_rejects_a_changed_diff_base_before_posting() {
+    let mut moved = merge_request();
+    moved["diff_refs"]["base_sha"] = json!(MOVED_BASE);
+    let (adapter, repository, transport) = fixture(vec![response(moved)]);
+    let error = submit_review(&adapter, true, &repository, submission("src/main.rs"))
+        .await
+        .expect_err("changed saved base rejected");
+    assert!(error.to_string().contains("review diff base changed"));
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method(), reqwest::Method::GET);
+}
+
+#[tokio::test]
+async fn gitlab_submission_preserves_the_previous_path_of_a_renamed_file() {
+    let (adapter, repository, transport) = fixture(vec![
+        response(merge_request()),
+        response(json!([changed_file("src/new.rs", "src/old.rs")])),
+        response(merge_request()),
+        response(discussion("src/new.rs", "src/old.rs")),
+    ]);
+    let result = submit_review(&adapter, true, &repository, submission("src/new.rs"))
+        .await
+        .expect("renamed inline review submitted");
+    assert!(result.confirmed);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    let submitted: Value =
+        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(submitted["position"]["new_path"], "src/new.rs");
+    assert_eq!(submitted["position"]["old_path"], "src/old.rs");
 }

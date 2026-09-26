@@ -91,7 +91,8 @@ impl ReadOperation {
             | Self::StashShowConfig { .. }
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
-            | Self::LogPage { .. } => true,
+            | Self::LogPage { .. }
+            | Self::HistoryPurges {} => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -191,7 +192,8 @@ impl ReadResult {
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)
                 | Self::GraphPage(_)
-                | Self::LogPage { .. },
+                | Self::LogPage { .. }
+                | Self::HistoryPurges(_),
                 _,
             ) => true,
             _ => false,

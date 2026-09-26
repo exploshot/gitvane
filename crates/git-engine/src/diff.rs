@@ -636,7 +636,7 @@ fn rename_pairs(
         }
         DiffTarget::TreeToWorkdir { sha } => {
             state.push(resolve_tree(repo, sha)?.id());
-            state.push(crate::staging::snapshot(repo)?);
+            state.push(crate::staging::rename_snapshot(repo)?);
         }
     }
     let config = repo.config().map_err(|error| git_err("diff_rename_config", error))?;

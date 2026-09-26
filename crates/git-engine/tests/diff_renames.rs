@@ -23,6 +23,8 @@ const OBJECT_DIRECTORY: &str = "objects";
 const OBJECT_PREFIX_HEX_LEN: usize = 2;
 const SCOPED_ADDED_PATH: &str = "selected-added.txt";
 const SCOPED_DELETED_PATH: &str = "selected-deleted.txt";
+const SECOND_SCOPED_ADDED_PATH: &str = "second-selected-added.txt";
+const UNRELATED_UNREADABLE_PATH: &str = "unrelated-unreadable.txt";
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -193,6 +195,33 @@ fn selected_addition_and_deletion_reuse_rename_lookup_for_the_same_tree_pair() {
     let deleted = git_engine::get_diff_file(repo_path, &target, SCOPED_DELETED_PATH).unwrap();
     assert_eq!(added.status, DiffFileStatus::Added);
     assert_eq!(deleted.status, DiffFileStatus::Deleted);
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_tree_to_workdir_addition_does_not_read_unrelated_file_content() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    let head = commit(&repo, None);
+    std::fs::write(temp.path().join(SCOPED_ADDED_PATH), EDITED).unwrap();
+    stage(&repo, SCOPED_ADDED_PATH);
+    std::fs::write(temp.path().join(SECOND_SCOPED_ADDED_PATH), EDITED).unwrap();
+    stage(&repo, SECOND_SCOPED_ADDED_PATH);
+    let unrelated = temp.path().join(UNRELATED_UNREADABLE_PATH);
+    std::fs::write(&unrelated, CORRUPT_BODY).unwrap();
+    std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let path = temp.path().to_str().unwrap();
+    let target = DiffTarget::TreeToWorkdir { sha: head.to_string() };
+    for selected_path in [SCOPED_ADDED_PATH, SECOND_SCOPED_ADDED_PATH] {
+        let selected = git_engine::get_diff_file(path, &target, selected_path).unwrap();
+        assert_eq!(selected.status, DiffFileStatus::Added);
+        assert_eq!(selected.new_path.as_deref(), Some(selected_path));
+    }
+    std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]

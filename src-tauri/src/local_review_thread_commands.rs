@@ -134,7 +134,7 @@ fn publish(
     Ok(())
 }
 
-fn mutation_outcome(
+pub fn mutation_outcome(
     value: git_engine::LocalReviewThreadMutationOutcome,
     publish: impl FnOnce(&git_engine::LocalPullRequest) -> Result<(), Error>,
 ) -> LocalReviewThreadMutationOutcome {
@@ -300,7 +300,3 @@ pub async fn list_local_review_threads(
     })
     .await
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/local_review_thread_commands.rs"]
-mod local_review_thread_commands_tests;

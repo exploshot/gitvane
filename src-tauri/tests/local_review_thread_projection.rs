@@ -1,4 +1,9 @@
-use super::*;
+use ngg::local_review_thread_commands::mutation_outcome;
+use shared_errors::Error;
+use shared_types::{
+    LocalPullRequestProjection, LocalPullRequestRevisionOid, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal,
+};
 
 const REVISION_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -78,4 +83,25 @@ fn refused_thread_mutation_never_publishes() {
             reason: LocalReviewThreadRefusal::ThreadMissing,
         }
     );
+}
+
+#[test]
+fn review_thread_command_has_no_inline_test_module() {
+    let syntax = syn::parse_file(include_str!("../src/local_review_thread_commands.rs"))
+        .expect("review thread command source parses");
+    let inline_test_modules = syntax
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) => Some(module),
+            _ => None,
+        })
+        .filter(|module| {
+            module.attrs.iter().any(|attribute| {
+                attribute.path().is_ident("cfg")
+                    && matches!(&attribute.meta, syn::Meta::List(list) if list.tokens.to_string() == "test")
+            })
+        })
+        .count();
+    assert_eq!(inline_test_modules, 0);
 }

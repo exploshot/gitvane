@@ -104,7 +104,7 @@ fn publish_merged_projection(
     }))
 }
 
-fn completed_merge(
+pub fn completed_merge(
     outcome: MergeLocalPullRequestOutcome,
     projection_result: Result<(), IpcError>,
 ) -> MergeLocalPullRequestOutcome {
@@ -160,7 +160,3 @@ pub async fn merge_local_pull_request(
     }
     Ok(outcome)
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/local_merge_commands.rs"]
-mod local_merge_commands_tests;

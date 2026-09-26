@@ -22,6 +22,7 @@ const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
 const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
+const WORKTREE_GITLINK_FILENAME: &str = ".git";
 const WORKTREE_NAME_OPERATION: &str = "worktree_name";
 const WORKTREE_OPEN_OPERATION: &str = "open_worktree";
 const REFERENCE_NAME_OPERATION: &str = "reference_name";
@@ -550,12 +551,13 @@ fn collect_seed_tips(
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
+        let gitlink_path = worktree.path().join(WORKTREE_GITLINK_FILENAME);
         if worktree
             .is_prunable(None)
             .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
-            || !worktree.path().try_exists().map_err(|error| Error::Repo {
+            || !gitlink_path.try_exists().map_err(|error| Error::Repo {
                 operation: CHECK_WORKTREE_PATH_OPERATION,
-                path: Some(worktree.path().to_path_buf()),
+                path: Some(gitlink_path.clone()),
                 detail: error.to_string(),
             })?
         {

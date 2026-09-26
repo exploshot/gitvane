@@ -326,15 +326,14 @@ pub fn add_worktree_at_revision_with_placement(
                 // NGG-590: mirrors unique_tracking_name — no local branch, no
                 // direct revision, but exactly one remote-tracking branch of
                 // this short name: create and track it.
-                if let Some((tracking, upstream)) = unique_tracking_branch(&repo, start_point)? {
+                if let Some(tracking) = unique_tracking_branch(&repo, start_point)? {
                     return add_worktree_from_tracking_branch(
                         repo_path,
                         &repo,
                         name,
                         worktree_path,
                         start_point,
-                        &tracking,
-                        &upstream,
+                        tracking,
                         placement,
                     );
                 }
@@ -424,8 +423,7 @@ fn add_worktree_from_tracking_branch(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
-    tracking: &Branch<'_>,
-    upstream: &str,
+    (tracking, upstream): (Branch<'_>, String),
     placement: WorktreePlacement,
 ) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
@@ -435,7 +433,7 @@ fn add_worktree_from_tracking_branch(
     let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
     let mut local =
         repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
-    if let Err(err) = local.set_upstream(Some(upstream)) {
+    if let Err(err) = local.set_upstream(Some(&upstream)) {
         let original = git_err(ADD_OPERATION, err);
         let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
         return Err(with_rollback(original, cleanup));

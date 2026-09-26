@@ -130,7 +130,7 @@ pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
 }
 
 fn run(repo: &Repository, repo_path: &str, argument: &str) -> Result<(), Error> {
-    let output = git_command(repo_path)
+    let output = git_command(repo)?
         .arg(REBASE_COMMAND)
         .arg(argument)
         .output()
@@ -163,13 +163,15 @@ fn run(repo: &Repository, repo_path: &str, argument: &str) -> Result<(), Error> 
     Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
 }
 
-fn git_command(repo_path: &str) -> Command {
+fn git_command(repo: &Repository) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    command.arg(DIRECTORY_FLAG).arg(repo_path);
-    scrub_repository_location(&mut command);
+    command
+        .arg(DIRECTORY_FLAG)
+        .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);
+    scrub_repository_location(&mut command, repo)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
-    command
+    Ok(command)
 }
 
 fn bounded_stderr(output: &Output) -> String {

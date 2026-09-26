@@ -207,7 +207,7 @@ pub(super) fn effective_push_url(repo_path: &str, remote_name: &str) -> Result<S
 }
 
 fn configured_urls(repo_path: &str, remote_name: &str, push: bool) -> Result<Vec<String>, Error> {
-    let mut command = git(repo_path, false, &SshTransport::UserConfig);
+    let mut command = git(repo_path, false, &SshTransport::UserConfig)?;
     command.arg(REMOTE).arg(GET_URL).arg(ALL_URLS_FLAG);
     if push {
         command.arg(PUSH_URLS_FLAG);
@@ -262,7 +262,7 @@ pub(super) fn fetch(
         return Err(Error::RemoteTransport { reason: STAGING_FAILED });
     }
     let mappings = staged_refspecs(&stage, refspecs)?;
-    let mut command = git(repo_path, interactive, &policy);
+    let mut command = git(repo_path, interactive, &policy)?;
     command
         .arg(FETCH)
         .arg(PROGRESS_FLAG)
@@ -797,7 +797,7 @@ pub(super) fn push(
             });
         }
     }
-    let mut command = git(repo_path, interactive, &policy);
+    let mut command = git(repo_path, interactive, &policy)?;
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
@@ -875,7 +875,7 @@ pub(super) fn delete(
     }
     let deleted_oid = observed
         .ok_or_else(|| Error::GitRefNotFound { operation: PUSH, git_ref: branch_ref.to_owned() })?;
-    let mut command = git(repo_path, interactive, &policy);
+    let mut command = git(repo_path, interactive, &policy)?;
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
@@ -957,12 +957,14 @@ fn shell_quoted(value: &str) -> String {
     format!("{SHELL_QUOTE}{}{SHELL_QUOTE}", value.replace(SHELL_QUOTE, SHELL_ESCAPED_QUOTE))
 }
 
-fn git(repo_path: &str, interactive: bool, policy: &SshTransport) -> Command {
+fn git(repo_path: &str, interactive: bool, policy: &SshTransport) -> Result<Command, Error> {
     let mut command = Command::new(GIT);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     for variable in REPOSITORY_ENVIRONMENT {
         command.env_remove(variable);
     }
+    let repository = crate::repository::open_repository(repo_path)?;
+    crate::git_environment::scrub_repository_location(&mut command, &repository)?;
     if !interactive {
         command.env(GIT_TERMINAL_PROMPT, PROMPT_DISABLED);
     }
@@ -975,7 +977,7 @@ fn git(repo_path: &str, interactive: bool, policy: &SshTransport) -> Command {
             format!("{SSH_AGENT_COMMAND_PREFIX}{}{SSH_AGENT_COMMAND_SUFFIX}", shell_quoted(socket)),
         );
     }
-    command
+    Ok(command)
 }
 
 fn run(
@@ -1345,7 +1347,7 @@ fn advertised(
     policy: &SshTransport,
 ) -> Result<Option<Oid>, Error> {
     let AdvertisedRef { name: branch_ref, is_tag } = advertised_ref;
-    let mut command = git(repo_path, interactive, policy);
+    let mut command = git(repo_path, interactive, policy)?;
     command.arg(LS_REMOTE).arg(if is_tag { TAGS_FLAG } else { HEADS_FLAG });
     let config = repo.config().map_err(|_| transport_failed())?;
     let upload_pack_key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{UPLOAD_PACK_CONFIG_SUFFIX}");

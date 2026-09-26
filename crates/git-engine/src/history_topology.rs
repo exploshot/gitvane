@@ -159,10 +159,12 @@ pub(super) fn read<C>(
 where
     C: FnMut() -> Result<(), Error>,
 {
-    read_with_program(repo.path(), tips, checkpoint, program)
+    let git_directory = crate::repository::subprocess_git_directory(repo)?;
+    read_with_program(&git_directory, repo.workdir(), tips, checkpoint, program)
 }
 fn read_with_program<C>(
     directory: &Path,
+    worktree: Option<&Path>,
     tips: &[Oid],
     checkpoint: &mut C,
     program: &Path,
@@ -175,6 +177,7 @@ where
     stream(
         program,
         directory,
+        worktree,
         &["rev-list", "--timestamp", "--parents", "--stdin"],
         tips.iter().copied(),
         checkpoint,
@@ -202,6 +205,7 @@ where
     stream(
         program,
         directory,
+        worktree,
         &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
         order.into_iter(),
         checkpoint,
@@ -310,6 +314,7 @@ fn cleanup(
 fn stream<C, E>(
     program: &Path,
     directory: &Path,
+    worktree: Option<&Path>,
     args: &[&str],
     input: impl Iterator<Item = Oid>,
     checkpoint: &mut C,
@@ -341,6 +346,9 @@ where
         .arg("--git-dir")
         .arg(directory)
         .args(["--shallow-file", "/dev/null"]);
+    if let Some(worktree) = worktree {
+        command.arg("--work-tree").arg(worktree);
+    }
     for config in CONFIG {
         command.arg("-c").arg(config);
     }

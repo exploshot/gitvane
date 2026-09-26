@@ -241,12 +241,29 @@ pub fn status_relative_paths(repo_path: &str) -> Result<bool, Error> {
 
 pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
     if let Some(selection) = REPOSITORY_SELECTION.get() {
-        if let Some(git_dir) = &selection.git_dir {
-            command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, &selection.root);
-        }
         if let Some(index_file) = &selection.index_file {
             command.env(GIT_INDEX_FILE_ENV, index_file);
         }
+    }
+}
+
+pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBuf, Error> {
+    let bound = REPOSITORY_BINDING.with(|binding| {
+        let binding = binding.borrow();
+        binding.as_ref().and_then(|binding| {
+            repository
+                .workdir()
+                .filter(|workdir| *workdir == binding.workdir.as_path())
+                .map(|_| binding.gitdir.clone())
+        })
+    });
+    match bound {
+        Some(directory) => Ok(directory),
+        None => repository.path().canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(repository.path().to_path_buf()),
+            detail: error.to_string(),
+        }),
     }
 }
 

@@ -582,9 +582,11 @@ fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
 }
 
 fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
+    let repo = Repository::open(path).map_err(|err| git_err(ADD_OPERATION, err))?;
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
     scrub_repository_location_without_selection(&mut command);
+    command.env(GIT_DIR_ENV, repo.path()).env(GIT_WORK_TREE_ENV, path);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
     git_command_output(output)
 }

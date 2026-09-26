@@ -1004,7 +1004,9 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     assert_eq!(fields.len(), 3);
     let payload = fields[1]
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     let mut state: serde_json::Value = serde_json::from_slice(&payload).unwrap();
@@ -1035,7 +1037,9 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     let payload = cursor.position.split('-').nth(1).unwrap();
     let bytes = payload
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     serde_json::from_slice(&bytes).unwrap()

@@ -53,7 +53,12 @@ fn wait_for_file(path: &Path) {
 
 fn ssh_grandchild(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     let mut terminal = File::open("/dev/tty").unwrap();
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
@@ -64,7 +69,12 @@ fn ssh_grandchild(root: &Path) {
 
 fn terminal_access_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     let mut grandchild = child_command("stopped-member", root).spawn().unwrap();
     wait_for_file(&root.join("member-ready"));
     let deadline = Instant::now() + TIMEOUT;
@@ -94,7 +104,12 @@ fn terminal_access_child(root: &Path) {
 
 fn stopped_member(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     std::fs::write(root.join("member-ready"), "ready").unwrap();
     assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) }, 0);
     assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);

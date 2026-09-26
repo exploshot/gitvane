@@ -11,7 +11,7 @@ use providers_remote::{
     RemoteClient, SshTunnel,
 };
 use shared_errors::{
-    Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
+    Error, ErrorClass, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
     SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{
@@ -1179,6 +1179,26 @@ pub async fn remote_host_specs(
 }
 
 pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
+    if let Some(typed) = &failure.error.typed {
+        let code = match typed.class() {
+            Ok(ErrorClass::InvalidInput) => IpcErrorCode::Validation,
+            Ok(ErrorClass::NotFound) => IpcErrorCode::NotFound,
+            Ok(ErrorClass::Refused) => IpcErrorCode::Refused,
+            Ok(ErrorClass::Conflict) => IpcErrorCode::Conflict,
+            Ok(ErrorClass::Busy) => IpcErrorCode::Busy,
+            Ok(ErrorClass::Credential) => IpcErrorCode::Credential,
+            Ok(ErrorClass::Transport) => IpcErrorCode::Transport,
+            Ok(ErrorClass::Internal) => IpcErrorCode::Internal,
+            Err(_) => IpcErrorCode::RemoteProtocol,
+        };
+        return IpcError {
+            code,
+            message: failure.error.message.as_str().to_owned(),
+            remote_connect: None,
+            remote_clone: None,
+            refusal: None,
+        };
+    }
     let (code, message) = match (failure.error.code, failure.error.data) {
         (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) => {
             return IpcError::from(Error::WorktreeOccupiedByAgent {

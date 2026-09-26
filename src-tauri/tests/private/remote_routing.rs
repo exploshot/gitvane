@@ -17,7 +17,7 @@ use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseList};
 use shared_types::remote_protocol::{
     JsonRpcVersion, RemoteIncarnationId, RemoteSessionId, RequestId, RpcFailure, RpcRequest,
-    ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    RpcTypedFailure, ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
@@ -1320,6 +1320,30 @@ fn host_credential_refusals_become_a_static_credential_error() {
     };
     assert_eq!(error, expected);
     assert!(!error.message.contains(HOST_SECRET));
+}
+
+#[test]
+fn typed_daemon_validation_keeps_its_desktop_error_class() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from("validation rejected input".to_owned()).unwrap(),
+            data: None,
+            typed: Some(
+                RpcTypedFailure::new("validation", shared_errors::ErrorClass::InvalidInput)
+                    .unwrap(),
+            ),
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert_eq!(error.message, "validation rejected input");
 }
 
 #[test]

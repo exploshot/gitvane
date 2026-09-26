@@ -43,6 +43,8 @@ enum Operation {
     HeldMutation { value: u32 },
     RefusedMutation { value: u32 },
     InvalidMutation { value: u32 },
+    UncertainMutation { value: u32 },
+    UncertainTransport { value: u32 },
     Padded { value: u32, padding: String },
 }
 
@@ -53,6 +55,8 @@ impl RpcOperation for Operation {
             | Self::HeldMutation { .. }
             | Self::RefusedMutation { .. }
             | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
             Self::Immediate { .. } | Self::Held { .. } | Self::Padded { .. } => {
                 RpcMethod::RepositoryRead
             }
@@ -95,6 +99,8 @@ impl ReadHandler for Handler {
             | Operation::HeldMutation { value }
             | Operation::RefusedMutation { value }
             | Operation::InvalidMutation { value }
+            | Operation::UncertainMutation { value }
+            | Operation::UncertainTransport { value }
             | Operation::Padded { value, .. } => value == result,
         }
     }
@@ -110,6 +116,9 @@ impl ReadHandler for Handler {
             }
             Operation::InvalidMutation { .. } => {
                 return Err(Error::Validation { reason: "invalid remote input".to_owned() });
+            }
+            Operation::UncertainMutation { .. } | Operation::UncertainTransport { .. } => {
+                return Err(Error::RemoteTransport { reason: "remote effect unconfirmed" });
             }
             Operation::Immediate { value }
             | Operation::Mutation { value }
@@ -1253,6 +1262,25 @@ async fn remote_mutation_preserves_validation_code_and_class() -> TestResult {
     assert_eq!(wire["typed"]["code"], "validation");
     assert_eq!(wire["typed"]["class"], "invalid_input");
     assert_eq!(failure.error.message.as_str(), "validation rejected input: invalid remote input");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_and_transport_errors_keep_outcomes_unknown() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    for operation in
+        [Operation::UncertainMutation { value: 7 }, Operation::UncertainTransport { value: 8 }]
+    {
+        let response = client.request(grant()?, operation).await?;
+        let RpcResponse::Failure(failure) = response else {
+            panic!("unconfirmed remote effect must fail");
+        };
+        assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
+        assert!(failure.error.typed.is_none());
+    }
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())

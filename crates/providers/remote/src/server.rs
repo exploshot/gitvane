@@ -12,7 +12,7 @@ use crate::events::{
 };
 use futures_util::{future::BoxFuture, FutureExt, SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
-use shared_errors::{Error, RemoteCloneRefusal, Result};
+use shared_errors::{Error, ErrorClass, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
@@ -461,6 +461,16 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
                 typed: None,
             });
         }
+    }
+    if matches!(method, RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport)
+        && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
+    {
+        return Ok(RpcFailure {
+            code: RpcFailureCode::OutcomeUnknown,
+            message: ProtocolText::from_diagnostic(&error.to_string())?,
+            data: None,
+            typed: None,
+        });
     }
     let typed = RpcTypedFailure::new(error.code(), error.class())?;
     let message = ProtocolText::from_diagnostic(&error.to_string())?;

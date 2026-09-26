@@ -61,6 +61,7 @@ fn lightweight_request(fixture: &Fixture, tag_name: &str) -> TagCreateRequest {
         tag_name: tag_name.to_string(),
         target_oid: fixture.head_oid.to_string(),
         annotation: None,
+        sign: false,
     }
 }
 
@@ -69,6 +70,7 @@ fn annotated_request(fixture: &Fixture, tag_name: &str) -> TagCreateRequest {
         tag_name: tag_name.to_string(),
         target_oid: fixture.head_oid.to_string(),
         annotation: Some(TagAnnotation { message: ANNOTATION_MESSAGE.to_string() }),
+        sign: false,
     }
 }
 
@@ -172,6 +174,18 @@ fn over_long_annotated_message_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-message-too-long");
     let mut request = annotated_request(&fixture, ANNOTATED_TAG);
     request.annotation = Some(TagAnnotation { message: "a".repeat(OVER_LONG_MESSAGE_BYTES) });
+
+    let failure = create_tag(fixture.path(), &request).unwrap_err();
+
+    assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
+}
+
+#[test]
+fn signing_without_an_annotation_is_refused_before_creating_a_tag() {
+    let fixture = Fixture::new("tag-sign-without-message");
+    let mut request = lightweight_request(&fixture, ANNOTATED_TAG);
+    request.sign = true;
 
     let failure = create_tag(fixture.path(), &request).unwrap_err();
 

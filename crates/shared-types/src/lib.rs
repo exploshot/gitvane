@@ -1080,6 +1080,8 @@ pub struct TagCreateRequest {
     pub tag_name: String,
     pub target_oid: String,
     pub annotation: Option<TagAnnotation>,
+    #[serde(default)]
+    pub sign: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

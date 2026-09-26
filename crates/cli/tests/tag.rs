@@ -7,6 +7,14 @@ use std::process::Command;
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 const TREE_REVISION: &str = "HEAD^{tree}";
+#[cfg(unix)]
+const SIGNED_TAG: &str = "v-signed";
+#[cfg(unix)]
+const SIGNED_MESSAGE: &str = "signed release";
+#[cfg(unix)]
+const SIGNING_KEY: &str = "isolated-test-key";
+#[cfg(unix)]
+const CONFIG_SIGNED_TAG: &str = "v-config-signed";
 
 #[test]
 fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
@@ -162,6 +170,92 @@ fn tag_create_with_a_message_makes_an_annotated_tag_object() {
     let tag = repo.find_tag(tag_oid).unwrap();
     assert_eq!(tag.message().unwrap(), Some("release notes"));
     assert_eq!(tag.target_id(), fixture.head);
+}
+
+#[cfg(unix)]
+#[test]
+fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let signer = fixture.path.join("signer");
+        std::fs::write(
+            &signer,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$(dirname \"$0\")/signer-args\"\ncat > \"$(dirname \"$0\")/signed-input\"\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hook = fixture.repo.path().join("hooks/reference-transaction");
+        std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n")
+            .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = fixture.repo.config().unwrap();
+        config.set_str("user.name", common::AUTHOR).unwrap();
+        config.set_str("user.email", common::EMAIL).unwrap();
+        config.set_str("user.signingkey", SIGNING_KEY).unwrap();
+        config.set_str("gpg.format", "openpgp").unwrap();
+        config.set_str("gpg.program", signer.to_str().unwrap()).unwrap();
+    }
+
+    let stock_result = Command::new("git")
+        .args(["tag", "-s", "-m", SIGNED_MESSAGE, SIGNED_TAG])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(stock_result.status.success(), "{}", String::from_utf8_lossy(&stock_result.stderr));
+    let (exit, reply) =
+        json_in(&gv.path, ["tag", "create", SIGNED_TAG, "--sign", "-m", SIGNED_MESSAGE]);
+    assert_eq!(exit, stock_result.status.code().unwrap(), "{reply}");
+    assert_success(&reply, "tag.create", "createTag");
+    assert_eq!(reply["result"]["data"]["annotated"], true);
+    assert_eq!(reply["result"]["data"]["targetOid"], gv.head.to_string());
+
+    let stock_tag = stock.repo.find_reference(&format!("refs/tags/{SIGNED_TAG}")).unwrap();
+    let gv_tag = gv.repo.find_reference(&format!("refs/tags/{SIGNED_TAG}")).unwrap();
+    let stock_object = stock_tag.peel_to_tag().unwrap();
+    let gv_object = gv_tag.peel_to_tag().unwrap();
+    assert_eq!(gv_object.message().unwrap(), stock_object.message().unwrap());
+    assert!(gv_object.message().unwrap().unwrap().contains("BEGIN PGP SIGNATURE"));
+    assert_eq!(gv_object.target_id(), gv.head);
+    assert_eq!(reply["result"]["data"]["tagOid"], gv_object.id().to_string());
+    assert_eq!(
+        std::fs::read(gv.path.join("signer-args")).unwrap(),
+        std::fs::read(stock.path.join("signer-args")).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(gv.path.join(".git/trace")).unwrap(),
+        std::fs::read(stock.path.join(".git/trace")).unwrap()
+    );
+    assert!(std::fs::read_to_string(gv.path.join("signed-input"))
+        .unwrap()
+        .contains(SIGNED_MESSAGE));
+
+    for fixture in [&stock, &gv] {
+        fixture.repo.config().unwrap().set_bool("tag.gpgSign", true).unwrap();
+    }
+    let stock_config = Command::new("git")
+        .args(["tag", "-a", "-m", SIGNED_MESSAGE, CONFIG_SIGNED_TAG])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(stock_config.status.success(), "{}", String::from_utf8_lossy(&stock_config.stderr));
+    let (config_exit, config_reply) =
+        json_in(&gv.path, ["tag", "create", CONFIG_SIGNED_TAG, "-m", SIGNED_MESSAGE]);
+    assert_eq!(config_exit, stock_config.status.code().unwrap(), "{config_reply}");
+    let stock_config_tag =
+        stock.repo.find_reference(&format!("refs/tags/{CONFIG_SIGNED_TAG}")).unwrap();
+    let gv_config_tag = gv.repo.find_reference(&format!("refs/tags/{CONFIG_SIGNED_TAG}")).unwrap();
+    assert_eq!(
+        gv_config_tag.peel_to_tag().unwrap().message().unwrap(),
+        stock_config_tag.peel_to_tag().unwrap().message().unwrap()
+    );
+    assert!(gv_config_tag
+        .peel_to_tag()
+        .unwrap()
+        .message()
+        .unwrap()
+        .unwrap()
+        .contains("BEGIN PGP SIGNATURE"));
 }
 
 #[test]

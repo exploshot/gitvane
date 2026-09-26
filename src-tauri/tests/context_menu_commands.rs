@@ -290,6 +290,7 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
                     tag_name: String::new(),
                     target_oid: String::new(),
                     annotation: None,
+                    sign: false,
                 },
             )
             .await

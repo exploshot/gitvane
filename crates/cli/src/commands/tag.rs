@@ -32,6 +32,8 @@ pub enum TagCommand {
         target: Option<String>,
         #[arg(short, long, value_parser = crate::parse_text)]
         message: Option<String>,
+        #[arg(short, long)]
+        sign: bool,
     },
 }
 
@@ -51,8 +53,8 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
             };
             Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))
         }
-        TagCommand::Create { name, target: revision, message } => {
-            create(target, name, revision, message).await
+        TagCommand::Create { name, target: revision, message, sign } => {
+            create(target, name, revision, message, sign).await
         }
     }
 }
@@ -62,6 +64,7 @@ async fn create(
     name: String,
     revision: Option<String>,
     message: Option<String>,
+    sign: bool,
 ) -> Result<Output, Failure> {
     let target_rev = match revision.as_deref() {
         Some(revision) => revision,
@@ -69,7 +72,7 @@ async fn create(
     };
     let target_oid = resolve_revision(target, CREATE_COMMAND, target_rev).await?;
     let annotation = message.map(|message| TagAnnotation { message });
-    let request = TagCreateRequest { tag_name: name, target_oid, annotation };
+    let request = TagCreateRequest { tag_name: name, target_oid, annotation, sign };
     let result = target.mutate(MutationOperation::CreateTag { request }).await?;
     let MutationResult::CreateTag(outcome) = &result else {
         return Err(result_mismatch(CREATE_COMMAND));

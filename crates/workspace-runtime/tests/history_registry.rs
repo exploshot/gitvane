@@ -144,6 +144,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
                 tag_name: "v1".into(),
                 target_oid: second.clone(),
                 annotation: None,
+                sign: false,
             },
         },
         None,

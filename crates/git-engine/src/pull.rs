@@ -18,6 +18,26 @@ const PULL: &str = "pull";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
 const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
+const PULL_REBASE_CONFIG: &str = "pull.rebase";
+const PULL_FF_CONFIG: &str = "pull.ff";
+const FF_ONLY: &str = "only";
+
+pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Error> {
+    let repo = open_repository(repo_path)?;
+    let config = repo.config().map_err(|error| git_err(PULL, error))?;
+    match config.get_string(PULL_FF_CONFIG) {
+        Ok(value) if value == FF_ONLY => return Ok(Some(PullPolicy::FastForwardOnly)),
+        Ok(_) => {}
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(PULL, error)),
+    }
+    match config.get_bool(PULL_REBASE_CONFIG) {
+        Ok(true) => Ok(Some(PullPolicy::Rebase)),
+        Ok(false) => Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(PULL, error)),
+    }
+}
 
 pub fn pull_remote_name(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;

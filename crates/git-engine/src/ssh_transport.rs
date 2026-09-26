@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use git2::{Oid, Repository};
+use git2::{AutotagOption, ObjectType, Oid, Repository};
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::process::{kill_process_group, Pid, Signal};
@@ -241,6 +241,7 @@ pub(super) fn fetch(
     target: TransportTarget<'_>,
     refspecs: &[String],
     request: &FetchRequest,
+    tag_policy: AutotagOption,
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
     source: &dyn CredentialSource,
@@ -276,7 +277,7 @@ pub(super) fn fetch(
         .arg(EMPTY_REFMAP_FLAG);
     command.arg(ARGUMENT_END).arg(remote_name);
     command.args(mappings.iter().map(|mapping| &mapping.fetch_refspec));
-    if request.download_tags {
+    if tag_policy != AutotagOption::None {
         command.arg(format!(
             "{FORCE_PREFIX}{TAG_GLOB}{REFSPEC_SEPARATOR}{stage}{STAGING_TAG_PREFIX}{GLOB}"
         ));
@@ -306,7 +307,7 @@ pub(super) fn fetch(
             checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
             checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
         }
-        publish_staging(repo, &stage, &mappings, request.prune, request.download_tags)
+        publish_staging(repo, &stage, &mappings, request.prune, tag_policy)
     })();
     remove_staging(repo, &stage)?;
     publication?;
@@ -440,7 +441,7 @@ fn publish_staging(
     stage: &str,
     mappings: &[StagedMapping],
     prune: bool,
-    download_tags: bool,
+    tag_policy: AutotagOption,
 ) -> Result<(), Error> {
     let staged = staged_references(repo, stage)?;
     let before = references(repo)?;
@@ -472,10 +473,15 @@ fn publish_staging(
             desired.insert(target, *oid);
         }
     }
-    if download_tags {
+    if tag_policy != AutotagOption::None {
         let tag_prefix = format!("{stage}{STAGING_TAG_PREFIX}");
         for (name, oid) in &staged {
             if let Some(suffix) = name.strip_prefix(&tag_prefix) {
+                if tag_policy == AutotagOption::Auto
+                    && !tag_follows_fetched_commit(repo, *oid, &desired)?
+                {
+                    continue;
+                }
                 let target = format!("{TAG_REF_PREFIX}{suffix}");
                 if before.get(&target).is_some_and(|existing| *existing != *oid) {
                     return Err(Error::RemoteTransport { reason: STAGING_FAILED });
@@ -502,6 +508,30 @@ fn publish_staging(
         repo.reference(&name, oid, true, FETCH).map_err(|_| transport_failed())?;
     }
     Ok(())
+}
+
+fn tag_follows_fetched_commit(
+    repo: &Repository,
+    tag_oid: Oid,
+    fetched: &BTreeMap<String, Oid>,
+) -> Result<bool, Error> {
+    let object = repo.find_object(tag_oid, None).map_err(|_| transport_failed())?;
+    let commit = match object.peel(ObjectType::Commit) {
+        Ok(commit) => commit,
+        Err(error) if error.code() == git2::ErrorCode::Peel => return Ok(false),
+        Err(_) => return Err(transport_failed()),
+    };
+    for (name, head) in fetched {
+        if name.starts_with(TAG_REF_PREFIX) {
+            continue;
+        }
+        if *head == commit.id()
+            || repo.graph_descendant_of(*head, commit.id()).map_err(|_| transport_failed())?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct HookGate {

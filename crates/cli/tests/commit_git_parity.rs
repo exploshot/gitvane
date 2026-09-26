@@ -10,6 +10,15 @@ const AMENDED_MESSAGE: &str = "corrected message";
 const SECOND_FILE: &str = "second.txt";
 const SECOND_CONTENT: &str = "second commit\n";
 const SECOND_MESSAGE: &str = "second commit";
+const ENV_MESSAGE: &str = "identity override";
+const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
+const COMMITTER_EMAIL_ENV: &str = "GIT_COMMITTER_EMAIL";
+const AUTHOR_OVERRIDE: &str = "Override Author";
+const AUTHOR_OVERRIDE_EMAIL: &str = "author@override.invalid";
+const COMMITTER_OVERRIDE: &str = "Override Committer";
+const COMMITTER_OVERRIDE_EMAIL: &str = "committer@override.invalid";
 #[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
 
@@ -85,6 +94,89 @@ fn root_message_only_amend_matches_git() {
 #[test]
 fn nonroot_message_only_amend_matches_git() {
     assert_message_only_amend_matches_git(false);
+}
+
+#[test]
+fn author_and_committer_environment_match_git_independently() {
+    let scenarios: [&[(&str, &str)]; 3] = [
+        &[(AUTHOR_NAME_ENV, AUTHOR_OVERRIDE)],
+        &[(COMMITTER_EMAIL_ENV, COMMITTER_OVERRIDE_EMAIL)],
+        &[
+            (AUTHOR_NAME_ENV, AUTHOR_OVERRIDE),
+            (AUTHOR_EMAIL_ENV, AUTHOR_OVERRIDE_EMAIL),
+            (COMMITTER_NAME_ENV, COMMITTER_OVERRIDE),
+            (COMMITTER_EMAIL_ENV, COMMITTER_OVERRIDE_EMAIL),
+        ],
+    ];
+    for overrides in scenarios {
+        let stock = repository();
+        let gv = repository();
+        configure_identity(&stock.repo);
+        configure_identity(&gv.repo);
+        for fixture in [&stock, &gv] {
+            std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
+            let staged = git(&fixture.path, &["add", SECOND_FILE]);
+            assert!(staged.status.success(), "{staged:?}");
+        }
+        let mut stock_command = Command::new("git");
+        stock_command.arg("-C").arg(&stock.path).args(["commit", "-m", ENV_MESSAGE]);
+        let mut gv_command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        gv_command.arg("--repo").arg(&gv.path).args(["commit", "-m", ENV_MESSAGE]);
+        for command in [&mut stock_command, &mut gv_command] {
+            command.env_remove(AUTHOR_NAME_ENV).env_remove(AUTHOR_EMAIL_ENV);
+            command.env_remove(COMMITTER_NAME_ENV).env_remove(COMMITTER_EMAIL_ENV);
+            command.envs(overrides.iter().copied());
+        }
+        let stock_output = stock_command.output().unwrap();
+        let gv_output = gv_command.output().unwrap();
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+        let stock_commit = stock.repo.head().unwrap().peel_to_commit().unwrap();
+        let gv_commit = gv.repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(gv_commit.author().name_bytes(), stock_commit.author().name_bytes());
+        assert_eq!(gv_commit.author().email_bytes(), stock_commit.author().email_bytes());
+        assert_eq!(gv_commit.committer().name_bytes(), stock_commit.committer().name_bytes());
+        assert_eq!(gv_commit.committer().email_bytes(), stock_commit.committer().email_bytes());
+    }
+}
+
+#[test]
+fn environment_identity_works_without_configured_user_identity() {
+    let stock = repository();
+    let gv = repository();
+    for fixture in [&stock, &gv] {
+        std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
+        let staged = git(&fixture.path, &["add", SECOND_FILE]);
+        assert!(staged.status.success(), "{staged:?}");
+    }
+    let overrides = [
+        (AUTHOR_NAME_ENV, AUTHOR_OVERRIDE),
+        (AUTHOR_EMAIL_ENV, AUTHOR_OVERRIDE_EMAIL),
+        (COMMITTER_NAME_ENV, COMMITTER_OVERRIDE),
+        (COMMITTER_EMAIL_ENV, COMMITTER_OVERRIDE_EMAIL),
+    ];
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["commit", "-m", ENV_MESSAGE])
+        .envs(overrides)
+        .output()
+        .unwrap();
+    let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&gv.path)
+        .args(["commit", "-m", ENV_MESSAGE])
+        .envs(overrides)
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    let stock_commit = stock.repo.head().unwrap().peel_to_commit().unwrap();
+    let gv_commit = gv.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(gv_commit.author().name_bytes(), stock_commit.author().name_bytes());
+    assert_eq!(gv_commit.author().email_bytes(), stock_commit.author().email_bytes());
+    assert_eq!(gv_commit.committer().name_bytes(), stock_commit.committer().name_bytes());
+    assert_eq!(gv_commit.committer().email_bytes(), stock_commit.committer().email_bytes());
 }
 
 #[test]

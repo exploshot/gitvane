@@ -75,6 +75,10 @@ const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
 const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
 const PUSH_REF_WITHOUT_TARGET: &str = "local push reference does not resolve to an object";
 const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
+const TAG_OPT_SUFFIX: &str = ".tagOpt";
+const TAG_OPT_ALL: &str = "--tags";
+const TAG_OPT_NONE: &str = "--no-tags";
+const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
 const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
 const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
 const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
@@ -596,6 +600,7 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+    let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
     if ssh_transport::is_ssh(fetch_url(&remote)?)? {
         let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
         return ssh_transport::fetch(
@@ -603,6 +608,7 @@ fn fetch_remote_inner(
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &refspecs,
             request,
+            tag_policy,
             cancelled,
             checkpoint,
             source,
@@ -629,11 +635,7 @@ fn fetch_remote_inner(
         options.remote_callbacks(callbacks);
         options.follow_redirects(RemoteRedirect::None);
         options.prune(if request.prune { FetchPrune::On } else { FetchPrune::Off });
-        options.download_tags(if request.download_tags {
-            AutotagOption::All
-        } else {
-            AutotagOption::None
-        });
+        options.download_tags(tag_policy);
         if let Err(err) = remote.download(&refspecs, Some(&mut options)) {
             if interrupted.get() {
                 return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
@@ -661,17 +663,42 @@ fn fetch_remote_inner(
         true
     });
     remote
-        .update_tips(
-            Some(&mut observer),
-            RemoteUpdateFlags::UPDATE_FETCHHEAD,
-            if request.download_tags { AutotagOption::All } else { AutotagOption::None },
-            None,
-        )
+        .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
     if request.prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
     }
     Ok((FetchOutcome { remote_name, updates: updates.take() }, true))
+}
+
+fn fetch_tag_policy(
+    repo: &Repository,
+    remote_name: &str,
+    follow_tags: bool,
+) -> Result<AutotagOption, Error> {
+    if !follow_tags {
+        return Ok(AutotagOption::None);
+    }
+    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+    let key = format!("remote.{remote_name}{TAG_OPT_SUFFIX}");
+    match config.get_string(&key) {
+        Ok(value) if value == TAG_OPT_ALL => Ok(AutotagOption::All),
+        Ok(value) if value == TAG_OPT_NONE => Ok(AutotagOption::None),
+        Ok(_) => Err(Error::Validation { reason: INVALID_TAG_OPT.to_owned() }),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(AutotagOption::Auto),
+        Err(error) => Err(git_err(OP_FETCH, error)),
+    }
+}
+
+pub fn configured_fetch_refspecs(repo_path: &str, remote_name: &str) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let name = validated_remote_name(remote_name)?;
+    let remote = repo.find_remote(&name).map_err(|error| git_err(OP_FIND_REMOTE, error))?;
+    remote
+        .refspecs()
+        .filter(|spec| spec.direction() == Direction::Fetch)
+        .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_FETCH, error)))
+        .collect()
 }
 
 pub fn push_branch(

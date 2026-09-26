@@ -21,8 +21,9 @@ const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
-const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
-const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
+const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
+const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
@@ -91,13 +92,14 @@ pub async fn fetch(
     target: &Target,
     remote: String,
     prune: bool,
+    no_tags: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let refspec = format!(
-        "+{ALL_BRANCHES_SOURCE}:{REMOTE_TRACKING_PREFIX}{remote}{ALL_BRANCHES_DESTINATION_SUFFIX}"
-    );
-    let request =
-        FetchRequest { remote_name: remote, refspecs: vec![refspec], prune, download_tags: false };
+    let refspecs = git_engine::configured_fetch_refspecs(local_path(target)?, &remote)?;
+    if refspecs.is_empty() {
+        return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
+    }
+    let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
     let response = target.transport(TransportOperation::Fetch { request }, token).await?;
     let result = &response.result;
     let TransportResult::Fetch(outcome) = result else {
@@ -108,10 +110,16 @@ pub async fn fetch(
 
 pub async fn pull(
     target: &Target,
-    policy: PullPolicyArg,
+    policy: Option<PullPolicyArg>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let request = PullRequest { policy: policy.into() };
+    let policy = match policy {
+        Some(policy) => policy.into(),
+        None => git_engine::configured_pull_policy(local_path(target)?)?.ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() })
+        })?,
+    };
+    let request = PullRequest { policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
     let TransportResult::Pull(outcome) = result else {
@@ -126,6 +134,14 @@ pub async fn pull(
         }
         PullStatus::Paused => Ok(output.with_exit_class(ErrorClass::Conflict)),
     }
+}
+
+fn local_path(target: &Target) -> Result<&str, Failure> {
+    target
+        .local()?
+        .path()
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into())
 }
 
 pub async fn push(

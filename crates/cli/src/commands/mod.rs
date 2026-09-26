@@ -243,13 +243,15 @@ pub enum Command {
         remote_name: String,
         #[arg(help = "Remove stale remote-tracking references", long)]
         prune: bool,
+        #[arg(help = "Do not fetch tags", long)]
+        no_tags: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = PULL_ABOUT)]
     Pull {
         #[arg(help = "How to integrate fetched changes", long)]
-        policy: transport::PullPolicyArg,
+        policy: Option<transport::PullPolicyArg>,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -368,8 +370,8 @@ async fn dispatch(
         Command::Revert { args } => reset::revert(args, target).await,
         Command::Rebase { command } => rebase::run(command, target).await,
         Command::Conflicts { command } => conflicts::run(command, target).await,
-        Command::Fetch { remote_name, prune, token } => {
-            transport::fetch(target, remote_name, prune, &token).await
+        Command::Fetch { remote_name, prune, no_tags, token } => {
+            transport::fetch(target, remote_name, prune, no_tags, &token).await
         }
         Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
         Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid, token } => {

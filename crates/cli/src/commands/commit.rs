@@ -21,6 +21,9 @@ const TIMESTAMP_OPERATION: &str = "cli_commit_timestamp";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
+const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
+const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
@@ -47,8 +50,8 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     };
     let timestamp = current_timestamp()?;
     let author = Signature {
-        name: identity.name,
-        email: identity.email,
+        name: identity_override(AUTHOR_NAME_ENV, identity.name)?,
+        email: identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
         timestamp,
         offset_minutes: OFFSET_MINUTES,
     };
@@ -100,6 +103,16 @@ fn date_override(name: &str) -> Result<Option<String>, Failure> {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => {
             Err(Error::Validation { reason: format!("{name}: {INVALID_DATE_ENV}") }.into())
+        }
+    }
+}
+
+fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
+    match std::env::var(name) {
+        Ok(value) => Ok(value),
+        Err(std::env::VarError::NotPresent) => Ok(configured),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(Error::Validation { reason: format!("{name}: {INVALID_IDENTITY_ENV}") }.into())
         }
     }
 }

@@ -116,8 +116,13 @@ function onInput(event: Event): void {
   const split = splitRemoteDirectoryPath(value)
   if (split === null || !browsable.value) { panelOpen.value = false; return }
   panelOpen.value = true
-  highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
-  if (split.parent === lastRequestedParent) return
+  if (split.parent === lastRequestedParent) {
+    highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
+    return
+  }
+  requestSequence += 1
+  highlightedIndex.value = -1
+  browser.reset()
   debouncedFetch.run(split.parent)
 }
 

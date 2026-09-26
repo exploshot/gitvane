@@ -152,6 +152,33 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/home/ada/beta' }))
   })
 
+  it('cannot select an old directory after a typed path fails to list', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home', [
+      { name: 'alpha', kind: 'directory', isGitRepository: true },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    vi.useFakeTimers()
+    const input = wrapper.get('input')
+    await input.setValue('/srv/')
+    expect(wrapper.find('[data-ui="remote-connect.directory-entry"]').exists()).toBe(false)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect((input.element as HTMLInputElement).value).toBe('/srv/')
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_directory', message: 'permission denied' },
+    })
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    await nextTick()
+    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('permission denied')
+
+    await input.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('/srv/')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
   it('opens the picker on activation and keeps it mounted, unclipped by any overflow-hidden ancestor', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
       { name: 'project', kind: 'directory', isGitRepository: false },

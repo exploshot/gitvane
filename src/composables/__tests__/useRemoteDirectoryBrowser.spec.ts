@@ -86,6 +86,24 @@ describe('useRemoteDirectoryBrowser', () => {
     expect(second).toBe('connection timed out')
   })
 
+  it('clears the previous path while a new listing loads and after it fails', async () => {
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce({ status: 'ok', data: listingOf('/home', ['alpha']) })
+      .mockResolvedValueOnce({
+        status: 'error', error: { code: 'remote_directory', message: 'permission denied' },
+      })
+    const browser = useRemoteDirectoryBrowser()
+    await browser.list(COORDS, '/home')
+    expect(browser.listing.value?.entries[0]?.name).toBe('alpha')
+
+    const failed = browser.list(COORDS, '/srv')
+    expect(browser.listing.value).toBeNull()
+    await failed
+    expect(browser.state.value).toBe('error')
+    expect(browser.errorMessage.value).toBe('permission denied')
+    expect(browser.listing.value).toBeNull()
+  })
+
   it('invalidates an in-flight listing when the host changes', async () => {
     let resolveFirst: (value: unknown) => void = () => {}
     mockCommands.listRemoteDirectory.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))

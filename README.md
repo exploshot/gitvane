@@ -30,7 +30,7 @@ make build-cli
 ./dist/cli/$(make --no-print-directory -s print-cli-target)/gv --help
 ```
 
-`gv` includes status, log and graph, diff, staging, commit, branch, worktree, stash, merge, rebase, PR, review, and MCP commands. Run `gv --help` for the command list and `gv <command> --help` for its options. The build exports to `dist/cli/<target>/gv`; `CLI_TARGET` selects `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu` and defaults to the host target. Commands print human-readable output by default; add `--json` for versioned machine-readable output.
+`gv` includes status, log and graph, diff, staging, commit, branch, worktree, stash, merge, rebase, PR, review, and MCP commands. Run `gv --help` for the command list and `gv <command> --help` for its options. The build exports to `dist/cli/<target>/gv`; `CLI_TARGET` selects `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. It defaults to `aarch64-apple-darwin` on every macOS host, including Intel Macs, and to the matching architecture on supported Linux hosts. Commands print human-readable output by default; add `--json` for versioned machine-readable output.
 
 ## Development
 

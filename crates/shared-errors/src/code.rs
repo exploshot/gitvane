@@ -125,6 +125,7 @@ define_error_codes! {
     Error::RepositoryUriInvalid { .. } => "repository_uri_invalid", InvalidInput,
     Error::RepositoryEndpointUnsupported { .. } => "repository_endpoint_unsupported", InvalidInput,
     Error::RepositoryNotInSession { .. } => "repository_not_in_session", NotFound,
+    Error::RepositoryPathUnavailable { .. } => "repository_path_unavailable", NotFound,
     Error::GitDirectoryAccessRefused { .. } => "git_directory_access_refused", Refused,
     Error::NonRegularFileAccessRefused { .. } => "non_regular_file_access_refused", Refused,
     Error::ExecutableFileAccessRefused { .. } => "executable_file_access_refused", Refused,

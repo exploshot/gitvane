@@ -66,10 +66,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     .into_add_worktree()
     .unwrap();
     assert_eq!(created.worktree.branch_name.as_deref(), Some("topic"));
-    assert!(matches!(
-        scope.admit(std::path::Path::new(&created.worktree.path)),
-        Err(Error::RepositoryNotInSession { .. })
-    ));
+    assert!(std::path::Path::new(&created.worktree.path).join(".git").is_file());
+    scope.admit(std::path::Path::new(&created.worktree.path)).unwrap();
     let listed = read!(ReadOperation::Worktrees {}).unwrap().into_list_worktrees().unwrap();
     assert_eq!(listed.len(), 2);
     let state =

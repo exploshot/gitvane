@@ -749,6 +749,31 @@ describe('repository view tab round trips', () => {
     expect(wrapper.text()).not.toContain(VIEW_STATE_COPY.missing)
     expect(store.worktreeRows[0].state).not.toBeNull()
   })
+
+  it('drops a stale restored worktree inspection and keeps History usable', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const toasts = useToastStore(pinia)
+    workspace.openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'lost.ts' },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_path_unavailable', message: "repository path '/linked' is no longer available" } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(toasts.items.some(item => item.message === VIEW_STATE_COPY.missing)).toBe(true)
+    expect(wrapper.text()).not.toContain("repository path '/linked' is no longer available")
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
+  })
 })
 
 

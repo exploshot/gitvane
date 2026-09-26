@@ -338,7 +338,12 @@ impl RepositoryScope {
     }
 
     fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
-        let metadata = path.metadata().map_err(|_| refuse_repository(path))?;
+        let metadata = path.metadata().map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            }
+            _ => refuse_repository(path),
+        })?;
         if !metadata.is_dir() {
             return Err(refuse_repository(path));
         }
@@ -348,6 +353,51 @@ impl RepositoryScope {
             Some(grant) => Ok(grant),
             None => Err(refuse_repository(path)),
         }
+    }
+
+    fn grant_registered_worktree(&self, path: &Path) -> shared_errors::Result<()> {
+        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+            operation: REPOSITORY_IDENTITY_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
+        let common =
+            git_engine::repository_identity(target).map_err(|_| refuse_repository(path))?;
+        for (identity, entry) in self.list()? {
+            let current = match RepositoryIdentity::from_directory(&entry.canonical) {
+                Ok(current) => current,
+                Err(RepositoryIdentityError::Metadata { .. }) => continue,
+                Err(error) => return Err(map_repository_identity_error(error)),
+            };
+            if current != identity {
+                continue;
+            }
+            let source = entry.canonical.to_str().ok_or_else(|| {
+                shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+            })?;
+            let source_common = match git_engine::repository_identity(source) {
+                Ok(source_common) => source_common,
+                Err(
+                    shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
+                ) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if source_common != common {
+                continue;
+            }
+            let registered = git_engine::list_worktrees(source)?;
+            if registered.iter().any(|worktree| {
+                !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
+            }) {
+                return self.grant_linked_worktree(&common, &canonical);
+            }
+        }
+        Err(refuse_repository(path))
     }
 }
 
@@ -380,7 +430,14 @@ impl RepositoryAdmission {
 
 impl RepositoryScope {
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
-        let grant = self.authorize_repository(path)?;
+        let grant = match self.authorize_repository(path) {
+            Ok(grant) => grant,
+            Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+                self.grant_registered_worktree(path)?;
+                self.authorize_repository(path)?
+            }
+            Err(error) => return Err(error),
+        };
         let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
             operation: REPOSITORY_IDENTITY_OPERATION,
             path: Some(path.to_path_buf()),

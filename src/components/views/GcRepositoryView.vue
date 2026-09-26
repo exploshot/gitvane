@@ -602,13 +602,21 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     else {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      if (inspectionError.value !== null) missing = true
-      if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
-      else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
+      if (inspectionError.value !== null) {
+        inspection.close()
+        missing = true
+      } else {
+        if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
+        else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
+      }
     }
   } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
     await repository.selectCommit(state.selectedSha, scopedTab)
     if (!current()) return null
+    if (repository.commitDiffError?.code === 'repository_path_unavailable') {
+      repository.selectUncommitted(scopedTab)
+      missing = true
+    }
     if (state.workingPath !== null && repository.commitDiffFileSummaries.some(entry => diffFilePath(entry) === state.workingPath)) await repository.selectPath(state.workingPath, scopedTab)
     else if (state.workingPath !== null) missing = true
   } else {

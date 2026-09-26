@@ -34,19 +34,6 @@ fn command_is_registered_through_the_typed_mutation_path() {
 }
 
 #[test]
-fn merge_gate_is_read_inside_the_guarded_mutation() {
-    let mutation =
-        COMMAND_SOURCE.find("run_custom_repository_identity_mutation(").expect("guarded merge");
-    let gate = COMMAND_SOURCE.rfind("merge_gate_inputs(").expect("merge gate read");
-    let merge = COMMAND_SOURCE
-        .rfind("merge_local_pull_request_mutation(")
-        .expect("local pull request merge");
-    assert!(mutation < gate);
-    assert!(gate < merge);
-    assert_eq!(COMMAND_SOURCE.matches("merge_gate_inputs(").count(), 2);
-}
-
-#[test]
 fn unavailable_thread_state_is_a_typed_refusal() {
     let outcome =
         MergeLocalPullRequestOutcome::Refused { reason: LocalMergeRefusal::ThreadStateUnavailable };

@@ -115,6 +115,7 @@ pub async fn merge_local_pull_request(
         move |path, common, checkpoint| {
             let repo = repository_path_str(&path)?;
             let identity = repository_path_str(&common)?;
+            checkpoint()?;
             let (checks, unresolved_threads) = match merge_gate_inputs(
                 gate_store.as_ref(),
                 repo,
@@ -129,7 +130,6 @@ pub async fn merge_local_pull_request(
                     return Ok(MergeLocalPullRequestOutcome::Refused { reason })
                 }
             };
-            checkpoint()?;
             workspace_runtime::mutations::merge_local_pull_request_mutation(
                 repo,
                 request,

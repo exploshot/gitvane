@@ -3,7 +3,8 @@ use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
 use crate::local_pull_request::{
-    local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
+    local_pull_request_for_merge, mark_local_pull_request_merged,
+    unresolved_local_review_thread_count, LocalPullRequestForMerge,
     MarkLocalPullRequestMergedOutcome,
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -94,6 +95,12 @@ pub fn merge_local_pull_request(
     };
     if pull_request.state != LocalPullRequestState::Open {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::NotOpen));
+    }
+    let unresolved_threads = unresolved_local_review_thread_count(repo_path, &request.id)?;
+    if unresolved_threads > 0 {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::UnresolvedThreads {
+            count: unresolved_threads,
+        }));
     }
     if pull_request.head_oid != request.expected_head_oid {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::HeadChanged {

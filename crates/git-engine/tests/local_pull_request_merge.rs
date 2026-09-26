@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use git_engine::{
     create_local_pull_request, create_local_review_thread, merge_local_pull_request,
-    open_local_pull_request, CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest,
-    CreateLocalReviewThreadRequest, LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal,
-    LocalMergeStrategy, LocalPullRequestId, LocalReviewAuthor, LocalReviewThreadMutationOutcome,
-    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
+    open_local_pull_request, set_local_review_thread_resolution,
+    unresolved_local_review_thread_count, CreateLocalPullRequestOutcome,
+    CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest, LocalCheckVerdict,
+    LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId, LocalReviewAuthor,
+    LocalReviewThreadMutationOutcome, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+    OpenLocalPullRequestOutcome, SetLocalReviewThreadResolutionRequest,
     LOCAL_PULL_REQUEST_REF_PREFIX,
 };
 use shared_types::DiffSide;
@@ -241,6 +243,17 @@ fn merge_metadata_preserves_review_threads() {
     )
     .expect("create review thread");
     assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
+    let outcome = set_local_review_thread_resolution(
+        fixture.path(),
+        &SetLocalReviewThreadResolutionRequest {
+            id: fixture.id(),
+            expected_revision_oid: fixture.revision_oid(),
+            thread_id: THREAD_ID.to_owned(),
+            resolved: true,
+        },
+    )
+    .expect("resolve review thread");
+    assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
     merged_oid(
         merge_local_pull_request(
             fixture.path(),
@@ -317,6 +330,46 @@ fn unresolved_threads_refuse_without_moving_refs() {
             &gate,
         )
         .expect("refusal"),
+    );
+    assert_eq!(reason, LocalMergeRefusal::UnresolvedThreads { count: 1 });
+    assert_unchanged(&fixture, target, &revision);
+}
+
+#[test]
+fn thread_committed_after_gate_read_refuses_merge_without_moving_refs() {
+    let fixture = Fixture::linear();
+    let stale_gate = green_gate();
+    assert_eq!(
+        unresolved_local_review_thread_count(fixture.path(), &fixture.id())
+            .expect("initial thread count"),
+        0
+    );
+    let outcome = create_local_review_thread(
+        fixture.path(),
+        &CreateLocalReviewThreadRequest {
+            id: fixture.id(),
+            expected_revision_oid: fixture.revision_oid(),
+            thread_id: THREAD_ID.to_owned(),
+            comment_id: COMMENT_ID.to_owned(),
+            author: LocalReviewAuthor::Human,
+            body: COMMENT_BODY.to_owned(),
+            created_at: 1,
+            file_path: FILE_NAME.to_owned(),
+            side: DiffSide::New,
+            line: 1,
+        },
+    )
+    .expect("commit unresolved thread");
+    assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
+    let target = fixture.target_oid();
+    let revision = fixture.revision_oid();
+    let reason = refused(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &stale_gate,
+        )
+        .expect("merge refusal"),
     );
     assert_eq!(reason, LocalMergeRefusal::UnresolvedThreads { count: 1 });
     assert_unchanged(&fixture, target, &revision);

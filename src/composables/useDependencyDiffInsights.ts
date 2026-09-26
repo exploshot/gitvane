@@ -26,7 +26,12 @@ export interface DependencyDiffContext {
   surface: 'pr' | 'history'
 }
 
-function matchesConstraint(token: string, constraint: string, ecosystem: string): boolean {
+function matchesConstraint(token: string, constraint: string, ecosystem: string, inherited: boolean): boolean {
+  if (ecosystem === 'cratesIo' && inherited) {
+    const declaration = token.trim()
+    return declaration === 'true' || /^workspace\s*=\s*true$/.test(declaration)
+      || /^\{.*\bworkspace\s*=\s*true\b.*\}$/.test(declaration)
+  }
   if (token === constraint || token === JSON.stringify(constraint) || token === `'${constraint}'`) return true
   if (ecosystem !== 'npm') return false
   try {
@@ -174,7 +179,9 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       }
       const segments = dependencySegments(line, new Map([[key, [decoration]]]))
       const token = segments?.find(segment => segment.decoration !== null)?.text
-      if (token === undefined || sourceText === undefined || !matchesConstraint(token, sourceText, insight.identity.ecosystem)) {
+      if (token === undefined || sourceText === undefined || !matchesConstraint(
+        token, sourceText, insight.identity.ecosystem, manifest && insight.declared.kind === 'inherited',
+      )) {
         incomplete = true
         continue
       }

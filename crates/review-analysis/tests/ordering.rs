@@ -12,9 +12,9 @@ use shared_types::{
     provider::ProviderKind, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
     ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
     ReviewInventoryFile, ReviewNodeId, ReviewOrderReason, ReviewOrderRuleOverride,
-    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelationKind, ReviewRole, ReviewSignalValue,
-    ReviewStack, ReviewStackCohesion, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS,
-    REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewSignalValue, ReviewStack, ReviewStackCohesion, REVIEW_ORDER_RULE_TABLE_VERSION,
+    REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
 };
 use tempfile::TempDir;
 
@@ -49,6 +49,13 @@ const REJECTED_FANOUT: u32 = 0;
 const UNMATCHED_SOURCE_GLOB: &str = "nothing/*.in";
 const UNMATCHED_DERIVED_GLOB: &str = "nothing/*.out";
 const DIGEST_MISMATCH: &str = "review analysis rule digest does not match the effective rules";
+const REMOVED_DEFINITION_PATH: &str = "src/removed.rs";
+const NEW_CALLER_PATH: &str = "src/new_caller.rs";
+const NEW_DEFINITION_PATH: &str = "src/active.rs";
+const REMOVED_CALL_PATH: &str = "src/old_caller.rs";
+const REMOVED_SYMBOL: &str = "ghost";
+const SURVIVING_SYMBOL: &str = "live";
+const EXPECTED_CURRENT_SYMBOL_RELATIONS: usize = 2;
 
 struct Fixture {
     directory: TempDir,
@@ -147,6 +154,53 @@ fn fixture() -> Fixture {
         })
         .collect::<Vec<_>>();
     assert_eq!(files.len(), FIXTURE_FILE_COUNT);
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
+fn deleted_symbol_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let base = [
+        (REMOVED_DEFINITION_PATH, "pub fn ghost() {}\n"),
+        (NEW_CALLER_PATH, "pub fn run() {}\n"),
+        (NEW_DEFINITION_PATH, "pub fn former() {}\n"),
+        (REMOVED_CALL_PATH, "pub fn old_caller() { live(); }\n"),
+    ];
+    let head = [
+        (REMOVED_DEFINITION_PATH, "pub fn replacement() {}\n"),
+        (NEW_CALLER_PATH, "pub fn run() { ghost(); live(); }\n"),
+        (NEW_DEFINITION_PATH, "pub fn live() {}\n"),
+        (REMOVED_CALL_PATH, "pub fn old_caller() {}\n"),
+    ];
+    write_files(directory.path(), &base.map(|(path, content)| (path, content.to_string())));
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &head.map(|(path, content)| (path, content.to_string())));
+    let head_oid = commit(&repository, "head");
+    let files = head
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path: (*path).to_string(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), head.len());
     Fixture {
         directory,
         inventory: ReviewAnalysisInventory {
@@ -294,6 +348,38 @@ fn relation_extraction_links_definition_import_and_test_edges() {
         previous = Some(current);
     }
     assert_eq!(compared, EXPECTED_RELATION_COUNT - 1);
+}
+
+#[test]
+fn deleted_symbols_do_not_create_current_definition_use_relations() {
+    let fixture = deleted_symbol_fixture();
+    let analysis = analyze(&fixture);
+    let current_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::SymbolDefUse)
+        .collect::<Vec<_>>();
+    assert_eq!(current_relations.len(), EXPECTED_CURRENT_SYMBOL_RELATIONS);
+    assert!(current_relations.iter().all(|relation| {
+        matches!(
+            &relation.evidence,
+            ReviewRelationEvidence::SharedSymbol { symbol } if symbol == SURVIVING_SYMBOL
+        )
+    }));
+    assert!(current_relations.iter().all(|relation| {
+        relation.from_node_id != file_node(&analysis, REMOVED_DEFINITION_PATH)
+            && relation.to_node_id != file_node(&analysis, REMOVED_CALL_PATH)
+    }));
+    assert!(current_relations.iter().any(|relation| {
+        relation.from_node_id == file_node(&analysis, NEW_DEFINITION_PATH)
+            && relation.to_node_id == file_node(&analysis, NEW_CALLER_PATH)
+    }));
+    assert!(current_relations.iter().all(|relation| {
+        !matches!(
+            &relation.evidence,
+            ReviewRelationEvidence::SharedSymbol { symbol } if symbol == REMOVED_SYMBOL
+        )
+    }));
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
@@ -18,11 +19,17 @@ use terminal_resume::{
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
-const TEST_NAME: &str = "ssh_grandchild_stopped_on_tty_resumes_after_handoff";
+const TEST_NAME: &str = "ssh_grandchild_terminal_access_handoff";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT: Duration = Duration::from_secs(5);
+const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const INPUT: &[u8] = b"passphrase\n";
+static CONTINUE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn count_continue(_: libc::c_int) {
+    CONTINUE_COUNT.fetch_add(1, Ordering::SeqCst);
+}
 
 fn child_command(stage: &str, root: &Path) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
@@ -55,9 +62,63 @@ fn ssh_grandchild(root: &Path) {
     std::fs::write(root.join("completed"), "ready").unwrap();
 }
 
+fn terminal_access_child(root: &Path) {
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    std::fs::write(root.join("terminal-ready"), "ready").unwrap();
+    let mut terminal = File::open("/dev/tty").unwrap();
+    let mut input = [0; INPUT.len()];
+    terminal.read_exact(&mut input).unwrap();
+    assert_eq!(input.as_slice(), INPUT);
+    std::fs::write(root.join("continue-count"), CONTINUE_COUNT.load(Ordering::SeqCst).to_string())
+        .unwrap();
+}
+
+fn terminal_access_session(root: &Path) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let original_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut command = child_command("terminal-access", root);
+    command.process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for_file(&root.join("terminal-ready"));
+    let pid = Pid::from_raw(child.id() as i32).unwrap();
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = waitid(WaitId::Pid(pid), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTTIN) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "child did not stop on terminal access");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    handoff_process_group(pid, ChildResume::Always, || {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), child.id() as i32) }, 0);
+        Ok(())
+    })
+    .unwrap();
+    let deadline = Instant::now() + CHILD_EXIT_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "terminal child failed: {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
+            child.wait().unwrap();
+            panic!("terminal child did not resume");
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
+    assert_eq!(std::fs::read_to_string(root.join("continue-count")).unwrap(), "1");
+}
+
 fn git_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
     let mut grandchild = child_command("ssh", root).spawn().unwrap();
+    std::fs::write(root.join("grandchild-pid"), grandchild.id().to_string()).unwrap();
     let deadline = Instant::now() + TIMEOUT;
     loop {
         let mut status = 0;
@@ -75,6 +136,31 @@ fn git_child(root: &Path) {
     }
     std::fs::write(root.join("stopped"), "ready").unwrap();
     assert!(grandchild.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+fn unproven_grandchild_session(root: &Path) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let original_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut command = child_command("git", root);
+    command.process_group(0);
+    let mut git = command.spawn().unwrap();
+    wait_for_file(&root.join("stopped"));
+    let raw_pid: i32 =
+        std::fs::read_to_string(root.join("grandchild-pid")).unwrap().parse().unwrap();
+    assert_eq!(proc_state(raw_pid), "T");
+    let pid = Pid::from_raw(git.id() as i32).unwrap();
+    handoff_process_group(pid, ChildResume::AfterTerminalAccessStop, || {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git.id() as i32) }, 0);
+        Ok(())
+    })
+    .unwrap();
+    std::thread::sleep(POLL_INTERVAL);
+    assert_eq!(proc_state(raw_pid), "T");
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
+    assert_eq!(unsafe { libc::kill(-(git.id() as i32), libc::SIGKILL) }, 0);
+    git.wait().unwrap();
 }
 
 fn session_child(root: &Path) {
@@ -230,7 +316,7 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
 }
 
 #[test]
-fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
+fn ssh_grandchild_terminal_access_handoff() {
     match std::env::var(STAGE_ENV).as_deref() {
         Ok("ssh") => {
             ssh_grandchild(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
@@ -244,12 +330,25 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
             session_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
+        #[cfg(target_os = "linux")]
+        Ok("unproven-grandchild-session") => {
+            unproven_grandchild_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
         Ok("handoff-window") => {
             handoff_window_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
         Ok("post-snapshot-stop") => {
             post_snapshot_stop_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
+        Ok("terminal-access-session") => {
+            terminal_access_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
+        Ok("terminal-access") => {
+            terminal_access_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
         Ok("idle") => {
@@ -270,8 +369,16 @@ fn ssh_grandchild_stopped_on_tty_resumes_after_handoff() {
         _ => {}
     }
 
-    let temp = tempfile::tempdir().unwrap();
-    run_pty_session(temp.path(), "session", "stopped", Some(INPUT));
+    #[cfg(target_os = "macos")]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        run_pty_session(temp.path(), "session", "stopped", Some(INPUT));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        run_pty_session(temp.path(), "unproven-grandchild-session", "stopped", None);
+    }
 }
 
 #[test]
@@ -286,7 +393,12 @@ fn ctrl_z_after_stop_snapshot_stays_stopped() {
     run_pty_session(temp.path(), "post-snapshot-stop", "idle", None);
 }
 
-#[cfg(target_os = "macos")]
+#[test]
+fn terminal_access_stop_before_handoff_resumes_once() {
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "terminal-access-session", "terminal-ready", Some(INPUT));
+}
+
 #[test]
 fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
     let temp = tempfile::tempdir().unwrap();
@@ -299,6 +411,35 @@ fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
     assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGSTOP) }, 0);
     let deadline = Instant::now() + TIMEOUT;
     loop {
+        #[cfg(target_os = "macos")]
+        let stopped = {
+            let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+            let bytes = unsafe {
+                libc::proc_pidinfo(
+                    raw_pid,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    (&mut info as *mut libc::proc_bsdinfo).cast(),
+                    std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+                )
+            };
+            assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+            info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGSTOP as u32
+        };
+        #[cfg(target_os = "linux")]
+        let stopped = proc_state(raw_pid) == "T";
+        if stopped {
+            break;
+        }
+        assert!(Instant::now() < deadline, "grandchild did not stop on SIGSTOP");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert!(holder.try_wait().unwrap().is_none());
+    let group = Pid::from_raw(holder.id() as i32).unwrap();
+    resume_process_group(group, ChildResume::AfterTerminalAccessStop).unwrap();
+    std::thread::sleep(POLL_INTERVAL);
+    #[cfg(target_os = "macos")]
+    {
         let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
         let bytes = unsafe {
             libc::proc_pidinfo(
@@ -310,32 +451,46 @@ fn explicitly_stopped_grandchild_stays_stopped_during_handoff() {
             )
         };
         assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
-        if info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGSTOP as u32 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "grandchild did not stop on SIGSTOP");
-        std::thread::sleep(POLL_INTERVAL);
+        assert_eq!(info.pbi_status, libc::SSTOP);
+        assert_eq!(info.pbi_xstatus, libc::SIGSTOP as u32);
     }
-    assert!(holder.try_wait().unwrap().is_none());
-    let group = Pid::from_raw(holder.id() as i32).unwrap();
-    resume_process_group(group, ChildResume::AfterTerminalAccessStop).unwrap();
-    std::thread::sleep(POLL_INTERVAL);
-    let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
-    let bytes = unsafe {
-        libc::proc_pidinfo(
-            raw_pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            std::mem::size_of::<libc::proc_bsdinfo>() as i32,
-        )
-    };
-    assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
-    assert_eq!(info.pbi_status, libc::SSTOP);
-    assert_eq!(info.pbi_xstatus, libc::SIGSTOP as u32);
+    #[cfg(target_os = "linux")]
+    assert_eq!(proc_state(raw_pid), "T");
     assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGCONT) }, 0);
     assert_eq!(unsafe { libc::kill(-(holder.id() as i32), libc::SIGKILL) }, 0);
     holder.wait().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn proc_state(pid: i32) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    stat.rsplit_once(") ").unwrap().1.split_whitespace().next().unwrap().to_owned()
+}
+
+#[test]
+fn explicitly_stopped_direct_child_stays_stopped() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = child_command("idle", temp.path());
+    command.process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for_file(&temp.path().join("idle"));
+    let pid = Pid::from_raw(child.id() as i32).unwrap();
+    assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGSTOP) }, 0);
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = waitid(WaitId::Pid(pid), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGSTOP) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "child did not stop on SIGSTOP");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    resume_process_group(pid, ChildResume::AfterTerminalAccessStop).unwrap();
+    let status = waitid(WaitId::Pid(pid), options).unwrap().unwrap();
+    assert_eq!(status.stopping_signal(), Some(libc::SIGSTOP));
+    assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
+    child.wait().unwrap();
 }
 
 #[test]

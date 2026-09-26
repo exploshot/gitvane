@@ -230,12 +230,12 @@ fn stat_for_delta(
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
-    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false)?;
     let new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_new && delta.status() != Delta::Deleted)?;
     let patch =
         Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
+    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
     let (additions, deletions) = match patch {
         Some(patch) => {
             let (_, additions, deletions) =

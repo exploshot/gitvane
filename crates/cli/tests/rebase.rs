@@ -114,6 +114,12 @@ fn build(conflicting: bool) -> RebaseFixture {
     RebaseFixture { temp, path, repo, topic1, topic2, upstream1 }
 }
 
+fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index.conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+}
+
 fn topic_tip(repo: &git2::Repository) -> git2::Oid {
     repo.find_branch(TOPIC_BRANCH, git2::BranchType::Local).unwrap().get().target().unwrap()
 }
@@ -377,10 +383,8 @@ fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
     common::assert_failure(&run_reply, "rebase_conflict", "conflict");
     assert_eq!(fixture.repo.state(), stock.repo.state());
     assert_eq!(fixture.repo.state(), git2::RepositoryState::RebaseInteractive);
-    let gv_conflicts =
-        fixture.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-    let stock_conflicts =
-        stock.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    let gv_conflicts = on_disk_conflicts(&fixture.repo);
+    let stock_conflicts = on_disk_conflicts(&stock.repo);
     assert!(!stock_conflicts.is_empty());
     assert_eq!(gv_conflicts.len(), stock_conflicts.len());
     assert_eq!(gv_conflicts.len(), 1);

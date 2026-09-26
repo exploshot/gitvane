@@ -280,7 +280,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 60] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 61] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -320,6 +320,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 60] = [
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
+    ("../crates/workspace-runtime/src/reads.rs", "log_page"),
     // see NGG-561
     ("../crates/workspace-runtime/src/indexed_history_contract.rs", "valid_seed_ref"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
@@ -2841,7 +2842,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         READ_REGISTRY_COMMANDS,
         "read registry must contain the reviewed read family"
     );
-    for helper in ["dispatch_read", "graph_page"] {
+    for helper in ["dispatch_read", "graph_page", "log_page"] {
         assert!(matches!(functions[helper].vis, syn::Visibility::Inherited));
     }
     let mut execute = OrderedReadCalls::default();
@@ -2870,8 +2871,10 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         if calls.calls.iter().any(|call| call == "dispatch_read") {
             assert!(["execute_read", "execute_admitted_read"].contains(&name.as_str()));
         }
-        if calls.calls.iter().any(|call| call == "graph_page") {
-            assert_eq!(name, "dispatch_read");
+        for helper in ["graph_page", "log_page"] {
+            if name != helper && calls.calls.iter().any(|call| call == helper) {
+                assert_eq!(name, "dispatch_read");
+            }
         }
     }
     let admitted = &functions["execute_admitted_read"];

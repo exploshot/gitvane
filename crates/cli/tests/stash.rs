@@ -6,6 +6,8 @@ use std::process::Command;
 const DIRTY_CONTENT: &str = "dirty\n";
 const CLEAN_CONTENT: &str = "one\n";
 const LOCAL_CONTENT: &str = "local\n";
+const UNTRACKED_FILE: &str = "untracked.txt";
+const UNTRACKED_BODY: &str = "untracked\n";
 
 fn configured() -> common::Fixture {
     let fixture = common::repository();
@@ -407,6 +409,29 @@ fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
     assert_ne!(exit, 0);
     assert_failure(&reply, "git", "internal");
     assert_eq!(std::fs::read(&tracked).unwrap(), CLEAN_CONTENT.as_bytes());
+    assert_eq!(stash_count(&fixture), 1);
+}
+
+#[test]
+fn stash_apply_rejects_an_untracked_collision_before_mutation() {
+    let fixture = configured();
+    let untracked = fixture.path.join(UNTRACKED_FILE);
+    std::fs::write(&untracked, UNTRACKED_BODY).unwrap();
+
+    let (save_exit, save_reply) =
+        json_in(&fixture.path, ["stash", "save", "-m", "wip", "--include-untracked"]);
+    assert_eq!(save_exit, 0, "{save_reply}");
+    assert_success(&save_reply, "stash.save", "saveStash");
+    assert!(!untracked.exists(), "the untracked file must be stashed away");
+
+    std::fs::write(&untracked, "collision\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
+
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "stash_mutation_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains(UNTRACKED_FILE), "{reply}");
+    assert_eq!(std::fs::read(&untracked).unwrap(), b"collision\n");
     assert_eq!(stash_count(&fixture), 1);
 }
 

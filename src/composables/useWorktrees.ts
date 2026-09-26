@@ -5,7 +5,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'repo', 'git', 'git_exit', 'structural_helper_unavailable', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase', 'conflict', 'worktree',
+  'repo', 'git', 'structural_helper_unavailable', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase', 'conflict', 'worktree',
   'repository_path_unavailable',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'not_found', 'unknown',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',

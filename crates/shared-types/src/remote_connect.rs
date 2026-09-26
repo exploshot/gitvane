@@ -251,6 +251,10 @@ pub enum RemoteDisconnectReason {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RemoteRepositoryEventKind {
+    Reconnecting,
+    Reconnected {
+        catalog: RemoteConnectionCatalog,
+    },
     Invalidated {
         #[specta(type = String)]
         epoch: RequestId,
@@ -281,6 +285,20 @@ impl RemoteRepositoryEvent {
     }
     pub fn event(&self) -> &RemoteRepositoryEventKind {
         &self.event
+    }
+    pub fn session_id(&self) -> &RemoteSessionId {
+        &self.session_id
+    }
+    pub fn incarnation(&self) -> &RemoteIncarnationId {
+        &self.incarnation
+    }
+    pub fn reconnecting(mut self) -> Self {
+        self.event = RemoteRepositoryEventKind::Reconnecting;
+        self
+    }
+    pub fn reconnected(mut self, catalog: RemoteConnectionCatalog) -> Self {
+        self.event = RemoteRepositoryEventKind::Reconnected { catalog };
+        self
     }
 }
 pub fn ssh_label(value: &str, maximum: usize) -> bool {
@@ -349,6 +367,7 @@ pub struct RemoteConnectFailure {
     schema_version: u16,
     code: RemoteConnectFailureCode,
     phase: Option<RemoteConnectFailurePhase>,
+    exit_code: Option<i32>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -381,13 +400,20 @@ impl RemoteConnectFailure {
             Error::SupervisorStopped => (Code::SupervisorStopped, None),
             Error::CleanupFailed { .. } => (Code::CleanupFailed, Some(Phase::Shutdown)),
         };
-        Self { schema_version: REMOTE_CONNECT_SCHEMA_VERSION, code, phase }
+        let exit_code = match error {
+            Error::Exited { code, .. } => *code,
+            _ => None,
+        };
+        Self { schema_version: REMOTE_CONNECT_SCHEMA_VERSION, code, phase, exit_code }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
         self.code
     }
     pub fn phase(&self) -> Option<RemoteConnectFailurePhase> {
         self.phase
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
     }
 }
 

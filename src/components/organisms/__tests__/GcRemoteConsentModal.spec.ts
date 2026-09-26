@@ -78,6 +78,74 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.runs-as-user"]').text()).toBe(REMOTE_CONSENT_COPY.runsAsUser)
   })
 
+  it('explains host-key and authentication checks after consent discovery fails', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect',
+        message: 'remote connection Capability process exited with status Some(255)',
+        remoteConnect: { schemaVersion: 1, code: 'processExited', phase: 'capability', exitCode: 255 },
+      },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(error).toContain('host key')
+    expect(error).toContain('SSH agent')
+    expect(error).not.toContain('Some(255)')
+  })
+
+  it('explains staging policy refusal without suggesting host-key or SSH-agent fixes', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect',
+        message: 'remote connection Capability process exited with status Some(125)',
+        remoteConnect: { schemaVersion: 1, code: 'processExited', phase: 'capability', exitCode: 125 },
+      },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(error).toContain('deployment safety checks')
+    expect(error).not.toContain('host key')
+    expect(error).not.toContain('SSH agent')
+    expect(error).not.toContain('Some(125)')
+  })
+
+  it('uses curated remote failure copy for other typed discovery errors', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect',
+        message: 'remote connection Capability exceeded its deadline',
+        remoteConnect: { schemaVersion: 1, code: 'timedOut', phase: 'capability', exitCode: null },
+      },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(error).toContain('timed out')
+    expect(error).not.toContain('Capability')
+  })
+
+  it('explains malformed capability output without claiming supported hosts are unsupported', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect',
+        message: 'remote connection does not support this host',
+        remoteConnect: { schemaVersion: 1, code: 'unsupportedHost', phase: 'capability', exitCode: null },
+      },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(error).toContain('unexpected capability output')
+    expect(error).toContain('shell startup (rc) files')
+    expect(error).not.toContain('only to 64-bit Linux')
+  })
+
   it('renders wording distinct from a first approval when the failure is consentArtifactUnapproved', async () => {
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: true })
     await flushPromises()

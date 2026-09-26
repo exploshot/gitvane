@@ -52,6 +52,7 @@ const SESSION_RETIRED: &str = "remote session retired";
 const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
 const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
+const REMOTE_LAUNCHER_EXITED: &str = "remote launcher exited";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -219,6 +220,9 @@ pub struct RemotePublication {
     committed: bool,
 }
 impl RemotePublication {
+    pub fn catalog(&self) -> &RemoteConnectionCatalog {
+        &self.session.catalog
+    }
     pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
         let state = lock(&state)?;
@@ -594,6 +598,17 @@ impl RemoteConnections {
     pub async fn shutdown(&self) -> ConnectResult<()> {
         self.stop_sessions(None).await
     }
+    pub async fn observe_retired(&self, session_id: &str, incarnation: &str) -> ConnectResult<()> {
+        let session = lock(&self.state)?
+            .sessions
+            .get(&(session_id.to_owned(), incarnation.to_owned()))
+            .cloned()
+            .ok_or_else(|| refused("remote session no longer registered"))?;
+        if session.active.load(Ordering::Acquire) {
+            return Err(refused("remote session has not retired"));
+        }
+        self.observe_sessions(vec![session]).await
+    }
     pub async fn close_window(&self, owner: &RemoteWindow) -> ConnectResult<()> {
         owner.closed.store(true, Ordering::Release);
         owner.close_outputs();
@@ -745,7 +760,7 @@ async fn supervise(
                 _ = session.stop.cancelled() => break Ok(()),
                 exited = daemon.wait_for_exit() => {
                     reason = RemoteDisconnectReason::TransportLost;
-                    break exited.and_then(|_| Err(refused("remote launcher exited")));
+                    break exited.and_then(|_| Err(refused(REMOTE_LAUNCHER_EXITED)));
                 },
                 delivery = streams.next() => {
                     if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
@@ -886,7 +901,7 @@ fn refused(reason: &'static str) -> ConnectError {
     ConnectError::Protocol(transport(reason))
 }
 
-fn ipc_error(error: ConnectError) -> IpcError {
+pub(crate) fn ipc_error(error: ConnectError) -> IpcError {
     let remote_connect = Some(RemoteConnectFailure::from_error(&error));
     match error {
         ConnectError::Protocol(source) => IpcError { remote_connect, ..IpcError::from(source) },
@@ -904,7 +919,11 @@ fn ipc_error(error: ConnectError) -> IpcError {
 pub struct RemoteWindowRegistry(Mutex<HashMap<String, service::RegisteredRemoteWindow>>);
 impl RemoteWindowRegistry {
     fn insert(&self, label: String, window: service::RegisteredRemoteWindow) -> ConnectResult<()> {
-        lock(&self.0)?.insert(label, window);
+        let mut windows = lock(&self.0)?;
+        if windows.contains_key(&label) {
+            return Err(refused("remote window already registered"));
+        }
+        windows.insert(label, window);
         Ok(())
     }
     fn get(&self, label: &str) -> ConnectResult<service::RegisteredRemoteWindow> {
@@ -913,9 +932,15 @@ impl RemoteWindowRegistry {
     fn remove(&self, label: &str) -> ConnectResult<service::RegisteredRemoteWindow> {
         lock(&self.0)?.remove(label).ok_or_else(|| refused("remote window not registered"))
     }
-    fn release(&self, label: &str) -> ConnectResult<()> {
-        lock(&self.0)?.remove(label);
-        Ok(())
+    pub fn take_for_release(
+        &self,
+        label: &str,
+    ) -> ConnectResult<Option<service::RegisteredRemoteWindow>> {
+        let window = lock(&self.0)?.remove(label);
+        if let Some(window) = &window {
+            window.retire();
+        }
+        Ok(window)
     }
     pub(crate) fn resolve(
         &self,
@@ -929,15 +954,6 @@ impl RemoteWindowRegistry {
     ) -> shared_errors::Result<Option<service::RegisteredRemoteWindow>> {
         Ok(self.0.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.get(label).cloned())
     }
-}
-
-pub async fn release_window(
-    service: &service::RemoteConnectionService,
-    registry: &RemoteWindowRegistry,
-    label: &str,
-) -> ConnectResult<()> {
-    let result = service.release_window(label).await;
-    merge(result, registry.release(label))
 }
 
 async fn close_registered_window(

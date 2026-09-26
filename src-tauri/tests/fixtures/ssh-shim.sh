@@ -26,7 +26,12 @@ if [ -n "$forward" ]; then
 	exec python3 "$(cat "$root/shim-python")" "$@"
 fi
 
-cat >/dev/null
+printf '%s\n' "$$" >"$root/launcher-pid"
+cat <&0 >/dev/null &
+reader=$!
+trap 'kill "$reader" 2>/dev/null || :; printf done >"$root/launcher-done"; exit 0' TERM
+wait "$reader"
+trap - TERM
 if [ -f "$root/shim-launcher-hold" ]; then
 	printf stopping >"$root/launcher-stopping"
 	attempt=0

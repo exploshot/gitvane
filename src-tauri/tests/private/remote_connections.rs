@@ -24,8 +24,8 @@ const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
 const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
 const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
 const FIXTURE_CLONE_DESTINATION: &str = "/srv/gitvane/fixture-repo";
-type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
-fn window() -> (RemoteWindow, Collected) {
+pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
+pub(super) fn window() -> (RemoteWindow, Collected) {
     let collected = Arc::new(Mutex::new(Vec::new()));
     let output = collected.clone();
     (
@@ -1173,7 +1173,7 @@ pub(super) fn service_window() -> RemoteWindow {
 }
 
 pub(super) struct ServiceFixture {
-    root: tempfile::TempDir,
+    pub(super) root: tempfile::TempDir,
     server: JoinHandle<BackendResult<()>>,
 }
 impl ServiceFixture {
@@ -1476,4 +1476,38 @@ async fn cancel_remote_clone_rejects_a_malformed_job_id_with_a_typed_ipc_error()
     let mapped = IpcError::from(error);
     assert_eq!(mapped.code, IpcErrorCode::RemoteProtocol);
     assert!(!mapped.message.is_empty());
+}
+
+#[test]
+fn discovery_failure_keeps_the_typed_capability_error_for_the_consent_modal() {
+    let error =
+        ipc_error(ConnectError::Exited { phase: RemoteConnectPhase::Capability, code: Some(255) });
+    assert_eq!(error.code, IpcErrorCode::RemoteConnect);
+    let failure = error.remote_connect.expect("discovery failure must remain structured");
+    assert_eq!(
+        failure.code(),
+        shared_types::remote_connect::RemoteConnectFailureCode::ProcessExited
+    );
+    assert_eq!(
+        failure.phase(),
+        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Capability)
+    );
+    assert_eq!(failure.exit_code(), Some(255));
+}
+
+#[test]
+fn staging_policy_exit_is_preserved_for_consent_copy() {
+    let error =
+        ipc_error(ConnectError::Exited { phase: RemoteConnectPhase::Capability, code: Some(125) });
+    assert_eq!(error.code, IpcErrorCode::RemoteConnect);
+    let failure = error.remote_connect.expect("policy failure must remain structured");
+    assert_eq!(
+        failure.code(),
+        shared_types::remote_connect::RemoteConnectFailureCode::ProcessExited
+    );
+    assert_eq!(
+        failure.phase(),
+        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Capability)
+    );
+    assert_eq!(failure.exit_code(), Some(125));
 }

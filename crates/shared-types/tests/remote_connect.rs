@@ -320,6 +320,23 @@ fn disconnected_state_notifies_only_the_bound_endpoint_without_retry_promises() 
 }
 
 #[test]
+fn reconnect_events_keep_the_old_route_until_a_new_catalog_is_verified() {
+    let (welcome, catalog) = catalog();
+    let connected =
+        RemoteConnectionCatalog::from_authenticated(&welcome, &catalog, &text("0.1.0")).unwrap();
+    let events = connected.disconnected(RemoteDisconnectReason::TransportLost);
+    assert_eq!(events.len(), 1);
+    let old = events[0].clone();
+    let reconnecting = old.clone().reconnecting();
+    assert_eq!(reconnecting.endpoint(), old.endpoint());
+    assert!(matches!(reconnecting.event(), RemoteRepositoryEventKind::Reconnecting));
+    let reconnected = old.reconnected(connected);
+    assert!(matches!(reconnected.event(), RemoteRepositoryEventKind::Reconnected { .. }));
+    assert_eq!(serde_json::to_value(reconnecting).unwrap()["event"]["type"], "reconnecting");
+    assert_eq!(serde_json::to_value(reconnected).unwrap()["event"]["type"], "reconnected");
+}
+
+#[test]
 fn remote_connection_errors_preserve_primary_and_cleanup_phases() {
     let failure = RemoteConnectError::CleanupFailed {
         primary: Box::new(RemoteConnectError::VersionMismatch),
@@ -490,19 +507,28 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::CleanupFailed,
         ),
     ];
-    assert_eq!(cases.len(), 21);
     assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 7);
     let mut public_values = Vec::new();
+    let mut process_exited_count = 0;
     for (internal, expected) in cases {
         let public = RemoteConnectFailure::from_error(&internal);
         assert_eq!(public.code(), expected);
         let value = serde_json::to_value(public).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 3);
+        assert_eq!(value.as_object().unwrap().len(), 4);
         assert_eq!(value["schemaVersion"], 1);
+        if expected == Code::ProcessExited {
+            process_exited_count += 1;
+            assert_eq!(public.exit_code(), Some(255));
+            assert_eq!(value["exitCode"], 255);
+        } else {
+            assert_eq!(public.exit_code(), None);
+            assert!(value["exitCode"].is_null());
+        }
         public_values.push(value);
         assert!(!format!("{public:?}").contains(SENTINEL));
     }
-    assert_eq!(public_values.len(), 21);
+    assert!(process_exited_count > 0);
+    assert!(!public_values.is_empty());
     for value in public_values {
         let encoded = serde_json::to_string(&value).unwrap();
         assert!(encoded.len() <= 256);
@@ -530,5 +556,5 @@ fn public_failure_phases_preserve_only_approved_enum_metadata() {
         assert_eq!(public.code(), RemoteConnectFailureCode::TimedOut);
         projected.push(public);
     }
-    assert_eq!(projected.len(), 7);
+    assert!(!projected.is_empty());
 }

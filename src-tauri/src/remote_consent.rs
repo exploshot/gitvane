@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use providers_remote::{
-    daemon_deployment_consent_request, DaemonDeploymentConsent, VerifiedDaemonArtifact,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent, DaemonDeploymentConsent,
+    VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_consent::{
@@ -18,6 +19,25 @@ pub struct DeploymentConsentService {
 }
 
 impl DeploymentConsentService {
+    pub async fn preview(
+        &self,
+        target: RemoteDeploymentTarget,
+    ) -> Result<RemoteDeploymentConsentRequest, IpcError> {
+        let request = self.request(target.clone()).map_err(IpcError::from)?;
+        let ssh_binary =
+            crate::remote_connections::service::discover_ssh_binary().map_err(IpcError::from)?;
+        let known_hosts = providers_remote::user_known_hosts()
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
+            .map_err(IpcError::from)?;
+        let host = discover_ssh_host_for_consent(&target, ssh_binary, known_hosts)
+            .await
+            .map_err(crate::remote_connections::ipc_error)?;
+        request
+            .for_discovered_host(host.target(), host.uid(), host.runtime_base())
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
+            .map_err(IpcError::from)
+    }
+
     pub fn new(
         database: Arc<store::SqlStore>,
         artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
@@ -87,7 +107,7 @@ pub async fn prepare_remote_deployment_consent(
     target: RemoteDeploymentTarget,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentRequest, IpcError> {
-    Ok(consent.inner().request(target)?)
+    consent.inner().preview(target).await
 }
 
 #[tauri::command]

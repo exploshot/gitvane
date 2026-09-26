@@ -1,13 +1,13 @@
-#[cfg(target_os = "linux")]
-#[path = "prepare_bootstrap_linux.rs"]
-mod linux;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "prepare_bootstrap_unix.rs"]
+mod unix;
 
 pub fn run() -> Result<(), shared_errors::DaemonBootstrapError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux::run()
+        unix::run()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         Err(shared_errors::DaemonBootstrapError::ExecutableMismatch)
     }

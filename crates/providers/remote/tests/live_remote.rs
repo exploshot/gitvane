@@ -32,8 +32,10 @@ const DAEMON_BUNDLE: &str = "GITVANE_LIVE_DAEMON_BUNDLE";
 
 const LIVE_REPOSITORY_LABEL: &str = "gitvane-live";
 const CLIENT_VERSION: &str = "gitvane-live-acceptance";
-const RPC_SAMPLES: usize = 5;
+const RPC_SAMPLES: usize = 100;
 const RPC_TARGET_MS: u64 = 50;
+const RPC_P99_TARGET_MS: u64 = 200;
+const TAILSCALE_BENCHMARK: &str = "GITVANE_LIVE_TAILSCALE_BENCHMARK";
 const INVALIDATION_TARGET_MS: u64 = 150;
 const INVALIDATION_WAIT: Duration = Duration::from_secs(15);
 const BURST_QUIET_WINDOW: Duration = Duration::from_millis(750);
@@ -245,6 +247,7 @@ fn verify_artifacts(bundle: &Path) -> Vec<Arc<VerifiedDaemonArtifact>> {
     for target in [
         DaemonArtifactTarget::X86_64UnknownLinuxMusl,
         DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+        DaemonArtifactTarget::Aarch64AppleDarwin,
     ] {
         match verify_daemon_artifact_bundle(bundle, target, env!("CARGO_PKG_VERSION")) {
             Ok(artifact) => artifacts.push(Arc::new(artifact)),
@@ -411,6 +414,35 @@ async fn typed_read(
         }
         Err(error) => panic!("live_remote: {label} transport failed: {error:?}"),
     }
+}
+
+fn latency_percentile(samples: &[Duration], percentile: usize) -> Duration {
+    assert!(!samples.is_empty());
+    assert!((1..=100).contains(&percentile));
+    let mut ordered = samples.to_vec();
+    ordered.sort_unstable();
+    let index = (ordered.len() * percentile).div_ceil(100) - 1;
+    ordered[index]
+}
+
+fn assert_tailscale_latency(label: &str, samples: &[Duration]) {
+    if std::env::var_os(TAILSCALE_BENCHMARK).is_none() {
+        return;
+    }
+    assert_eq!(samples.len(), RPC_SAMPLES);
+    let p50 = latency_percentile(samples, 50);
+    let p99 = latency_percentile(samples, 99);
+    println!("live_remote: {label} Tailscale p50={p50:?} p99={p99:?}");
+    assert!(p50 < Duration::from_millis(RPC_TARGET_MS));
+    assert!(p99 < Duration::from_millis(RPC_P99_TARGET_MS));
+}
+
+#[test]
+fn latency_percentiles_use_nearest_rank_and_include_the_tail() {
+    let samples: Vec<_> = (1..=100).rev().map(Duration::from_millis).collect();
+    assert_eq!(samples.len(), RPC_SAMPLES);
+    assert_eq!(latency_percentile(&samples, 50), Duration::from_millis(50));
+    assert_eq!(latency_percentile(&samples, 99), Duration::from_millis(99));
 }
 
 // NGG-268: timestamp stream observation without waiting for SSH exit.
@@ -591,6 +623,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         nodes = expect_commit_graph(result);
     }
     let graph_average = graph_samples.iter().sum::<Duration>() / RPC_SAMPLES as u32;
+    assert_tailscale_latency("get_commit_graph", &graph_samples);
     println!(
         "live_remote: get_commit_graph latency samples={RPC_SAMPLES} values={graph_samples:?} \
          average={graph_average:?} target={RPC_TARGET_MS}ms (NGG-241, unproven for this VM)"
@@ -622,6 +655,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         status = Some(expect_status(result));
     }
     let status_average = status_samples.iter().sum::<Duration>() / RPC_SAMPLES as u32;
+    assert_tailscale_latency("get_repository_status", &status_samples);
     println!(
         "live_remote: get_repository_status latency samples={RPC_SAMPLES} values={status_samples:?} \
          average={status_average:?} target={RPC_TARGET_MS}ms (NGG-241, unproven for this VM)"

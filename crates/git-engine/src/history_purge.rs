@@ -1627,15 +1627,14 @@ fn remote_refs_containing(
     {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        let Some(remainder) = name.strip_prefix("refs/remotes/") else {
-            continue;
-        };
-        let Some((remote, branch)) = remainder.split_once('/') else {
-            continue;
-        };
-        let Some(oid) = reference.target() else {
-            continue;
-        };
+        let malformed = || Error::HistoryPurgeMalformedRemoteRef { ref_name: name.to_owned() };
+        let remainder = name.strip_prefix("refs/remotes/").ok_or_else(malformed)?;
+        let (remote, branch) = remainder.split_once('/').ok_or_else(malformed)?;
+        if remote.is_empty() || branch.is_empty() {
+            return Err(malformed());
+        }
+        let resolved = reference.resolve().map_err(|error| git_err(OPERATION, error))?;
+        let oid = resolved.target().ok_or_else(malformed)?;
         let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
         walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
         let mut affected = false;

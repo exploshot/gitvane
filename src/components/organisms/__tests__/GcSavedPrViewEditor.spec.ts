@@ -28,6 +28,12 @@ function entryOf(filter: SavedPrViewEvaluableEntry['view']['filter']): SavedPrVi
   return { kind: 'evaluable', id: view.id, name: view.name, sortOrder: view.sortOrder, origin: view.origin, view }
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 function mountEditor(entry: SavedPrViewEvaluableEntry | null) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -77,6 +83,29 @@ describe('GcSavedPrViewEditor', () => {
     expect(mockCommands.previewSavedPrViewMatches.mock.calls[1]).toEqual([
       SAVED_PR_VIEW_ACCOUNT_ID, { state: 'merged' },
     ])
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matches(1))
+  })
+
+  it('ignores an old account preview and counts for the newly selected account', async () => {
+    const oldPreview = deferred<unknown>()
+    const newPreview = deferred<unknown>()
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(oldPreview.promise)
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(newPreview.promise)
+    const { wrapper, store } = mountEditor(null)
+
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls[0][0]).toBe(SAVED_PR_VIEW_ACCOUNT_ID)
+
+    store.setAccount('account-2')
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls[1][0]).toBe('account-2')
+
+    oldPreview.resolve({ status: 'ok', data: matchPreview({ matched: 99 }) })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.previewPending)
+
+    newPreview.resolve({ status: 'ok', data: matchPreview({ matched: 1 }) })
+    await flushPromises()
     expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matches(1))
   })
 

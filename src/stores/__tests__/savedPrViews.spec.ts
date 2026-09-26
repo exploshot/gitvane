@@ -37,6 +37,12 @@ function resetCommands(): void {
   mockCommands.upsertSavedPrView.mockResolvedValue({ status: 'ok', data: customView({ id: 'custom-3', sortOrder: 6 }) })
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   resetCommands()
@@ -188,6 +194,65 @@ describe('savedPrViews store', () => {
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
   })
 
+  it('reloads after a save when a same-account load finishes during the save', async () => {
+    const pendingSave = deferred<unknown>()
+    mockCommands.upsertSavedPrView.mockReturnValueOnce(pendingSave.promise)
+    const store = await loadedStore()
+    const saving = store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    expect(store.mutationPending).toBe(true)
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage() })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'custom-3', sortOrder: 6 })], rejected: [] }),
+    })
+    await store.load()
+    expect(store.views.some(view => view.id === 'custom-3')).toBe(false)
+
+    pendingSave.resolve({ status: 'ok', data: customView({ id: 'custom-3', sortOrder: 6 }) })
+    expect(await saving).toBe(true)
+    expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
+    expect(store.views.map(view => view.id)).toEqual(['custom-3'])
+    expect(store.selectedViewId).toBe('custom-3')
+    expect(store.mutationPending).toBe(false)
+  })
+
+  it('keeps a save pending until its reload finishes and refuses an overlapping save', async () => {
+    const reload = deferred<unknown>()
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(reload.promise)
+
+    const saving = store.save({ id: null, name: 'First', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    await vi.waitFor(() => expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2))
+
+    expect(store.mutationPending).toBe(true)
+    expect(await store.save({ id: null, name: 'Second', filter: { state: 'open' }, sortOrder: store.nextSortOrder })).toBe(false)
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+
+    reload.resolve({ status: 'ok', data: savedPrViewPage() })
+    expect(await saving).toBe(true)
+    expect(store.mutationPending).toBe(false)
+  })
+
+  it('reports a save as stale when the account changes during its reload', async () => {
+    const oldReload = deferred<unknown>()
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(oldReload.promise)
+
+    const saving = store.save({ id: null, name: 'Old', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    await vi.waitFor(() => expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2))
+    expect(mockCommands.listSavedPrViews.mock.calls[1][0]).toBe(SAVED_PR_VIEW_ACCOUNT_ID)
+
+    store.setAccount('account-2')
+    await flushPromises()
+    expect(store.mutationPending).toBe(false)
+
+    oldReload.resolve({ status: 'ok', data: savedPrViewPage() })
+    expect(await saving).toBe(false)
+    expect(store.providerAccountId).toBe('account-2')
+    expect(store.selectedViewId).toBeNull()
+  })
+
   it('reports a refused reorder without rewriting the listed order', async () => {
     const store = await loadedStore()
     const before = store.orderedIds
@@ -212,5 +277,85 @@ describe('savedPrViews store', () => {
     expect(store.entries).toHaveLength(0)
     expect(store.reorderable).toBe(false)
     expect(mockCommands.listSavedPrViews).not.toHaveBeenCalled()
+  })
+
+  it('keeps the newest load when an earlier response arrives later', async () => {
+    const older = deferred<unknown>()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(older.promise)
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'new-view' })], rejected: [] }),
+    })
+    const store = useSavedPrViewsStore()
+    store.setAccount(SAVED_PR_VIEW_ACCOUNT_ID)
+
+    await store.load()
+    older.resolve({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'old-view' })], rejected: [] }),
+    })
+    await flushPromises()
+
+    expect(store.views.map(view => view.id)).toEqual(['new-view'])
+    expect(store.loadState).toBe('ready')
+  })
+
+  it('does not replace newer match counts with an earlier preview', async () => {
+    const older = deferred<unknown>()
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(older.promise)
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'old-view' })], rejected: [] }),
+    })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [customView({ id: 'new-view' })], rejected: [] }),
+    })
+    const store = useSavedPrViewsStore()
+    store.setAccount(SAVED_PR_VIEW_ACCOUNT_ID)
+    await flushPromises()
+
+    await store.load()
+    older.resolve({ status: 'ok', data: matchPreview({ matched: 99 }) })
+    await flushPromises()
+
+    expect(Object.keys(store.matchCounts)).toEqual(['new-view'])
+  })
+
+  it('settles a switched account and ignores the previous save response', async () => {
+    const oldSave = deferred<unknown>()
+    const newSave = deferred<unknown>()
+    mockCommands.upsertSavedPrView.mockReturnValueOnce(oldSave.promise)
+    mockCommands.upsertSavedPrView.mockReturnValueOnce(newSave.promise)
+    const store = await loadedStore()
+    const saving = store.save({ id: null, name: 'Old', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    expect(store.mutationPending).toBe(true)
+
+    store.setAccount(null)
+    expect(store.mutationPending).toBe(false)
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({ views: [], rejected: [] }),
+    })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok',
+      data: savedPrViewPage({
+        views: [customView({ id: 'new-saved-view', providerAccountId: 'account-2' })],
+        rejected: [],
+      }),
+    })
+    store.setAccount('account-2')
+    await flushPromises()
+    const nextSaving = store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    expect(store.mutationPending).toBe(true)
+    oldSave.resolve({ status: 'ok', data: customView({ id: 'old-saved-view' }) })
+
+    expect(await saving).toBe(false)
+    expect(store.selectedViewId).toBeNull()
+    expect(store.mutationPending).toBe(true)
+    newSave.resolve({ status: 'ok', data: customView({ id: 'new-saved-view', providerAccountId: 'account-2' }) })
+    expect(await nextSaving).toBe(true)
+    expect(store.selectedViewId).toBe('new-saved-view')
+    expect(store.mutationPending).toBe(false)
   })
 })

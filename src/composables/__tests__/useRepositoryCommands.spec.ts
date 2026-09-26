@@ -166,6 +166,17 @@ it('passes explicit pull policy, surfaces typed divergence and keeps exact refer
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
+it('reuses the pull query key with an increasing sequence', async () => {
+  const { actions } = setup()
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult() })
+  await actions.pull('fastForwardOnly')
+  await actions.pull('fastForwardOnly')
+  const first = mocks.pullBranch.mock.calls[0]?.[2]
+  const second = mocks.pullBranch.mock.calls[1]?.[2]
+  expect(first).toEqual({ queryKey: expect.stringMatching(/^pull:/), sequence: 1 })
+  expect(second).toEqual({ queryKey: first?.queryKey, sequence: 2 })
+})
+
 it('cancels a running pull by its exact job and clears its mutation lock after cancellation', async () => {
   const { actions, repository } = setup()
   let finish!: (value: unknown) => void

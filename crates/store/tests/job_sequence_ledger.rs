@@ -1,6 +1,7 @@
 use store::JobSequenceLedger;
 
 const PREVIOUS_MARK_CAPACITY: usize = 65_536;
+const PRODUCTION_MARK_CAPACITY: usize = 131_072;
 const FIRST_KEY: &str = "first";
 const DISTINCT_KEY_PREFIX: &str = "key-";
 const TEST_MARK_CAPACITY: usize = 2;
@@ -26,28 +27,43 @@ fn fresh_keys_remain_available_after_previous_mark_capacity() {
 }
 
 #[test]
-fn full_ledger_retains_oldest_sequence_and_accepts_fresh_keys() {
+fn full_ledger_rejects_fresh_keys_and_preserves_sequence_marks() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     ledger.put("oldest", 1).unwrap();
     ledger.put("retained", 2).unwrap();
-    ledger.put("fresh", 1).unwrap();
 
+    assert!(ledger.put("fresh", 1).is_err());
     assert_eq!(ledger.get("oldest").unwrap(), Some(1));
     assert_eq!(ledger.get("retained").unwrap(), Some(2));
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
+    assert_eq!(ledger.get("fresh").unwrap(), None);
 
-    ledger.put("newest", 1).unwrap();
-    assert_eq!(ledger.get("retained").unwrap(), Some(2));
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
-    assert_eq!(ledger.get("newest").unwrap(), Some(1));
+    ledger.put("retained", 3).unwrap();
+    assert_eq!(ledger.get("retained").unwrap(), Some(3));
+    assert!(ledger.put("newest", 1).is_err());
+    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
+    assert_eq!(ledger.get("retained").unwrap(), Some(3));
 }
 
 #[test]
-fn evicted_sequence_rejects_replay_and_allows_higher_sequence() {
+fn production_capacity_preserves_the_first_sequence_mark() {
+    let mut ledger = JobSequenceLedger::new().unwrap();
+    for index in 0..PRODUCTION_MARK_CAPACITY {
+        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
+    }
+    let last_retained = format!("{DISTINCT_KEY_PREFIX}{}", PRODUCTION_MARK_CAPACITY - 1);
+    assert!(ledger.put(FIRST_KEY, 1).is_err());
+    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), Some(1));
+    assert_eq!(ledger.get(&last_retained).unwrap(), Some(1));
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), None);
+    ledger.put(&last_retained, 2).unwrap();
+    assert_eq!(ledger.get(&last_retained).unwrap(), Some(2));
+}
+
+#[test]
+fn retained_sequence_allows_higher_sequence_at_capacity() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     ledger.put(FIRST_KEY, 3).unwrap();
     ledger.put("second", 1).unwrap();
-    ledger.put("third", 1).unwrap();
 
     assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(3));
     ledger.put(FIRST_KEY, 4).unwrap();
@@ -55,34 +71,49 @@ fn evicted_sequence_rejects_replay_and_allows_higher_sequence() {
 }
 
 #[test]
-fn unrelated_evicted_keys_do_not_assign_a_sequence_to_a_fresh_key() {
+fn full_ledger_does_not_replace_an_existing_sequence() {
     let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
-    for key in [
-        "collision-1396102",
-        "collision-4408243",
-        "collision-9076326",
-        "collision-14201281",
-        "last-retained",
-    ] {
-        ledger.put(key, 1).unwrap();
-    }
+    ledger.put("retained", 1).unwrap();
 
     assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
-    ledger.put("fresh-unsubmitted", 1).unwrap();
-    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), Some(1));
+    assert!(ledger.put("fresh-unsubmitted", 1).is_err());
+    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
+    assert_eq!(ledger.get("retained").unwrap(), Some(1));
 }
 
 #[test]
-fn repeated_distinct_keys_keep_temporary_database_bounded() {
+fn repeated_sequence_updates_keep_temporary_database_bounded() {
     let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
+    let first = format!("{FIRST_KEY:0>width$}", width = STRESS_KEY_BYTES);
+    let second = format!("{DISTINCT_KEY_PREFIX:0>width$}", width = STRESS_KEY_BYTES);
     for index in 0..STRESS_KEY_COUNT {
+        let sequence = u32::try_from(index + 1).unwrap();
+        ledger.put(&first, sequence).unwrap();
+        ledger.put(&second, sequence).unwrap();
+    }
+
+    assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
+    assert_eq!(ledger.get(&first).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
+    assert_eq!(ledger.get(&second).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
+    assert!(ledger.put("third", 1).is_err());
+    assert_eq!(ledger.get("third").unwrap(), None);
+}
+
+#[test]
+fn distinct_key_churn_keeps_temporary_database_bounded() {
+    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
+    for index in 0..TEST_MARK_CAPACITY {
         let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
         ledger.put(&key, 1).unwrap();
     }
 
+    for index in TEST_MARK_CAPACITY..STRESS_KEY_COUNT {
+        let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
+        assert!(ledger.put(&key, 1).is_err());
+    }
     assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
-    let newest = format!("{:0>width$}", STRESS_KEY_COUNT - 1, width = STRESS_KEY_BYTES);
-    assert_eq!(ledger.get(&newest).unwrap(), Some(1));
+    let latest = format!("{:0>width$}", TEST_MARK_CAPACITY - 1, width = STRESS_KEY_BYTES);
+    assert_eq!(ledger.get(&latest).unwrap(), Some(1));
 }
 
 #[test]

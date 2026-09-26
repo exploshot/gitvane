@@ -4551,7 +4551,6 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     let source = include_str!("../src/graph_pages.rs");
     let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
     let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
-    assert!(!resolver.contains("let mut visited = HashSet::new()"));
     assert!(resolver.contains("cutoffs.push(*parent)"));
     let exact = source.split("fn exact_graph_parent(").nth(1).unwrap();
     let exact = exact.split("fn read_matching_graph_parents(").next().unwrap();
@@ -4559,6 +4558,15 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     let merged = source.split("fn first_matching_merged_parents(").nth(1).unwrap();
     let merged = merged.split("fn exact_graph_parent(").next().unwrap();
     assert!(!merged.contains("Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,"));
+}
+
+#[test]
+fn ambiguous_root_cutoffs_do_not_restart_ancestry_walks() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(!resolver.contains("let mut visited = HashSet::new()"));
+    assert!(!resolver.contains("let mut pending = parents.clone()"));
 }
 
 #[cfg(unix)]
@@ -4581,7 +4589,7 @@ fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
 #[test]
 fn nested_ambiguous_roots_exclude_the_shared_unmatched_chain() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "graph_pages::ambiguous_unmatched_chain_worker", "--nocapture"])
+        .args(["--exact", "graph_pages::nested_ambiguous_unmatched_chain_worker", "--nocapture"])
         .env("GV_NESTED_UNMATCHED_CHAIN_WORKER", "1")
         .output()
         .unwrap();
@@ -4595,32 +4603,72 @@ fn nested_ambiguous_roots_exclude_the_shared_unmatched_chain() {
 
 #[cfg(unix)]
 #[test]
+fn nested_ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_NESTED_UNMATCHED_CHAIN_WORKER", BOB, true);
+}
+
+#[cfg(unix)]
+#[test]
 fn ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_UNMATCHED_CHAIN_WORKER", BOB, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_roots_exclude_the_shared_matching_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "graph_pages::ambiguous_matching_chain_worker", "--nocapture"])
+        .env("GV_MATCHING_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_matching_chain_worker() {
+    ambiguous_shared_chain_worker("GV_MATCHING_CHAIN_WORKER", ALICE, false);
+}
+
+#[cfg(unix)]
+fn ambiguous_shared_chain_worker(worker: &str, base_author: &str, nested_root: bool) {
     use std::os::unix::fs::PermissionsExt;
 
-    let nested = std::env::var("GV_NESTED_UNMATCHED_CHAIN_WORKER").as_deref() == Ok("1");
-    if !nested && std::env::var("GV_UNMATCHED_CHAIN_WORKER").as_deref() != Ok("1") {
+    if std::env::var(worker).as_deref() != Ok("1") {
         return;
     }
     let fixture = Fixture::new();
-    let base = fixture.commit_as(0, &[], "unmatched base", BOB);
+    let base = fixture.commit_as(0, &[], "shared base", base_author);
     let mut chain_tip = base;
     for index in 0..CONVERGED_FILTERED_CHAIN {
         chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
     }
     let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    let mut roots = Vec::new();
     for index in 0..UNMATCHED_SHARED_ROOTS {
         let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
         let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
-        let merge = fixture.commit_as(3, &[left, right, chain_tip], &format!("merge {index}"), BOB);
-        let root = if nested {
-            fixture.commit_as(4, &[merge], &format!("outer {index}"), BOB)
+        let nested = fixture.commit_as(3, &[left, chain_tip], &format!("nested {index}"), BOB);
+        let merge = fixture.commit_as(4, &[nested, right], &format!("merge {index}"), BOB);
+        merges.push(merge);
+        let root = if nested_root {
+            fixture.commit_as(5, &[merge], &format!("outer {index}"), BOB)
         } else {
             merge
         };
-        tips.push(fixture.commit_as(5, &[root], &format!("tip {index}"), ALICE));
+        roots.push(root);
+        tips.push(fixture.commit_as(6, &[root], &format!("tip {index}"), ALICE));
     }
-    assert_eq!(tips.len(), UNMATCHED_SHARED_ROOTS);
+    assert_eq!(
+        (tips.len(), merges.len(), roots.len()),
+        (UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS)
+    );
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
@@ -4634,6 +4682,34 @@ fn ambiguous_unmatched_chain_worker() {
         UNMATCHED_SHARED_ROOTS as u32,
     );
     assert_eq!(page.nodes.len(), UNMATCHED_SHARED_ROOTS);
+    let mut expected_page = page.clone();
+    for ((tip, merge), root) in tips.iter().zip(&merges).zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &merge.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![root.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
     let counts = directory.path().join("exact-queries");
@@ -4658,7 +4734,7 @@ fn ambiguous_unmatched_chain_worker() {
     std::env::set_var("PATH", search_path);
     let rendered =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
-    assert!(!rendered.is_empty());
+    assert_eq!(rendered, expected);
     let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
     assert_eq!(queries, UNMATCHED_SHARED_ROOTS);
 }

@@ -15,6 +15,233 @@ fn stock_diff(repository: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn directory_patch_includes_all_descendants_and_excludes_siblings() {
+    const DIRECTORY_PATH: &str = "nested/";
+    const FIRST: &str = "nested/first.txt";
+    const SECOND: &str = "nested/deeper/second.txt";
+    const SIBLING: &str = "nested-sibling.txt";
+    const UNTRACKED: &str = "nested/untracked.txt";
+
+    let fixture = common::repository();
+    std::fs::create_dir_all(fixture.path.join("nested/deeper")).unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        std::fs::write(fixture.path.join(path), "base\n").unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
+    for path in [FIRST, SECOND, SIBLING] {
+        std::fs::write(fixture.path.join(path), "changed\n").unwrap();
+    }
+    std::fs::write(fixture.path.join(UNTRACKED), "untracked\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", DIRECTORY_PATH]);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    assert_eq!(stock_text.matches("diff --git ").count(), 2);
+    let human = gv_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(human.status.code(), stock.status.code());
+    let text = String::from_utf8(human.stdout).unwrap();
+    for path in [FIRST, SECOND] {
+        assert!(stock_text.contains(&format!("diff --git a/{path} b/{path}")));
+        assert!(text.contains(&format!("diff --git a/{path} b/{path}")), "{text}");
+    }
+    assert_eq!(text.matches("diff --git ").count(), 2);
+    assert!(!text.contains(SIBLING));
+    assert!(!text.contains(UNTRACKED));
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+
+    let (hunk_exit, hunk_reply) = json_in(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH]);
+    assert_eq!(hunk_exit, 0);
+    assert_success(&hunk_reply, "diff", "diffHunks");
+    let hunks = hunk_reply["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), 2);
+    for path in [FIRST, SECOND] {
+        assert!(hunks.iter().any(|entry| entry["path"] == path));
+    }
+}
+
+#[test]
+fn directory_patch_keeps_a_rename_across_its_boundary() {
+    const SOURCE: &str = "nested/source.txt";
+    const DESTINATION: &str = "moved/source.txt";
+
+    let fixture = common::repository();
+    std::fs::create_dir_all(fixture.path.join("nested")).unwrap();
+    std::fs::create_dir_all(fixture.path.join("moved")).unwrap();
+    std::fs::write(fixture.path.join(SOURCE), RENAME_BASE).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(SOURCE)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let old = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "source", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    std::fs::rename(fixture.path.join(SOURCE), fixture.path.join(DESTINATION)).unwrap();
+    std::fs::write(fixture.path.join(DESTINATION), RENAME_EDITED).unwrap();
+    index.remove_path(Path::new(SOURCE)).unwrap();
+    index.add_path(Path::new(DESTINATION)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(old).unwrap();
+    let new = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "destination", &tree, &[&parent])
+        .unwrap();
+    let range = format!("{old}..{new}");
+
+    for directory in ["nested/", "moved/"] {
+        let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, directory]);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "diff", "diff");
+        let files = reply["result"]["data"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["status"], "renamed");
+        assert_eq!(files[0]["oldPath"], SOURCE);
+        assert_eq!(files[0]["newPath"], DESTINATION);
+        let text =
+            String::from_utf8(gv_in(&fixture.path, ["diff", "--range", &range, directory]).stdout)
+                .unwrap();
+        assert!(text.contains("+feature line"), "{text}");
+
+        let (exit, reply) =
+            json_in(&fixture.path, ["diff", "--hunks", "--range", &range, directory]);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "diff", "diffHunks");
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
+    const COLLISION: &str = "collision";
+    const CHILD: &str = "collision/child.txt";
+    const DIRECTORY_PATH: &str = "collision/";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(COLLISION), "tracked file\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(COLLISION)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "collision", &tree, &[&parent])
+        .unwrap();
+    std::fs::remove_file(fixture.path.join(COLLISION)).unwrap();
+    std::fs::create_dir(fixture.path.join(COLLISION)).unwrap();
+    std::fs::write(fixture.path.join(CHILD), "untracked\n").unwrap();
+
+    let stock = stock_diff(&fixture.path, &["--", DIRECTORY_PATH]);
+    assert_eq!(stock.status.code(), Some(0));
+    assert!(stock.stdout.is_empty());
+    for args in [vec!["diff", DIRECTORY_PATH], vec!["diff", "--hunks", DIRECTORY_PATH]] {
+        let human = gv_in(&fixture.path, args);
+        assert_eq!(human.status.code(), stock.status.code());
+        assert!(human.stdout.is_empty(), "{}", String::from_utf8_lossy(&human.stdout));
+    }
+    let (exit, reply) = json_in(&fixture.path, ["diff", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffHunks");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn exact_file_patch_and_hunks_do_not_read_an_unrelated_missing_blob() {
+    const SELECTED: &str = "selected.txt";
+    const UNRELATED: &str = "unrelated.txt";
+    const OBJECT_PREFIX_LENGTH: usize = 2;
+
+    let fixture = common::repository();
+    for (path, body) in [(SELECTED, "selected old\n"), (UNRELATED, "unrelated old\n")] {
+        std::fs::write(fixture.path.join(path), body).unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    for path in [SELECTED, UNRELATED] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "two files", &tree, &[&parent])
+        .unwrap();
+    let unrelated_oid = tree.get_path(Path::new(UNRELATED)).unwrap().id().to_string();
+    let (object_dir, object_file) = unrelated_oid.split_at(OBJECT_PREFIX_LENGTH);
+    let object = fixture.repo.path().join("objects").join(object_dir).join(object_file);
+    assert!(object.is_file());
+    std::fs::write(fixture.path.join(SELECTED), "selected new\n").unwrap();
+    std::fs::write(fixture.path.join(UNRELATED), "unrelated new\n").unwrap();
+    std::fs::remove_file(object).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", SELECTED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], SELECTED);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", SELECTED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffHunks");
+    let hunks = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), 1);
+    assert_eq!(hunks[0]["path"], SELECTED);
+}
+
+#[test]
+fn positional_hunk_range_matches_two_revisions_and_explicit_range() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let new = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "changed", &tree, &[&parent])
+        .unwrap();
+    let old = fixture.head.to_string();
+    let new = new.to_string();
+    let range = format!("{old}..{new}");
+
+    let (range_exit, range_reply) = json_in(&fixture.path, ["diff", "--hunks", &range]);
+    let (pair_exit, pair_reply) = json_in(&fixture.path, ["diff", "--hunks", &old, &new]);
+    let (explicit_exit, explicit_reply) =
+        json_in(&fixture.path, ["diff", "--hunks", "--range", &range]);
+    assert_eq!(range_exit, 0);
+    assert_eq!(pair_exit, range_exit);
+    assert_eq!(explicit_exit, range_exit);
+    assert_success(&range_reply, "diff", "diffHunks");
+    let entries = range_reply["result"]["data"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(pair_reply["result"], range_reply["result"]);
+    assert_eq!(explicit_reply["result"], range_reply["result"]);
+}
+
+#[test]
 fn range_rename_matches_git_status_and_keeps_only_the_edit() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), RENAME_BASE).unwrap();

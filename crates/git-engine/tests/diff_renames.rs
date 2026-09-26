@@ -205,3 +205,39 @@ fn rename_detection_honors_diff_renames_disabled() {
     assert_eq!(old_file.status, DiffFileStatus::Deleted);
     assert_eq!(new_file.status, DiffFileStatus::Added);
 }
+
+#[test]
+fn path_selection_includes_file_and_new_descendant_in_a_range() {
+    const DIRECTORY_FILE: &str = "dir";
+    const CHILD: &str = "dir/child";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(DIRECTORY_FILE), "old content\n").unwrap();
+    stage(&repo, DIRECTORY_FILE);
+    let old = commit(&repo, None);
+    std::fs::remove_file(temp.path().join(DIRECTORY_FILE)).unwrap();
+    std::fs::create_dir(temp.path().join(DIRECTORY_FILE)).unwrap();
+    std::fs::write(temp.path().join(CHILD), "different child content\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(DIRECTORY_FILE)).unwrap();
+    index.add_path(Path::new(CHILD)).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let files = git_engine::get_diff_path_with_checkpoint(
+        temp.path().to_str().unwrap(),
+        &target,
+        DIRECTORY_FILE,
+        &|| Ok(()),
+    )
+    .unwrap();
+
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|file| {
+        file.status == DiffFileStatus::Deleted && file.old_path.as_deref() == Some(DIRECTORY_FILE)
+    }));
+    assert!(files.iter().any(|file| {
+        file.status == DiffFileStatus::Added && file.new_path.as_deref() == Some(CHILD)
+    }));
+}

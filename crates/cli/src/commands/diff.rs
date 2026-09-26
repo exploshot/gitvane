@@ -5,8 +5,8 @@ use crate::views;
 use git_engine::MAX_STATS_PATHS;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{DiffFileStats, DiffFileSummary, DiffTarget};
-use std::path::Path;
+use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
+use std::collections::HashSet;
 use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -53,23 +53,14 @@ pub async fn run(
     range: Option<DiffRange>,
     stat: bool,
     name_only: bool,
-    mut paths: Vec<String>,
+    paths: Vec<String>,
     literal_first_path: bool,
 ) -> Result<Output, Failure> {
-    let range = if range.is_none() && !staged && commit.is_none() && !literal_first_path {
-        match paths.first() {
-            Some(first) if first.contains(RANGE_SEPARATOR) => {
-                let parsed = parse_range(first)?;
-                paths.remove(0);
-                Some(parsed)
-            }
-            _ => range,
-        }
-    } else {
-        range
-    };
+    let mut paths = paths;
+    let range =
+        positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
     let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -93,9 +84,13 @@ pub async fn hunks(
     commit: Option<String>,
     range: Option<DiffRange>,
     paths: Vec<String>,
+    literal_first_path: bool,
 ) -> Result<Output, Failure> {
+    let mut paths = paths;
+    let range =
+        positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, true)?;
     let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
     let (files, filtered) = match (requested.next(), requested.next()) {
@@ -103,12 +98,7 @@ pub async fn hunks(
             ReadResult::Diff(files) => (files, false),
             _ => return Err(result_mismatch(COMMAND)),
         },
-        (Some(path), None) => {
-            match target.read(ReadOperation::DiffPath { target: diff_target, path }).await? {
-                ReadResult::DiffPath(files) => (files, true),
-                _ => return Err(result_mismatch(COMMAND)),
-            }
-        }
+        (Some(path), None) => (selected_files(target, diff_target, &path).await?, true),
         (Some(_), Some(_)) => {
             return Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into());
         }
@@ -117,6 +107,32 @@ pub async fn hunks(
     let text =
         if filtered && files.is_empty() { String::new() } else { views::diff_hunks(&entries) };
     Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
+}
+
+fn positional_range(
+    staged: bool,
+    commit: Option<&String>,
+    range: Option<DiffRange>,
+    paths: &mut Vec<String>,
+    literal_first_path: bool,
+    pair_is_range: bool,
+) -> Result<Option<DiffRange>, Error> {
+    if range.is_some() || staged || commit.is_some() || literal_first_path {
+        return Ok(range);
+    }
+    match paths.as_slice() {
+        [first, ..] if first.contains(RANGE_SEPARATOR) => {
+            let selected = parse_range(first)?;
+            paths.remove(0);
+            Ok(Some(selected))
+        }
+        [first, second] if pair_is_range => {
+            let selected = DiffRange { old: first.clone(), new: second.clone() };
+            paths.clear();
+            Ok(Some(selected))
+        }
+        _ => Ok(range),
+    }
 }
 
 async fn target_selector(
@@ -153,16 +169,54 @@ async fn single_file(
     diff_target: DiffTarget,
     path: String,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::DiffPath { target: diff_target, path }).await?;
-    let ReadResult::DiffPath(mut files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    let mut files = selected_files(target, diff_target, &path).await?;
     if files.is_empty() {
         return Output::new(COMMAND, &ReadResult::Diff(files), String::new());
+    }
+    if files.len() != 1 || !diff_file_exactly_matches(&files[0], &path) {
+        let text = views::diff_patch(&files);
+        return Output::new(COMMAND, &ReadResult::Diff(files), text);
     }
     let file = files.remove(0);
     let text = views::diff_patch(std::slice::from_ref(&file));
     Output::new(COMMAND, &ReadResult::DiffFile(file), text)
+}
+
+async fn selected_files(
+    target: &Target,
+    diff_target: DiffTarget,
+    path: &str,
+) -> Result<Vec<DiffFile>, Failure> {
+    let result = target
+        .read(ReadOperation::DiffPath { target: diff_target.clone(), path: path.to_owned() })
+        .await?;
+    let ReadResult::DiffPath(files) = result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let mut selected: Vec<_> =
+        files.into_iter().filter(|file| diff_file_matches(file, path)).collect();
+    if selected.is_empty()
+        || (!path.ends_with('/')
+            && selected.iter().any(|file| diff_file_exactly_matches(file, path)))
+    {
+        return Ok(selected);
+    }
+    let result =
+        target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
+    let ReadResult::DiffFiles(summaries) = result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let tracked: HashSet<_> = summaries
+        .into_iter()
+        .filter(|file| path_entry_matches(file, path))
+        .flat_map(|file| [file.old_path, file.new_path])
+        .flatten()
+        .collect();
+    selected.retain(|file| {
+        file.old_path.as_ref().is_some_and(|old| tracked.contains(old))
+            || file.new_path.as_ref().is_some_and(|new| tracked.contains(new))
+    });
+    Ok(selected)
 }
 
 async fn files(
@@ -227,9 +281,32 @@ async fn stats(
 }
 
 fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
-    let requested = Path::new(path);
-    file.old_path.as_deref().is_some_and(|old| Path::new(old).starts_with(requested))
-        || file.new_path.as_deref().is_some_and(|new| Path::new(new).starts_with(requested))
+    path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
+}
+
+fn diff_file_matches(file: &DiffFile, path: &str) -> bool {
+    path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
+}
+
+fn diff_file_exactly_matches(file: &DiffFile, path: &str) -> bool {
+    file.old_path.as_deref() == Some(path) || file.new_path.as_deref() == Some(path)
+}
+
+fn path_matches(old: Option<&str>, new: Option<&str>, path: &str) -> bool {
+    let requested = path.trim_end_matches('/');
+    let descendant = |candidate: &str| {
+        candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
+    };
+    old.is_some_and(|old| descendant(old) || (!path.ends_with('/') && old == requested))
+        || new.is_some_and(|new| descendant(new) || (!path.ends_with('/') && new == requested))
+}
+
+fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {
+    let mut relative = target.path_argument(path)?;
+    if path.ends_with('/') && !relative.is_empty() {
+        relative.push('/');
+    }
+    Ok(relative)
 }
 
 async fn stat_entries(

@@ -340,8 +340,8 @@ async fn dispatch(
         }
         Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
-        Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
-            diff::hunks(target, staged, commit, range, paths).await
+        Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
+            diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }
         Command::Diff {
             staged,

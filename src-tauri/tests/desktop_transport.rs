@@ -1,6 +1,6 @@
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, repository_scope,
+    grant_repository_to_scope, repository_identity_from_directory, repository_scope,
     run_repository_transport, GrantSource,
 };
 use shared_errors::Error;
@@ -105,7 +105,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     assert_eq!(git(&local, &["remote"]), "origin");
     let advanced = commit(&seed, "advanced\n");
     git(&seed, &["push", remote.to_str().unwrap(), "main"]);
-    grant_repository_identity(
+    grant_repository_to_scope(
         repository_identity_from_directory(&local).unwrap(),
         &local,
         GrantSource::UserDialog,

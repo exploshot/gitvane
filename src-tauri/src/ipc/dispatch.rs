@@ -49,7 +49,7 @@ pub(crate) fn repository_scope_handle() -> Arc<RepositoryScope> {
     Arc::clone(shared_repository_scope())
 }
 
-pub fn grant_repository_identity(
+pub fn grant_repository_to_scope(
     identity: RepositoryIdentity,
     canonical: &Path,
     granted: GrantSource,

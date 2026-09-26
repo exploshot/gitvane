@@ -1095,7 +1095,7 @@ async fn prepared_fixture() -> (
     }
     crate::desktop_workers::current().unwrap();
     let admission = dispatch::repository_identity_from_directory(&fixture.local).unwrap();
-    dispatch::grant_repository_identity(
+    dispatch::grant_repository_to_scope(
         admission,
         &fixture.local,
         dispatch::GrantSource::UserDialog,

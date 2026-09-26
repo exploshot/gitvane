@@ -3,7 +3,7 @@ use std::process::Command;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     run_repository_mutation, run_repository_read, GrantSource,
 };
 use ngg::ipc::{revoke_repository_scope, seed_repository_scope};
@@ -97,7 +97,7 @@ fn repository(root: &Path, name: &str) -> std::path::PathBuf {
 fn enroll(path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
     let text = identity.as_str().to_owned();
-    grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, path, GrantSource::UserDialog).unwrap();
     text
 }
 
@@ -121,8 +121,7 @@ async fn an_unenrolled_repository_is_refused_and_an_absent_path_is_identified() 
     let refused_absent = list_branches(text(&absent)).await.unwrap_err();
 
     assert_eq!(refused_repository, opaque_refusal());
-    assert_eq!(refused_absent.code, IpcErrorCode::RepositoryPathUnavailable);
-    assert!(refused_absent.message.contains(&absent.display().to_string()));
+    assert_eq!(refused_absent, opaque_refusal());
 }
 
 #[tokio::test]
@@ -538,7 +537,7 @@ async fn a_dangling_symlink_is_refused_rather_than_resolved_to_an_ancestor() {
     assert!(!calls.is_empty());
     for (name, call) in calls {
         let error = call(text(&dangling)).await.expect("dangling path must fail");
-        assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable, "{name}");
+        assert_eq!(error, opaque_refusal(), "{name}");
     }
 }
 

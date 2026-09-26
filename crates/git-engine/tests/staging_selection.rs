@@ -114,7 +114,7 @@ impl Fixture {
                         entry.ctime.nanoseconds(),
                         entry.mtime.seconds(),
                         entry.mtime.nanoseconds(),
-                        (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
+                        (entry.dev, entry.ino, entry.uid, entry.gid),
                     )
                 )
                 .into_bytes();

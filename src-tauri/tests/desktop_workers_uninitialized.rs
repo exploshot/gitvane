@@ -1,6 +1,6 @@
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, run_repository_mutation,
+    grant_repository_to_scope, repository_identity_from_directory, run_repository_mutation,
     GrantSource,
 };
 use workspace_runtime::mutations::MutationOperation;
@@ -17,7 +17,7 @@ async fn ordinary_mutation_requires_explicit_owner_initialization() {
     let output = std::process::Command::new("git").arg("init").arg(root.path()).output().unwrap();
     assert!(output.status.success());
     std::fs::write(root.path().join("file.txt"), "fixture\n").unwrap();
-    grant_repository_identity(
+    grant_repository_to_scope(
         repository_identity_from_directory(root.path()).unwrap(),
         root.path(),
         GrantSource::UserDialog,

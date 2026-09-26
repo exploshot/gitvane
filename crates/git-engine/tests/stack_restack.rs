@@ -7784,7 +7784,7 @@ fn structural_source_corpus_verdict_and_linear_replay() {
         assert!(cases.len() >= MIN_SOURCE_CORPUS_POPULATION, "{split}");
         assert_eq!(cases.len(), expected_cases, "{split}");
         cases.sort();
-        let (mut resolved, mut unresolved, mut wrong) = (0, 0, 0);
+        let (mut resolved, mut unresolved) = (0, 0);
         let (mut parser_declines, mut budget_declines) = (0, 0);
         let mut latency_micros = Vec::new();
         for case_directory in &cases {
@@ -7903,22 +7903,20 @@ fn structural_source_corpus_verdict_and_linear_replay() {
                     assert!(!completed, "{split}/{name}");
                     unresolved += 1;
                 }
-                _ => wrong += 1,
+                observed => panic!(
+                    "{split}/{name}: expected false_positive={}, observed preview={preview_verdict:?}, completed={completed}, tier={tier:?}, outcome={observed:?}",
+                    case.false_positive_conflict
+                ),
             }
         }
-        assert_eq!(resolved + unresolved + wrong, cases.len(), "{split}");
-        assert_eq!(wrong, 0, "{split}");
-        assert_eq!(
-            (resolved, unresolved, wrong),
-            (expected_resolved, expected_unresolved, 0),
-            "{split}"
-        );
+        assert_eq!(resolved + unresolved, cases.len(), "{split}");
+        assert_eq!((resolved, unresolved), (expected_resolved, expected_unresolved), "{split}");
         assert_eq!(latency_micros.len(), cases.len());
         latency_micros.sort_unstable();
         let median_micros = latency_micros[latency_micros.len() / 2];
         let max_micros = latency_micros[latency_micros.len() - 1];
         println!(
-            "NGG-551 {split} cases={} resolved={resolved} unresolved={unresolved} wrong={wrong} parser_declines={parser_declines} budget_declines={budget_declines} median_us={median_micros} max_us={max_micros}",
+            "NGG-551 {split} cases={} resolved={resolved} unresolved={unresolved} parser_declines={parser_declines} budget_declines={budget_declines} median_us={median_micros} max_us={max_micros}",
             cases.len()
         );
     }

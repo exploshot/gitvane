@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use ngg::dependency_insights_commands::implementation::{require_online, RequestGenerations};
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
 use shared_errors::{DependencyInsightsRejection, Error};
@@ -20,7 +20,7 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
     let repository = git2::Repository::init(&worktree).expect("repository initialized");
     let identity = repository_identity_from_directory(&worktree).expect("repository identity");
     let identity_text = identity.as_str().to_owned();
-    grant_repository_identity(identity, &worktree, GrantSource::UserDialog)
+    grant_repository_to_scope(identity, &worktree, GrantSource::UserDialog)
         .expect("repository admitted");
     fs::write(
         directory.path().join("Cargo.toml"),
@@ -452,7 +452,7 @@ fn dependency_fixture_commit(repository: &git2::Repository) -> git2::Oid {
 async fn assert_admitted_dependency_revision(path: &std::path::Path, oid: git2::Oid) {
     let identity = repository_identity_from_directory(path).expect("repository identity");
     let identity_text = identity.as_str().to_owned();
-    grant_repository_identity(identity, path, GrantSource::UserDialog)
+    grant_repository_to_scope(identity, path, GrantSource::UserDialog)
         .expect("repository admitted");
     let admission = ngg::ipc::dispatch::repository_scope().admit(path).expect("read admission");
     assert_eq!(admission.local(), path);

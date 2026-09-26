@@ -340,7 +340,7 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
 async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors() {
     common::initialize_desktop_workers();
     use ngg::ipc::dispatch::{
-        grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+        grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
         GrantSource,
     };
     let directory = tempfile::tempdir().unwrap();
@@ -383,7 +383,7 @@ async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors(
     }
     let identity = repository_identity_from_directory(&path).unwrap();
     let identity_text = identity.as_str().to_owned();
-    grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    grant_repository_to_scope(identity, &path, GrantSource::UserDialog).unwrap();
     let expected = [
         "reset_refused",
         "validation",

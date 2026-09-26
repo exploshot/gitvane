@@ -1,6 +1,6 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, run_repository_transport,
+    grant_repository_to_scope, repository_identity_from_directory, run_repository_transport,
     GrantSource,
 };
 use shared_errors::Error;
@@ -51,7 +51,7 @@ async fn delete_remote_branch_transport_preserves_typed_refusal_and_exact_reques
     git2::Repository::clone(remote.path().to_str().expect("remote path"), &path)
         .expect("local repository");
     let path = path.canonicalize().expect("canonical repository path");
-    grant_repository_identity(
+    grant_repository_to_scope(
         repository_identity_from_directory(&path).expect("identity"),
         &path,
         GrantSource::UserDialog,

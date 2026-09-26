@@ -733,7 +733,10 @@ fn failed_worktree_add_restores_an_existing_empty_target() {
         &current_branch,
     )
     .expect_err("checked-out branch must fail");
-    assert!(matches!(error, Error::Git { .. }));
+    assert!(matches!(
+        error,
+        Error::WorktreeBranchCheckedOut { ref branch_name, .. } if *branch_name == current_branch
+    ));
     assert!(target.is_dir());
     assert_eq!(std::fs::read_dir(&target).expect("empty target").count(), 0);
     assert!(!fixture.repo.commondir().join("worktrees").join(FEATURE_WORKTREE_NAME).exists());

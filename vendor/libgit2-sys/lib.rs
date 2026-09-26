@@ -171,6 +171,16 @@ pub enum git_pathspec {}
 pub enum git_pathspec_match_list {}
 pub enum git_diff {}
 pub enum git_diff_stats {}
+pub enum git_filter_list {}
+
+git_enum! {
+    pub enum git_filter_mode_t {
+        GIT_FILTER_TO_WORKTREE,
+        GIT_FILTER_TO_ODB,
+    }
+}
+
+pub const GIT_FILTER_ALLOW_UNSAFE: u32 = 1;
 pub enum git_patch {}
 pub enum git_rebase {}
 pub enum git_reflog {}
@@ -3141,6 +3151,22 @@ extern "C" {
     pub fn git_buf_dispose(buffer: *mut git_buf);
     pub fn git_buf_grow(buffer: *mut git_buf, target_size: size_t) -> c_int;
     pub fn git_buf_set(buffer: *mut git_buf, data: *const c_void, datalen: size_t) -> c_int;
+
+    pub fn git_filter_list_load(
+        out: *mut *mut git_filter_list,
+        repo: *mut git_repository,
+        blob: *mut git_blob,
+        path: *const c_char,
+        mode: git_filter_mode_t,
+        flags: u32,
+    ) -> c_int;
+    pub fn git_filter_list_apply_to_buffer(
+        out: *mut git_buf,
+        filters: *mut git_filter_list,
+        input: *const c_char,
+        input_len: size_t,
+    ) -> c_int;
+    pub fn git_filter_list_free(filters: *mut git_filter_list);
 
     // commit
     pub fn git_commit_author(commit: *const git_commit) -> *const git_signature;

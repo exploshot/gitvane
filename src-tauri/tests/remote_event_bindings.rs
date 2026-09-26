@@ -38,4 +38,7 @@ fn remote_event_export_preserves_decimal_counters_and_catalog_identity() {
     for counter in ["epoch: string", "sequence: string", "generation: string"] {
         assert!(kind.contains(counter));
     }
+    assert!(kind.contains("reconnecting"));
+    assert!(kind.contains("reconnected"));
+    assert!(kind.contains("catalog: RemoteConnectionCatalog"));
 }

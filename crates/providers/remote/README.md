@@ -41,8 +41,10 @@ local SSH shim, an authenticated exact-SHA read, client join and owned runtime c
 the installed artifact and unrelated files. This is local process evidence, not live SSH or desktop
 connection acceptance.
 
-`discover_ssh_host` selects the supported Linux utility and architecture profile using strict SSH
-host-key policy. `stage_daemon` uploads an immutable verified artifact snapshot into an exclusive
+`discover_ssh_host` selects a supported Linux or macOS utility and architecture profile after
+deployment consent, using strict SSH host-key policy. `discover_ssh_host_for_consent` performs
+read-only discovery before consent so the approval request can name the exact runtime path.
+`stage_daemon` uploads an immutable verified artifact snapshot into an exclusive
 private directory, checks its remote length and checksum, and runs its probe before handoff.
 Capabilities remain bound to their SSH destination. The staged owner checks recorded identities
 before cleanup and preserves replaced or unknown files. This stage creates no runtime token and

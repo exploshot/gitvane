@@ -10,7 +10,7 @@ use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{decode_remote_connect_intent, RemoteConnectIntent};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
-    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_RUNTIME_PATH, REMOTE_CONSENT_STAGING_PATH,
+    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_STAGING_PATH,
 };
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use std::fs;
@@ -419,7 +419,7 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     assert_eq!(request.artifacts()[0].binary_version, env!("CARGO_PKG_VERSION"));
     let rendered = serde_json::to_value(request).unwrap();
     assert_eq!(rendered["remoteExecutableName"], REMOTE_CONSENT_EXECUTABLE_NAME);
-    assert_eq!(rendered["remoteRuntimePath"], REMOTE_CONSENT_RUNTIME_PATH);
+    assert!(rendered["remoteRuntimePath"].is_null());
     assert_eq!(rendered["runsAsInvokingSshUser"], true);
     assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
     assert_eq!(rendered["stagingMayRemainAfterInterruptedUpload"], true);

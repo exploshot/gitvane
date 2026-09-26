@@ -32,7 +32,7 @@ mod worker_catalog {
 #[cfg(target_os = "linux")]
 mod prepare_bootstrap {
     mod linux {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/prepare_bootstrap_linux.rs"));
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/prepare_bootstrap_unix.rs"));
 
         mod tests {
             include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/prepare_bootstrap.rs"));

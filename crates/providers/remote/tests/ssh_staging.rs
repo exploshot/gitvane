@@ -1,7 +1,7 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 use providers_remote::{
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent,
-    DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,
+    discover_ssh_host, discover_ssh_host_for_consent, stage_daemon, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -32,10 +32,11 @@ impl DaemonDeploymentConsent for Grant {
     }
 }
 fn target() -> DaemonArtifactTarget {
-    match std::env::consts::ARCH {
-        "aarch64" => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
-        "x86_64" => DaemonArtifactTarget::X86_64UnknownLinuxMusl,
-        other => panic!("unsupported fixture architecture: {other}"),
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => DaemonArtifactTarget::Aarch64AppleDarwin,
+        ("linux", "aarch64") => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+        ("linux", "x86_64") => DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        other => panic!("unsupported fixture target: {other:?}"),
     }
 }
 impl Drop for Fixture {
@@ -55,6 +56,9 @@ fn quote(path: &Path) -> String {
 }
 impl Fixture {
     fn new(probe_version: &str, mode: &str) -> Self {
+        #[cfg(target_os = "macos")]
+        let root = tempfile::tempdir_in("/private/tmp").unwrap();
+        #[cfg(target_os = "linux")]
         let root = tempfile::tempdir().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let home = root.path().join("home");
@@ -64,7 +68,7 @@ impl Fixture {
         fs::create_dir(&bundle).unwrap();
         let probe = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
             "binaryVersion":probe_version,"protocolVersion":REMOTE_PROTOCOL_VERSION,
-            "os":"linux","arch":target().arch()});
+            "os":target().os(),"arch":target().arch()});
         let waiting = match mode {
             "held" => format!("printf ready > {}\nattempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 6000 ]; do sleep 0.01; attempt=$((attempt + 1)); done; printf done > {}\n",
                 quote(&root.path().join("probe-ready")), quote(&root.path().join("release")), quote(&root.path().join("holder-done"))),
@@ -157,6 +161,28 @@ async fn discovery_refuses_unsafe_known_hosts_before_ssh_runs() {
     fs::set_permissions(&fixture.config.known_hosts, fs::Permissions::from_mode(0o622)).unwrap();
     assert!(discover_ssh_host(&fixture.config, &fixture.token()).await.is_err());
     assert!(!fixture.root.path().join("calls").exists());
+}
+
+#[tokio::test]
+async fn read_only_consent_discovery_selects_the_native_runtime_path() {
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    let intent = &fixture.config.intent;
+    let destination = RemoteDeploymentTarget::new(
+        intent.host().to_owned(),
+        intent.user().map(str::to_owned),
+        intent.port(),
+    )
+    .unwrap();
+    let capabilities = discover_ssh_host_for_consent(
+        &destination,
+        fixture.config.ssh_binary.clone(),
+        fixture.config.known_hosts.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(capabilities.target(), target());
+    let root = if cfg!(target_os = "macos") { "/private/tmp" } else { "/tmp" };
+    assert_eq!(capabilities.runtime_base(), format!("{root}/gv-{}", capabilities.uid()));
 }
 
 #[tokio::test]
@@ -472,20 +498,29 @@ async fn actual_binary_probe_output_keeps_recorded_cleanup_authority() {
 fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture() {
     use providers_remote::decode_host_capabilities;
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let valid = "GITVANE_HOST_V1\nx86_64\n1000\n/home/fixture\n/tmp/gv-1000\n";
+    let valid = "GITVANE_HOST_V2\nlinux\nx86_64\n1000\n/home/fixture\n/tmp/gv-1000\n";
     let parsed = decode_host_capabilities(valid.as_bytes(), &fixture.config).unwrap();
     assert_eq!(parsed.managed_home(), "/home/fixture");
+    assert_eq!(parsed.target(), DaemonArtifactTarget::X86_64UnknownLinuxMusl);
+    let macos = "GITVANE_HOST_V2\nmacos\naarch64\n501\n/Users/fixture\n/private/tmp/gv-501\n";
+    let macos_capabilities = decode_host_capabilities(macos.as_bytes(), &fixture.config).unwrap();
+    assert_eq!(macos_capabilities.target(), DaemonArtifactTarget::Aarch64AppleDarwin);
+    assert_eq!(macos_capabilities.runtime_base(), "/private/tmp/gv-501");
+    assert_eq!(macos_capabilities.uid(), 501);
     let candidates = [
-        valid.replace("HOST_V1", "HOST_V2"),
+        valid.replace("HOST_V2", "HOST_V1"),
+        valid.replace("\nlinux\n", "\nmacos\n"),
         valid.replace("x86_64", "unknown"),
         valid.replace("\n1000\n", "\n01000\n"),
         valid.replace("/home/fixture", "/home/../fixture"),
         valid.replace("/tmp/gv-1000", "/tmp/other"),
+        macos.replace("/private/tmp/gv-501", "/tmp/gv-501"),
+        macos.replace("aarch64", "x86_64"),
         format!("banner\n{valid}"),
         format!("{valid}extra\n"),
         valid.trim_end().to_owned(),
     ];
-    assert_eq!(candidates.len(), 8);
+    assert_eq!(candidates.len(), 11);
     for candidate in candidates {
         assert!(decode_host_capabilities(candidate.as_bytes(), &fixture.config).is_err());
     }

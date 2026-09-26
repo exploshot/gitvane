@@ -974,6 +974,87 @@ async fn a_safe_point_cancellation_is_the_terminal_phase_of_a_resumable_mutation
 }
 
 #[tokio::test]
+async fn history_purge_progress_checkpoint_marks_cancellation() {
+    let scheduler = GitScheduler::default();
+    let id = job("history-purge-progress");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("history-purge")),
+            Some(worker_id),
+            move |context| -> Result<(), Error> {
+                context.report(1, Some(2))?;
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                context.checkpoint_mutation_safe_point()
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let before = scheduler.poll(&id).unwrap();
+    assert_eq!(before.completed_units, 1);
+    assert_eq!(before.total_units, Some(2));
+    scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    let stopped = running.await.unwrap().unwrap_err();
+    assert!(matches!(stopped, Error::JobCancelled { .. }));
+    let after = scheduler.poll(&id).unwrap();
+    assert_eq!(after.completed_units, 1);
+    assert!(matches!(
+        after.phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::RequestedByUser,
+            point: JobCancellationPoint::SafePoint,
+        }
+    ));
+}
+
+#[tokio::test]
+async fn history_purge_publication_barrier_refuses_late_cancellation() {
+    let scheduler = GitScheduler::default();
+    let id = job("history-purge-publication");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("history-purge-publication")),
+            Some(worker_id),
+            move |context| -> Result<(), Error> {
+                context.begin_mutation_publication()?;
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let error = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+    release.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded));
+}
+
+#[tokio::test]
 async fn a_mutation_without_a_safe_point_cannot_declare_one() {
     let scheduler = GitScheduler::default();
     let (report, refusals) = mpsc::channel();

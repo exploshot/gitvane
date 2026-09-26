@@ -1428,6 +1428,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("revert_conflict", IpcErrorCode::RevertConflict),
         ("revert_mainline_invalid", IpcErrorCode::RevertMainlineInvalid),
         ("history_edit_refused", IpcErrorCode::HistoryEditRefused),
+        ("history_purge_refused", IpcErrorCode::HistoryPurgeRefused),
+        ("history_purge_ref_moved", IpcErrorCode::HistoryPurgeRefMoved),
         ("worktree_removal_partially_succeeded", IpcErrorCode::WorktreeRemovalPartiallySucceeded),
         ("review_anchor", IpcErrorCode::ReviewAnchorRejected),
         ("review_capture", IpcErrorCode::ReviewCaptureRejected),

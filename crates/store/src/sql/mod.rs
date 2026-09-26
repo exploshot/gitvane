@@ -157,6 +157,7 @@ pub use store::{
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_pull_request, find_pull_request_by_provider_repository_and_number,
     find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, get_local_pull_request_projection,
     get_review_analysis, get_review_analysis_for_rule_table, ingest_pull_request_page,

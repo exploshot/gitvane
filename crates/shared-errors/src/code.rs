@@ -75,6 +75,8 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
+    Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,

@@ -17,8 +17,11 @@ const MANIFEST_FILENAME: &str = "manifest.json";
 /// Every daemon target this workspace's manifest schema can express.
 /// Only a subset may have a bundle directory on disk for a given build
 /// (see NGG-269): a missing target directory is normal, not an error.
-pub const DAEMON_ARTIFACT_TARGETS: [DaemonArtifactTarget; 2] =
-    [DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
+pub const DAEMON_ARTIFACT_TARGETS: [DaemonArtifactTarget; 3] = [
+    DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+    DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+    DaemonArtifactTarget::Aarch64AppleDarwin,
+];
 
 pub struct VerifiedDaemonArtifact {
     manifest: DaemonArtifactManifest,

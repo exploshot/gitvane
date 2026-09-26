@@ -217,7 +217,7 @@ export function remoteDirectoryCurrentPathLabel(path: string | null): string {
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
   invalidIntent: 'The connection details were rejected by the host.',
   inputTooLarge: 'The connection request was too large.',
-  unsupportedHost: "This remote host's processor architecture isn't supported yet — GitVane currently connects only to 64-bit Linux (x86_64) hosts.",
+  unsupportedHost: "GitVane could not verify this host's platform details or find a matching remote daemon in this build. Supported hosts are 64-bit Linux (x86_64 or arm64) and arm64 macOS.",
   // see NGG-277: consent is scoped per host+artifact sha256 - keep these
   // three distinct. consentMissing/consentArtifactUnapproved surface an
   // approval action in GcRemoteConnectDialog; consentUnreadable does not.
@@ -257,23 +257,24 @@ export function remoteConnectFailureMessage(code: string): string {
 }
 
 // see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and
-// a TERMINAL Disconnected (shared-types/src/remote_connect.rs:251-264). No
-// Reconnecting DTO/auto-retry exists - don't add a fourth key until it does.
-export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'disconnected'
+export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'reconnecting' | 'disconnected'
 
 export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresentationKey, string> = {
   connected: 'Connected',
   syncing: 'Syncing',
+  reconnecting: 'Reconnecting',
   disconnected: 'Disconnected',
 }
 
 export const REMOTE_CONNECTION_TONES: Record<RemoteConnectionPresentationKey, StatusTone> = {
   connected: 'passed',
   syncing: 'running',
+  reconnecting: 'running',
   disconnected: 'failed',
 }
 
 export const REMOTE_CONNECTION_BANNER_COPY = {
+  reconnecting: (host: string) => `Reconnecting to ${host}… Your unsent changes remain in this tab.`,
   transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
   requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
   connectAgain: 'Connect again',

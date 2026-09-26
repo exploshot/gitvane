@@ -12,6 +12,8 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    HistoryPurgeRefused,
+    HistoryPurgeRefMoved,
     Repo,
     RepositoryNotFound,
     Git,
@@ -146,6 +148,8 @@ macro_rules! define_ipc_error_codes {
 }
 
 define_ipc_error_codes! {
+    shared_errors::Error::HistoryPurgeRefused { .. } => HistoryPurgeRefused,
+    shared_errors::Error::HistoryPurgeRefMoved { .. } => HistoryPurgeRefMoved,
     shared_errors::Error::BranchIntegration { .. } => BranchIntegration,
     shared_errors::Error::Authentication { .. } => Credential,
     shared_errors::Error::Transport { .. } => Transport,
@@ -285,11 +289,11 @@ define_ipc_error_codes! {
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<IpcRefusal>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
 }
 

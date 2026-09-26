@@ -4220,6 +4220,7 @@ dependencies = [
  "sha2",
  "shared-errors",
  "shared-types",
+ "syn 2.0.119",
  "tempfile",
  "tokio",
  "zip",

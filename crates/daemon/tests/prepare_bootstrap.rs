@@ -102,10 +102,13 @@ fn preparation_flag_is_exclusive_with_probe_and_configuration_paths() {
     }
 }
 
-#[cfg(not(all(
-    target_os = "linux",
-    target_env = "musl",
-    any(target_arch = "aarch64", target_arch = "x86_64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 )))]
 #[test]
 fn unsupported_build_refuses_preparation_without_reading_a_frame() {
@@ -118,10 +121,13 @@ fn unsupported_build_refuses_preparation_without_reading_a_frame() {
     assert!(!output.stderr.is_empty());
 }
 
-#[cfg(all(
-    target_os = "linux",
-    target_env = "musl",
-    any(target_arch = "aarch64", target_arch = "x86_64")
+#[cfg(any(
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 ))]
 mod supported {
     use super::*;
@@ -137,20 +143,10 @@ mod supported {
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
     use std::path::PathBuf;
 
-    const COPY_COMMAND: &str = "cp";
     const EXECUTABLE_MODE: u32 = 0o700;
 
     fn stage_executable(destination: &Path, image: &[u8]) {
-        let status = Command::new(COPY_COMMAND)
-            .arg("--")
-            .arg(DAEMON_BINARY)
-            .arg(destination)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .status()
-            .unwrap();
-        assert!(status.success());
+        fs::copy(DAEMON_BINARY, destination).unwrap();
         assert_eq!(fs::metadata(destination).unwrap().len(), image.len() as u64);
         assert_eq!(fs::symlink_metadata(destination).unwrap().nlink(), 1);
         fs::set_permissions(destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
@@ -165,6 +161,9 @@ mod supported {
     }
     impl Fixture {
         fn new() -> Self {
+            #[cfg(target_os = "macos")]
+            let temporary = tempfile::tempdir_in("/private/tmp").unwrap();
+            #[cfg(not(target_os = "macos"))]
             let temporary = tempfile::tempdir().unwrap();
             let root = temporary.path().canonicalize().unwrap();
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -224,12 +223,26 @@ mod supported {
             decode_bootstrap_receipt(&output.stdout, &self.request()).unwrap()
         }
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bootstrap_accepts_real_private_tmp_without_following_tmp_symlink() {
+        let fixture = Fixture::new();
+        assert!(fixture.root.starts_with("/private/tmp"));
+        let receipt = fixture.success();
+        assert!(receipt.runtime_directory().starts_with("/private/tmp"));
+        assert!(Path::new(receipt.executable_path()).is_file());
+    }
     fn target() -> DaemonArtifactTarget {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            DaemonArtifactTarget::Aarch64AppleDarwin
+        }
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
         {
             DaemonArtifactTarget::Aarch64UnknownLinuxMusl
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         {
             DaemonArtifactTarget::X86_64UnknownLinuxMusl
         }

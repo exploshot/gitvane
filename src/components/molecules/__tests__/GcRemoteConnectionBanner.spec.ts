@@ -66,9 +66,10 @@ describe('GcRemoteConnectionBanner', () => {
     expect(banner.text().toLowerCase()).not.toContain('lost connection')
   })
 
-  it('never renders a reconnecting tone or label - no such backend state exists', () => {
-    const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost' })
-    expect(wrapper.text().toLowerCase()).not.toContain('reconnecting')
+  it('shows reconnecting without offering a duplicate manual connect', () => {
+    const { wrapper } = mountBanner(ENDPOINT, { status: 'reconnecting' })
+    expect(wrapper.text()).toContain(`Reconnecting to ${HOST}`)
+    expect(wrapper.find(ACTION_SELECTOR).exists()).toBe(false)
   })
 
   it('opens a new session on "Connect again" and navigates to the new endpoint', async () => {

@@ -15,6 +15,7 @@ SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/
 bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
 TARGET = 'x86_64-unknown-linux-musl'
+MACOS_TARGET = 'aarch64-apple-darwin'
 VERSION = '0.1.0'
 
 
@@ -38,7 +39,141 @@ def identity():
                 protocolVersion=1, os='linux', arch='x86_64')
 
 
+def macho():
+    segment_size = bundle.MACHO_SEGMENT_HEADER_SIZE
+    command_size = segment_size + 16
+    signature_offset = bundle.MACHO_HEADER_SIZE + command_size + 27
+    header = struct.pack('<IIIIIIII', 0xfeedfacf, bundle.MACHO_CPU_ARM64, 0, 2, 2,
+                         command_size, 0, 0)
+    segment = struct.pack('<II', bundle.MACHO_SEGMENT_64, segment_size) + bytes(segment_size - 8)
+    signature = struct.pack('<IIII', bundle.MACHO_CODE_SIGNATURE, 16, signature_offset, 4)
+    return header + segment + signature + b'populated executable fixture' + b'sign'
+
+
+def count_macho_rejections(cases):
+    rejected = 0
+    for data in cases:
+        try:
+            bundle.verify_macho(data)
+        except ValueError:
+            rejected += 1
+    return rejected
+
+
 class DaemonBundle(unittest.TestCase):
+    def test_signed_macos_binary_refreshes_manifest_before_export(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / 'gitvane-daemon'
+            binary.write_bytes(macho())
+            binary.chmod(0o755)
+            with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
+                previous = bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
+            binary.write_bytes(macho() + b'signed')
+            with self.assertRaises(ValueError):
+                bundle.verify_exported_macos(temporary, VERSION)
+            current = bundle.verify_exported_macos(temporary, VERSION, refresh_signed=True)
+            self.assertNotEqual(current['sha256'], previous['sha256'])
+            self.assertEqual(bundle.verify_exported_macos(temporary, VERSION), current)
+
+    def test_packaged_macos_resource_rechecks_exact_manifest_and_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / 'gitvane-daemon'
+            binary.write_bytes(macho())
+            binary.chmod(0o755)
+            with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
+                manifest = bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
+            self.assertEqual(bundle.verify_exported_macos(temporary, VERSION), manifest)
+            binary.write_bytes(macho() + b'changed')
+            with self.assertRaises(ValueError):
+                bundle.verify_exported_macos(temporary, VERSION)
+
+    def test_arm64_macho_requires_bounded_code_signature_command(self):
+        valid = macho()
+        bundle.verify_macho(valid)
+        unsigned = bytearray(valid)
+        struct.pack_into('<II', unsigned, bundle.MACHO_HEADER_SIZE + bundle.MACHO_SEGMENT_HEADER_SIZE,
+                         0, 16)
+        missing = bytearray(valid)
+        struct.pack_into('<II', missing, 16, 1, bundle.MACHO_SEGMENT_HEADER_SIZE)
+        out_of_bounds = bytearray(valid)
+        struct.pack_into('<I', out_of_bounds,
+                         bundle.MACHO_HEADER_SIZE + bundle.MACHO_SEGMENT_HEADER_SIZE + 8,
+                         len(valid))
+        cases = [unsigned, missing, out_of_bounds]
+        rejected = count_macho_rejections(cases)
+        self.assertEqual(rejected, len(cases))
+        self.assertGreater(rejected, 0)
+
+    def test_macho_rejection_count_excludes_accepted_data(self):
+        valid = macho()
+        invalid = bytearray(valid)
+        struct.pack_into('<II', invalid,
+                         bundle.MACHO_HEADER_SIZE + bundle.MACHO_SEGMENT_HEADER_SIZE, 0, 16)
+        self.assertEqual(count_macho_rejections([valid, invalid]), 1)
+
+    def test_macos_bundle_verifies_macho_and_native_probe_before_manifest(self):
+        cases = [macho(), b'', bytes(elf()), macho()[:32],
+                 macho()[:4] + struct.pack('<I', 62) + macho()[8:]]
+        rejected = 0
+        for data in cases[1:]:
+            with self.subTest(data=data[:8]), self.assertRaises(ValueError):
+                bundle.verify_macho(data)
+            rejected += 1
+        self.assertGreaterEqual(rejected, 4)
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / 'gitvane-daemon'
+            binary.write_bytes(cases[0])
+            binary.chmod(0o755)
+            with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()) as run:
+                manifest = bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
+            run.assert_called_once_with(['/native/gitvane-daemon', '--probe'])
+            self.assertEqual(manifest['target'], MACOS_TARGET)
+            self.assertEqual(manifest['sha256'], hashlib.sha256(cases[0]).hexdigest())
+            self.assertEqual(json.loads((Path(temporary) / 'manifest.json').read_text()), manifest)
+
+    def test_macos_bundle_rejects_mismatched_native_probe_and_changed_binary(self):
+        variants = [identity() | {'protocolVersion': 0}, identity() | {'os': 'macos'},
+                    identity() | {'binaryVersion': 'other'}]
+        rejected = 0
+        for probe in variants:
+            with self.subTest(probe=probe), tempfile.TemporaryDirectory() as temporary:
+                binary = Path(temporary) / 'gitvane-daemon'
+                binary.write_bytes(macho())
+                binary.chmod(0o755)
+                with patch.object(bundle, 'bounded_process', return_value=json.dumps(probe).encode()), self.assertRaises(ValueError):
+                    bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
+                self.assertFalse((Path(temporary) / 'manifest.json').exists())
+                rejected += 1
+        self.assertGreaterEqual(rejected, 3)
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / 'gitvane-daemon'
+            binary.write_bytes(macho())
+            binary.chmod(0o755)
+            def mutate(_):
+                binary.write_bytes(macho() + b'changed')
+                return json.dumps(identity()).encode()
+            with patch.object(bundle, 'bounded_process', side_effect=mutate), self.assertRaises(ValueError):
+                bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
+            self.assertFalse((Path(temporary) / 'manifest.json').exists())
+
+    def test_macos_dagger_bundle_command_executes_native_verifier(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / 'bundle'
+            directory.mkdir()
+            binary = directory / 'gitvane-daemon'
+            binary.write_bytes(macho())
+            binary.chmod(0o755)
+            cargo = Path(temporary) / 'Cargo.toml'
+            cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')
+            arguments = ['daemon_bundle.py', str(directory), MACOS_TARGET, str(cargo),
+                         '/native/verify_daemon_bundle', '/native/gitvane-daemon']
+            with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process',
+                    side_effect=[json.dumps(identity()).encode(), b'']) as run:
+                bundle.main()
+            self.assertGreaterEqual(run.call_count, 2)
+            run.assert_any_call(['/native/verify_daemon_bundle', str(directory), MACOS_TARGET, VERSION])
+            self.assertTrue((directory / 'manifest.json').is_file())
+
     def test_both_real_target_architectures_and_static_pie(self):
         self.assertEqual(len(bundle.TARGETS), 2)
         for target, (machine, _) in bundle.TARGETS.items():
@@ -182,6 +317,33 @@ class DaemonBundle(unittest.TestCase):
 
 
 class DaemonBundleExport(unittest.TestCase):
+    def test_macos_export_executes_dagger_lane_and_publishes_complete_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            overrides = '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\ngate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n'
+            (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+            sdk = directory / 'sdk'
+            (sdk / 'usr/include').mkdir(parents=True)
+            (sdk / 'usr/lib').mkdir(parents=True)
+            (sdk / 'usr/include/stdio.h').write_bytes(b'fixture')
+            (sdk / 'usr/lib/libSystem.tbd').write_bytes(b'fixture')
+            exporter = directory / 'exporter'
+            exporter.write_text("#!/usr/bin/env python3\nimport json,sys\nfrom pathlib import Path\nPath('dagger-arguments.json').write_text(json.dumps(sys.argv[1:]))\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_bytes(b'macos fixture')\n(output/'manifest.json').write_bytes(b'fixture manifest')\n")
+            exporter.chmod(0o700)
+            lock = directory / 'gate.lock'
+            result = subprocess.run(['make', 'daemon-bundle', f'DAEMON_TARGET={MACOS_TARGET}',
+                                     f'DAGGER_RUN={exporter}', f'GATE_LOCK={lock}',
+                                     'GATE_RAW_LOG=unused', f'MACOS_SDK={sdk}'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            arguments = json.loads((directory / 'dagger-arguments.json').read_text())
+            self.assertGreaterEqual(len(arguments), 5)
+            self.assertEqual(arguments[0], 'daemon-macos-build')
+            self.assertIn(f'--macos-sdk={sdk}', arguments)
+            output = directory / 'dist/daemon-bundles' / MACOS_TARGET
+            self.assertEqual({path.name for path in output.iterdir()}, {'gitvane-daemon', 'manifest.json'})
+            self.assertFalse(lock.exists())
+
     def test_failed_export_preserves_previous_bundle_and_valid_export_replaces_it(self):
         for mode in ('failed', 'valid', 'missing-manifest'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:

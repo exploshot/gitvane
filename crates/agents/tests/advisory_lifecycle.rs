@@ -102,8 +102,8 @@ async fn owned_worker_publishes_renews_and_cleans_its_advisory_after_join() {
     assert!(service.snapshot().unwrap().is_empty());
 }
 
-#[test]
-fn publication_refuses_an_existing_foreign_advisory() {
+#[tokio::test]
+async fn restarted_worker_replaces_an_orphaned_advisory_before_expiry() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().canonicalize().unwrap();
     let common = worktree.join(".git");
@@ -121,20 +121,81 @@ fn publication_refuses_an_existing_foreign_advisory() {
     .unwrap();
     let bytes = encode_agent_lease_advisory(&foreign).unwrap();
     std::fs::write(&target, &bytes).unwrap();
+    std::fs::write(advisory.join("gitvane-lease.owner.lock"), b"").unwrap();
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority { worktree, common, advisory })).unwrap();
-    let result = start_owned_worker(
+    let (release, released) = mpsc::channel();
+    let worker = start_owned_worker(
         Arc::clone(&service),
         handle,
         OWNER,
         TASK,
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        move |_| {
+            released.recv().unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    let current = decode_agent_lease_advisory(&std::fs::read(&target).unwrap()).unwrap();
+    assert_eq!(current.lease_id(), worker.id().to_hex());
+    assert_ne!(std::fs::read(&target).unwrap(), bytes);
+    release.send(()).unwrap();
+    worker.wait().await.unwrap();
+    assert!(!target.exists());
+    assert!(service.snapshot().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn live_publisher_refuses_another_daemon_for_the_same_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    let target = advisory.join(ADVISORY_FILE);
+    let first_service =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let first_handle = first_service
+        .register_worktree(Arc::new(Authority {
+            worktree: worktree.clone(),
+            common: common.clone(),
+            advisory: advisory.clone(),
+        }))
+        .unwrap();
+    let (release, released) = mpsc::channel();
+    let first = start_owned_worker(
+        Arc::clone(&first_service),
+        first_handle,
+        OWNER,
+        TASK,
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+        move |_| {
+            released.recv().unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    let original = std::fs::read(&target).unwrap();
+    let second_service =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let second_handle = second_service
+        .register_worktree(Arc::new(Authority { worktree, common, advisory }))
+        .unwrap();
+    let second = start_owned_worker(
+        Arc::clone(&second_service),
+        second_handle,
+        OWNER,
+        TASK,
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
         |_| Ok(()),
     );
-    assert!(result.is_err());
-    assert_eq!(std::fs::read(&target).unwrap(), bytes);
-    assert!(service.snapshot().unwrap().is_empty());
+    assert!(second.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+    assert!(second_service.snapshot().unwrap().is_empty());
+    release.send(()).unwrap();
+    first.wait().await.unwrap();
 }
 
 #[test]

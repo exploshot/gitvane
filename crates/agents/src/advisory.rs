@@ -18,10 +18,12 @@ const MILLIS_PER_SECOND: u64 = 1000;
 const NANOS_PER_MILLISECOND: u32 = 1_000_000;
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
+const ADVISORY_OWNER_LOCK: &str = "gitvane-lease.owner.lock";
 const ADVISORY_MISMATCH: &str = "advisory lease identity changed";
 
 pub(crate) struct AdvisoryPublication {
     directory: File,
+    _owner_lock: File,
     lease_id: LeaseId,
     active: bool,
 }
@@ -38,7 +40,17 @@ impl AdvisoryPublication {
             Mode::empty(),
         )
         .map_err(fault)?;
-        let mut publication = Self { directory: File::from(descriptor), lease_id, active: false };
+        let directory = File::from(descriptor);
+        let owner_descriptor = openat(
+            &directory,
+            ADVISORY_OWNER_LOCK,
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(fault)?;
+        let owner_lock = File::from(owner_descriptor);
+        flock(&owner_lock, FlockOperation::NonBlockingLockExclusive).map_err(fault)?;
+        let mut publication = Self { directory, _owner_lock: owner_lock, lease_id, active: false };
         publication.refresh(service)?;
         Ok(publication)
     }
@@ -58,11 +70,12 @@ impl AdvisoryPublication {
 
     fn write(&mut self, bytes: &[u8]) -> WorkerResult<()> {
         let _lock = self.lock()?;
+        let existing = self.read_existing()?;
         if self.active {
-            let current = self.read_existing()?;
-            let advisory =
-                decode_agent_lease_advisory(&current.ok_or_else(|| fault(ADVISORY_MISMATCH))?)
-                    .map_err(fault)?;
+            let advisory = decode_agent_lease_advisory(
+                existing.as_deref().ok_or_else(|| fault(ADVISORY_MISMATCH))?,
+            )
+            .map_err(fault)?;
             if advisory.lease_id() != self.lease_id.to_hex() {
                 return Err(fault(ADVISORY_MISMATCH));
             }
@@ -80,7 +93,7 @@ impl AdvisoryPublication {
         let outcome = (|| -> WorkerResult<()> {
             file.write_all(bytes).map_err(fault)?;
             file.sync_all().map_err(fault)?;
-            if self.active {
+            if self.active || existing.is_some() {
                 renameat(&self.directory, temporary.as_str(), &self.directory, ADVISORY_FILE)
                     .map_err(fault)?;
                 published = true;

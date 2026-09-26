@@ -1,5 +1,7 @@
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprCall, ExprField, ExprForLoop, ExprMethodCall, Item, ItemFn, Member};
+use syn::{
+    Expr, ExprCall, ExprField, ExprForLoop, ExprMethodCall, FnArg, Item, ItemFn, Member, Type,
+};
 
 const DIFF_SOURCE: &str = include_str!("../src/diff.rs");
 const STAGING_SOURCE: &str = include_str!("../src/staging.rs");
@@ -115,6 +117,26 @@ fn function<'a>(source: &'a syn::File, name: &str) -> &'a ItemFn {
             _ => None,
         })
         .expect("identity path exists")
+}
+
+#[test]
+fn selection_id_accepts_a_fixed_size_patch_digest() {
+    let diff = syn::parse_file(DIFF_SOURCE).expect("parse diff source");
+    let selection_id = function(&diff, "selection_id");
+    let patch_parameter = selection_id.sig.inputs.iter().nth(1).expect("patch parameter exists");
+    let FnArg::Typed(patch_parameter) = patch_parameter else {
+        panic!("patch parameter must be typed");
+    };
+    let Type::Reference(reference) = patch_parameter.ty.as_ref() else {
+        panic!("patch parameter must be a reference");
+    };
+    let Type::Path(path) = reference.elem.as_ref() else {
+        panic!("patch parameter must reference a patch digest");
+    };
+    assert!(
+        path.path.is_ident("Oid")
+            || path.path.segments.last().is_some_and(|segment| segment.ident == "Oid")
+    );
 }
 
 #[test]

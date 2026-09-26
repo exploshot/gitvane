@@ -48,6 +48,9 @@ const PATHSPEC_TRAILING_SPACE: char = ' ';
 const PATHSPEC_GLOB_CHARS: [char; 4] = ['*', '?', '[', '\\'];
 const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
+const INDEX_STAGE_MASK: u16 = 0x3000;
+
+type IndexEntryStates = BTreeMap<(Vec<u8>, u16), (Oid, u32)>;
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     stage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
@@ -165,12 +168,10 @@ pub fn stage_pathspec_with_retry(
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let mut original_index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        original_index.read(true).map_err(|err| staging_err("index_read", err))?;
         if !force {
             let mut ignored_paths: Vec<String> = Vec::new();
             for (raw, spec) in pathspecs.iter().zip(specs.iter()) {
-                if ignored_literal_path(&repo, &original_index, spec)? {
+                if ignored_literal_path(&repo, &index, spec)? {
                     ignored_paths.push(raw.clone());
                 }
             }
@@ -181,20 +182,14 @@ pub fn stage_pathspec_with_retry(
         let mut touched: Vec<String> = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
-            let mut spec_touched: std::collections::BTreeSet<String> =
-                std::collections::BTreeSet::new();
-            {
-                let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-                    spec_touched.insert(path.to_string_lossy().into_owned());
-                    0
-                };
-                index
-                    .add_all([compiled.as_str()], add_option, Some(&mut record_touched))
-                    .map_err(|err| staging_err("index_add_all", err))?;
-            }
+            let spec_touched = if spec.is_empty() {
+                stage_whole_repository(&mut index, add_option)?
+            } else {
+                stage_matching_paths(&mut index, compiled, add_option)?
+            };
             if spec_touched.is_empty()
                 && !spec.is_empty()
-                && !pathspec_matches(&repo, &original_index, compiled)?
+                && !pathspec_matches(&repo, &index, compiled, &touched)?
             {
                 return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
             }
@@ -211,6 +206,47 @@ pub fn stage_pathspec_with_retry(
             Err(error) => Err(staging_err("index_write", error)),
         }
     })
+}
+
+fn stage_matching_paths(
+    index: &mut Index,
+    compiled: &str,
+    add_option: IndexAddOption,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut spec_touched = std::collections::BTreeSet::new();
+    let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
+        spec_touched.insert(path.to_string_lossy().into_owned());
+        0
+    };
+    index
+        .add_all([compiled], add_option, Some(&mut record_touched))
+        .map_err(|err| staging_err("index_add_all", err))?;
+    Ok(spec_touched)
+}
+
+fn stage_whole_repository(
+    index: &mut Index,
+    add_option: IndexAddOption,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let before = index_entry_states(index);
+    index
+        .add_all(std::iter::empty::<&str>(), add_option, None)
+        .map_err(|err| staging_err("index_add_all", err))?;
+    let after = index_entry_states(index);
+    let changed = before
+        .iter()
+        .filter(|(key, state)| after.get(*key) != Some(*state))
+        .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
+        .map(|((path, _), _)| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    Ok(changed)
+}
+
+fn index_entry_states(index: &Index) -> IndexEntryStates {
+    index
+        .iter()
+        .map(|entry| ((entry.path, entry.flags & INDEX_STAGE_MASK), (entry.id, entry.mode)))
+        .collect()
 }
 
 fn is_literal_pathspec(spec: &str) -> bool {
@@ -284,8 +320,16 @@ fn escape_trailing_pathspec_spaces(spec: String) -> String {
     escaped
 }
 
-fn pathspec_matches(repo: &Repository, index: &Index, compiled: &str) -> Result<bool, Error> {
+fn pathspec_matches(
+    repo: &Repository,
+    index: &Index,
+    compiled: &str,
+    staged: &[String],
+) -> Result<bool, Error> {
     let pathspec = Pathspec::new([compiled]).map_err(|err| staging_err("pathspec_compile", err))?;
+    if staged.iter().any(|path| pathspec.matches_path(Path::new(path), PathspecFlags::DEFAULT)) {
+        return Ok(true);
+    }
     let index_matches = pathspec
         .match_index(index, PathspecFlags::DEFAULT)
         .map_err(|err| staging_err("pathspec_match_index", err))?;

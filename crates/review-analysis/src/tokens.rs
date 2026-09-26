@@ -118,7 +118,8 @@ const RESERVED_TOKENS: [&str; 74] = [
 const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"];
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
-const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", "mod "];
+const RUST_MODULE_PREFIX: &str = "mod ";
+const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 
@@ -136,6 +137,7 @@ pub(crate) struct HunkTokens {
     pub definitions: BTreeSet<String>,
     pub references: BTreeSet<String>,
     pub import_specifiers: BTreeSet<String>,
+    pub module_specifiers: BTreeSet<String>,
     pub public_surface: bool,
     pub function_context: Option<String>,
     pub additions: u64,
@@ -303,7 +305,7 @@ fn quoted_specifier(line: &str) -> Option<String> {
     None
 }
 
-fn import_specifier(family: LanguageFamily, line: &str) -> Option<String> {
+fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)> {
     let trimmed = line.trim();
     match family {
         LanguageFamily::Rust => {
@@ -311,13 +313,13 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<String> {
                 RUST_IMPORT_PREFIXES.iter().find(|prefix| trimmed.starts_with(**prefix))?;
             let remainder = trimmed.get(prefix.len()..)?;
             let path = remainder.split([';', '{', ' ']).next()?.trim_end_matches(':');
-            (!path.is_empty()).then(|| path.to_string())
+            (!path.is_empty()).then(|| (path.to_string(), *prefix == RUST_MODULE_PREFIX))
         }
         LanguageFamily::Script => {
             if !trimmed.contains(SCRIPT_IMPORT_MARKER) && !trimmed.contains(SCRIPT_REQUIRE_MARKER) {
                 return None;
             }
-            quoted_specifier(trimmed)
+            quoted_specifier(trimmed).map(|specifier| (specifier, false))
         }
         LanguageFamily::Python | LanguageFamily::Go | LanguageFamily::Unknown => None,
     }
@@ -348,8 +350,12 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
             DiffLineOrigin::Context => continue,
         }
         if line.origin == DiffLineOrigin::Addition {
-            if let Some(specifier) = import_specifier(family, content) {
-                tokens.import_specifiers.insert(specifier);
+            if let Some((specifier, module_declaration)) = import_specifier(family, content) {
+                if module_declaration {
+                    tokens.module_specifiers.insert(specifier);
+                } else {
+                    tokens.import_specifiers.insert(specifier);
+                }
             }
             tokens.public_surface = tokens.public_surface || public_surface_line(content);
         }

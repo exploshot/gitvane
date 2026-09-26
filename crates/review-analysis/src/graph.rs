@@ -212,7 +212,11 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
     pattern[pattern_index..].iter().all(|character| *character == GLOB_ANY)
 }
 
-fn rust_import_candidates(importer: &str, specifier: &str) -> Vec<String> {
+fn rust_import_candidates(
+    importer: &str,
+    specifier: &str,
+    module_declaration: bool,
+) -> Vec<String> {
     if !importer.ends_with(RUST_MODULE_FILE_SUFFIX) {
         return Vec::new();
     }
@@ -266,7 +270,7 @@ fn rust_import_candidates(importer: &str, specifier: &str) -> Vec<String> {
         candidates.push(format!("{base}/{joined}{RUST_MODULE_FILE_SUFFIX}"));
         candidates.push(format!("{base}/{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
     }
-    if first == 0 && base != crate_root {
+    if !module_declaration && first == 0 && base != crate_root {
         for length in (1..=segments.len()).rev() {
             let joined = segments[..length].join("/");
             candidates.push(format!("{crate_root}/{joined}{RUST_MODULE_FILE_SUFFIX}"));
@@ -446,9 +450,13 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
     }
     for (importer_index, file) in files.iter().enumerate() {
         for section in &file.sections {
-            for specifier in &section.tokens.import_specifiers {
+            for (specifier, module_declaration) in
+                section.tokens.import_specifiers.iter().map(|specifier| (specifier, false)).chain(
+                    section.tokens.module_specifiers.iter().map(|specifier| (specifier, true)),
+                )
+            {
                 let mut target = None;
-                for candidate in rust_import_candidates(&file.path, specifier) {
+                for candidate in rust_import_candidates(&file.path, specifier, module_declaration) {
                     let matched = by_path.get(candidate.as_str()).copied();
                     if matched.is_some() {
                         target = matched;

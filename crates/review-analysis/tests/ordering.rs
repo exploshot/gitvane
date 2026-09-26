@@ -39,6 +39,7 @@ const SHARED_SYMBOL: &str = "compute_total";
 const SHARED_SYMBOL_DEPENDENTS: u32 = 2;
 const ENGINE_OUTGOING_RELATIONS: usize = 5;
 const SPECIFIC_SECTION_TITLES: usize = 3;
+const NESTED_MODULE_REVIEW_FILE_COUNT: usize = 2;
 
 const REPOSITORY_ID: &str = "repository-1";
 const OTHER_REPOSITORY_ID: &str = "repository-2";
@@ -322,6 +323,7 @@ fn rust_import_fixture(files: &[(&str, &str, &str)]) -> Fixture {
         completeness: ReviewInventoryCompleteness::Complete,
         files: files
             .iter()
+            .filter(|(_, base, head)| base != head)
             .enumerate()
             .map(|(index, (path, _, _))| ReviewInventoryFile {
                 id: format!("import-file-{index:04}"),
@@ -331,7 +333,7 @@ fn rust_import_fixture(files: &[(&str, &str, &str)]) -> Fixture {
             })
             .collect(),
     };
-    assert_eq!(inventory.files.len(), files.len());
+    assert!(!inventory.files.is_empty());
     Fixture { directory, inventory }
 }
 
@@ -373,6 +375,23 @@ fn rust_crate_import_stays_in_the_importing_crate() {
         BTreeSet::from(["crates/a/src/engine.rs".to_string()])
     );
     assert!(import_sources(&analysis, "crates/c/src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_nested_module_declaration_does_not_resolve_to_crate_root() {
+    let files = [
+        ("crates/a/src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        (
+            "crates/a/src/nested/engine.rs",
+            "pub fn local_engine() {}\n",
+            "pub fn local_engine() {}\n",
+        ),
+        ("crates/a/src/nested/mod.rs", "pub fn old_nested() {}\n", "mod engine;\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), NESTED_MODULE_REVIEW_FILE_COUNT);
+    assert!(import_sources(&analysis, "crates/a/src/nested/mod.rs").is_empty());
 }
 
 #[test]

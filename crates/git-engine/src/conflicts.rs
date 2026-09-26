@@ -5,6 +5,8 @@ pub(crate) use index_paths::{
 };
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
@@ -250,8 +252,19 @@ fn workdir_conflict_hunks(
     let Some(target) = conflict_workdir_file(repo, conflict, path)? else {
         return Ok(Vec::new());
     };
-    let content =
-        std::fs::read(target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(target)
+        .map_err(|err| conflict_io_err(path, "open_conflict", err))?;
+    let metadata = file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?;
+    if !metadata.is_file() {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file"),
+        });
+    }
+    let mut content = Vec::new();
+    file.read_to_end(&mut content).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
     parse_conflict_hunks(&content, path)
 }
 

@@ -226,7 +226,7 @@ fn every_tool_schema_rejects_clap_conflicts() {
                 }
             }
         }
-        for group in command.get_groups().filter(|group| !group.clone().is_multiple()) {
+        for group in command.get_groups().filter(|group| !(*group).clone().is_multiple()) {
             let members: Vec<_> = group.get_args().map(|arg| arg.as_str()).collect();
             for (index, first) in members.iter().enumerate() {
                 for second in members.iter().skip(index + 1) {

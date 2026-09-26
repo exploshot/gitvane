@@ -1573,7 +1573,26 @@ impl GraphPageStore {
                 let pinned = Oid::from_str(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
                 match repo.find_commit(pinned) {
-                    Ok(_) => lanes.push(Some(pinned_sha.to_owned())),
+                    Ok(_) => {
+                        let starts = snapshot
+                            .tips()
+                            .iter()
+                            .map(|tip| tip.target_oid().to_owned())
+                            .collect::<Vec<_>>();
+                        if !starts.is_empty()
+                            && log_commit_order_window(
+                                &repo,
+                                &starts,
+                                &[],
+                                &LogFilter::default(),
+                                true,
+                                self.limits.max_nodes,
+                            )?
+                            .contains(&pinned)
+                        {
+                            lanes.push(Some(pinned.to_string()));
+                        }
+                    }
                     Err(error) if error.code() == git2::ErrorCode::NotFound => {}
                     Err(error) => return Err(git_err(PAGE_OPERATION, error)),
                 }

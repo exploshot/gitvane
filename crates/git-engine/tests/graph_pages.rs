@@ -291,7 +291,35 @@ fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
         }
     }
     assert_eq!(layouts.len(), 3);
-    assert!(layouts.iter().all(|row| row.lane == 1));
+    assert!(layouts.iter().all(|row| row.lane == 0));
+}
+
+#[test]
+fn desktop_graph_does_not_reserve_a_lane_for_a_pin_outside_the_selected_history() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(3);
+    assert_eq!(commits.len(), 3);
+    let unrelated = fixture.commit(4, &[], "unrelated");
+    fixture.tip("refs/heads/other", unrelated);
+    let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
+    let page = store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: Some(GraphSeedFilter {
+                    hidden_refs: Vec::new(),
+                    solo_ref: Some("refs/heads/main".to_owned()),
+                }),
+                pinned_sha: Some(unrelated.to_string()),
+                cursor: None,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].sha, commits[2].to_string());
+    assert_eq!(page.layout[0].lane, 0);
 }
 
 #[test]

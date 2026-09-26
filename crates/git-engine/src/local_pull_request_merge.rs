@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
@@ -49,6 +49,14 @@ const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = ":";
 const MAX_GIT_ERROR_CHARS: usize = 4096;
 const TEMPORARY_WORKTREE: &str = "checkout";
+const USER_NAME_CONFIG: &str = "user.name";
+const USER_EMAIL_CONFIG: &str = "user.email";
+const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
+
+enum TargetWorktree {
+    Clean(PathBuf),
+    Dirty(String),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMergeStrategy {
@@ -169,11 +177,15 @@ where
             observed: target_oid.map(|oid| oid.to_string()),
         }));
     }
-    if let Some(path) = dirty_target_worktree(repo_path, &request.target_branch)? {
-        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::DirtyTargetWorktree {
-            path,
-        }));
-    }
+    let target_worktree = match target_worktree(repo_path, &request.target_branch)? {
+        Some(TargetWorktree::Dirty(path)) => {
+            return Ok(MergeLocalPullRequestOutcome::Refused(
+                LocalMergeRefusal::DirtyTargetWorktree { path },
+            ))
+        }
+        Some(TargetWorktree::Clean(path)) => Some(path),
+        None => None,
+    };
     let base = repository
         .find_commit(expected_base)
         .map_err(|error| git_err("find_local_merge_base", error))?;
@@ -210,6 +222,7 @@ where
         tree.id(),
         request.strategy,
         &message,
+        target_worktree.as_deref(),
     )?;
     let metadata_oid =
         match prepare_local_pull_request_merge(&repository, &pull_request, merge_oid)? {
@@ -328,7 +341,12 @@ fn commit_local_merge(
     tree_oid: Oid,
     strategy: LocalMergeStrategy,
     message: &str,
+    target_worktree: Option<&Path>,
 ) -> Result<Oid, Error> {
+    let config = match target_worktree {
+        Some(path) => target_worktree_commit_config(path)?,
+        None => Vec::new(),
+    };
     let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
     let worktree_path = directory.path().join(TEMPORARY_WORKTREE);
     git_success(
@@ -344,7 +362,7 @@ fn commit_local_merge(
             &base_oid.to_string(),
         ],
     )?;
-    let result = commit_in_worktree(&worktree_path, head_oid, tree_oid, strategy, message);
+    let result = commit_in_worktree(&worktree_path, head_oid, tree_oid, strategy, message, &config);
     let cleanup = git_success(
         repository,
         &[
@@ -370,17 +388,22 @@ fn commit_in_worktree(
     tree_oid: Oid,
     strategy: LocalMergeStrategy,
     message: &str,
+    config: &[(&'static str, String)],
 ) -> Result<Oid, Error> {
     let worktree = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_worktree", error))?;
     let head = head_oid.to_string();
     let initial = match strategy {
-        LocalMergeStrategy::Merge => {
-            git_output(&worktree, &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head])?
-        }
-        LocalMergeStrategy::Squash => {
-            git_output(&worktree, &["merge", "--squash", "--no-commit", "--", &head])?
-        }
+        LocalMergeStrategy::Merge => git_output_with_config(
+            &worktree,
+            &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head],
+            config,
+        )?,
+        LocalMergeStrategy::Squash => git_output_with_config(
+            &worktree,
+            &["merge", "--squash", "--no-commit", "--", &head],
+            config,
+        )?,
     };
     if !initial.status.success()
         && !worktree.index().map_err(|error| git_err("local_merge_index", error))?.has_conflicts()
@@ -389,9 +412,11 @@ fn commit_in_worktree(
     }
     git_success(&worktree, &["read-tree", "--reset", "-u", &tree_oid.to_string()])?;
     match strategy {
-        LocalMergeStrategy::Merge => git_success(&worktree, &["merge", "--continue"])?,
+        LocalMergeStrategy::Merge => {
+            git_success_with_config(&worktree, &["merge", "--continue"], config)?
+        }
         LocalMergeStrategy::Squash => {
-            git_success(&worktree, &["commit", "--allow-empty", "-m", message])?
+            git_success_with_config(&worktree, &["commit", "--allow-empty", "-m", message], config)?
         }
     }
     let reference = worktree.head().map_err(|error| git_err("local_merge_worktree_head", error))?;
@@ -402,17 +427,37 @@ fn commit_in_worktree(
 }
 
 fn git_output(repository: &git2::Repository, args: &[&str]) -> Result<Output, Error> {
+    git_output_with_config(repository, args, &[])
+}
+
+fn git_output_with_config(
+    repository: &git2::Repository,
+    args: &[&str],
+    config: &[(&'static str, String)],
+) -> Result<Output, Error> {
     let workdir =
         repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
     let mut command = Command::new(GIT);
-    command.arg(GIT_DIRECTORY_FLAG).arg(workdir).args(args).stdin(Stdio::null());
+    command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
+    for (key, value) in config {
+        command.arg("-c").arg(format!("{key}={value}"));
+    }
+    command.args(args).stdin(Stdio::null());
     scrub_repository_location(&mut command, repository)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.output().map_err(|error| git_process_error(error.to_string()))
 }
 
 fn git_success(repository: &git2::Repository, args: &[&str]) -> Result<(), Error> {
-    let output = git_output(repository, args)?;
+    git_success_with_config(repository, args, &[])
+}
+
+fn git_success_with_config(
+    repository: &git2::Repository,
+    args: &[&str],
+    config: &[(&'static str, String)],
+) -> Result<(), Error> {
+    let output = git_output_with_config(repository, args, config)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -497,7 +542,7 @@ fn validate_message(message: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn dirty_target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<String>, Error> {
+fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<TargetWorktree>, Error> {
     let branch = target_branch
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation("local merge target branch is invalid"))?;
@@ -519,10 +564,48 @@ fn dirty_target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<
             return Err(validation("local merge worktree status exceeds its entry limit"));
         }
         if !statuses.is_empty() {
-            return Ok(Some(worktree.path));
+            return Ok(Some(TargetWorktree::Dirty(worktree.path)));
         }
+        return Ok(Some(TargetWorktree::Clean(PathBuf::from(worktree.path))));
     }
     Ok(None)
+}
+
+fn target_worktree_commit_config(path: &Path) -> Result<Vec<(&'static str, String)>, Error> {
+    let repository = git2::Repository::open(path)
+        .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
+    let mut config = Vec::new();
+    for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
+        let output = if key == HOOKS_PATH_CONFIG {
+            git_output(&repository, &["config", "--null", "--path", "--get", key])?
+        } else {
+            git_output(&repository, &["config", "--null", "--get", key])?
+        };
+        if output.status.code() == Some(1) && output.stderr.is_empty() {
+            continue;
+        }
+        if !output.status.success() {
+            return Err(git_output_error(&output));
+        }
+        let value = output.stdout.strip_suffix(&[0]).ok_or_else(|| {
+            git_process_error("Git config output is missing its terminator".into())
+        })?;
+        let value =
+            std::str::from_utf8(value).map_err(|error| git_process_error(error.to_string()))?;
+        let value = if key == HOOKS_PATH_CONFIG && !value.is_empty() {
+            let configured = Path::new(value);
+            let resolved = if configured.is_absolute() {
+                configured.to_path_buf()
+            } else {
+                path.join(configured)
+            };
+            resolved.to_str().ok_or_else(|| validation("target hook path is not UTF-8"))?.to_owned()
+        } else {
+            value.to_owned()
+        };
+        config.push((key, value));
+    }
+    Ok(config)
 }
 
 fn conflict_paths(index: &git2::Index) -> Result<(Vec<String>, bool), Error> {

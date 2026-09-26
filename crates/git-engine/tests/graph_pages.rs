@@ -50,6 +50,7 @@ const MAX_SHARED_ROOT_STEPS: usize = SHARED_ROOT_CHAIN + 2 * SHARED_ROOT_TIPS;
 const MAX_DATED_FRONTIER_TIPS: usize = 4_096;
 const FULL_ROOTED_FRONTIER_TIPS: usize = MAX_DATED_FRONTIER_TIPS + 1;
 const ENCODED_ROOTED_FRONTIER_TIPS: usize = 4_000;
+const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
 
 struct Fixture {
     directory: TempDir,
@@ -2033,6 +2034,44 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
         PAGE_LENGTH,
     );
     assert_eq!(page_shas(&second), expected[PAGE_LENGTH as usize..2 * PAGE_LENGTH as usize]);
+}
+
+#[test]
+fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
+    const PAGE_LENGTH: u32 = 1;
+    let fixture = Fixture::new();
+    let positive = (0..RESPONSE_BOUND_ROOTED_FRONTIER_TIPS)
+        .map(|index| {
+            let root = fixture.commit(index as i64, &[], &format!("root {index}"));
+            fixture
+                .commit((RESPONSE_BOUND_ROOTED_FRONTIER_TIPS + index) as i64, &[root], "tip")
+                .to_string()
+        })
+        .chain(std::iter::once(
+            fixture
+                .commit((2 * RESPONSE_BOUND_ROOTED_FRONTIER_TIPS) as i64, &[], "first")
+                .to_string(),
+        ))
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), RESPONSE_BOUND_ROOTED_FRONTIER_TIPS + 1);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, PAGE_LENGTH);
+    assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
+    assert!(serde_json::to_vec(&first).unwrap().len() <= CURSOR_INPUT_BOUND);
+    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        PAGE_LENGTH,
+    );
+    assert_eq!(second.nodes.len(), PAGE_LENGTH as usize);
 }
 
 #[test]

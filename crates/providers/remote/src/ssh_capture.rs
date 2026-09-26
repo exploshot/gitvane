@@ -134,7 +134,7 @@ pub(crate) async fn capture_child(
 fn retain(bytes: &mut Vec<u8>, truncated: &mut bool, chunk: &[u8], limit: usize) {
     let retained = chunk.len().min(limit.saturating_sub(bytes.len()));
     bytes.extend_from_slice(&chunk[..retained]);
-    *truncated |= bytes.len() >= limit;
+    *truncated |= chunk.len() > retained;
 }
 
 pub(crate) async fn reap(child: &mut Child) -> ReapOutcome {

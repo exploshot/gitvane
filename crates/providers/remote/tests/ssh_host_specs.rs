@@ -22,6 +22,7 @@ const STDOUT_FILE: &str = "stdout";
 const FIXTURE_CPU_COUNT: u32 = 4;
 const FIXTURE_MEM_TOTAL_KIB: u64 = 16_384_000;
 const FIXTURE_KERNEL: &str = "Linux 6.1.0 x86_64";
+const HOST_SPECS_STDOUT_LIMIT: usize = 4 * 1024;
 const TRANSPORT_FAILURE_CASE_COUNT: usize = 6;
 
 struct Fixture {
@@ -109,6 +110,21 @@ async fn the_probe_parses_a_fixture_string_into_the_expected_specs() {
     assert_eq!(specs.total_memory_bytes, FIXTURE_MEM_TOTAL_KIB * 1024, "total memory bytes");
     assert_eq!(specs.os_kernel, FIXTURE_KERNEL, "os kernel string");
     assert!(fixture.spawned_with_hardened_argv(), "ssh was not invoked with hardened arguments");
+}
+
+#[tokio::test]
+async fn a_valid_response_at_the_stdout_limit_is_accepted() {
+    let fixture = Fixture::new();
+    let prefix =
+        format!("GITVANE_SPECS_V1\n{FIXTURE_CPU_COUNT}\n{FIXTURE_MEM_TOTAL_KIB}\n{FIXTURE_KERNEL}");
+    let padding = " ".repeat(HOST_SPECS_STDOUT_LIMIT - prefix.len() - "\n".len());
+    let response = format!("{prefix}{padding}\n");
+    assert_eq!(response.len(), HOST_SPECS_STDOUT_LIMIT);
+    fixture.stdout(&response);
+    let specs = probe(&fixture).await.expect("a response at the limit is valid");
+    assert_eq!(specs.cpu_count, FIXTURE_CPU_COUNT);
+    assert_eq!(specs.total_memory_bytes, FIXTURE_MEM_TOTAL_KIB * 1024);
+    assert_eq!(specs.os_kernel, FIXTURE_KERNEL);
 }
 
 #[tokio::test]

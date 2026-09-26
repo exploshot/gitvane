@@ -197,12 +197,13 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
 }
 
 #[tokio::test]
-async fn receipt_before_final_frame_token_does_not_launch_until_upload_completes() {
-    let fixture = Fixture::new("early", HELPER);
+async fn receipt_while_bootstrap_writer_is_blocked_does_not_launch_until_upload_completes() {
+    let mut fixture = Fixture::new("early-blocked", HELPER);
+    fixture.long_repository();
     let staged = fixture.staged().await;
     let intent = fixture.config.intent.clone();
     let task = tokio::spawn(prepare_and_launch(staged, intent));
-    fixture.marker("receipt-before-token").await;
+    fixture.marker("receipt-while-writer-blocked").await;
     assert!(!task.is_finished());
     assert!(!fixture.root.path().join("serving").exists());
     assert!(!fixture.root.path().join("prepared").exists());

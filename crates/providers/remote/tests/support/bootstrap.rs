@@ -10,6 +10,7 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,18 @@ use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const PIPE_CAPACITY_BYTES: i32 = 4096;
+const F_SETPIPE_SZ: i32 = 1031;
+const F_GETPIPE_SZ: i32 = 1032;
+const FIONREAD: usize = 0x541b;
+const LONG_REPOSITORY_SEGMENTS: usize = 38;
+const REPOSITORY_SEGMENT_BYTES: usize = 100;
+const LONG_REPOSITORY_LABEL_BYTES: usize = 256;
+const REQUEST_REPOSITORIES_KEY: &[u8] = b",\"repositories\":";
+unsafe extern "C" {
+    fn fcntl(fd: i32, operation: i32, ...) -> i32;
+    fn ioctl(fd: i32, operation: usize, ...) -> i32;
+}
 pub struct Fixture {
     pub root: tempfile::TempDir,
     pub config: SshStagingConfig,
@@ -92,6 +105,18 @@ impl Fixture {
         assert_eq!(self.stages().len(), 1);
         staged
     }
+    pub fn long_repository(&mut self) {
+        let mut repository = self.root.path().join("repository");
+        for _ in 0..LONG_REPOSITORY_SEGMENTS {
+            repository.push("r".repeat(REPOSITORY_SEGMENT_BYTES));
+        }
+        fs::create_dir_all(&repository).unwrap();
+        fs::write(repository.join("tracked"), b"populated repository intent").unwrap();
+        self.config.intent = decode_remote_connect_intent(
+            &serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"L".repeat(LONG_REPOSITORY_LABEL_BYTES),"path":repository}})).unwrap(),
+        )
+        .unwrap();
+    }
     pub fn stages(&self) -> Vec<PathBuf> {
         fs::read_dir(self.root.path().join("home"))
             .unwrap()
@@ -163,29 +188,62 @@ pub fn helper() {
     assert_eq!(action, "--prepare-bootstrap");
     let mode = std::env::var("FIXTURE_MODE").unwrap();
     let mut frame = Vec::new();
-    if mode == "early" {
+    if mode == "early-blocked" {
+        let stdin = std::io::stdin();
+        let fd = stdin.as_raw_fd();
+        assert_eq!(unsafe { fcntl(fd, F_SETPIPE_SZ, PIPE_CAPACITY_BYTES) }, PIPE_CAPACITY_BYTES);
+        assert_eq!(unsafe { fcntl(fd, F_GETPIPE_SZ) }, PIPE_CAPACITY_BYTES);
         let mut header = [0; 4];
         std::io::stdin().read_exact(&mut header).unwrap();
         let length = u32::from_be_bytes(header) as usize;
-        let mut request_bytes = vec![0; length];
-        std::io::stdin().read_exact(&mut request_bytes).unwrap();
-        let request = decode_bootstrap_request(&request_bytes, env!("CARGO_PKG_VERSION")).unwrap();
+        let mut request_bytes = Vec::new();
+        let mut byte = [0];
+        while !request_bytes.ends_with(REQUEST_REPOSITORIES_KEY) {
+            std::io::stdin().read_exact(&mut byte).unwrap();
+            request_bytes.push(byte[0]);
+            assert!(request_bytes.len() < length);
+        }
+        let mut receipt_request = request_bytes.clone();
+        receipt_request.extend_from_slice(
+            serde_json::to_string(
+                &serde_json::json!([{"label":"Fixture","path":root.join("repository")}]),
+            )
+            .unwrap()
+            .as_bytes(),
+        );
+        receipt_request.push(b'}');
+        let request =
+            decode_bootstrap_request(&receipt_request, env!("CARGO_PKG_VERSION")).unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let mut available = 0;
+            assert_eq!(unsafe { ioctl(fd, FIONREAD, &mut available) }, 0);
+            if available == PIPE_CAPACITY_BYTES {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(POLL);
+        }
+        assert!(
+            length - request_bytes.len() + BOOTSTRAP_TOKEN_BYTES > PIPE_CAPACITY_BYTES as usize
+        );
         let receipt =
             DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
         let mut output = unsafe { fs::File::from_raw_fd(3) };
         output.write_all(&encode_bootstrap_receipt(&receipt).unwrap()).unwrap();
         output.flush().unwrap();
-        fs::write(root.join("receipt-before-token"), b"sent").unwrap();
+        fs::write(root.join("receipt-while-writer-blocked"), b"sent").unwrap();
         let deadline = Instant::now() + WAIT;
         while !root.join("release").exists() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
         assert!(root.join("release").exists());
+        let remaining = length - request_bytes.len();
+        let mut tail = vec![0; remaining + BOOTSTRAP_TOKEN_BYTES];
+        std::io::stdin().read_exact(&mut tail).unwrap();
         frame.extend_from_slice(&header);
         frame.extend_from_slice(&request_bytes);
-        let mut token = [0; BOOTSTRAP_TOKEN_BYTES];
-        std::io::stdin().read_exact(&mut token).unwrap();
-        frame.extend_from_slice(&token);
+        frame.extend_from_slice(&tail);
     } else {
         std::io::stdin().read_to_end(&mut frame).unwrap();
     }
@@ -225,10 +283,10 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "early" => (),
+        "normal" | "nonzero" | "held" | "early-blocked" => (),
         _ => panic!("unknown fixture mode"),
     }
-    if mode != "early" {
+    if mode != "early-blocked" {
         let mut output = unsafe { fs::File::from_raw_fd(3) };
         output.write_all(&bytes).unwrap();
         output.flush().unwrap();

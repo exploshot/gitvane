@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
-import { splitDiffRow } from '@/composables/useSplitDiff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import type { DiffLine } from '@/types/generated/bindings'
 
@@ -15,9 +14,9 @@ describe('diff viewport indexing', () => {
   it('pairs an unequal replacement without shifting the next split row', () => {
     const deletion = mixedHunk.lines.find(line => line.origin === 'deletion')!
     const addition = mixedHunk.lines.find(line => line.origin === 'addition')!
-    const lines = [deletion, deletion, addition]
-    expect(splitDiffRow(lines, 0, 2, 2, 1, 0)).toEqual({ old: deletion, next: addition })
-    expect(splitDiffRow(lines, 0, 2, 2, 1, 1)).toEqual({ old: deletion, next: null })
+    const spans = index('split', [deletion, deletion, addition])
+    const rows = visibleDiffRows(spans, DIFF_VIEWPORT.headerRows, DIFF_VIEWPORT.headerRows + 2)
+    expect(rows.map(row => [row.old, row.next])).toEqual([[deletion, addition], [deletion, null]])
   })
 
   it.each(['unified', 'split'] as const)('indexes added context without replacing original hunk selection in %s', mode => {
@@ -52,14 +51,14 @@ describe('diff viewport indexing', () => {
     const spans = index('split', lines)
     const actual = visibleDiffRows(spans, 0, lines.length + DIFF_VIEWPORT.headerRows).filter(row => row.kind === 'split')
     expect(actual.length).toBeGreaterThan(0)
-    expect(actual.map(row => [row.old?.origin ?? null, row.next?.origin ?? null])).toEqual([
-      ['context', 'context'],
-      ['deletion', 'addition'],
-      ['context', 'context'],
-      ['deletion', 'addition'],
-      ['deletion', null],
-      ['deletion', 'addition'],
-      [null, 'addition'],
+    expect(actual.map(row => [row.old, row.next])).toEqual([
+      [lines[0], lines[0]],
+      [lines[1], lines[2]],
+      [lines[3], lines[3]],
+      [lines[4], lines[6]],
+      [lines[5], null],
+      [lines[7], lines[8]],
+      [null, lines[9]],
     ])
   })
 

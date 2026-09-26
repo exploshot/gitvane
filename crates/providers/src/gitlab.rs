@@ -420,6 +420,34 @@ impl GitlabAdapter {
         path.extend(["merge_requests".into(), positive_number(number)?, "notes".into()]);
         map_write(self.client.post(&borrow_path(&path), json!({"body":body})).await?, parse_comment)
     }
+    pub async fn review_diff_version(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_base: &str,
+        expected_head: &str,
+    ) -> Result<DiffVersion> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        let current =
+            parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        if current.head_oid != wire::commit_oid(expected_head, "expected_head")?
+            || current.base_oid.as_deref() != Some(expected_base)
+        {
+            return Err(wire::rejected("review diff changed"));
+        }
+        let diff = wire::object(&value, "diff_refs")?;
+        if wire::commit_oid_field(diff, "head_sha")? != current.head_oid {
+            return Err(wire::rejected("review diff changed"));
+        }
+        let start_oid = wire::commit_oid_field(diff, "start_sha")?;
+        Ok(DiffVersion {
+            head_oid: current.head_oid,
+            base_oid: current.base_oid,
+            start_oid: Some(start_oid),
+        })
+    }
     pub async fn submit_discussion(
         &self,
         repository: &RepositoryIdentity,

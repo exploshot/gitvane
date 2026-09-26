@@ -216,9 +216,7 @@ async fn seeded_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
     .await
 }
 
-// NGG-343: a store seeded to match `gitlab_scope()`'s identity, so the
-// NGG-345 target binding matches and the GitLab inline-comment guard
-// under test is the one that refuses the submission, not the binding.
+// NGG-343, NGG-345: GitLab draft submission uses the stored provider identity.
 async fn seeded_gitlab_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
     seeded_store_for_provider(
         store::StoredProviderKind::GitLab,
@@ -990,7 +988,7 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
 }
 
 #[tokio::test]
-async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
+async fn partially_submitted_gitlab_review_stays_unconfirmed_and_blocks_retry() {
     let (_directory, sql, ids) = seeded_gitlab_store().await;
     let draft_id = fresh_id();
     let sent = draft_dto(
@@ -998,12 +996,40 @@ async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
         &ids,
         HEAD,
         ReviewDraftVerdictDto::Commented,
-        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+        vec![
+            comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD),
+            comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::Old, 5, HEAD),
+        ],
     );
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
 
     let scope = gitlab_scope();
-    let transport = ScriptedTransport::new(Vec::new());
+    let merge_request = json!({"id":900,"iid":7,"title":"Review","description":"body",
+        "state":"opened","draft":false,"author":{"username":"author"},
+        "source_project_id":99,"target_project_id":42,"source_branch":"topic",
+        "target_branch":"main","sha":HEAD,
+        "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},
+        "web_url":"https://gitlab.com/group/project/-/merge_requests/7",
+        "created_at":CREATED,"updated_at":CREATED});
+    let discussion = json!({"id":"discussion","notes":[{"id":1,
+        "author":{"username":"reviewer"},"body":"note","created_at":CREATED,
+        "resolvable":true,"resolved":false,
+        "position":{"position_type":"text","head_sha":HEAD,"base_sha":BASE,
+            "start_sha":BASE,"new_path":"src/main.rs","old_path":"src/main.rs",
+            "new_line":7}}]});
+    let transport = ScriptedTransport::new(vec![
+        response(merge_request.clone()),
+        response(json!([{"new_path":"src/main.rs","old_path":"src/main.rs",
+            "renamed_file":false,"new_file":false,"deleted_file":false}])),
+        response(merge_request.clone()),
+        response(discussion),
+        response(merge_request),
+        Ok(HttpResponse {
+            status: StatusCode::BAD_REQUEST,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(&json!({"message":"invalid position"})).unwrap(),
+        }),
+    ]);
     let adapter =
         Adapter::GitLab(GitlabAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
     let (_provider_dir, service) =
@@ -1014,15 +1040,26 @@ async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
         repository: provider_repository(scope.id()),
         number: 7,
     };
-    let error = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
-        .await
-        .unwrap_err();
-    assert_eq!(IpcError::from(error).code, IpcErrorCode::Validation);
-    assert!(transport.requests.lock().unwrap().is_empty());
+    let receipt =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            .await
+            .unwrap();
+    assert!(!receipt.confirmed);
+    assert!(receipt.detail.contains("partially submitted"));
+    assert_eq!(transport.requests.lock().unwrap().len(), 6);
 
     let stored =
         sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
-    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+    assert_eq!(stored.state, store::ReviewDraftState::Unconfirmed);
+    let retry = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    assert!(submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
+        .await
+        .is_err());
+    assert_eq!(transport.requests.lock().unwrap().len(), 6);
 }
 
 #[tokio::test]

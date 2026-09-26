@@ -1041,7 +1041,14 @@ impl ProviderCommandSource for ProviderService {
         Box::pin(submit_review_to_provider(
             self,
             repository,
-            ReviewSubmission { number, expected_head, verdict, body, comments: Vec::new() },
+            ReviewSubmission {
+                number,
+                base_oid: None,
+                expected_head,
+                verdict,
+                body,
+                comments: Vec::new(),
+            },
         ))
     }
 }

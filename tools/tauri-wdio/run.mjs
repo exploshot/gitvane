@@ -17,6 +17,7 @@ const fixtureEnv = {
   GITVANE_E2E_REPOSITORY_PATH: fixture,
   GITVANE_E2E_REMOTE_PATH: remote,
   GITVANE_E2E_PEER_PATH: peer,
+  GITVANE_E2E_CLONE_PATH: join(fixtureRoot, 'clone'),
   XDG_CONFIG_HOME: join(fixtureRoot, 'config'),
   XDG_DATA_HOME: join(fixtureRoot, 'data'),
   XDG_CACHE_HOME: join(fixtureRoot, 'cache'),

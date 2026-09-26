@@ -121,6 +121,11 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("review was partially submitted: {source}")]
+    ReviewPartiallySubmitted {
+        #[source]
+        source: Box<Error>,
+    },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]

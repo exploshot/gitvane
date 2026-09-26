@@ -277,6 +277,7 @@ impl ReviewDraftProvider for HeadlessConnection {
         &self,
         repository: ProviderRepository,
         number: u64,
+        base_oid: String,
         expected_head: String,
         verdict: ReviewVerdict,
         body: String,
@@ -287,7 +288,14 @@ impl ReviewDraftProvider for HeadlessConnection {
                 &self.adapter,
                 self.can_review,
                 &repository,
-                ReviewSubmission { number, expected_head, verdict, body, comments },
+                ReviewSubmission {
+                    number,
+                    base_oid: Some(base_oid),
+                    expected_head,
+                    verdict,
+                    body,
+                    comments,
+                },
             )
             .await
         })

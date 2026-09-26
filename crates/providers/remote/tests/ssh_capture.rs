@@ -83,6 +83,43 @@ fn trust_anchor_refuses_symlinked_and_writable_parent_directories() {
 }
 
 #[test]
+fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let shared = root.path().join("shared");
+    std::fs::create_dir(&shared).expect("shared directory");
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))
+        .expect("sticky permissions");
+    let missing = shared.join(KNOWN_HOSTS);
+    assert_eq!(
+        ssh_capture::trusted_anchor(&missing).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_MISSING)
+    );
+    std::fs::write(&missing, b"key").expect("known hosts");
+    assert_eq!(ssh_capture::trusted_anchor(&missing), Ok(()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn trust_anchor_refuses_acl_write_grant_without_mode_write_bits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let hosts = root.path().join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow write")
+        .arg(&hosts)
+        .status()
+        .expect("chmod ACL");
+    assert!(status.success(), "chmod must install the ACL");
+    let mode = std::fs::metadata(&hosts).expect("known hosts metadata").permissions().mode();
+    assert_eq!(mode & 0o022, 0, "mode bits must not expose the ACL grant");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
+    );
+}
+
+#[test]
 fn session_failure_classification_preserves_priority() {
     let cases = [
         (b"Host key verification failed".as_slice(), SessionFailure::HostKeyUnverified),

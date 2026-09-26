@@ -11,15 +11,15 @@ use common::{
         BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_BRANCH, MAIN_REF,
         ORIGIN, TRACKED_FILE, TRACKING_REF,
     },
-    commit_all, install_pre_push_hook, write_file,
+    commit_all, install_pre_push_hook, test_signature, write_file,
 };
 use git2::Oid;
 use git_engine::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
-    push_branch_with_checkpoint, CredentialRequest, CredentialSource, DeleteRemoteBranchRequest,
-    FetchRequest, GitCredential, PushRequest, RemoteTrackingSnapshotOutcome,
-    TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint, CredentialRequest, CredentialSource,
+    DeleteRemoteBranchRequest, FetchRequest, GitCredential, PushRefspecRequest, PushRequest,
+    RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
 };
 use shared_errors::{Error, Result};
 
@@ -72,6 +72,17 @@ const PUSH_URL_REMOTE_COUNT: usize = 2;
 const PUSH_URL_CONFIG_KEY: &str = "remote.origin.pushurl";
 const PUSH_URL_WITH_USERINFO: &str = "https://push-user:push-token@example.test/org/push.git";
 const SANITIZED_PUSH_URL: &str = "https://example.test/org/push.git";
+const AMBIGUOUS_SOURCE_FIXTURE: &str = "remotes-ambiguous-source";
+const LONG_SOURCE_FIXTURE: &str = "remotes-long-source";
+const TOO_LONG_SOURCE_LENGTH: usize = 256;
+const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
+const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
+const LIGHTWEIGHT_TAG_FIXTURE: &str = "remotes-tag-lightweight";
+const ANNOTATED_TAG_FIXTURE: &str = "remotes-tag-annotated";
+const TAG_NOOP_FIXTURE: &str = "remotes-tag-noop";
+const LIGHTWEIGHT_TAG_NAME: &str = "v1";
+const ANNOTATED_TAG_NAME: &str = "v2";
+const ANNOTATED_TAG_MESSAGE: &str = "release";
 
 #[derive(Default)]
 struct CountingCredentialSource {
@@ -488,6 +499,167 @@ fn pushing_an_unknown_branch_fails_before_contacting_the_remote() {
         }
         other => panic!("expected a git lookup failure, got {other}"),
     }
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn branch_push_ignores_a_same_named_local_tag() {
+    let fixture = BareRemoteFixture::new(AMBIGUOUS_SOURCE_FIXTURE);
+    let commit =
+        fixture.local.find_commit(fixture.local.head().unwrap().target().unwrap()).unwrap();
+    fixture.local.tag_lightweight(MAIN_BRANCH, commit.as_object(), false).unwrap();
+    let local = advance_local(&fixture);
+    let source = CountingCredentialSource::default();
+
+    let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+    assert_eq!(outcome.branch_name, MAIN_BRANCH);
+    assert_eq!(outcome.local_oid, local.to_string());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+    assert!(fixture.remote.find_reference(&format!("refs/tags/{MAIN_BRANCH}")).is_err());
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn push_refspec_still_rejects_a_source_naming_both_branch_and_tag() {
+    let fixture = BareRemoteFixture::new(AMBIGUOUS_SOURCE_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let commit =
+        fixture.local.find_commit(fixture.local.head().unwrap().target().unwrap()).unwrap();
+    fixture.local.tag_lightweight(MAIN_BRANCH, commit.as_object(), false).unwrap();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: MAIN_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
+        .unwrap_err();
+    assert!(matches!(error, Error::Validation { reason } if reason == AMBIGUOUS_PUSH_SOURCE));
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
+    PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: tag_name.to_string(),
+        destination_branch: tag_name.to_string(),
+        expected_remote_oid: None,
+    }
+}
+
+#[test]
+fn non_force_lightweight_tag_push_is_refused_even_when_the_remote_tag_is_an_ancestor() {
+    let fixture = BareRemoteFixture::new(LIGHTWEIGHT_TAG_FIXTURE);
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture
+        .remote
+        .reference(&format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}"), base, false, "")
+        .unwrap();
+    let local = advance_local(&fixture);
+    let commit = fixture.local.find_commit(local).unwrap();
+    fixture.local.tag_lightweight(LIGHTWEIGHT_TAG_NAME, commit.as_object(), false).unwrap();
+    let source = CountingCredentialSource::default();
+    let request = tag_push_refspec(LIGHTWEIGHT_TAG_NAME);
+
+    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
+        .expect_err("a non-force tag push must be refused when the remote tag differs");
+    match error {
+        Error::PushRejected { remote_name, rejections } => {
+            assert_eq!(remote_name, ORIGIN);
+            assert_eq!(rejections.len(), 1);
+            assert_eq!(rejections[0].ref_name, format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}"));
+            assert_eq!(rejections[0].reason, PUSH_TAG_ALREADY_EXISTS);
+        }
+        other => panic!("expected a typed tag-exists rejection, got {other}"),
+    }
+    assert_eq!(
+        fixture.remote.refname_to_id(&format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}")).unwrap(),
+        base
+    );
+}
+
+#[test]
+fn non_force_annotated_tag_push_is_refused_when_the_remote_tag_is_retargeted() {
+    let fixture = BareRemoteFixture::new(ANNOTATED_TAG_FIXTURE);
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let base_commit = fixture.remote.find_commit(base).unwrap();
+    let remote_tag = fixture
+        .remote
+        .tag(
+            ANNOTATED_TAG_NAME,
+            base_commit.as_object(),
+            &test_signature(),
+            ANNOTATED_TAG_MESSAGE,
+            false,
+        )
+        .unwrap();
+    let local = advance_local(&fixture);
+    let local_commit = fixture.local.find_commit(local).unwrap();
+    fixture
+        .local
+        .tag(
+            ANNOTATED_TAG_NAME,
+            local_commit.as_object(),
+            &test_signature(),
+            ANNOTATED_TAG_MESSAGE,
+            false,
+        )
+        .unwrap();
+    let source = CountingCredentialSource::default();
+    let request = tag_push_refspec(ANNOTATED_TAG_NAME);
+
+    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
+        .expect_err("a retargeted annotated tag must be refused cleanly, not via git_merge_base");
+    match error {
+        Error::PushRejected { remote_name, rejections } => {
+            assert_eq!(remote_name, ORIGIN);
+            assert_eq!(rejections.len(), 1);
+            assert_eq!(rejections[0].ref_name, format!("refs/tags/{ANNOTATED_TAG_NAME}"));
+            assert_eq!(rejections[0].reason, PUSH_TAG_ALREADY_EXISTS);
+        }
+        other => panic!("expected a typed tag-exists rejection, got {other}"),
+    }
+    assert_eq!(
+        fixture.remote.refname_to_id(&format!("refs/tags/{ANNOTATED_TAG_NAME}")).unwrap(),
+        remote_tag
+    );
+}
+
+#[test]
+fn repeating_a_tag_push_at_the_same_oid_is_a_no_op_success() {
+    let fixture = BareRemoteFixture::new(TAG_NOOP_FIXTURE);
+    let base = fixture.local.head().unwrap().target().unwrap();
+    let commit = fixture.local.find_commit(base).unwrap();
+    fixture.local.tag_lightweight(LIGHTWEIGHT_TAG_NAME, commit.as_object(), false).unwrap();
+    let source = CountingCredentialSource::default();
+    let request = tag_push_refspec(LIGHTWEIGHT_TAG_NAME);
+
+    push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(())).unwrap();
+    assert_eq!(
+        fixture.remote.refname_to_id(&format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}")).unwrap(),
+        base
+    );
+
+    let outcome = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
+        .expect("an up-to-date tag push must be a no-op success");
+    assert_eq!(outcome.local_oid, base.to_string());
+    assert_eq!(outcome.advertised_remote_oid, Some(base.to_string()));
+    assert_eq!(
+        fixture.remote.refname_to_id(&format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}")).unwrap(),
+        base
+    );
+}
+
+#[test]
+fn pushing_an_overlong_source_is_rejected_before_transport() {
+    let fixture = BareRemoteFixture::new(LONG_SOURCE_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let mut request = push_request(false);
+    request.branch_name = "a".repeat(TOO_LONG_SOURCE_LENGTH);
+
+    let error = push_branch(repo_path(&fixture), &request, &source).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 

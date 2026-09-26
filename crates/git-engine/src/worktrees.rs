@@ -1,4 +1,6 @@
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
@@ -16,7 +18,7 @@ use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     status::get_repository_status,
-    validation::{local_branch_name_is_valid, validated_repo_path},
+    validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
 const ADD_OPERATION: &str = "add";
@@ -57,6 +59,8 @@ const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
 const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
 const DETACHED_WORKTREE_SORT_KEY: &str = "";
+const DETACH_BRANCH_PREFIX: &str = "gv-worktree-detach/";
+const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoch";
 const HEAD_FILE: &str = "HEAD";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
@@ -79,6 +83,8 @@ pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,
 }
+
+static NEXT_DETACH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct AddRollback<'a> {
     name: &'a str,
@@ -249,6 +255,115 @@ pub fn add_worktree_from_start_with_placement(
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(err, delete_created_branch(&repo, branch_name))),
     }
+}
+
+pub fn add_worktree_at_revision(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+) -> Result<WorktreeState, Error> {
+    add_worktree_at_revision_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        start_point,
+        WorktreePlacement::ContainedInRepository,
+    )
+}
+
+// NGG-590: a bare positional start point matches `git worktree add`'s own
+// dispatch: an existing local branch is checked out, anything else resolves
+// to a commit and the worktree lands there with a detached HEAD.
+pub fn add_worktree_at_revision_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    if local_branch_name_is_valid(start_point).map_err(|err| git_err(ADD_OPERATION, err))? {
+        match repo.find_branch(start_point, BranchType::Local) {
+            Ok(_) => {
+                return add_worktree_with_placement(
+                    repo_path,
+                    name,
+                    worktree_path,
+                    start_point,
+                    placement,
+                )
+            }
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(ADD_OPERATION, err)),
+        }
+    }
+    add_worktree_detached_at_revision(repo_path, &repo, name, worktree_path, start_point, placement)
+}
+
+fn add_worktree_detached_at_revision(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+) -> Result<WorktreeState, Error> {
+    let target_oid = crate::revision::resolve_revision(repo_path, start_point)?;
+    let commit_oid = validated_oid(&target_oid)?;
+    let temp_branch_name = temporary_detach_branch_name()?;
+    let state = add_worktree_from_start_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        &temp_branch_name,
+        start_point,
+        placement,
+    )?;
+    if let Err(error) =
+        detach_worktree_head(repo, &state.worktree.path, commit_oid, &temp_branch_name)
+    {
+        return Err(with_rollback(
+            error,
+            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+        ));
+    }
+    get_worktree_state(repo_path, &state.worktree.path)
+}
+
+fn detach_worktree_head(
+    repo: &Repository,
+    worktree_path: &str,
+    commit_oid: Oid,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let worktree_repo =
+        Repository::open(worktree_path).map_err(|err| git_err(ADD_OPERATION, err))?;
+    worktree_repo.set_head_detached(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    delete_created_branch(repo, temp_branch_name)
+}
+
+fn rollback_detached_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    remove_worktree(repo_path, worktree_path, FORCE_OVERRIDE_LOCKED)?;
+    match repo.find_branch(temp_branch_name, BranchType::Local) {
+        Ok(_) => delete_created_branch(&repo, temp_branch_name),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(ADD_OPERATION, err)),
+    }
+}
+
+fn temporary_detach_branch_name() -> Result<String, Error> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| worktree_err(ADD_OPERATION, DETACH_TIMESTAMP_UNAVAILABLE))?;
+    let sequence = NEXT_DETACH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    Ok(format!("{DETACH_BRANCH_PREFIX}{process}-{}-{sequence}", stamp.as_nanos()))
 }
 
 fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
@@ -749,10 +864,16 @@ fn admin_head_details(
 
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
     match repo.head() {
-        Ok(head) => Ok((
-            Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string()),
-            head.target().map(|oid| oid.to_string()),
-        )),
+        Ok(head) => {
+            let detached = repo.head_detached().map_err(|err| git_err(STATE_OPERATION, err))?;
+            let head_oid = head.target().map(|oid| oid.to_string());
+            let branch_name = if detached {
+                None
+            } else {
+                Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string())
+            };
+            Ok((branch_name, head_oid))
+        }
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
             Ok((None, None))
         }

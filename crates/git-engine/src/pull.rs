@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Repository, RepositoryState, StatusOptions};
+use git2::{build::CheckoutBuilder, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -7,8 +7,8 @@ use shared_types::{
 
 use crate::{
     credentials::CredentialSource,
-    merge::{abort_merge, start_merge},
-    native_rebase::{abort_native_rebase, run_native_rebase},
+    merge::{abort_merge, fast_forward_merge, start_merge},
+    native_rebase::{abort_native_rebase, run_native_rebase, run_native_rebase_autostash},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::fetch_remote_cancellable,
@@ -186,9 +186,6 @@ fn pull_branch_with_conflict_policy(
         .collect::<Result<Vec<_>, _>>()?;
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
-    if dirty(&repo)? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
     if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled)? {
         outcome.status = PullStatus::Cancelled;
@@ -204,18 +201,13 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    let current = repo.head().map_err(|err| git_err(PULL, err))?;
-    if current.name().map_err(|_| validation(INVALID_UTF8))? != branch_ref
-        || current.target() != Some(previous)
-    {
+    if !head_matches(&repo, &branch_ref, previous)? {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    if dirty(&repo)? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
+    let has_local_changes = dirty(&repo)?;
     if target.id() == previous
         || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
     {
@@ -229,7 +221,27 @@ fn pull_branch_with_conflict_policy(
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
         }
-        execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
+        if !head_matches(&repo, &branch_ref, previous)? {
+            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+        }
+        if has_local_changes {
+            let mut checkout = CheckoutBuilder::new();
+            checkout.dry_run();
+            match repo.checkout_tree(target.as_object(), Some(&mut checkout)) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
+                {
+                    return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                }
+                Err(error) => return Err(git_err(PULL, error)),
+            }
+            if !fast_forward_merge(repo_path, &branch_ref, previous, target.id())? {
+                return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+            }
+        } else {
+            execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
+        }
         outcome.head_oid = outcome.target_oid.clone();
         outcome.status = PullStatus::FastForwarded;
         return Ok(outcome);
@@ -249,7 +261,10 @@ fn pull_branch_with_conflict_policy(
         return Ok(outcome);
     }
     if request.policy == PullPolicy::Merge {
-        let merged = start_merge(repo_path, &tracking, no_ff, None)?;
+        if !head_matches(&repo, &branch_ref, previous)? {
+            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+        }
+        let merged = start_merge(repo_path, &target.id().to_string(), no_ff, None)?;
         if abort_conflicts
             && matches!(
                 merged.status,
@@ -270,38 +285,41 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
-    let execution =
-        match run_native_rebase(repo_path, &target.id().to_string(), &previous.to_string()) {
-            Ok(execution) => {
-                outcome.status = PullStatus::Rebased;
-                outcome.head_oid = Some(execution.sequencer_head_oid.clone());
-                execution
+    if has_local_changes && rebase_touches_local_changes(&repo, previous, target.id())? {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+    }
+    let rebase = if has_local_changes { run_native_rebase_autostash } else { run_native_rebase };
+    let execution = match rebase(repo_path, &target.id().to_string(), &previous.to_string()) {
+        Ok(execution) => {
+            outcome.status = PullStatus::Rebased;
+            outcome.head_oid = Some(execution.sequencer_head_oid.clone());
+            execution
+        }
+        Err(conflict @ Error::RebaseConflict { .. }) => {
+            if abort_conflicts {
+                abort_native_rebase(repo_path)?;
+                return Err(conflict);
             }
-            Err(conflict @ Error::RebaseConflict { .. }) => {
-                if abort_conflicts {
-                    abort_native_rebase(repo_path)?;
-                    return Err(conflict);
-                }
-                outcome.status = PullStatus::Paused;
-                let paused_head = repo
-                    .head()
-                    .map_err(|err| git_err(PULL, err))?
-                    .peel_to_commit()
-                    .map_err(|err| git_err(PULL, err))?
-                    .id();
-                let (applied, _) = repo
-                    .graph_ahead_behind(paused_head, target.id())
-                    .map_err(|err| git_err(PULL, err))?;
-                let applied_step_count =
-                    u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
-                RebaseExecution {
-                    sequencer_head_oid: paused_head.to_string(),
-                    applied_step_count,
-                    pause: None,
-                }
+            outcome.status = PullStatus::Paused;
+            let paused_head = repo
+                .head()
+                .map_err(|err| git_err(PULL, err))?
+                .peel_to_commit()
+                .map_err(|err| git_err(PULL, err))?
+                .id();
+            let (applied, _) = repo
+                .graph_ahead_behind(paused_head, target.id())
+                .map_err(|err| git_err(PULL, err))?;
+            let applied_step_count =
+                u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
+            RebaseExecution {
+                sequencer_head_oid: paused_head.to_string(),
+                applied_step_count,
+                pause: None,
             }
-            Err(error) => return Err(error),
-        };
+        }
+        Err(error) => return Err(error),
+    };
     outcome.rebase = Some(execution);
     Ok(outcome)
 }
@@ -312,10 +330,56 @@ fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {
     outcome
 }
 
+fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bool, Error> {
+    let current = repo.head().map_err(|error| git_err(PULL, error))?;
+    Ok(current.name().map_err(|_| validation(INVALID_UTF8))? == branch_ref
+        && current.target() == Some(previous))
+}
+
 fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+}
+
+fn rebase_touches_local_changes(
+    repo: &Repository,
+    previous: Oid,
+    target: Oid,
+) -> Result<bool, Error> {
+    let base = repo.merge_base(previous, target).map_err(|error| git_err(PULL, error))?;
+    let base_tree = repo
+        .find_commit(base)
+        .map_err(|error| git_err(PULL, error))?
+        .tree()
+        .map_err(|error| git_err(PULL, error))?;
+    let target_tree = repo
+        .find_commit(target)
+        .map_err(|error| git_err(PULL, error))?
+        .tree()
+        .map_err(|error| git_err(PULL, error))?;
+    let mut changed_paths = Vec::new();
+    let diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&target_tree), None)
+        .map_err(|error| git_err(PULL, error))?;
+    for delta in diff.deltas() {
+        for path in
+            [delta.old_file().path_bytes(), delta.new_file().path_bytes()].into_iter().flatten()
+        {
+            changed_paths.push(path.to_vec());
+        }
+    }
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true);
+    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(PULL, error))?;
+    Ok(statuses.iter().any(|entry| {
+        let local = entry.path_bytes();
+        changed_paths.iter().any(|changed| {
+            local == changed.as_slice()
+                || local.strip_prefix(changed.as_slice()).is_some_and(|rest| rest.starts_with(b"/"))
+                || changed.strip_prefix(local).is_some_and(|rest| rest.starts_with(b"/"))
+        })
+    }))
 }
 
 fn validation(reason: &str) -> Error {

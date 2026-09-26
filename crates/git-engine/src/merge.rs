@@ -1,4 +1,4 @@
-use git2::{Repository, RepositoryState};
+use git2::{Oid, Repository, RepositoryState};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 pub use shared_types::{MergeOutcome, MergeStatus};
@@ -13,6 +13,7 @@ const GIT: &str = "git";
 const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
+const FF_ONLY: &str = "--ff-only";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
@@ -88,6 +89,35 @@ pub fn start_merge(
         MergeStatus::Merged
     };
     Ok(MergeOutcome { status, head_oid: oid, structurally_resolved_paths: Vec::new() })
+}
+
+pub(crate) fn fast_forward_merge(
+    repo_path: &str,
+    branch_ref: &str,
+    previous: Oid,
+    target: Oid,
+) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.head().map_err(|error| git_err(MERGE, error))?;
+    if head.name().map_err(|error| git_err(MERGE, error))? != branch_ref
+        || head.target() != Some(previous)
+    {
+        return Ok(false);
+    }
+    let output = command(&repo)?
+        .arg(MERGE)
+        .arg(FF_ONLY)
+        .arg(ARGUMENT_TERMINATOR)
+        .arg(target.to_string())
+        .output()
+        .map_err(|error| process_error(error.to_string()))?;
+    if !output.status.success() {
+        return Err(output_error(&output));
+    }
+    let after = open_repository(repo_path)?;
+    let head = after.head().map_err(|error| git_err(MERGE, error))?;
+    Ok(head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
+        && head.target() == Some(target))
 }
 
 pub fn continue_merge(repo_path: &str) -> Result<MergeOutcome, Error> {

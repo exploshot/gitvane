@@ -201,6 +201,7 @@ export const REMOTE_CONNECT_COPY = {
   pickerTruncated: 'Only the first entries are shown; narrow the path to see more.',
   pickerRepositoryBadge: 'Git repository',
   pickerFailurePrefix: 'Could not list this directory:',
+  pickerFailureFallback: 'The request failed.',
   pickerHiddenEntriesHint: 'Files and symlinks are not shown here — type the exact path if you need one.',
   // see NGG-277: shown only when connectFailure.code is consentMissing or
   // consentArtifactUnapproved - opens the approval modal instead of dead-ending.

@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 
 import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
@@ -152,6 +152,33 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/home/ada/beta' }))
   })
 
+  it('cannot select an old directory after a typed path fails to list', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home', [
+      { name: 'alpha', kind: 'directory', isGitRepository: true },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    vi.useFakeTimers()
+    const input = wrapper.get('input')
+    await input.setValue('/srv/')
+    expect(wrapper.find('[data-ui="remote-connect.directory-entry"]').exists()).toBe(false)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect((input.element as HTMLInputElement).value).toBe('/srv/')
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_directory', message: 'permission denied' },
+    })
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    await nextTick()
+    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('permission denied')
+
+    await input.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('/srv/')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
   it('opens the picker on activation and keeps it mounted, unclipped by any overflow-hidden ancestor', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
       { name: 'project', kind: 'directory', isGitRepository: false },
@@ -180,5 +207,92 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '/home' }))
+  })
+
+  it('cancels a different parent queued before returning to a cached parent', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce(ok('/home', [{ name: 'alpha', kind: 'directory', isGitRepository: true }]))
+      .mockResolvedValueOnce(ok('/srv', [{ name: 'a', kind: 'directory', isGitRepository: true }]))
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('alpha')
+
+    await input.setValue('/srv/')
+    await input.setValue('/home/a')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home')
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('alpha')
+    await input.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('/home/alpha')
+  })
+
+  it('shows only the new host listing when the previous host responds late', async () => {
+    let resolveOldHost: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOldHost = resolve }))
+      .mockResolvedValueOnce(ok('/home/new', [{ name: 'new-project', kind: 'directory', isGitRepository: false }]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await flushPromises()
+    resolveOldHost(ok('/home/old', [{ name: 'old-project', kind: 'directory', isGitRepository: false }]))
+    await flushPromises()
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ host: 'new-host', path: '~' }))
+    expect(wrapper.get('[data-ui="remote-connect.directory-entry"]').text()).toContain('new-project')
+    expect(wrapper.text()).not.toContain('old-project')
+  })
+
+  it('keeps the new host keyboard selection when the previous host responds late', async () => {
+    let resolveOldHost: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOldHost = resolve }))
+      .mockResolvedValueOnce(ok('/home/new', [
+        { name: 'alpha', kind: 'directory', isGitRepository: true },
+        { name: 'beta', kind: 'directory', isGitRepository: true },
+      ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await flushPromises()
+
+    const input = wrapper.get('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.findAll('[data-ui="remote-connect.directory-entry"]')[1]?.attributes('data-highlighted')).toBe('true')
+
+    resolveOldHost(ok('/home/old', [{ name: 'old-project', kind: 'directory', isGitRepository: true }]))
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-ui="remote-connect.directory-entry"]')[1]?.attributes('data-highlighted')).toBe('true')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toBe('/home/new/beta')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels a queued old-host browse and displays a rejected new-host browse', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory.mockRejectedValueOnce(new Error('new host unavailable'))
+    const wrapper = mountField()
+    await wrapper.get('input').setValue('/home/')
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('new host unavailable')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'new-host', path: '/home' }))
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
@@ -32,6 +32,7 @@ const listboxId = `remote-directory-listbox-${useId()}`
 const currentPathId = `remote-directory-current-path-${useId()}`
 
 let lastRequestedParent: string | null = null
+let requestSequence = 0
 
 const browsable = computed(() => props.coordinates !== null && props.coordinates.host.trim().length > 0)
 
@@ -55,12 +56,29 @@ function optionId(index: number): string {
 
 async function runList(path: string): Promise<void> {
   if (props.coordinates === null) return
+  const sequence = ++requestSequence
   lastRequestedParent = path
   await browser.list(props.coordinates, path)
+  if (sequence !== requestSequence) return
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
 }
 
 const debouncedFetch = useDebouncedFn((path: string) => { void runList(path) }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates?.port], () => {
+  requestSequence += 1
+  debouncedFetch.cancel()
+  lastRequestedParent = null
+  highlightedIndex.value = -1
+  browser.reset()
+  if (!panelOpen.value) return
+  const split = splitRemoteDirectoryPath(props.modelValue)
+  if (!browsable.value || split === null) {
+    panelOpen.value = false
+    return
+  }
+  void runList(split.parent)
+}, { flush: 'sync' })
 
 async function openBrowse(): Promise<void> {
   if (!browsable.value) return
@@ -98,8 +116,18 @@ function onInput(event: Event): void {
   const split = splitRemoteDirectoryPath(value)
   if (split === null || !browsable.value) { panelOpen.value = false; return }
   panelOpen.value = true
-  highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
-  if (split.parent === lastRequestedParent) return
+  if (split.parent === lastRequestedParent) {
+    debouncedFetch.cancel()
+    if (browser.state.value === 'idle') {
+      void runList(split.parent)
+      return
+    }
+    highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
+    return
+  }
+  requestSequence += 1
+  highlightedIndex.value = -1
+  browser.reset()
   debouncedFetch.run(split.parent)
 }
 

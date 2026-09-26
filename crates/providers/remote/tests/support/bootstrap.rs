@@ -19,6 +19,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
+const SLOW_FRAME_INTERVAL: Duration = Duration::from_secs(4);
+const SLOW_FRAME_STEPS: usize = 8;
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
 const PIPE_LIBRARY: &str = "minimum-pipe.so";
@@ -288,6 +290,14 @@ pub fn helper() {
         assert!(capacity > 0);
         fs::write(root.join("bootstrap-pipe-capacity"), capacity.to_string()).unwrap();
     }
+    if mode == "slow" {
+        let mut byte = [0; 1];
+        for _ in 0..SLOW_FRAME_STEPS {
+            std::thread::sleep(SLOW_FRAME_INTERVAL);
+            std::io::stdin().read_exact(&mut byte).unwrap();
+            frame.extend_from_slice(&byte);
+        }
+    }
     std::io::stdin().read_to_end(&mut frame).unwrap();
     let (request, token) =
         decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
@@ -325,7 +335,7 @@ pub fn helper() {
             value["sessionId"] = serde_json::json!("f".repeat(32));
             bytes = serde_json::to_vec(&value).unwrap();
         }
-        "normal" | "nonzero" | "held" | "pipe-default" => (),
+        "normal" | "nonzero" | "held" | "pipe-default" | "slow" => (),
         _ => panic!("unknown fixture mode"),
     }
     let mut output = unsafe { fs::File::from_raw_fd(3) };

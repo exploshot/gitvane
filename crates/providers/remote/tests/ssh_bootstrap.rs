@@ -6,10 +6,12 @@ use providers_remote::{
 };
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;
+use std::time::{Duration, Instant};
 #[path = "support/bootstrap.rs"]
 mod support;
 use support::Fixture;
 const HELPER: &str = "bootstrap_process_helper";
+const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
 
 #[test]
 #[ignore]
@@ -45,6 +47,19 @@ async fn actual_frame_bound_receipt_launch_and_eof_preserve_installed_artifact()
     assert!(!runtime.exists());
     assert_eq!(fs::read(&installed[0]).unwrap(), bytes);
     assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn progressing_bootstrap_frame_completes_through_ssh_after_thirty_seconds() {
+    let fixture = Fixture::new("slow", HELPER);
+    let staged = fixture.staged().await;
+    let started = Instant::now();
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    assert!(started.elapsed() > PREVIOUS_PREPARATION_LIMIT);
+    fixture.marker("serving").await;
+    assert!(fixture.runtime().join("token").exists());
+    assert_eq!(owner.shutdown().await.unwrap().code, Some(0));
+    fixture.no_stage().await;
 }
 
 #[tokio::test]

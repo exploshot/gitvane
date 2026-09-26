@@ -1,7 +1,47 @@
 use super::*;
 use shared_types::daemon_bootstrap::decode_bootstrap_request;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+const FRAME_TEST_IDLE_LIMIT: Duration = Duration::from_secs(1);
+const FRAME_TEST_TOTAL_LIMIT: Duration = Duration::from_millis(1500);
+const FRAME_TEST_WRITE_INTERVAL: Duration = Duration::from_millis(250);
+const FRAME_TEST_WRITE_COUNT: usize = 8;
+const FRAME_TEST_MIN_WRITES: usize = 4;
+
+#[test]
+fn progressing_frame_still_expires_at_overall_limit() {
+    let (input, mut output) = UnixStream::pair().unwrap();
+    let writer = std::thread::spawn(move || {
+        let mut writes = 0;
+        for _ in 0..FRAME_TEST_WRITE_COUNT {
+            if output.write_all(b"x").is_err() {
+                break;
+            }
+            writes += 1;
+            std::thread::sleep(FRAME_TEST_WRITE_INTERVAL);
+        }
+        writes
+    });
+    let started = Instant::now();
+    let error = read_frame_from(
+        &input,
+        &AtomicBool::new(false),
+        FRAME_TEST_IDLE_LIMIT,
+        FRAME_TEST_TOTAL_LIMIT,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Io { operation: "stream_deadline", source }
+            if source.kind() == std::io::ErrorKind::TimedOut
+    ));
+    assert!(started.elapsed() >= FRAME_TEST_TOTAL_LIMIT);
+    assert!(writer.join().unwrap() >= FRAME_TEST_MIN_WRITES);
+}
 
 struct Fixture {
     _temporary: tempfile::TempDir,

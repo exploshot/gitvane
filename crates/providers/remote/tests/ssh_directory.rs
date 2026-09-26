@@ -741,6 +741,21 @@ async fn an_absent_personal_known_hosts_file_does_not_refuse_the_listing() {
 }
 
 #[tokio::test]
+async fn an_absent_known_hosts_file_in_a_shared_directory_is_refused_before_spawn() {
+    let fixture = Fixture::new();
+    let shared = fixture.path().join("shared");
+    std::fs::create_dir(&shared).expect("shared directory");
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))
+        .expect("sticky permissions");
+    let mut config = fixture.config();
+    config.known_hosts = shared.join(KNOWN_HOSTS);
+    let base = build_base(&fixture);
+    let outcome = list_remote_directory(config, &request(text(&base))).await;
+    assert!(matches!(outcome, Err(SshDirectoryError::HostTrustUnusable { .. })));
+    assert!(!fixture.spawned(), "untrusted path created an ssh process");
+}
+
+#[tokio::test]
 async fn the_system_known_hosts_store_is_never_overridden() {
     let fixture = Fixture::new();
     let base = build_base(&fixture);

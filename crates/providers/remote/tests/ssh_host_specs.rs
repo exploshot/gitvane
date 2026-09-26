@@ -127,6 +127,22 @@ async fn an_untrusted_known_hosts_path_is_refused_as_host_trust_unusable() {
 }
 
 #[tokio::test]
+async fn an_absent_known_hosts_file_in_a_shared_directory_is_refused_before_spawn() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let shared = fixture.root.path().join("shared");
+    std::fs::create_dir(&shared).expect("shared directory");
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))
+        .expect("sticky permissions");
+    let mut config = fixture.config();
+    config.known_hosts = shared.join(KNOWN_HOSTS);
+    let outcome = probe_host_specs(config, &request()).await;
+    assert!(matches!(outcome, Err(SshHostSpecsError::HostTrustUnusable { .. })));
+    assert!(!fixture.spawned(), "untrusted path created an ssh process");
+}
+
+#[tokio::test]
 async fn a_missing_header_is_reported_as_malformed_output() {
     let fixture = Fixture::new();
     fixture.mode("malformed");

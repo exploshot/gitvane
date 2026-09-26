@@ -1,4 +1,5 @@
 use crate::remote_consent::DeploymentConsentToken;
+use crate::ssh_capture;
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -464,6 +465,7 @@ async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {
+    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     for (file, executable) in [(&config.ssh_binary, true), (&config.known_hosts, false)] {
         path(file.to_str().ok_or_else(|| invalid("local_path"))?)?;
         let metadata =

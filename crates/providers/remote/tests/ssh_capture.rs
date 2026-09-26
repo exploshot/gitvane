@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -42,6 +43,102 @@ fn trust_anchor_checks_paths_types_and_size() {
     assert_eq!(
         ssh_capture::trusted_anchor(&existing).map_err(|refusal| refusal.reason),
         Err(ssh_capture::TRUST_TOO_LARGE)
+    );
+}
+
+#[test]
+fn trust_anchor_refuses_symlinks_and_files_writable_by_other_users() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let existing = root.path().join(KNOWN_HOSTS);
+    let linked = root.path().join("linked_hosts");
+    std::fs::write(&existing, b"key").expect("known hosts");
+    symlink(&existing, &linked).expect("symlink");
+    assert!(ssh_capture::trusted_anchor(&linked).is_err());
+    for mode in [0o620, 0o602] {
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(mode))
+            .expect("known hosts permissions");
+        assert!(ssh_capture::trusted_anchor(&existing).is_err());
+    }
+}
+
+#[test]
+fn trust_anchor_refuses_symlinked_and_writable_parent_directories() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let linked = root.path().join("linked");
+    symlink(&parent, &linked).expect("parent symlink");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&linked.join(KNOWN_HOSTS)).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_SYMLINK)
+    );
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o722))
+        .expect("parent permissions");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
+    );
+}
+
+#[test]
+fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let shared = root.path().join("shared");
+    std::fs::create_dir(&shared).expect("shared directory");
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))
+        .expect("sticky permissions");
+    let missing = shared.join(KNOWN_HOSTS);
+    assert_eq!(
+        ssh_capture::trusted_anchor(&missing).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_MISSING)
+    );
+    std::fs::write(&missing, b"key").expect("known hosts");
+    assert_eq!(ssh_capture::trusted_anchor(&missing), Ok(()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn trust_anchor_refuses_acl_write_grant_without_mode_write_bits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let hosts = root.path().join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow write")
+        .arg(&hosts)
+        .status()
+        .expect("chmod ACL");
+    assert!(status.success(), "chmod must install the ACL");
+    let mode = std::fs::metadata(&hosts).expect("known hosts metadata").permissions().mode();
+    assert_eq!(mode & 0o022, 0, "mode bits must not expose the ACL grant");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn trust_anchor_refuses_parent_acl_write_grant_without_mode_write_bits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("parent");
+    let hosts = parent.join(KNOWN_HOSTS);
+    std::fs::write(&hosts, b"key").expect("known hosts");
+    let status = std::process::Command::new("chmod")
+        .arg("+a")
+        .arg("everyone allow write")
+        .arg(&parent)
+        .status()
+        .expect("chmod ACL");
+    assert!(status.success(), "chmod must install the ACL");
+    let mode = std::fs::metadata(&parent).expect("parent metadata").permissions().mode();
+    assert_eq!(mode & 0o022, 0, "mode bits must not expose the ACL grant");
+    assert_eq!(
+        ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
     );
 }
 

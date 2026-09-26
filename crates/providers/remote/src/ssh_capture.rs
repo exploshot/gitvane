@@ -1,3 +1,4 @@
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path};
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -16,6 +17,14 @@ pub(crate) const TRUST_PATH_UNSUPPORTED: &str =
 pub(crate) const TRUST_NOT_A_FILE: &str = "it is not a regular file";
 pub(crate) const TRUST_TOO_LARGE: &str = "it exceeds its size limit";
 pub(crate) const TRUST_UNREADABLE: &str = "it could not be inspected";
+pub(crate) const TRUST_MISSING: &str = "it is absent from a directory writable by other users";
+pub(crate) const TRUST_SYMLINK: &str = "it is a symbolic link";
+pub(crate) const TRUST_UNSAFE_OWNER: &str = "it is not owned by the current user";
+pub(crate) const TRUST_UNSAFE_PERMISSIONS: &str = "it is writable by other users";
+
+const UNTRUSTED_WRITE: u32 = 0o022;
+const STICKY_DIRECTORY: u32 = 0o1000;
+const ROOT_UID: u32 = 0;
 
 const HOST_KEY_MARKERS: [&str; 3] = [
     "host key verification failed",
@@ -171,16 +180,151 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
     {
         return Err(TrustRefusal { reason: TRUST_PATH_UNSUPPORTED });
     }
-    let metadata = match std::fs::metadata(candidate) {
+    if candidate == Path::new(EMPTY_KNOWN_HOSTS) {
+        return Ok(());
+    }
+    let current_uid = rustix::process::geteuid().as_raw();
+    let writable_parent = match candidate.parent() {
+        Some(parent) => trusted_directory(parent, current_uid)?,
+        None => false,
+    };
+    let metadata = match std::fs::symlink_metadata(candidate) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return if writable_parent {
+                Err(TrustRefusal { reason: TRUST_MISSING })
+            } else {
+                Ok(())
+            };
+        }
         Err(_) => return Err(TrustRefusal { reason: TRUST_UNREADABLE }),
     };
-    if !metadata.is_file() && candidate != Path::new(EMPTY_KNOWN_HOSTS) {
+    if metadata.file_type().is_symlink() {
+        return Err(TrustRefusal { reason: TRUST_SYMLINK });
+    }
+    if !metadata.is_file() {
         return Err(TrustRefusal { reason: TRUST_NOT_A_FILE });
+    }
+    if metadata.uid() != current_uid {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_OWNER });
+    }
+    if metadata.permissions().mode() & UNTRUSTED_WRITE != 0 {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_PERMISSIONS });
+    }
+    if macos_acl_writable(candidate)? {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_PERMISSIONS });
     }
     if metadata.len() > MAX_KNOWN_HOSTS_BYTES {
         return Err(TrustRefusal { reason: TRUST_TOO_LARGE });
     }
     Ok(())
+}
+
+fn trusted_directory(directory: &Path, current_uid: u32) -> Result<bool, TrustRefusal> {
+    if let Some(parent) = directory.parent() {
+        trusted_directory(parent, current_uid)?;
+    }
+    let metadata = std::fs::symlink_metadata(directory)
+        .map_err(|_| TrustRefusal { reason: TRUST_UNREADABLE })?;
+    if metadata.file_type().is_symlink() {
+        if metadata.uid() != ROOT_UID {
+            return Err(TrustRefusal { reason: TRUST_SYMLINK });
+        }
+        let resolved = std::fs::canonicalize(directory)
+            .map_err(|_| TrustRefusal { reason: TRUST_UNREADABLE })?;
+        return trusted_directory(&resolved, current_uid);
+    }
+    if !metadata.is_dir() {
+        return Err(TrustRefusal { reason: TRUST_NOT_A_FILE });
+    }
+    if metadata.uid() != current_uid && metadata.uid() != ROOT_UID {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_OWNER });
+    }
+    let writable = metadata.permissions().mode() & UNTRUSTED_WRITE != 0;
+    if writable && metadata.permissions().mode() & STICKY_DIRECTORY == 0 {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_PERMISSIONS });
+    }
+    if macos_acl_writable(directory)? {
+        return Err(TrustRefusal { reason: TRUST_UNSAFE_PERMISSIONS });
+    }
+    Ok(writable)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_acl_writable(_path: &Path) -> Result<bool, TrustRefusal> {
+    Ok(false)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_acl_writable(path: &Path) -> Result<bool, TrustRefusal> {
+    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
+    const ACL_FIRST_ENTRY: c_int = 0;
+    const ACL_NEXT_ENTRY: c_int = -1;
+    const ACL_EXTENDED_ALLOW: c_int = 1;
+    const ACL_WRITE_DATA: c_int = 1 << 2;
+    const ACL_DELETE: c_int = 1 << 4;
+    const ACL_APPEND_DATA: c_int = 1 << 5;
+    const ACL_DELETE_CHILD: c_int = 1 << 6;
+    const ACL_WRITE_SECURITY: c_int = 1 << 12;
+    const ACL_CHANGE_OWNER: c_int = 1 << 13;
+
+    unsafe extern "C" {
+        fn acl_get_file(path: *const c_char, kind: c_int) -> *mut c_void;
+        fn acl_get_entry(acl: *mut c_void, entry_id: c_int, entry: *mut *mut c_void) -> c_int;
+        fn acl_get_tag_type(entry: *mut c_void, tag: *mut c_int) -> c_int;
+        fn acl_get_permset(entry: *mut c_void, permissions: *mut *mut c_void) -> c_int;
+        fn acl_get_perm_np(permissions: *mut c_void, permission: c_int) -> c_int;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| TrustRefusal { reason: TRUST_PATH_UNSUPPORTED })?;
+    let acl = unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        return Err(TrustRefusal { reason: TRUST_UNREADABLE });
+    }
+    let inspection = (|| {
+        let mut entry = std::ptr::null_mut();
+        let mut entry_id = ACL_FIRST_ENTRY;
+        loop {
+            match unsafe { acl_get_entry(acl, entry_id, &mut entry) } {
+                0 => {}
+                1 => return Ok(false),
+                _ => return Err(TrustRefusal { reason: TRUST_UNREADABLE }),
+            }
+            entry_id = ACL_NEXT_ENTRY;
+            let mut tag = 0;
+            if unsafe { acl_get_tag_type(entry, &mut tag) } != 0 {
+                return Err(TrustRefusal { reason: TRUST_UNREADABLE });
+            }
+            if tag != ACL_EXTENDED_ALLOW {
+                continue;
+            }
+            let mut permissions = std::ptr::null_mut();
+            if unsafe { acl_get_permset(entry, &mut permissions) } != 0 {
+                return Err(TrustRefusal { reason: TRUST_UNREADABLE });
+            }
+            for permission in [
+                ACL_WRITE_DATA,
+                ACL_DELETE,
+                ACL_APPEND_DATA,
+                ACL_DELETE_CHILD,
+                ACL_WRITE_SECURITY,
+                ACL_CHANGE_OWNER,
+            ] {
+                match unsafe { acl_get_perm_np(permissions, permission) } {
+                    1 => return Ok(true),
+                    0 => {}
+                    _ => return Err(TrustRefusal { reason: TRUST_UNREADABLE }),
+                }
+            }
+        }
+    })();
+    if unsafe { acl_free(acl) } != 0 {
+        return Err(TrustRefusal { reason: TRUST_UNREADABLE });
+    }
+    inspection
 }

@@ -1,3 +1,4 @@
+use crate::ssh_capture;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -321,7 +322,7 @@ fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
         return Err(invalid("remote_socket"));
     }
     safe_path(&config.known_hosts, "known_hosts")?;
-    if !config.known_hosts.is_file() {
+    if ssh_capture::trusted_anchor(&config.known_hosts).is_err() || !config.known_hosts.is_file() {
         return Err(invalid("known_hosts"));
     }
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {

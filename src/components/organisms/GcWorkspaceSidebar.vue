@@ -41,6 +41,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { DIFF_COPY } from '@/constants/diff'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 
@@ -497,7 +498,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
                 @dragover="overWorktree($event, tree.row.worktree.branchName)" @drop="dropWorktree($event, tree.row.worktree.branchName)">
                 <GcExplorerAction
                   :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
-                  :title="tree.row.worktree.path"
+                  :title="visibleRepositoryText(tree.row.worktree.path)"
                   :active="tree.row.state?.isCurrent === true"
                   :aria-current="tree.row.state?.isCurrent ? 'true' : undefined"
                   icon="worktree"
@@ -506,7 +507,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
                 >
                   <GcIcon v-if="tree.row.state?.isCurrent" name="check" size="branch" />
                 </GcExplorerAction>
-                <p :title="tree.row.worktree.path" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ tree.row.worktree.path }}</p>
+                <p :title="visibleRepositoryText(tree.row.worktree.path)" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ visibleRepositoryText(tree.row.worktree.path) }}</p>
                 <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" :missing="tree.missing" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
                 <p v-if="tree.row.error" role="status" class="break-words px-gc-8 text-gc-10 text-red">{{ tree.row.error.message }}</p>
               </div>

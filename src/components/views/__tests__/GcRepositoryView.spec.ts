@@ -1003,6 +1003,23 @@ describe('remote worktree inspection and submodule coherence', () => {
   const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
   const REMOTE_WT_PATH = '/remote/worktree'
 
+  it('escapes bidi controls in the inspection path while opening the original path', async () => {
+    const path = '/linked/\u202Eevil'
+    const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
+      worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
+    } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
+    await flushPromises()
+    expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', path)
+  })
+
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {
     const { store, wrapper } = mountView()
     const connections = useRemoteConnectionsStore()

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
@@ -132,6 +133,36 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
     expect(wrapper.get('[data-dependency-analysis]').text()).toContain('source exceeds analysis limit')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a context-free repository panel $target.kind comparison', async ({ target, baseRevision }) => {
+    const wrapper = mount(GcRepositoryDiffPanel, { props: {
+      file: { ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' },
+      path: PATH, repoPath: REPO, comparison: 'fixture', focused: false, target,
+    }, attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a context-free commit preview $target.kind comparison', async ({ target, baseRevision }) => {
+    const wrapper = mount(GcCommitDiffPreview, { props: {
+      file: { ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' },
+      path: PATH, repoPath: REPO, target,
+    }, attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
   })
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },

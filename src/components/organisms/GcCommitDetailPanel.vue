@@ -77,6 +77,8 @@ const selectedFilePath = computed(() => {
   const file = selectedDiffFile.value
   return file === undefined ? null : diffFilePath(file)
 })
+const selectedCommitTarget = computed(() => selectedCommit.value === undefined
+  ? undefined : commitDiffTarget(selectedCommit.value))
 
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 
@@ -264,6 +266,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           :file="selectedDiffFile"
           :repo-path="store.repoPath"
           :path="selectedFilePath"
+          :target="selectedCommitTarget"
         />
         <GcEmptyState
           v-else-if="inlineDiff"

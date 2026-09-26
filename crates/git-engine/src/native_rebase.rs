@@ -19,6 +19,7 @@ const OPERATION: &str = "native_rebase";
 const GIT_PROGRAM: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
+const AUTOSTASH_FLAG: &str = "--autostash";
 const CONTINUE_FLAG: &str = "--continue";
 const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
@@ -38,6 +39,23 @@ pub fn run_native_rebase(
     repo_path: &str,
     upstream_oid: &str,
     expected_head_oid: &str,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, false)
+}
+
+pub(crate) fn run_native_rebase_autostash(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, true)
+}
+
+fn run_native_rebase_with_autostash(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    autostash: bool,
 ) -> Result<RebaseExecution, Error> {
     let upstream = validated_oid(upstream_oid)?;
     let expected_head = validated_oid(expected_head_oid)?;
@@ -64,7 +82,7 @@ pub fn run_native_rebase(
         return Err(Error::RebaseInProgress);
     }
     ensure_no_active_rebase_in(&repo)?;
-    match run(&repo, repo_path, upstream_oid) {
+    match run(&repo, repo_path, upstream_oid, autostash) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
             if native_rebase_state(&repo) {
@@ -97,21 +115,21 @@ pub fn run_native_rebase(
 pub fn continue_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, CONTINUE_FLAG)?;
+    run(&repo, repo_path, CONTINUE_FLAG, false)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
 }
 
 pub fn skip_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, SKIP_FLAG)?;
+    run(&repo, repo_path, SKIP_FLAG, false)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
 }
 
 pub fn abort_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, ABORT_FLAG)?;
+    run(&repo, repo_path, ABORT_FLAG, false)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)? })
 }
 
@@ -137,12 +155,13 @@ pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
     )
 }
 
-fn run(repo: &Repository, repo_path: &str, argument: &str) -> Result<(), Error> {
-    let output = git_command(repo)?
-        .arg(REBASE_COMMAND)
-        .arg(argument)
-        .output()
-        .map_err(|error| rebase_error(error.to_string()))?;
+fn run(repo: &Repository, repo_path: &str, argument: &str, autostash: bool) -> Result<(), Error> {
+    let mut command = git_command(repo)?;
+    command.arg(REBASE_COMMAND);
+    if autostash {
+        command.arg(AUTOSTASH_FLAG);
+    }
+    let output = command.arg(argument).output().map_err(|error| rebase_error(error.to_string()))?;
     if output.status.success() {
         return Ok(());
     }

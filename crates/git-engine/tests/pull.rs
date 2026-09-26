@@ -468,6 +468,82 @@ fn explicit_rebase_integrates_disjoint_local_work() {
 }
 
 #[test]
+fn configured_rebase_preserves_unrelated_uncommitted_edit() {
+    const LOCAL_FILE: &str = "local-edit.txt";
+    const LOCAL_COMMIT_FILE: &str = "local-commit.txt";
+    const BASE_CONTENT: &str = "base\n";
+    const EDITED_CONTENT: &str = "uncommitted edit\n";
+    const FILE_MODE: i32 = 0o100644;
+    let fixture = BareRemoteFixture::new("pull-rebase-unrelated-edit");
+    configure_committer(&fixture.local);
+    fixture.local.config().unwrap().set_bool("pull.rebase", true).unwrap();
+    let parent = fixture.remote.head().unwrap().peel_to_commit().unwrap();
+    let blob = fixture.remote.blob(BASE_CONTENT.as_bytes()).unwrap();
+    let mut builder = fixture.remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert(LOCAL_FILE, blob, FILE_MODE).unwrap();
+    let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+    let signature = common::test_signature();
+    fixture
+        .remote
+        .commit(Some(MAIN_REF), &signature, &signature, "base file", &tree, &[&parent])
+        .unwrap();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), LOCAL_COMMIT_FILE, "local commit\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(LOCAL_COMMIT_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, EDITED_CONTENT);
+    let target = fixture.advance_remote();
+
+    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    assert_eq!(policy, PullPolicy::Rebase);
+    let outcome = pull(&fixture, policy);
+
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    assert_eq!(
+        fixture.local.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap(),
+        target
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(LOCAL_FILE)).unwrap(),
+        EDITED_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(LOCAL_COMMIT_FILE)).unwrap(),
+        "local commit\n"
+    );
+}
+
+#[test]
+fn divergent_rebase_refuses_local_edit_to_replayed_path() {
+    const DIRTY_CONTENT: &str = "dirty replayed file\n";
+    let fixture = BareRemoteFixture::new("pull-rebase-dirty-replay");
+    configure_committer(&fixture.local);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), "local.txt", "committed local\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new("local.txt")).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    write_file(fixture.local.workdir().unwrap(), "local.txt", DIRTY_CONTENT);
+    fixture.advance_remote();
+    let head = fixture.local.refname_to_id(MAIN_REF).unwrap();
+
+    let outcome = pull(&fixture, PullPolicy::Rebase);
+
+    assert_eq!(outcome.refusal_reason, Some(PullRefusalReason::DirtyWorktree));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), head);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join("local.txt")).unwrap(),
+        DIRTY_CONTENT
+    );
+}
+
+#[test]
 fn pull_refuses_dirty_detached_missing_upstream_and_active_operation_without_mutation() {
     let fixture = BareRemoteFixture::new("pull-refusals");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();

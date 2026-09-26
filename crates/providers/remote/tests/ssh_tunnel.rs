@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -237,6 +237,30 @@ async fn malformed_configuration_is_rejected_before_spawn() {
         );
         assert!(!fixture.root.path().join("argv").exists());
     }
+}
+
+#[tokio::test]
+async fn unsafe_known_hosts_files_are_rejected_before_spawn() {
+    for mode in [0o620, 0o602] {
+        let fixture = Fixture::new("ready");
+        std::fs::set_permissions(&fixture.known_hosts, std::fs::Permissions::from_mode(mode))
+            .unwrap();
+        assert!(matches!(
+            SshTunnel::open(fixture.config()).await,
+            Err(SshTunnelError::InvalidConfig { field: "known_hosts" })
+        ));
+        assert!(!fixture.root.path().join("argv").exists());
+    }
+    let fixture = Fixture::new("ready");
+    let linked = fixture.root.path().join("linked_hosts");
+    symlink(&fixture.known_hosts, &linked).unwrap();
+    let mut config = fixture.config();
+    config.known_hosts = linked;
+    assert!(matches!(
+        SshTunnel::open(config).await,
+        Err(SshTunnelError::InvalidConfig { field: "known_hosts" })
+    ));
+    assert!(!fixture.root.path().join("argv").exists());
 }
 
 #[tokio::test]

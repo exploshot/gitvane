@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -43,6 +44,21 @@ fn trust_anchor_checks_paths_types_and_size() {
         ssh_capture::trusted_anchor(&existing).map_err(|refusal| refusal.reason),
         Err(ssh_capture::TRUST_TOO_LARGE)
     );
+}
+
+#[test]
+fn trust_anchor_refuses_symlinks_and_files_writable_by_other_users() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let existing = root.path().join(KNOWN_HOSTS);
+    let linked = root.path().join("linked_hosts");
+    std::fs::write(&existing, b"key").expect("known hosts");
+    symlink(&existing, &linked).expect("symlink");
+    assert!(ssh_capture::trusted_anchor(&linked).is_err());
+    for mode in [0o620, 0o602] {
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(mode))
+            .expect("known hosts permissions");
+        assert!(ssh_capture::trusted_anchor(&existing).is_err());
+    }
 }
 
 #[test]

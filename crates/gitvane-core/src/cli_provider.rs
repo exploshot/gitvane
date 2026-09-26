@@ -62,6 +62,7 @@ pub async fn resolve_linked_account(
     sql: &SqlStore,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<LinkedAccount> {
+    let canonical_git_dir = discovery.canonical_git_dir.clone();
     let linked = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => repository,
         ForwardRepositoryLinkResolution::NoRemote
@@ -72,7 +73,28 @@ pub async fn resolve_linked_account(
         ForwardRepositoryLinkResolution::Unverified { .. } => {
             return Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED))
         }
-        ForwardRepositoryLinkResolution::Ambiguous { .. } => return Err(invalid(AMBIGUOUS_LINK)),
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            let directory = LocalDirectoryPath::parse(&canonical_git_dir)?;
+            let local = sql.find_repository_by_canonical_git_dir(directory).await?;
+            let local = local.ok_or_else(|| invalid(AMBIGUOUS_LINK))?;
+            let mut linked = None;
+            for candidate in candidates {
+                let account_id = RecordId::parse(&candidate.provider_account_id)?;
+                let repository = sql
+                    .find_provider_repository_by_full_path(account_id, candidate.full_path.clone())
+                    .await?;
+                let Some(repository) = repository else { continue };
+                let link = sql
+                    .find_repository_provider_link_by_provider_repository(repository.id)
+                    .await?;
+                if link.is_some_and(|link| link.local_repository_id == local.id) {
+                    if linked.replace(candidate).is_some() {
+                        return Err(invalid(AMBIGUOUS_LINK));
+                    }
+                }
+            }
+            linked.ok_or_else(|| invalid(AMBIGUOUS_LINK))?
+        }
         ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { .. } => {
             return Err(invalid(LINKED_ELSEWHERE))
         }

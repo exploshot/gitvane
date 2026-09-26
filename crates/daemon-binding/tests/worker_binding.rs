@@ -23,7 +23,9 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_lease_admin::{
+    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
+};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
@@ -514,6 +516,32 @@ async fn remote_worker_holds_repository_lease_until_it_drains() -> TestResult {
         "mutation",
     )?;
     hold.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn broken_cached_repository_lease_refuses_another_worktree_worker() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let second = daemon.agent(1)?;
+    let lease = daemon.launched(&first, SLEEPER, "first-task", "first-worker").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let held = inspect_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+    )?
+    .ok_or("missing repository lease")?;
+    assert_eq!(held.state, RepositoryLeaseState::Active);
+    let broken = break_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        admission,
+        &held.lease_id,
+    )?;
+    assert_eq!(broken.state, RepositoryLeaseState::Broken);
+    let refused = failure(daemon.request(&second, launch(SLEEPER, "second-task", "second-worker")?).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert!(!daemon.markers.path().join("second-worker").exists());
     daemon.disconnect_and_drain().await
 }
 

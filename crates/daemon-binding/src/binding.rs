@@ -821,7 +821,10 @@ impl DaemonReadBinding {
         let repository_lease = {
             let mut active = lock(&self.repository_worker_leases)?;
             match active.get(&common).and_then(Weak::upgrade) {
-                Some(lease) => lease,
+                Some(lease) => {
+                    lease.checkpoint()?;
+                    lease
+                }
                 None => {
                     let lease = Arc::new(hold_repository_lease(
                         Arc::clone(&self.scope),

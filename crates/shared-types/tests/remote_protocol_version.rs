@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
-use syn::{BinOp, Expr, ExprBinary, Lit, Macro, Token};
+use syn::{BinOp, Expr, ExprBinary, ItemConst, Lit, Macro, Token};
 
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const EXPECTED_VERSION: u16 = 11;
-const EXPECTED_PIN_COUNT: usize = 3;
+const EXPECTED_PIN_COUNT: usize = 4;
 
 #[derive(Default)]
 struct VersionPins {
@@ -26,6 +26,17 @@ fn literal_pin(left: &Expr, right: &Expr) -> Option<u16> {
 }
 
 impl<'ast> Visit<'ast> for VersionPins {
+    fn visit_item_const(&mut self, node: &'ast ItemConst) {
+        if node.ident == "PREVIOUS_VERSION" {
+            if let Expr::Lit(literal) = node.expr.as_ref() {
+                if let Lit::Int(value) = &literal.lit {
+                    self.values.push(value.base10_parse::<u16>().unwrap() + 1);
+                }
+            }
+        }
+        syn::visit::visit_item_const(self, node);
+    }
+
     fn visit_macro(&mut self, node: &'ast Macro) {
         if let Ok(arguments) =
             Punctuated::<Expr, Token![,]>::parse_terminated.parse2(node.tokens.clone())

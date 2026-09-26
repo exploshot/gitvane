@@ -2095,14 +2095,56 @@ fn future_dated_parent_beyond_the_retained_window_pages_to_completion() {
 }
 
 #[test]
+fn skewed_frontier_keeps_an_older_emitted_ancestor() {
+    const COMMITS: usize = 4;
+    const FIRST_PAGE: u32 = 3;
+    const FOLLOWING_PAGE: u32 = 1;
+    let fixture = Fixture::new();
+    let ancestor = fixture.commit(1, &[], "ancestor");
+    let frontier = fixture.commit(5, &[ancestor], "frontier");
+    let newer_parent = fixture.commit(10, &[], "newer parent");
+    let merge = fixture.commit(0, &[newer_parent, frontier], "merge");
+    fixture.tip("refs/heads/main", merge);
+    fixture.tip("refs/heads/ancestor", ancestor);
+    let case = LogCase::tips(&[ancestor, merge], &[], None, COMMITS);
+    let expected: Vec<String> =
+        git_log_output(&fixture, &["--format=%H"], &case).lines().map(str::to_owned).collect();
+    assert_eq!(
+        expected,
+        vec![
+            ancestor.to_string(),
+            merge.to_string(),
+            newer_parent.to_string(),
+            frontier.to_string(),
+        ]
+    );
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
+    assert_eq!(page_shas(&first), expected[..FIRST_PAGE as usize]);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(cursor_state(cursor)["walk"]["dated"]["seen"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry[0] == ancestor.to_string()));
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        false,
+        first.next_cursor,
+        FOLLOWING_PAGE,
+    ));
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     const CHAIN_LENGTH: usize = 2_052;
     const FIRST_PAGE: u32 = 2_048;
     const FOLLOWING_PAGE: u32 = 1;
-    let source = include_str!("../src/graph_pages.rs");
-    let resume = source.split("fn resume<F>(self, repo: &Repository").nth(1).unwrap();
-    let resume = resume.split("fn frontier_reachable<").next().unwrap();
-    assert!(resume.contains("*time >= boundary_time"));
     let fixture = Fixture::new();
     let mut parent = None;
     for index in 0..CHAIN_LENGTH {

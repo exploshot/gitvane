@@ -1070,20 +1070,10 @@ impl<'a> DatedScan<'a> {
                 }
             }
         }
-        let boundary_time = self
-            .popped
-            .last()
-            .map(|(_, time, _)| *time)
-            .ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
         let candidates = self
             .seen
             .into_iter()
-            .chain(
-                self.popped
-                    .into_iter()
-                    .filter(|(_, time, _)| *time >= boundary_time)
-                    .map(|(oid, time, _)| (oid, time)),
-            )
+            .chain(self.popped.into_iter().map(|(oid, time, _)| (oid, time)))
             .filter(|(oid, _)| !descendants.contains(oid))
             .collect::<Vec<_>>();
         let wanted = candidates.iter().map(|(oid, _)| *oid).collect::<HashSet<_>>();

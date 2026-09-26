@@ -18,7 +18,7 @@ const props = defineProps<{
   replyDisabled?: boolean
   replyDisabledReason?: string
 }>()
-const emit = defineEmits<{ resolve: []; reopen: []; reply: [body: string]; startReply: []; cancelReply: []; deleteComment: [id: string] }>()
+const emit = defineEmits<{ resolve: []; reopen: []; reply: [body: string]; startReply: []; cancelReply: [] }>()
 
 function isAuthor(author: string): boolean {
   return author === props.prAuthor
@@ -53,9 +53,7 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
       <header>
         <strong>{{ comment.author }}</strong>
         <span class="rv-thread-role">{{ badge(comment.author) }}</span>
-        <span v-if="comment.pending" class="rv-thread-pending">{{ copy.pending }}</span>
         <time v-if="comment.createdAtSeconds !== null">{{ relativeLong(comment.createdAtSeconds, Date.now()) }}</time>
-        <button v-if="comment.pending" type="button" class="rv-thread-delete" @click="emit('deleteComment', comment.id)">{{ copy.cancel }}</button>
       </header>
       <div class="rv-thread-body" v-html="rendered(comment.body)" />
     </article>
@@ -71,8 +69,6 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
 .rv-thread-status.resolved { color: var(--gc-green, var(--gc-ac)); }
 .rv-thread-comment header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--gc-tx3); }
 .rv-thread-role { padding: 1px 6px; border-radius: 999px; background: var(--gc-elev2); }
-.rv-thread-pending { padding: 1px 6px; border-radius: 999px; background: var(--gc-ac); color: var(--gc-bg); }
-.rv-thread-delete { margin-left: auto; text-decoration: underline; }
 .rv-thread-body { margin-top: 4px; overflow-wrap: anywhere; }
 .rv-thread-body :deep(p) { white-space: pre-wrap; }
 .rv-thread-body :deep(code) { background: var(--gc-elev2); padding: 0 4px; border-radius: 3px; }

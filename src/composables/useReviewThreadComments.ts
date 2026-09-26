@@ -13,7 +13,6 @@ export function toReviewThreadComment(comment: ProviderReviewComment): ReviewThr
     body: comment.body,
     createdAtSeconds: parseCreatedAtSeconds(comment.createdAt),
     resolved: comment.resolved ?? false,
-    pending: false,
   }
 }
 

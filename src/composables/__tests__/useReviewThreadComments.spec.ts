@@ -21,4 +21,8 @@ describe('toReviewThreadComment createdAtSeconds', () => {
     expect(toReviewThreadComment(comment({ createdAt: '' })).createdAtSeconds).toBeNull()
     expect(toReviewThreadComment(comment({ createdAt: 'not-a-date' })).createdAtSeconds).toBeNull()
   })
+
+  it('never claims a submitted provider comment is pending', () => {
+    expect('pending' in toReviewThreadComment(comment())).toBe(false)
+  })
 })

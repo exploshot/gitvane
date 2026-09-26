@@ -94,7 +94,6 @@ export interface ReviewThreadComment {
   body: string
   createdAtSeconds: number | null
   resolved: boolean
-  pending: boolean
 }
 
 export interface PendingCommentSummary {

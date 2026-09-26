@@ -774,6 +774,7 @@ impl DaemonReadBinding {
                     if !shared.as_ref().is_some_and(|view| {
                         view.lease_id == lease_id.as_str()
                             && view.state == RepositoryLeaseState::Active
+                            && worker_repository_lease_on_admission(view, &admission)
                     }) {
                         return Err(Error::AgentLeaseNotFound {
                             lease_id: lease_id.as_str().to_owned(),
@@ -797,7 +798,7 @@ impl DaemonReadBinding {
         let mut listed = list_admitted_leases(&admission, &self.leases)?;
         let shared = inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
         if let Some(view) = shared {
-            if listed.is_empty() {
+            if listed.is_empty() && worker_repository_lease_on_admission(&view, &admission) {
                 let status = match view.state {
                     RepositoryLeaseState::Active => Some(AgentLeaseStatus::Active),
                     RepositoryLeaseState::Broken => Some(AgentLeaseStatus::Broken),
@@ -806,7 +807,7 @@ impl DaemonReadBinding {
                 if let Some(status) = status {
                     listed.push(AgentWorktreeLease {
                         lease_id: view.lease_id,
-                        worktree_path: admission.canonical().display().to_string(),
+                        worktree_path: view.worktree_path.display().to_string(),
                         owner: view.owner,
                         task_id: view.task_id,
                         remaining_ms: 0,
@@ -951,6 +952,14 @@ impl DaemonReadBinding {
     }
 }
 
+fn worker_repository_lease_on_admission(
+    view: &workspace_runtime::repository_lease_admin::RepositoryLeaseView,
+    admission: &RepositoryAdmission,
+) -> bool {
+    view.worktree_path.as_path() == admission.canonical()
+        && view.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
+}
+
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     let Forwarder {
         bound,
@@ -970,10 +979,11 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         stream = None;
     }
     let mut terminal = None;
+    let mut lease_check = tokio::time::interval(SHARED_LEASE_CHECK_INTERVAL);
     loop {
         let update = tokio::select! {
-            update = output.recv() => update,
-            _ = tokio::time::sleep(SHARED_LEASE_CHECK_INTERVAL) => {
+            biased;
+            _ = lease_check.tick() => {
                 let current = inspect_repository_lease(
                     Arc::clone(&scope),
                     bound.admission(),
@@ -989,6 +999,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
                 }
                 continue;
             }
+            update = output.recv() => update,
         };
         let Some(update) = update else { break };
         if update.is_terminal() {

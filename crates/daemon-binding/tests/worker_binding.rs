@@ -28,6 +28,9 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
+use workspace_runtime::repository_lease_admin::{
+    hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
+};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
@@ -49,6 +52,7 @@ const FAST: &str = "fast-echo";
 const SLEEPER: &str = "sleeper";
 const MISSING: &str = "missing";
 const RELEASE: &str = "release";
+const STREAM: &str = "stream";
 const RELEASE_MARKER: &str = "release-now";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const RELEASE_EXIT_CODE: u8 = 0;
@@ -150,6 +154,7 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
         markers.display(), RELEASE_MARKER
     ))?;
+    let stream = shell("echo ready; while :; do echo frame; sleep 0.01; done")?;
     let limits = WorkerProcessLimits {
         max_runtime: Duration::from_secs(60),
         termination_grace: Duration::from_millis(400),
@@ -157,7 +162,12 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         output_updates: 64,
     };
     Ok(WorkerHost::new(
-        vec![(profile(FAST)?, fast), (profile(SLEEPER)?, sleeper), (profile(RELEASE)?, release)],
+        vec![
+            (profile(FAST)?, fast),
+            (profile(SLEEPER)?, sleeper),
+            (profile(RELEASE)?, release),
+            (profile(STREAM)?, stream),
+        ],
         limits,
         TTL,
         HEARTBEAT,
@@ -472,13 +482,11 @@ async fn independent_connection_lists_and_breaks_another_connections_worker() ->
     assert!(matches!(
         other.execute(main_list, Cancellation::default()).await?,
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
-            if leases.leases().len() == 1
-                && leases.leases()[0].lease_id == shared_id.as_str()
-                && leases.leases()[0].worktree_path == daemon.repository.main.display().to_string()
+            if leases.leases().is_empty()
     ));
     let breaking = request(
         &welcome,
-        other_main,
+        other_grant.clone(),
         3,
         RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
             lease_id: shared_id.clone(),
@@ -502,6 +510,89 @@ async fn independent_connection_lists_and_breaks_another_connections_worker() ->
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
             if leases.leases().is_empty()
     ));
+    other.session_closed(&welcome.session_id);
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn another_worktree_does_not_inherit_the_shared_worker_lease() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let other = daemon.agent(1)?;
+    let lease = daemon.launched(&first, SLEEPER, "task-first", "first").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert!(daemon.listed(&other).await?.is_empty());
+    assert!(daemon.listed(&daemon.grant(MAIN)?).await?.is_empty());
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let shared = inspect_repository_lease(Arc::clone(&daemon.repository.scope), admission)?
+        .ok_or("shared worker lease missing")?;
+    let shared_id = RemoteLeaseId::try_from(shared.lease_id)?;
+    let refused = failure(daemon.break_lease(&other, &shared_id).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(daemon.listed(&first).await?.len(), 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_break_refuses_a_normal_repository_mutation_lease() -> TestResult {
+    let daemon = daemon().await?;
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let held = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+        "runtime",
+        "mutation",
+    )?;
+    let lease = RemoteLeaseId::try_from(held.view().lease_id.clone())?;
+    let main = daemon.grant(MAIN)?;
+    assert!(daemon.listed(&main).await?.is_empty());
+    let refused = failure(daemon.break_lease(&main, &lease).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    let current = inspect_repository_lease(Arc::clone(&daemon.repository.scope), admission)?
+        .ok_or("mutation lease vanished")?;
+    assert_eq!(current.lease_id, held.view().lease_id);
+    assert_eq!(current.state, RepositoryLeaseState::Active);
+    held.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, STREAM, "task-stream", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-stream-control")?;
+    other.session_opened(&welcome)?;
+    let grant = agent_grant(&other, &welcome)?;
+    let listing = request(
+        &welcome,
+        grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let shared_id = match other.execute(listing, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().len() == 1 =>
+        {
+            RemoteLeaseId::try_from(leases.leases()[0].lease_id.clone())?
+        }
+        result => return Err(format!("unexpected stream lease list {result:?}").into()),
+    };
+    let breaking = request(
+        &welcome,
+        grant,
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: shared_id }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+    ));
+    let frames = timeout(Duration::from_secs(2), daemon.until_terminal(&lease)).await??;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
     other.session_closed(&welcome.session_id);
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
@@ -571,8 +662,8 @@ async fn foreign_leases_unknown_profiles_and_unknown_ids_are_refused() -> TestRe
     let lease = daemon.launched(&agent, SLEEPER, "task-scoped", "scoped").await?;
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.listed(&agent).await?.len(), 1);
-    assert_eq!(daemon.listed(&main).await?.len(), 1);
-    assert_eq!(daemon.listed(&daemon.agent(1)?).await?.len(), 1);
+    assert!(daemon.listed(&main).await?.is_empty());
+    assert!(daemon.listed(&daemon.agent(1)?).await?.is_empty());
     let second = daemon.request(&agent, launch(SLEEPER, "task-second", "second")?).await?;
     let occupied = failure(second)?;
     assert_eq!(occupied.code, RpcFailureCode::WorktreeOccupiedByAgent);

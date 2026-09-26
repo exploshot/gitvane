@@ -688,7 +688,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeConfirmation = null
           settled.state.discardConfirmation = null
           settled.state.refreshState = 'ready'
-          if (graph !== null) ++settled.state.refreshRevision
+          ++settled.state.refreshRevision
           return true
         } catch (reason: unknown) {
           const failed = current()

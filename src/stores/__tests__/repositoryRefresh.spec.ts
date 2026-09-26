@@ -70,7 +70,22 @@ describe('repository refresh reconciliation', () => {
     expect(store.status).toEqual(clean)
     expect(store.commitGraph).toBe(graph)
     expect(store.commitGraphLayout).toBe(layout)
-    expect(store.refreshRevision).toBe(0)
+    expect(store.refreshRevision).toBe(1)
+  })
+
+  it('advances the view revision when content changes without graph or status metadata changes', async () => {
+    const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
+    store.commitGraph = [childCommit, rootCommit]
+    store.status = clean
+    const graph = store.commitGraph
+    const status = store.status
+
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(store.commitGraph).toBe(graph)
+    expect(store.status).toBe(status)
+    expect(store.refreshRevision).toBe(1)
   })
 
   it('reads the graph when branches changed despite a matching token', async () => {

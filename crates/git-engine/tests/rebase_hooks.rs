@@ -17,6 +17,12 @@ const USER_NAME: &str = "Hook fixture";
 const USER_EMAIL: &str = "hooks@example.test";
 const PRE_REBASE: &str = "pre-rebase";
 const POST_REWRITE: &str = "post-rewrite";
+const SESSION_FILE: &str = ".git/ngg-rebase-session.json";
+const SESSION_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+const OLD_SESSION_RESERVE_BYTES: usize = 256;
+const EXTRA_COMMITS_FOR_SIZE_TEST: usize = 4;
+const EXPECTED_SIZE_TEST_STEPS: usize = 6;
+const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
 
 struct Fixture {
     directory: TempDir,
@@ -153,4 +159,114 @@ fn relative_hooks_path_runs_hooks_and_squash_maps_both_commits_to_final_oid() {
     assert_eq!(mappings[1][0], fixture.original[1].to_string());
     assert_eq!(mappings[0][1], mappings[1][1]);
     assert_eq!(mappings[1][1], execution.sequencer_head_oid);
+}
+
+#[test]
+fn version_two_edit_session_recovers_prior_rewrite_mappings() {
+    let fixture = Fixture::new();
+    let observed = fixture.repository.path().join("legacy-rewrite");
+    fixture.hook(POST_REWRITE, &format!("cat > '{}'", observed.display()));
+    let mut plan = fixture.plan();
+    plan.steps[1].action = RebaseAction::Edit;
+    let paused = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let pause = paused.pause.unwrap();
+    let session_path = Path::new(&pause.sequencer_path).join(SESSION_FILE);
+    let mut session: serde_json::Value =
+        serde_json::from_slice(&fs::read(&session_path).unwrap()).unwrap();
+    session.as_object_mut().unwrap().remove("rewritten");
+    session.as_object_mut().unwrap().remove("post_rewrite_ran");
+    fs::write(&session_path, serde_json::to_vec(&session).unwrap()).unwrap();
+
+    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    assert!(completed.pause.is_none());
+    let mappings: Vec<Vec<_>> = fs::read_to_string(observed)
+        .unwrap()
+        .lines()
+        .map(|line| line.split(' ').map(str::to_owned).collect())
+        .collect();
+    assert_eq!(mappings.len(), fixture.original.len());
+    for (mapping, original) in mappings.iter().zip(&fixture.original) {
+        assert_eq!(mapping[0], original.to_string());
+        assert!(fixture.repository.find_commit(Oid::from_str(&mapping[1]).unwrap()).is_ok());
+    }
+}
+
+#[test]
+fn edit_pause_user_amend_maps_original_to_final_edit_commit() {
+    let fixture = Fixture::new();
+    let observed = fixture.repository.path().join("amended-rewrite");
+    fixture.hook(POST_REWRITE, &format!("cat > '{}'", observed.display()));
+    let mut plan = fixture.plan();
+    plan.steps[0].action = RebaseAction::Edit;
+    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    let sequencer = Repository::open(&pause.sequencer_path).unwrap();
+    let generated = sequencer.head().unwrap().peel_to_commit().unwrap();
+    let user_amended =
+        generated.amend(Some("HEAD"), None, None, None, Some("user amended edit"), None).unwrap();
+    assert_ne!(generated.id(), user_amended);
+
+    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let final_commit = fixture
+        .repository
+        .find_commit(Oid::from_str(&completed.sequencer_head_oid).unwrap())
+        .unwrap();
+    let final_edit = final_commit.parent_id(0).unwrap();
+    let mappings: Vec<Vec<_>> = fs::read_to_string(observed)
+        .unwrap()
+        .lines()
+        .map(|line| line.split(' ').map(str::to_owned).collect())
+        .collect();
+    assert_eq!(mappings.len(), fixture.original.len());
+    assert_eq!(mappings[0][0], fixture.original[0].to_string());
+    assert_eq!(mappings[0][1], final_edit.to_string());
+    assert_ne!(mappings[0][1], generated.id().to_string());
+}
+
+#[test]
+fn oversized_rewrite_journal_is_rejected_before_replay() {
+    let mut fixture = Fixture::new();
+    for index in 0..EXTRA_COMMITS_FOR_SIZE_TEST {
+        let oid = commit(
+            &fixture.repository,
+            &format!("extra {index}"),
+            &format!("extra-{index}.txt"),
+            "extra\n",
+        );
+        fixture.original.push(oid);
+    }
+    let head = fixture.original.last().unwrap();
+    let mut plan = git_engine::build_rebase_plan(
+        fixture.path(),
+        &fixture.upstream.to_string(),
+        &head.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), EXPECTED_SIZE_TEST_STEPS);
+    plan.steps[0].action = RebaseAction::Reword;
+    plan.steps[0].message = Some(String::new());
+    let branch = fixture.repository.head().unwrap().name().unwrap().to_owned();
+    let baseline = serde_json::json!({
+        "version": 2,
+        "publication_only": false,
+        "reflog_message": REBASE_REFLOG,
+        "source_branch": branch,
+        "phase": "Replay",
+        "source_git_dir": fixture.repository.path().canonicalize().unwrap(),
+        "plan": plan.clone(),
+        "next_step_index": 0,
+        "applied_step_count": 0,
+        "edit_commit_oid": head.to_string(),
+        "aborted": false,
+        "rewritten": [],
+        "post_rewrite_ran": false,
+    });
+    let baseline_size = serde_json::to_vec(&baseline).unwrap().len();
+    let padding = SESSION_LIMIT_BYTES - OLD_SESSION_RESERVE_BYTES - baseline_size;
+    plan.steps[0].message = Some("a".repeat(padding));
+
+    let result = git_engine::execute_rebase_plan(fixture.path(), plan);
+    assert!(
+        matches!(result, Err(Error::Rebase { detail, .. }) if detail.contains("storage budget"))
+    );
+    assert!(!fixture.repository.path().join("ngg-rebase-sequencers").exists());
 }

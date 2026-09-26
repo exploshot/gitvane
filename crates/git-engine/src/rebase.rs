@@ -331,7 +331,18 @@ fn execute_plan_registered(
         post_rewrite_ran: false,
     };
     let encoded = encode_rebase_session(&session)?;
-    if encoded.len() as u64 > MAX_SESSION_BYTES - SESSION_PROGRESS_RESERVE_BYTES {
+    let projected_mappings = session
+        .plan
+        .steps
+        .iter()
+        .filter(|step| step.action != RebaseAction::Drop)
+        .map(|step| (step.commit_oid.as_str(), session.plan.head_oid.as_str()))
+        .collect::<Vec<_>>();
+    let mapping_bytes = serde_json::to_vec(&projected_mappings)
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    let projected_size = encoded.len() as u64 + mapping_bytes.len() as u64 - "[]".len() as u64
+        + SESSION_PROGRESS_RESERVE_BYTES;
+    if projected_size > MAX_SESSION_BYTES {
         return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_SIZE_DETAIL));
     }
     let sequencer = SequencerRepository::new(source, upstream, &session)?;
@@ -394,13 +405,13 @@ fn continue_registered(source: &Repository, pause: RebasePause) -> Result<Rebase
     register_recovery(source, &path)?;
     match session.phase {
         SessionPhase::Edit => {
-            let previous = repository
-                .head()
-                .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
-                .peel_to_commit()
-                .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
-                .id()
-                .to_string();
+            let previous = session
+                .rewritten
+                .last()
+                .filter(|entry| entry.0.as_str() == session.edit_commit_oid.as_str())
+                .ok_or_else(|| rebase_error(REBASE_AMEND_STEP, SESSION_MISMATCH_DETAIL))?
+                .1
+                .clone();
             let amended = amend_edit_commit(&repository)?.to_string();
             for (_, rewritten) in &mut session.rewritten {
                 if *rewritten == previous {
@@ -1817,7 +1828,59 @@ fn read_rebase_session(repository: &Repository) -> Result<RebaseSession, Error> 
         object.insert("version".to_string(), serde_json::Value::from(SESSION_VERSION));
         object.insert("aborted".to_string(), serde_json::Value::Bool(false));
     }
-    serde_json::from_value(value).map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+    let mut session: RebaseSession = serde_json::from_value(value)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    if session.rewritten.is_empty() && session.next_step_index > 0 && !session.publication_only {
+        session.rewritten = recover_rewritten_mappings(repository, &session)?;
+    }
+    Ok(session)
+}
+
+fn recover_rewritten_mappings(
+    repository: &Repository,
+    session: &RebaseSession,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut chain = Vec::new();
+    let mut cursor = repository
+        .head()
+        .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
+        .peel_to_commit()
+        .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let upstream = parse_oid(&session.plan.upstream_oid)?;
+    while cursor.id() != upstream {
+        chain.push(cursor.id().to_string());
+        if chain.len() > session.next_step_index {
+            return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+        }
+        cursor = cursor.parent(0).map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    }
+    chain.reverse();
+    let mut group = 0;
+    let mut mappings = Vec::new();
+    for step in session.plan.steps.iter().take(session.next_step_index) {
+        match step.action {
+            RebaseAction::Drop => {}
+            RebaseAction::Squash | RebaseAction::Fixup => {
+                let oid = chain
+                    .get(group.checked_sub(NEXT_RANGE_POSITION).ok_or_else(|| {
+                        rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL)
+                    })?)
+                    .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+                mappings.push((step.commit_oid.clone(), oid.clone()));
+            }
+            RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit => {
+                let oid = chain
+                    .get(group)
+                    .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+                mappings.push((step.commit_oid.clone(), oid.clone()));
+                group += NEXT_RANGE_POSITION;
+            }
+        }
+    }
+    if group != chain.len() {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+    }
+    Ok(mappings)
 }
 
 fn validate_rebase_session(

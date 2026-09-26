@@ -95,6 +95,42 @@ fn reset_hard_moves_branch_and_workdir_to_target() {
 }
 
 #[test]
+fn reset_soft_and_mixed_match_stock_git_index_and_worktree() {
+    for mode in ["soft", "mixed"] {
+        let fixture = repository();
+        let branch = current_branch(&fixture);
+        commit_second(&fixture);
+        let stock_path = fixture.temp.path().join(format!("stock-{mode}"));
+        git2::Repository::clone(fixture.path.to_str().unwrap(), &stock_path).unwrap();
+        let target = fixture.head.to_string();
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&stock_path)
+            .args(["reset", &format!("--{mode}"), &target])
+            .output()
+            .unwrap();
+        assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+        let (exit, reply) = json_in(&fixture.path, ["reset", &branch, &target, "--mode", mode]);
+        assert_eq!(exit, 0, "{reply}");
+        common::assert_success(&reply, "reset", "resetBranch");
+        assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+
+        for args in [["ls-files", "-s"], ["status", "--porcelain"]] {
+            let stock = Command::new("git").arg("-C").arg(&stock_path).args(args).output().unwrap();
+            let actual =
+                Command::new("git").arg("-C").arg(&fixture.path).args(args).output().unwrap();
+            assert!(stock.status.success());
+            assert!(actual.status.success());
+            assert_eq!(actual.stdout, stock.stdout, "mode={mode}");
+        }
+        assert_eq!(
+            fs::read(fixture.path.join(TRACKED)).unwrap(),
+            fs::read(stock_path.join(TRACKED)).unwrap()
+        );
+    }
+}
+
+#[test]
 fn reset_resolves_head_alias() {
     let fixture = repository();
     let branch = current_branch(&fixture);

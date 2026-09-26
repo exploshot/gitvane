@@ -5,6 +5,8 @@ use common::{assert_failure, gv_in, json_in, AUTHOR, EMAIL};
 use gitvane_cli::{Cli, Command};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
 
+const PAGED_GRAPH_LIMIT: usize = 2;
+
 #[test]
 fn graph_closing_rows_keep_every_open_lane_to_the_left() {
     let signature =
@@ -78,7 +80,7 @@ fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     assert!(!expected_nodes.is_empty());
 
     let parsed = Cli::try_parse_from(["gv", "graph"]).unwrap();
-    assert_eq!(parsed.command, Command::Graph);
+    assert_eq!(parsed.command, Command::Graph { limit: None, cursor: None });
     let (exit, reply) = json_in(&fixture.path, ["graph"]);
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
@@ -116,4 +118,89 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
     assert_eq!(output.status.code(), Some(2));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn graph_pages_reconstruct_the_full_graph_across_processes() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for message in ["second", "third", "fourth", "fifth"] {
+        let tree = fixture.repo.find_commit(parent).unwrap().tree().unwrap();
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        parent = fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, message, &tree, &[&commit])
+            .unwrap();
+    }
+    let (full_exit, full) = json_in(&fixture.path, ["graph"]);
+    assert_eq!(full_exit, 0, "{full}");
+    let expected = full["result"]["nodes"].as_array().unwrap();
+    assert_eq!(expected.len(), 5);
+    let mut actual = Vec::new();
+    let mut cursor = None::<String>;
+    loop {
+        let page_limit = PAGED_GRAPH_LIMIT.to_string();
+        let mut arguments = vec!["graph", "--limit", page_limit.as_str()];
+        if let Some(value) = cursor.as_deref() {
+            arguments.extend(["--cursor", value]);
+        }
+        let (exit, reply) = json_in(&fixture.path, arguments);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success", "{reply}");
+        let nodes = reply["result"]["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+        assert!(nodes.len() <= PAGED_GRAPH_LIMIT);
+        actual.extend(nodes.iter().cloned());
+        if reply["result"]["hasMore"] == false {
+            break;
+        }
+        cursor = Some(reply["result"]["nextCursor"].as_str().unwrap().to_owned());
+        assert!(actual.len() < expected.len(), "cursor did not advance: {reply}");
+    }
+    assert_eq!(actual.len(), expected.len());
+    assert_eq!(actual.as_slice(), expected.as_slice());
+}
+
+#[test]
+fn graph_includes_a_detached_head_commit_and_its_parent() {
+    let fixture = common::repository();
+    let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let detached =
+        fixture.repo.commit(None, &signature, &signature, "detached", &tree, &[&parent]).unwrap();
+    fixture.repo.set_head_detached(detached).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["graph"]);
+    assert_eq!(exit, 0, "{reply}");
+    let nodes = reply["result"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0]["sha"], detached.to_string());
+    assert_eq!(nodes[1]["sha"], fixture.head.to_string());
+}
+
+#[test]
+fn graph_single_row_page_renders_parent_lanes_beyond_the_page() {
+    let fixture = common::repository();
+    let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let root = fixture.repo.find_commit(fixture.head).unwrap();
+    let main =
+        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
+    let side = fixture
+        .repo
+        .commit(Some("refs/heads/side"), &signature, &signature, "side", &tree, &[&root])
+        .unwrap();
+    let main = fixture.repo.find_commit(main).unwrap();
+    let side = fixture.repo.find_commit(side).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "merge", &tree, &[&main, &side])
+        .unwrap();
+    let output = gv_in(&fixture.path, ["graph", "--limit", "1"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("merge"), "{text}");
+    assert_eq!(text.lines().filter(|line| line.contains('*')).count(), 1);
+    assert!(text.lines().any(|line| line.starts_with("next ")), "{text}");
 }

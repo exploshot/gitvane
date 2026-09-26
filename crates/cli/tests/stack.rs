@@ -206,6 +206,8 @@ fn show_of_unknown_stack_id_is_a_typed_not_found_refusal() {
 #[test]
 fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     let stacked = stacked_fixture();
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let original_node_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
 
     let (exit, preview_reply) = json_data(
@@ -228,7 +230,6 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     assert_eq!(exit, 0, "{restack_reply}");
     assert_success(&restack_reply, "stack.restack", "restack");
 
-    let node_ref = format!("refs/heads/{}", stacked.node_branch);
     let new_node_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     let node_commit = stacked.fixture.repo.find_commit(new_node_tip).unwrap();
     assert_eq!(node_commit.parent_count(), 1, "restacked node should keep exactly one parent");
@@ -246,6 +247,17 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     for point in points {
         assert_eq!(point["stackId"], stacked.stack_id);
     }
+    let operation_id = restack_reply["result"]["data"]["id"].as_str().unwrap();
+    assert_eq!(points[0]["operationId"], operation_id);
+    assert_eq!(points[0]["status"]["kind"], "restorable");
+    let (restore_exit, restore_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restore", operation_id],
+    );
+    assert_eq!(restore_exit, 0, "{restore_reply}");
+    assert_success(&restore_reply, "stack.restore", "restore");
+    assert_eq!(stacked.fixture.repo.refname_to_id(&node_ref).unwrap(), original_node_tip);
 }
 
 #[tokio::test]
@@ -285,6 +297,70 @@ async fn restack_conflict_returns_typed_failure_and_preserves_paused_operation()
     pause_index.read(true).unwrap();
     assert!(pause_index.has_conflicts());
     assert!(reply["message"].as_str().unwrap().contains(operations[0].id.as_str()));
+}
+
+#[tokio::test]
+async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
+    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let (restack_exit, restack_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(restack_exit, 5, "{restack_reply}");
+    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
+        &gitvane_core::stack_commands::STACK_SERVICES,
+        &store,
+        identity,
+    )
+    .await
+    .unwrap();
+    assert_eq!(operations.len(), 1);
+    let (abort_exit, abort_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "abort", operations[0].id.as_str()],
+    );
+    assert_eq!(abort_exit, 0, "{abort_reply}");
+    assert_success(&abort_reply, "stack.abort", "abort");
+    assert_eq!(abort_reply["result"]["data"]["state"]["kind"], "aborted");
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
+}
+
+#[tokio::test]
+async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
+    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let (restack_exit, restack_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(restack_exit, 5, "{restack_reply}");
+    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
+        &gitvane_core::stack_commands::STACK_SERVICES,
+        &store,
+        identity,
+    )
+    .await
+    .unwrap();
+    assert_eq!(operations.len(), 1);
+    let (skip_exit, skip_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "skip", operations[0].id.as_str(), stacked.node_branch.as_str()],
+    );
+    assert_eq!(skip_exit, 0, "{skip_reply}");
+    assert_success(&skip_reply, "stack.skip", "skip");
+    assert_eq!(skip_reply["result"]["data"]["state"]["kind"], "completed");
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
 }
 
 #[tokio::test]

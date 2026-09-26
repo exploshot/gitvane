@@ -36,6 +36,8 @@ const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const LOG_ABOUT: &str = "Show the commit graph as a page";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
+const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
+const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
 const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
@@ -121,7 +123,12 @@ pub enum Command {
         revision: String,
     },
     #[command(about = GRAPH_ABOUT)]
-    Graph,
+    Graph {
+        #[arg(long, value_name = "N", help = GRAPH_LIMIT_HELP, value_parser = log::parse_limit)]
+        limit: Option<u32>,
+        #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
+        cursor: Option<GraphCursor>,
+    },
     #[command(about = DIFF_ABOUT)]
     Diff {
         #[arg(skip)]
@@ -305,7 +312,7 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
         Command::Show { revision } => show::run(target, &revision).await,
-        Command::Graph => graph::run(target).await,
+        Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
             diff::hunks(target, staged, commit, range, paths).await
         }

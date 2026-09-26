@@ -9,7 +9,14 @@ pub fn render(commits: &[CommitNode], layout: &[GraphLayoutRow], branches: &[Bra
     if commits.is_empty() {
         return NO_COMMITS.to_owned();
     }
-    let lane_count = match layout.iter().map(|row| row.lane + 1).max() {
+    let lane_count = match layout
+        .iter()
+        .flat_map(|row| {
+            std::iter::once(row.lane).chain(row.edges.iter().map(|edge| edge.parent_lane))
+        })
+        .max()
+        .map(|lane| lane + 1)
+    {
         Some(count) => count,
         None => return NO_COMMITS.to_owned(),
     };

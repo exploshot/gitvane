@@ -6,6 +6,7 @@ export const REPOSITORY_COPY = {
   emptyGraph: 'No commits to show yet.',
   errorHeading: 'Failed to load repository',
   sessionGrantAction: 'Reopen repository',
+  grantPathMismatch: 'Select this repository to grant access to the current tab.',
   branchErrorHeading: 'Branches could not be loaded.',
   graphErrorHeading: 'Commit history could not be loaded.',
   retry: 'Retry',

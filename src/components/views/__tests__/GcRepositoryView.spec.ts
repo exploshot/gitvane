@@ -30,6 +30,7 @@ import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
@@ -80,6 +81,41 @@ describe('GcRepositoryView', () => {
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     expect(commands.openRepository).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the blocked tab visible when the grant picker selects another repository', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/different' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.repositoryTabFor('/different')).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain(REPOSITORY_COPY.grantPathMismatch)
+  })
+
+  it('reloads the blocked tab after its path is granted', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/ungranted/' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.tabCount).toBe(1)
+    expect(load).toHaveBeenCalledWith('/ungranted', tabId)
   })
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {

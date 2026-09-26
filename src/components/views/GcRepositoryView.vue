@@ -83,6 +83,10 @@ const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
+async function reopenRepository(): Promise<void> {
+  const path = repoPath.value
+  if (path !== null) await picker.openRepository(path)
+}
 const integrationConflictPath = ref<string | null>(null)
 const integrationConflictSourcePath = ref<string | null>(null)
 watch([repoPath, () => repository.loadState], ([path, loadState]) => {
@@ -720,7 +724,7 @@ watch(tab, async value => {
 <template>
   <div v-if="sessionGrantRequired" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <p role="alert">{{ repository.error?.message }}</p>
-    <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
+    <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
   </div>
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">

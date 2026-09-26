@@ -3,6 +3,7 @@ import { ref, toRef } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useShellStore } from '@/stores/shell'
 import { commands } from '@/types/generated/bindings'
 
@@ -11,7 +12,7 @@ export function useOpenRepository() {
   const opening = toRef(useShellStore(), 'repositoryPickerOpen')
   const error = ref<string | null>(null)
 
-  async function openRepository(): Promise<void> {
+  async function openRepository(expectedPath?: string): Promise<void> {
     if (opening.value) return
     opening.value = true
     error.value = null
@@ -28,7 +29,12 @@ export function useOpenRepository() {
         error.value = REPOSITORY_COPY.invalidSelection
         return
       }
-      await openPath(endpoint.path)
+      const selectedPath = canonicalRepositoryPath(endpoint.path)
+      if (expectedPath !== undefined && selectedPath !== canonicalRepositoryPath(expectedPath)) {
+        error.value = REPOSITORY_COPY.grantPathMismatch
+        return
+      }
+      await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
     } catch (reason: unknown) {
       error.value = errorMessage(reason, REPOSITORY_COPY.pickerFailed)
     } finally {

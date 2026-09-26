@@ -250,6 +250,24 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.get('[role="alert"]').text()).not.toContain('ipc')
   })
 
+  it('shows staging failures on their own and prefixes failed status loads', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({
+      loadState: 'ready',
+      status: changedStatus,
+      stagingError: { code: 'staging', message: 'Locked' },
+    })
+    await nextTick()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Locked')
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
+
+    store.$patch({ status: null, stagingError: { code: 'status', message: 'Status scan failed' } })
+    await nextTick()
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Status scan failed')
+  })
+
   it('rejects malformed entries without silently displaying a clean repository', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })

@@ -125,7 +125,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
-    <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ REPOSITORY_STATUS_COPY.unavailable }} {{ stagingError.message }}</p>
+    <p v-if="stagingError && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
       <p v-if="bulkProgress" role="status" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-tx2">
         {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, bulkProgress.current, bulkProgress.total) }}
       </p>

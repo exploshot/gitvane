@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
@@ -27,6 +27,7 @@ const JOB_C: &str = "ngg291-job-ccccc";
 const FLAKY_PUBLISH_FAILURES: u32 = 2;
 const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish refusal";
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
+const ID_REUSE_RACE_ATTEMPTS: usize = 128;
 
 static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -85,6 +86,46 @@ impl CloneProgressPublisher for RecordingPublisher {
         if let CloneJobUpdate::Finished(completion) = update {
             *self.finished.lock().unwrap() = Some(completion);
             self.delivered.notify_all();
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct GatedTerminalPublisher {
+    entered: Mutex<bool>,
+    entered_event: Condvar,
+    released: Mutex<bool>,
+    release_event: Condvar,
+}
+
+impl GatedTerminalPublisher {
+    fn wait_for_terminal(&self) {
+        let (entered, outcome) = self
+            .entered_event
+            .wait_timeout_while(self.entered.lock().unwrap(), WAIT_DEADLINE, |entered| !*entered)
+            .unwrap();
+        assert!(*entered && !outcome.timed_out());
+    }
+
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.release_event.notify_all();
+    }
+}
+
+impl CloneProgressPublisher for GatedTerminalPublisher {
+    fn publish(&self, _job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        if let CloneJobUpdate::Finished(_) = update {
+            *self.entered.lock().unwrap() = true;
+            self.entered_event.notify_all();
+            let (released, outcome) = self
+                .release_event
+                .wait_timeout_while(self.released.lock().unwrap(), WAIT_DEADLINE, |released| {
+                    !*released
+                })
+                .unwrap();
+            assert!(*released && !outcome.timed_out());
         }
         Ok(())
     }
@@ -176,6 +217,76 @@ fn duplicate_active_job_id_preserves_the_first_job() {
     assert!(cancelled_receiver.recv_timeout(WAIT_DEADLINE).unwrap());
     registry.cancel_all_and_join();
     assert_eq!(registry.active_job_count(), 0);
+}
+
+#[test]
+fn finishing_job_cannot_remove_a_reused_id() {
+    let root = tempfile::tempdir().unwrap();
+    let id = job_id(JOB_A);
+
+    for attempt in 0..ID_REUSE_RACE_ATTEMPTS {
+        let registry = Arc::new(CloneJobRegistry::new());
+        let first_publisher = Arc::new(GatedTerminalPublisher::default());
+        let first_destination = root.path().join(format!("first-{attempt}"));
+        let second_destination = root.path().join(format!("second-{attempt}"));
+        registry
+            .start_with_run(
+                id.clone(),
+                request(&first_destination),
+                first_publisher.clone(),
+                |_, _| Ok(CloneCompletion::Cancelled),
+            )
+            .unwrap();
+        first_publisher.wait_for_terminal();
+
+        let (attempted_sender, attempted_receiver) = mpsc::channel();
+        let (release_sender, release_receiver) = mpsc::channel();
+        let release_receiver = Arc::new(Mutex::new(release_receiver));
+        let contender_registry = Arc::clone(&registry);
+        let contender_id = id.clone();
+        let contender = std::thread::spawn(move || {
+            let publisher: Arc<dyn CloneProgressPublisher> =
+                Arc::new(RecordingPublisher::default());
+            let mut first_attempt = Some(attempted_sender);
+            loop {
+                let release_receiver = Arc::clone(&release_receiver);
+                match contender_registry.start_with_run(
+                    contender_id.clone(),
+                    request(&second_destination),
+                    publisher.clone(),
+                    move |_, _| {
+                        release_receiver.lock().unwrap().recv_timeout(WAIT_DEADLINE).unwrap();
+                        Ok(CloneCompletion::Cancelled)
+                    },
+                ) {
+                    Ok(_) => return,
+                    Err(Error::RemoteTransport { reason })
+                        if reason == DUPLICATE_JOB_ID_REFUSAL =>
+                    {
+                        if let Some(sender) = first_attempt.take() {
+                            sender.send(()).unwrap();
+                        }
+                    }
+                    Err(error) => panic!("unexpected clone start refusal: {error}"),
+                }
+            }
+        });
+        attempted_receiver.recv_timeout(WAIT_DEADLINE).unwrap();
+        first_publisher.release();
+        contender.join().unwrap();
+
+        let deadline = Instant::now() + WAIT_DEADLINE;
+        while Arc::strong_count(&first_publisher) != 1 && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(Arc::strong_count(&first_publisher), 1);
+        let active_jobs = registry.active_job_count();
+        let accepted = registry.cancel(&id).unwrap().accepted;
+        release_sender.send(()).unwrap();
+        registry.cancel_all_and_join();
+        assert_eq!(active_jobs, 1, "reused job was removed on attempt {attempt}");
+        assert!(accepted, "reused job was not cancellable on attempt {attempt}");
+    }
 }
 
 // see NGG-291

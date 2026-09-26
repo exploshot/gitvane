@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git_engine::list_branches;
 use git2::{Commit, Repository};
+use git_engine::list_branches;
 use syn::visit::Visit;
 use syn::{ExprMethodCall, ExprPath, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
@@ -13,6 +13,7 @@ const EXPECTED_BOUNDED_BRANCHES: usize = 3;
 const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
+const MANY_RECENT_BRANCHES: usize = 24;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
@@ -141,6 +142,73 @@ fn listing_stops_at_shared_history_with_missing_deep_ancestor() {
     let ahead = branches.iter().find(|branch| branch.name == "ahead").expect("ahead branch");
     assert_eq!((equal.ahead, equal.behind), (0, 0));
     assert_eq!((ahead.ahead, ahead.behind), (1, 0));
+}
+
+#[test]
+fn equal_tips_do_not_read_their_ancestors() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let tip = fixture.commit("tip", &[&root]);
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", tip.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("equal", &tip);
+
+    let root_name = root.id().to_string();
+    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    std::fs::remove_file(
+        fixture.repo.path().join("objects").join(object_prefix).join(object_suffix),
+    )
+    .expect("deep ancestor must be removable");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("equal tips must not read ancestry");
+    assert_eq!(branches.len(), 2);
+    let equal = branches.iter().find(|branch| branch.name == "equal").expect("equal branch");
+    assert_eq!((equal.ahead, equal.behind), (0, 0));
+}
+
+#[test]
+fn many_recent_branches_stop_at_one_old_shared_tip() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", base.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    for index in 0..MANY_RECENT_BRANCHES {
+        let tip = fixture.commit(&format!("recent-{index}"), &[&base]);
+        fixture.tracked_branch(&format!("recent-{index}"), &tip);
+    }
+
+    let root_name = root.id().to_string();
+    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    std::fs::remove_file(
+        fixture.repo.path().join("objects").join(object_prefix).join(object_suffix),
+    )
+    .expect("deep ancestor must be removable");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("shared old history must not be read");
+    let tracked: Vec<_> = branches
+        .iter()
+        .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
+        .collect();
+    assert_eq!(tracked.len(), MANY_RECENT_BRANCHES);
+    for branch in tracked {
+        assert_eq!((branch.ahead, branch.behind), (1, 0), "{}", branch.name);
+    }
 }
 
 #[test]
@@ -281,6 +349,7 @@ struct CountCalls {
     pair_walks: usize,
     octopus_bases: usize,
     pair_bases: usize,
+    batched_bases: usize,
     pair_references: usize,
     sparse_mask_steps: usize,
 }
@@ -292,6 +361,7 @@ impl<'ast> Visit<'ast> for CountCalls {
             "graph_ahead_behind" => self.pair_walks += 1,
             "merge_base_octopus" => self.octopus_bases += 1,
             "merge_base" => self.pair_bases += 1,
+            "merge_base_many" => self.batched_bases += 1,
             "trailing_zeros" => self.sparse_mask_steps += 1,
             _ => {}
         }
@@ -314,6 +384,7 @@ fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     calls.visit_file(&file);
     assert_eq!(calls.octopus_bases, 0);
     assert_eq!(calls.pair_bases, 0);
+    assert_eq!(calls.batched_bases, 1);
     assert_eq!(calls.pair_walks, 0);
     let functions: Vec<_> = file
         .items
@@ -355,12 +426,10 @@ fn reachability_finishes_each_commit_after_all_children() {
         })
         .collect();
     assert_eq!(reachability.len(), 1);
-    assert!(
-        reachability[0]
-            .fields
-            .iter()
-            .any(|field| field.ident.as_ref().is_some_and(|ident| ident == "pending_children"))
-    );
+    assert!(reachability[0]
+        .fields
+        .iter()
+        .any(|field| field.ident.as_ref().is_some_and(|ident| ident == "pending_children")));
 }
 
 #[test]

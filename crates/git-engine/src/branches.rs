@@ -147,13 +147,15 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
 }
 
 fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
-    if pairs.is_empty() {
-        return Ok(Vec::new());
+    let active: Vec<_> =
+        pairs.iter().enumerate().filter(|(_, (local, upstream))| local != upstream).collect();
+    if active.is_empty() {
+        return Ok(vec![(0, 0); pairs.len()]);
     }
 
     let mut indices = HashMap::new();
     let mut tips = Vec::new();
-    for &(local, upstream) in pairs {
+    for &(_, &(local, upstream)) in &active {
         for tip in [local, upstream] {
             if let std::collections::hash_map::Entry::Vacant(entry) = indices.entry(tip) {
                 entry.insert(tips.len());
@@ -164,9 +166,9 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
 
     let word_bits = u64::BITS as usize;
     let word_count = tips.len().div_ceil(word_bits);
-    let endpoints: Vec<_> = pairs
+    let endpoints: Vec<_> = active
         .iter()
-        .map(|(local, upstream)| {
+        .map(|(_, (local, upstream))| {
             let local_index = indices.get(local).ok_or_else(|| Error::Git {
                 operation: "branches_reachability",
                 detail: format!("missing local tip {local}"),
@@ -185,7 +187,24 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         connections[upstream].push((pair_index, local, false));
     }
 
-    let reachability = collect_reachability(repo, &tips, word_count)?;
+    let boundary = match repo.merge_base_many(&tips) {
+        Ok(oid) => Some(oid),
+        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Err(err) => return Err(git_err("branches_merge_base", err)),
+    };
+    let mut reachability = collect_reachability(repo, &tips, word_count, boundary)?;
+    if let Some(oid) = boundary {
+        let boundary_state = reachability.get(&oid).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing common ancestor candidate {oid}"),
+        })?;
+        let reached_by_all = (0..tips.len()).all(|index| {
+            boundary_state.mask[index / word_bits] & (1_u64 << (index % word_bits)) != 0
+        });
+        if !reached_by_all {
+            reachability = collect_reachability(repo, &tips, word_count, None)?;
+        }
+    }
     let mut signatures = HashMap::new();
     for state in reachability.into_values() {
         let entry = signatures.entry(state.mask).or_insert((0_usize, None));
@@ -198,7 +217,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         }
     }
 
-    let mut counts = vec![(0_usize, 0_usize); pairs.len()];
+    let mut counts = vec![(0_usize, 0_usize); active.len()];
     for (mask, (count, missing)) in signatures {
         let mut asymmetric = false;
         for (word_index, &bits) in mask.iter().enumerate() {
@@ -230,7 +249,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         }
     }
 
-    counts
+    let active_counts: Vec<_> = counts
         .into_iter()
         .map(|(ahead, behind)| {
             let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
@@ -243,7 +262,12 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
             })?;
             Ok((ahead, behind))
         })
-        .collect()
+        .collect::<Result<_, Error>>()?;
+    let mut result = vec![(0, 0); pairs.len()];
+    for ((original_index, _), count) in active.into_iter().zip(active_counts) {
+        result[original_index] = count;
+    }
+    Ok(result)
 }
 
 struct Reachability {
@@ -257,6 +281,7 @@ fn collect_reachability(
     repo: &Repository,
     tips: &[Oid],
     word_count: usize,
+    boundary: Option<Oid>,
 ) -> Result<HashMap<Oid, Reachability>, Error> {
     let word_bits = u64::BITS as usize;
     let mut states = HashMap::new();
@@ -266,6 +291,7 @@ fn collect_reachability(
             continue;
         }
         let (parents, missing) = match repo.find_commit(oid) {
+            Ok(_) if boundary == Some(oid) => (Vec::new(), None),
             Ok(commit) => (commit.parent_ids().collect::<Vec<_>>(), None),
             Err(err) if err.code() == ErrorCode::NotFound => (Vec::new(), Some(err)),
             Err(err) => return Err(git_err("branches_find_commit", err)),

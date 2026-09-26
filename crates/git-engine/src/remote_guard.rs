@@ -7,13 +7,14 @@ use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
     SecretBytes,
 };
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 
 pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 
 const SCHEME_SEPARATOR: &str = "://";
-const TAG_REF_PREFIX: &str = "refs/tags/";
+const REF_PREFIX: &str = "refs/";
 const FORCE_REFSPEC_PREFIX: &str = "+";
+const NEGATIVE_REFSPEC_PREFIX: &str = "^";
 const REFSPEC_SEPARATOR: char = ':';
 const SCP_SEPARATOR: char = ':';
 const USERINFO_SEPARATOR: char = '@';
@@ -32,10 +33,7 @@ const MAX_PUSH_REJECTIONS: usize = 64;
 const AUTHORITY_TERMINATORS: [char; 7] = ['/', ' ', '\t', '\'', '"', ')', ','];
 
 const INVALID_REFSPEC: &str = "refspec is not a well-formed git refspec";
-const FETCH_DESTINATION_REFUSED: &str =
-    "a fetch refspec must write into refs/remotes/ or refs/tags/";
-const TAG_DESTINATION_REFUSED: &str =
-    "a fetch refspec writing refs/tags/ must be unforced and read refs/tags/";
+const FETCH_DESTINATION_REFUSED: &str = "a fetch refspec destination must be under refs/";
 const CREDENTIAL_KIND_NOT_ADVERTISED: &str =
     "credential kind was not advertised by the remote for this connection";
 const ENDPOINT_MISMATCH: &str =
@@ -323,20 +321,22 @@ pub fn bounded_push_rejections(rejections: Vec<PushRejection>) -> Vec<PushReject
 }
 
 pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {
-    let forced = refspec.starts_with(FORCE_REFSPEC_PREFIX);
+    if let Some(source) = refspec.strip_prefix(NEGATIVE_REFSPEC_PREFIX) {
+        refspec_body(refspec)?;
+        if source.contains(REFSPEC_SEPARATOR) || source.starts_with(FORCE_REFSPEC_PREFIX) {
+            return Err(refspec_error(refspec));
+        }
+        validated_refspec_side(source, refspec)?;
+        return Ok(refspec.to_owned());
+    }
     let body = refspec_body(refspec)?;
     let Some((source, destination)) = body.split_once(REFSPEC_SEPARATOR) else {
-        return Err(fetch_destination_error(refspec));
+        validated_refspec_side(body, refspec)?;
+        return Ok(refspec.to_owned());
     };
     validated_refspec_side(source, refspec)?;
     validated_refspec_side(destination, refspec)?;
-    if destination.starts_with(TAG_REF_PREFIX) {
-        if forced || !source.starts_with(TAG_REF_PREFIX) {
-            return Err(tag_destination_error(refspec));
-        }
-        return Ok(refspec.to_string());
-    }
-    if !destination.starts_with(REMOTE_BRANCH_REF_PREFIX) {
+    if !destination.starts_with(REF_PREFIX) {
         return Err(fetch_destination_error(refspec));
     }
     Ok(refspec.to_string())
@@ -400,12 +400,6 @@ fn refspec_error(refspec: &str) -> Error {
 fn fetch_destination_error(refspec: &str) -> Error {
     Error::Validation {
         reason: format!("{FETCH_DESTINATION_REFUSED}: '{}'", sanitized_remote_message(refspec)),
-    }
-}
-
-fn tag_destination_error(refspec: &str) -> Error {
-    Error::Validation {
-        reason: format!("{TAG_DESTINATION_REFUSED}: '{}'", sanitized_remote_message(refspec)),
     }
 }
 

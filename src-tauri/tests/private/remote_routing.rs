@@ -219,6 +219,7 @@ impl Script {
             | TransportOperation::PullAbortingConflicts { request } => {
                 let status = match request.policy {
                     PullPolicy::FastForwardOnly => PullStatus::FastForwarded,
+                    PullPolicy::Merge => PullStatus::Merged,
                     PullPolicy::Rebase => {
                         self.blocked.notify_one();
                         tokio::select! {

@@ -154,7 +154,7 @@ export function useRepositoryCommands() {
     })
   }
   async function pull(policy: PullPolicy): Promise<boolean> {
-    if (policy !== 'fastForwardOnly' && policy !== 'rebase') return invalid()
+    if (policy !== 'fastForwardOnly' && policy !== 'merge' && policy !== 'rebase') return invalid()
     if (busy.value) return false
     const requestEpoch = epoch
     const job: JobId = { queryKey: `pull:${crypto.randomUUID()}`, sequence: 1 }

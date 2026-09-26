@@ -27,6 +27,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     repo.commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[]).unwrap();
     repo.set_head("refs/heads/main").unwrap();
+    repo.remote("origin", path.to_str().unwrap()).unwrap();
+    repo.config().unwrap().set_bool("pull.rebase", true).unwrap();
     std::fs::write(path.join("sample.txt"), text.replace("line 40\n", "changed line 40\n"))
         .unwrap();
     let scope = Arc::new(RepositoryScope::default());
@@ -77,6 +79,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             request: DiffContextRequest { context, old_start: 1, new_start: 1, count: 3 },
         },
         ReadOperation::WorkingFile { path: "sample.txt".into() },
+        ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".into() },
+        ReadOperation::ConfiguredPullPolicy {},
         ReadOperation::StashShowConfig {},
         ReadOperation::StashShowPatch { old_sha: None, new_sha: commit_sha, untracked_sha: None },
         ReadOperation::GraphPage {
@@ -123,6 +127,13 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
+            ReadResult::ConfiguredFetchRefspecs(refspecs) => {
+                assert_eq!(refspecs.len(), 1);
+                assert_eq!(refspecs[0], "+refs/heads/*:refs/remotes/origin/*");
+            }
+            ReadResult::ConfiguredPullPolicy(policy) => {
+                assert_eq!(policy, Some(shared_types::PullPolicy::Rebase));
+            }
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);
                 assert!(!config.patch);

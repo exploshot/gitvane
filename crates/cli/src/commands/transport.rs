@@ -21,8 +21,8 @@ const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
-const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
-const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
+const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
+const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
@@ -75,6 +75,7 @@ impl TokenArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum PullPolicyArg {
     FastForwardOnly,
+    Merge,
     Rebase,
 }
 
@@ -82,6 +83,7 @@ impl From<PullPolicyArg> for PullPolicy {
     fn from(value: PullPolicyArg) -> Self {
         match value {
             PullPolicyArg::FastForwardOnly => PullPolicy::FastForwardOnly,
+            PullPolicyArg::Merge => PullPolicy::Merge,
             PullPolicyArg::Rebase => PullPolicy::Rebase,
         }
     }
@@ -91,13 +93,18 @@ pub async fn fetch(
     target: &Target,
     remote: String,
     prune: bool,
+    no_tags: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let refspec = format!(
-        "+{ALL_BRANCHES_SOURCE}:{REMOTE_TRACKING_PREFIX}{remote}{ALL_BRANCHES_DESTINATION_SUFFIX}"
-    );
-    let request =
-        FetchRequest { remote_name: remote, refspecs: vec![refspec], prune, download_tags: false };
+    let configured =
+        target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
+    let ReadResult::ConfiguredFetchRefspecs(refspecs) = configured else {
+        return Err(result_mismatch(FETCH_COMMAND));
+    };
+    if refspecs.is_empty() {
+        return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
+    }
+    let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
     let response = target.transport(TransportOperation::Fetch { request }, token).await?;
     let result = &response.result;
     let TransportResult::Fetch(outcome) = result else {
@@ -108,10 +115,22 @@ pub async fn fetch(
 
 pub async fn pull(
     target: &Target,
-    policy: PullPolicyArg,
+    policy: Option<PullPolicyArg>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let request = PullRequest { policy: policy.into() };
+    let policy = match policy {
+        Some(policy) => policy.into(),
+        None => {
+            let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
+            let ReadResult::ConfiguredPullPolicy(configured_policy) = configured else {
+                return Err(result_mismatch(PULL_COMMAND));
+            };
+            configured_policy.ok_or_else(|| {
+                Failure::Local(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() })
+            })?
+        }
+    };
+    let request = PullRequest { policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
     let TransportResult::Pull(outcome) = result else {
@@ -120,7 +139,10 @@ pub async fn pull(
     let output =
         Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
     match outcome.status {
-        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Rebased => Ok(output),
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Merged
+        | PullStatus::Rebased => Ok(output),
         PullStatus::Refused | PullStatus::Cancelled => {
             Ok(output.with_exit_class(ErrorClass::Refused))
         }

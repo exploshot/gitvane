@@ -21,31 +21,51 @@ const MESSAGE_FLAG: &str = "-m";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
-const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
-const COMMITTER_EMAIL_ENV: &str = "GIT_COMMITTER_EMAIL";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
 const MAX_ERROR_CHARS: usize = 4096;
 const MINUTES_PER_HOUR: i32 = 60;
+const USER_NAME_CONFIG: &str = "user.name";
+const USER_EMAIL_CONFIG: &str = "user.email";
+const IDENTITY_TIMESTAMP: i64 = 0;
+const IDENTITY_OFFSET_MINUTES: i32 = 0;
+const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
 
 pub fn get_commit_identity(repo_path: &str) -> Result<Option<CommitIdentity>, Error> {
     let repo = open_repository(repo_path)?;
-    let signature = match repo.signature() {
-        Ok(signature) => signature,
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
-        Err(error) => return Err(git_err("resolve_commit_identity", error)),
+    let config = repo.config().map_err(|error| git_err("resolve_commit_identity", error))?;
+    let name = identity_component(&config, USER_NAME_CONFIG, AUTHOR_NAME_ENV)?;
+    let email = identity_component(&config, USER_EMAIL_CONFIG, AUTHOR_EMAIL_ENV)?;
+    let (Some(name), Some(email)) = (name, email) else {
+        return Ok(None);
     };
-    let name = signature.name().map_err(|error| git_err("commit_identity_name", error))?;
-    let email = signature.email().map_err(|error| git_err("commit_identity_email", error))?;
-    let when = signature.when();
     validated_signature(&Signature {
-        name: name.to_string(),
-        email: email.to_string(),
-        timestamp: when.seconds(),
-        offset_minutes: when.offset_minutes(),
+        name: name.clone(),
+        email: email.clone(),
+        timestamp: IDENTITY_TIMESTAMP,
+        offset_minutes: IDENTITY_OFFSET_MINUTES,
     })?;
-    Ok(Some(CommitIdentity { name: name.to_string(), email: email.to_string() }))
+    Ok(Some(CommitIdentity { name, email }))
+}
+
+fn identity_component(
+    config: &git2::Config,
+    key: &str,
+    environment: &str,
+) -> Result<Option<String>, Error> {
+    match std::env::var(environment) {
+        Ok(value) => return Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => {}
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: INVALID_IDENTITY_ENV.to_owned() });
+        }
+    }
+    match config.get_string(key) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err("resolve_commit_identity", error)),
+    }
 }
 
 pub fn create_commit(repo_path: &str, request: &CommitRequest) -> Result<CommitOutcome, Error> {
@@ -87,17 +107,12 @@ fn write_commit(
     let mut command = Command::new(GIT);
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT);
     scrub_repository_location(&mut command, &repo)?;
-    command
-        .env(COMMITTER_NAME_ENV, &request.author.name)
-        .env(COMMITTER_EMAIL_ENV, &request.author.email)
-        .stdin(Stdio::null());
+    command.stdin(Stdio::null());
     match request.committer_date.as_deref() {
         Some(committer_date) => {
             command.env(COMMITTER_DATE_ENV, committer_date);
         }
-        None => {
-            command.env(COMMITTER_DATE_ENV, &date);
-        }
+        None => {}
     }
     match request.author_date.as_deref() {
         Some(author_date) => {

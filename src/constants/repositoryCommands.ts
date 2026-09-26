@@ -28,7 +28,7 @@ export const REPOSITORY_COMMAND_COPY = {
   unavailable: 'The repository is busy or unavailable.', completed: 'Operation completed.',
   error: 'Repository operation failed.', retry: 'Retry',
   pullPolicy: 'Integration policy', choosePullPolicy: 'Choose how to integrate',
-  fastForwardOnly: 'Fast-forward only', rebase: 'Rebase local commits',
+  fastForwardOnly: 'Fast-forward only', merge: 'Merge upstream changes', rebase: 'Rebase local commits',
   pullDetached: 'Check out a local branch before pulling.',
   pullHint: 'Fetch and integrate the current branch’s configured upstream.',
   rebaseHint: 'Replay local commits on the upstream. A conflict restores your original branch.',
@@ -38,7 +38,7 @@ export const REPOSITORY_COMMAND_COPY = {
 
 export const PULL_STATUS_COPY = {
   upToDate: 'Already up to date.', fastForwarded: 'Pulled with a fast-forward.',
-  rebased: 'Pulled and rebased local commits.', paused: 'Pull stopped at conflicts.',
+  merged: 'Pulled and merged upstream changes.', rebased: 'Pulled and rebased local commits.', paused: 'Pull stopped at conflicts.',
   refused: 'Pull could not integrate the upstream.', cancelled: 'Pull cancelled. Your branch was not changed.',
 } as const satisfies Record<PullStatus, string>
 

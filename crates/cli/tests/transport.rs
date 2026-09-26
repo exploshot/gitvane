@@ -406,7 +406,160 @@ fn fetch_updates_remote_tracking_refs() {
     assert_eq!(tracking.target(), Some(advanced));
 }
 
+#[test]
+fn fetch_respects_configured_refspec_and_tag_policy_like_git() {
+    const SIDE_TRACKING: &str = "refs/remotes/origin/side";
+    const TAG: &str = "refs/tags/release";
+    const TAG_NAME: &str = "release";
+    const SIDE_TAG: &str = "refs/tags/side-release";
+    const SIDE_TAG_NAME: &str = "side-release";
+    const TAG_MESSAGE: &str = "release tag";
+    const FETCH_REFSPEC_KEY: &str = "remote.origin.fetch";
+    const TAG_OPT_KEY: &str = "remote.origin.tagOpt";
+    const NO_TAGS: &str = "--no-tags";
+    const ALL_TAGS: &str = "--tags";
+    let scenarios = [(None, false), (None, true), (Some(NO_TAGS), false), (Some(ALL_TAGS), true)];
+    for (tag_opt, no_tags) in scenarios {
+        let gv = common::repository();
+        let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(gv.temp.path(), "fetch-policy.git");
+        add_remote(&gv.repo, "origin", &bare_path);
+        let seeded = json_in(&gv.path, ["push", "origin", &branch]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        let stock_path = gv.temp.path().join("stock-git");
+        let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+        let advanced = commit_in_bare(&bare, &branch, gv.head);
+        let side_parent = bare.find_commit(gv.head).unwrap();
+        let side_tree = side_parent.tree().unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        let side = bare
+            .commit(
+                Some("refs/heads/side"),
+                &signature,
+                &signature,
+                "side advance",
+                &side_tree,
+                &[&side_parent],
+            )
+            .unwrap();
+        let object = bare.find_object(advanced, None).unwrap();
+        let side_object = bare.find_object(side, None).unwrap();
+        bare.tag(TAG_NAME, &object, &signature, TAG_MESSAGE, false).unwrap();
+        bare.tag(SIDE_TAG_NAME, &side_object, &signature, TAG_MESSAGE, false).unwrap();
+        let narrow = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        for repo in [&gv.repo, &stock] {
+            let mut config = repo.config().unwrap();
+            config.remove_multivar(FETCH_REFSPEC_KEY, ".*").unwrap();
+            config.set_str(FETCH_REFSPEC_KEY, &narrow).unwrap();
+            if let Some(tag_opt) = tag_opt {
+                config.set_str(TAG_OPT_KEY, tag_opt).unwrap();
+            }
+        }
+        let mut stock_command = ProcessCommand::new("git");
+        stock_command.arg("-C").arg(&stock_path).args(["fetch", "origin"]);
+        let mut gv_command = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+        gv_command.arg("--repo").arg(&gv.path).args(["fetch", "origin", "--json"]);
+        if no_tags {
+            stock_command.arg(NO_TAGS);
+            gv_command.arg(NO_TAGS);
+        }
+        let stock_output = stock_command.output().unwrap();
+        let gv_output = gv_command.output().unwrap();
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+        let tracking = format!("refs/remotes/origin/{branch}");
+        assert_eq!(stock.find_reference(&tracking).unwrap().target(), Some(advanced));
+        assert_eq!(gv.repo.find_reference(&tracking).unwrap().target(), Some(advanced));
+        assert_eq!(
+            gv.repo.find_reference(SIDE_TRACKING).is_ok(),
+            stock.find_reference(SIDE_TRACKING).is_ok()
+        );
+        assert_eq!(gv.repo.find_reference(TAG).is_ok(), stock.find_reference(TAG).is_ok());
+        assert_eq!(
+            gv.repo.find_reference(SIDE_TAG).is_ok(),
+            stock.find_reference(SIDE_TAG).is_ok()
+        );
+    }
+}
+
+#[test]
+fn fetch_configured_notes_refspec_matches_git() {
+    const NOTES: &str = "refs/notes/commits";
+    const NOTES_REFSPEC: &str = "+refs/notes/*:refs/notes/*";
+    const FETCH_REFSPEC_KEY: &str = "remote.origin.fetch";
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "notes-refspec.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    bare.reference(NOTES, gv.head, true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-notes");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_multivar(FETCH_REFSPEC_KEY, "^$", NOTES_REFSPEC).unwrap();
+    }
+    let stock_output = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["fetch", "origin"])
+        .output()
+        .unwrap();
+    let gv_output = common::gv_in(&gv.path, ["fetch", "origin"]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    assert_eq!(stock.refname_to_id(NOTES).unwrap(), gv.head);
+    assert_eq!(gv.repo.refname_to_id(NOTES).unwrap(), stock.refname_to_id(NOTES).unwrap());
+}
+
 #[cfg(unix)]
+#[test]
+fn fetch_with_negative_refspec_matches_git() {
+    const FETCH_REFSPEC_KEY: &str = "remote.origin.fetch";
+    const PRIVATE_BRANCH: &str = "private";
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "negative-refspec.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-negative");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    let private_ref = format!("refs/heads/{PRIVATE_BRANCH}");
+    bare.reference(&private_ref, gv.head, true, "fixture").unwrap();
+    let advanced = commit_in_bare(&bare, &branch, gv.head);
+    let positive = "+refs/heads/*:refs/remotes/origin/*";
+    let negative = "^refs/heads/private";
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.remove_multivar(FETCH_REFSPEC_KEY, ".*").unwrap();
+        config.set_multivar(FETCH_REFSPEC_KEY, "^$", positive).unwrap();
+        config.set_multivar(FETCH_REFSPEC_KEY, "^$", negative).unwrap();
+    }
+    let stock_output = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["fetch", "origin"])
+        .output()
+        .unwrap();
+    let gv_output = common::gv_in(&gv.path, ["fetch", "origin"]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    let tracking = format!("refs/remotes/origin/{branch}");
+    assert_eq!(stock.find_reference(&tracking).unwrap().target(), Some(advanced));
+    assert_eq!(gv.repo.find_reference(&tracking).unwrap().target(), Some(advanced));
+    let private_tracking = format!("refs/remotes/origin/{PRIVATE_BRANCH}");
+    assert!(stock.find_reference(&private_tracking).is_err());
+    assert!(gv.repo.find_reference(&private_tracking).is_err());
+}
+
 #[test]
 fn fetch_token_flags_match_git_for_local_path_and_file_url_remotes() {
     use std::io::Write;
@@ -497,6 +650,86 @@ fn pull_fast_forwards_the_current_branch() {
 }
 
 #[test]
+fn pull_without_policy_uses_explicit_merge_config_like_git() {
+    for branch_override in [false, true] {
+        let gv = common::repository();
+        let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+        let bare_path = init_bare_remote(gv.temp.path(), "pull-merge-config.git");
+        add_remote(&gv.repo, "origin", &bare_path);
+        let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
+        assert_eq!(seeded.0, 0, "{}", seeded.1);
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+        let stock_path = gv.temp.path().join("stock-merge-config");
+        let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+        for repository in [&gv.repo, &stock] {
+            let mut config = repository.config().unwrap();
+            if branch_override {
+                config.set_bool("pull.rebase", true).unwrap();
+                config.set_bool(&format!("branch.{branch}.rebase"), false).unwrap();
+            } else {
+                config.set_bool("pull.rebase", false).unwrap();
+            }
+        }
+        let advanced = commit_in_bare(&bare, &branch, gv.head);
+        let stock_output =
+            ProcessCommand::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+        let gv_output = common::gv_in(&gv.path, ["pull"]);
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+        assert_eq!(stock.head().unwrap().target(), Some(advanced));
+        assert_eq!(gv.repo.head().unwrap().target(), stock.head().unwrap().target());
+    }
+}
+
+#[test]
+fn pull_without_policy_honors_pull_ff_false_like_git() {
+    const PULL_FF_KEY: &str = "pull.ff";
+    const PULL_FF_DISABLED: &str = "false";
+    const LOCAL_FILE: &str = "local-pull-ff-false.txt";
+    const LOCAL_CONTENT: &str = "local change\n";
+    const LOCAL_MESSAGE: &str = "local change";
+    let gv = common::repository();
+    let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(gv.temp.path(), "pull-ff-false.git");
+    add_remote(&gv.repo, "origin", &bare_path);
+    let seeded = json_in(&gv.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
+    let stock_path = gv.temp.path().join("stock-pull-ff-false");
+    let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_str(PULL_FF_KEY, PULL_FF_DISABLED).unwrap();
+        config.set_str("user.name", common::AUTHOR).unwrap();
+        config.set_str("user.email", common::EMAIL).unwrap();
+        let parent = repository.head().unwrap().peel_to_commit().unwrap();
+        std::fs::write(repository.workdir().unwrap().join(LOCAL_FILE), LOCAL_CONTENT).unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(LOCAL_FILE)).unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        repository
+            .commit(Some("HEAD"), &signature, &signature, LOCAL_MESSAGE, &tree, &[&parent])
+            .unwrap();
+    }
+    let advanced = commit_in_bare(&bare, &branch, gv.head);
+    let stock_output =
+        ProcessCommand::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
+    let gv_output = common::gv_in(&gv.path, ["pull"]);
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    let stock_head = stock.head().unwrap().peel_to_commit().unwrap();
+    let gv_head = gv.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(stock_head.parent_count(), 2);
+    assert_eq!(gv_head.parent_count(), stock_head.parent_count());
+    assert_eq!(stock_head.parent_id(1).unwrap(), advanced);
+    assert_eq!(gv_head.parent_id(1).unwrap(), advanced);
+    assert_eq!(gv_head.tree_id(), stock_head.tree_id());
+}
+
+#[test]
 fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     let gv = common::repository();
     let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -509,6 +742,11 @@ fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
     let stock_path = gv.temp.path().join("stock-git");
     let stock = git2::Repository::clone(bare_path.to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&gv.repo, &stock] {
+        let mut config = repository.config().unwrap();
+        config.set_bool("pull.rebase", false).unwrap();
+        config.set_bool(&format!("branch.{branch}.rebase"), true).unwrap();
+    }
     stock.find_reference("refs/remotes/origin/HEAD").unwrap().delete().unwrap();
     for (repository, path) in [(&gv.repo, &gv.path), (&stock, &stock_path)] {
         let mut config = repository.config().unwrap();
@@ -528,13 +766,9 @@ fn clean_pull_rebase_matches_git_refs_and_exit_status() {
     }
 
     commit_in_bare(&bare, &branch, gv.head);
-    let stock_output = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&stock_path)
-        .args(["pull", "--rebase"])
-        .output()
-        .unwrap();
-    let gv_output = common::gv_in(&gv.path, ["pull", "--policy", "rebase"]);
+    let stock_output =
+        ProcessCommand::new("git").arg("-C").arg(&stock_path).args(["pull"]).output().unwrap();
+    let gv_output = common::gv_in(&gv.path, ["pull"]);
     assert!(stock_output.status.success(), "{}", String::from_utf8_lossy(&stock_output.stderr));
     assert_eq!(gv_output.status.code(), stock_output.status.code());
     let stock_refs = ProcessCommand::new("git")
@@ -603,16 +837,13 @@ fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
 
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let remote_tip = commit_in_bare(&bare, &branch, fixture.head);
-    let stock = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
-        .args(["pull", "--ff-only"])
-        .output()
-        .unwrap();
+    fixture.repo.config().unwrap().set_str("pull.ff", "only").unwrap();
+    let stock =
+        ProcessCommand::new("git").arg("-C").arg(&fixture.path).args(["pull"]).output().unwrap();
     assert_eq!(stock.status.code(), Some(GIT_PULL_DIVERGED_EXIT));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
 
-    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    let (exit, reply) = json_in(&fixture.path, ["pull"]);
     assert_eq!(exit, i32::from(EXIT_REFUSED), "{reply}");
     assert_eq!(reply["status"], "failure", "{reply}");
     assert_eq!(reply["code"], "incomplete_outcome", "{reply}");

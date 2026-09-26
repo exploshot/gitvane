@@ -1,9 +1,14 @@
-use git2::{ErrorCode, IndexConflict, MergeOptions, Reference, StatusOptions};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
+use crate::git_environment::scrub_repository_location;
+use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
-    local_pull_request_for_merge, mark_local_pull_request_merged,
+    local_pull_request_for_merge, prepare_local_pull_request_merge,
     unresolved_local_review_thread_count, LocalPullRequestForMerge,
     MarkLocalPullRequestMergedOutcome,
 };
@@ -24,6 +29,17 @@ pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
+const GIT_PROGRAM: &str = "git";
+const UPDATE_REF: &str = "update-ref";
+const UPDATE_REF_STDIN: &str = "--stdin";
+const UPDATE_REF_NO_DEREF: &str = "--no-deref";
+const UPDATE_REF_REFLOG: &str = "-m";
+const MAX_REF_ERROR_CHARS: usize = 4096;
+
+enum RefTransactionOutcome {
+    Updated,
+    Rejected(String),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMergeStrategy {
@@ -75,6 +91,19 @@ pub fn merge_local_pull_request(
     request: &MergeLocalPullRequestRequest,
     gate: &LocalMergeGate,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
+    merge_local_pull_request_with_rendezvous(repo_path, request, gate, || Ok(()))
+}
+
+#[doc(hidden)]
+pub fn merge_local_pull_request_with_rendezvous<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    gate: &LocalMergeGate,
+    rendezvous: F,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
     if let Some(refusal) = gate_refusal(gate)? {
         return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
     }
@@ -173,56 +202,114 @@ pub fn merge_local_pull_request(
         }
     }
     .map_err(|error| git_err("write_local_merge_commit", error))?;
-    let update = repository.reference_matching(
+    let metadata_oid =
+        match prepare_local_pull_request_merge(&repository, &pull_request, merge_oid)? {
+            MarkLocalPullRequestMergedOutcome::Prepared(oid) => oid,
+            MarkLocalPullRequestMergedOutcome::RevisionExhausted => {
+                return Ok(MergeLocalPullRequestOutcome::Refused(
+                    LocalMergeRefusal::RevisionExhausted,
+                ))
+            }
+            MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
+                return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
+                    cause: format!("{cause:?}"),
+                }))
+            }
+        };
+    rendezvous()?;
+    let metadata_ref = format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{}", request.id.as_str());
+    let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
+    if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
+        &repository,
         &request.target_branch,
         merge_oid,
-        true,
         expected_base,
-        MERGE_REFLOG_MESSAGE,
-    );
-    match update {
-        Ok(_) => {}
-        Err(error) if error.code() == ErrorCode::Modified => {
-            let observed = observed_ref_target(
-                &repository,
-                &request.target_branch,
-                "observe_local_merge_target",
-            )?;
+        &metadata_ref,
+        metadata_oid,
+        expected_metadata,
+    )? {
+        let observed_metadata =
+            observed_ref_target(&repository, &metadata_ref, "observe_local_merge_metadata")?;
+        if observed_metadata.is_none() {
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
+        }
+        if observed_metadata.as_deref() != Some(pull_request.revision_oid.as_str()) {
+            let count = unresolved_local_review_thread_count(repo_path, &request.id)?;
+            if count > 0 {
+                return Ok(MergeLocalPullRequestOutcome::Refused(
+                    LocalMergeRefusal::UnresolvedThreads { count },
+                ));
+            }
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
+                cause: "local pull request changed during merge".into(),
+            }));
+        }
+        let observed =
+            observed_ref_target(&repository, &request.target_branch, "observe_local_merge_target")?;
+        if observed.as_deref() != Some(request.expected_base_oid.as_str()) {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: request.expected_base_oid.clone(),
                 observed,
             }));
         }
-        Err(error) if error.code() == ErrorCode::Locked => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
-        }
-        Err(error) => return Err(git_err("update_local_merge_target", error)),
+        return Err(Error::Git { operation: "update_local_merge_refs", detail });
     }
-    match mark_local_pull_request_merged(&repository, &pull_request, merge_oid)? {
-        MarkLocalPullRequestMergedOutcome::Marked => Ok(MergeLocalPullRequestOutcome::Merged {
-            merge_oid: merge_oid.to_string(),
-            target_branch: request.target_branch.clone(),
-        }),
-        MarkLocalPullRequestMergedOutcome::Changed => {
-            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: "local pull request changed during merge".into(),
-            }))
-        }
-        MarkLocalPullRequestMergedOutcome::Busy => {
-            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
-        }
-        MarkLocalPullRequestMergedOutcome::Missing => {
-            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing))
-        }
-        MarkLocalPullRequestMergedOutcome::RevisionExhausted => {
-            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::RevisionExhausted))
-        }
-        MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
-            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: format!("{cause:?}"),
-            }))
-        }
+    Ok(MergeLocalPullRequestOutcome::Merged {
+        merge_oid: merge_oid.to_string(),
+        target_branch: request.target_branch.clone(),
+    })
+}
+
+fn update_merge_refs(
+    repository: &Repository,
+    target_ref: &str,
+    merge_oid: Oid,
+    expected_base: Oid,
+    metadata_ref: &str,
+    metadata_oid: Oid,
+    expected_metadata: Oid,
+) -> Result<RefTransactionOutcome, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    scrub_repository_location(&mut command, repository)?;
+    let mut child = command
+        .args([
+            UPDATE_REF,
+            UPDATE_REF_NO_DEREF,
+            UPDATE_REF_REFLOG,
+            MERGE_REFLOG_MESSAGE,
+            UPDATE_REF_STDIN,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| Error::Git {
+            operation: "start_local_merge_ref_transaction",
+            detail: error.to_string(),
+        })?;
+    let script = format!(
+        "start\nupdate {target_ref} {merge_oid} {expected_base}\nupdate {metadata_ref} {metadata_oid} {expected_metadata}\nprepare\ncommit\n"
+    );
+    let mut input = child.stdin.take().ok_or_else(|| Error::Git {
+        operation: "write_local_merge_ref_transaction",
+        detail: "Git transaction stdin is unavailable".into(),
+    })?;
+    let write_result = input.write_all(script.as_bytes());
+    drop(input);
+    let output = child.wait_with_output().map_err(|error| Error::Git {
+        operation: "finish_local_merge_ref_transaction",
+        detail: error.to_string(),
+    })?;
+    write_result.map_err(|error| Error::Git {
+        operation: "write_local_merge_ref_transaction",
+        detail: error.to_string(),
+    })?;
+    if output.status.success() {
+        return Ok(RefTransactionOutcome::Updated);
     }
+    let detail =
+        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_REF_ERROR_CHARS).collect();
+    Ok(RefTransactionOutcome::Rejected(detail))
 }
 
 fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Error> {

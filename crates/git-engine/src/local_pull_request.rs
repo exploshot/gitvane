@@ -349,10 +349,7 @@ pub(crate) enum LocalPullRequestForMerge {
 }
 
 pub(crate) enum MarkLocalPullRequestMergedOutcome {
-    Marked,
-    Changed,
-    Busy,
-    Missing,
+    Prepared(Oid),
     RevisionExhausted,
     Corrupt(LocalPullRequestCorruption),
 }
@@ -1654,7 +1651,7 @@ pub(crate) fn local_pull_request_for_merge(
     }
 }
 
-pub(crate) fn mark_local_pull_request_merged(
+pub(crate) fn prepare_local_pull_request_merge(
     repository: &Repository,
     current: &LocalPullRequest,
     merge_oid: Oid,
@@ -1686,19 +1683,7 @@ pub(crate) fn mark_local_pull_request_merged(
     let head_oid = canonical_oid(&current.head_oid, NON_CANONICAL_REVISION_OID)?;
     let parents = unique_oids(&[expected, base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(repository, &manifest, &parents)?;
-    let name = ref_name(&current.id);
-    match update_local_pull_request_ref(
-        repository,
-        &name,
-        metadata_oid,
-        Some(expected),
-        "merge_local_pull_request_metadata_ref",
-    )? {
-        RefUpdateOutcome::Updated => Ok(MarkLocalPullRequestMergedOutcome::Marked),
-        RefUpdateOutcome::Changed(None) => Ok(MarkLocalPullRequestMergedOutcome::Missing),
-        RefUpdateOutcome::Changed(Some(_)) => Ok(MarkLocalPullRequestMergedOutcome::Changed),
-        RefUpdateOutcome::Busy => Ok(MarkLocalPullRequestMergedOutcome::Busy),
-    }
+    Ok(MarkLocalPullRequestMergedOutcome::Prepared(metadata_oid))
 }
 
 #[cfg(test)]

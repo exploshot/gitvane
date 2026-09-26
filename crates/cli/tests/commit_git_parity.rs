@@ -45,8 +45,8 @@ fn assert_message_only_amend_matches_git(root: bool) {
     let gv_before = gv.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(stock_before.parent_count(), gv_before.parent_count());
     assert_eq!(stock_before.tree_id(), gv_before.tree_id());
-    assert_eq!(stock.repo.index().unwrap().write_tree().unwrap(), stock_before.tree_id());
-    assert_eq!(gv.repo.index().unwrap().write_tree().unwrap(), gv_before.tree_id());
+    assert_eq!(index_tree(&stock.repo), stock_before.tree_id());
+    assert_eq!(index_tree(&gv.repo), gv_before.tree_id());
 
     let stock_output = git(&stock.path, &["commit", "--amend", "-m", AMENDED_MESSAGE]);
     let gv_output = gv_in(&gv.path, ["commit", "--amend", "-m", AMENDED_MESSAGE]);
@@ -66,8 +66,8 @@ fn assert_message_only_amend_matches_git(root: bool) {
     assert_eq!(stock_after.parent_count(), gv_after.parent_count());
     assert_eq!(identity(&stock_after.author()), identity(&stock_before.author()));
     assert_eq!(identity(&gv_after.author()), identity(&gv_before.author()));
-    assert_eq!(stock.repo.index().unwrap().write_tree().unwrap(), stock_after.tree_id());
-    assert_eq!(gv.repo.index().unwrap().write_tree().unwrap(), gv_after.tree_id());
+    assert_eq!(index_tree(&stock.repo), stock_after.tree_id());
+    assert_eq!(index_tree(&gv.repo), gv_after.tree_id());
 
     let stock_status = git(&stock.path, &["status", "--porcelain"]);
     let gv_status = git(&gv.path, &["status", "--porcelain"]);
@@ -105,8 +105,8 @@ fn rejecting_commit_msg_hook_preserves_head_and_index_for_message_only_amend() {
 
     let stock_before = stock.repo.head().unwrap().target().unwrap();
     let gv_before = gv.repo.head().unwrap().target().unwrap();
-    let stock_index = stock.repo.index().unwrap().write_tree().unwrap();
-    let gv_index = gv.repo.index().unwrap().write_tree().unwrap();
+    let stock_index = index_tree(&stock.repo);
+    let gv_index = index_tree(&gv.repo);
 
     let stock_output = git(&stock.path, &["commit", "--amend", "-m", AMENDED_MESSAGE]);
     let gv_output = gv_in(&gv.path, ["commit", "--amend", "-m", AMENDED_MESSAGE]);
@@ -114,8 +114,8 @@ fn rejecting_commit_msg_hook_preserves_head_and_index_for_message_only_amend() {
     assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
     assert_eq!(stock.repo.head().unwrap().target().unwrap(), stock_before);
     assert_eq!(gv.repo.head().unwrap().target().unwrap(), gv_before);
-    assert_eq!(stock.repo.index().unwrap().write_tree().unwrap(), stock_index);
-    assert_eq!(gv.repo.index().unwrap().write_tree().unwrap(), gv_index);
+    assert_eq!(index_tree(&stock.repo), stock_index);
+    assert_eq!(index_tree(&gv.repo), gv_index);
 }
 
 #[test]
@@ -155,6 +155,12 @@ fn identity(signature: &git2::Signature<'_>) -> (Vec<u8>, Vec<u8>, i64, i32) {
         when.seconds(),
         when.offset_minutes(),
     )
+}
+
+fn index_tree(repo: &git2::Repository) -> git2::Oid {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index.write_tree().unwrap()
 }
 
 fn parents(commit: &git2::Commit<'_>) -> Vec<git2::Oid> {

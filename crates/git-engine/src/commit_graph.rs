@@ -6,7 +6,7 @@ use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphSeedFilter, Signature};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_captured_repository, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
 pub const INITIAL_COMMIT_GRAPH_NODES: usize = 256;
@@ -113,7 +113,7 @@ fn graph_window(
     cached_nodes: Vec<CommitNode>,
     limit: usize,
 ) -> Result<CommitGraphBuild, Error> {
-    let repo = open_repository(snapshot.repository_id())?;
+    let repo = open_captured_repository(snapshot.repository_id(), REPOSITORY_ID_OPERATION)?;
     let mut cached = HashMap::new();
     for node in cached_nodes {
         Oid::from_str(&node.sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;

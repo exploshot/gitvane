@@ -50,6 +50,7 @@ const BRANCH_B: &str = "stack/b";
 const BRANCH_C: &str = "stack/c";
 const BRANCH_D: &str = "stack/d";
 const REF_PREFIX: &str = "refs/heads/";
+const REFLOG_BLOCKER: &str = "nonempty";
 const REF_LOG: &str = "stack restack fixture";
 const FILE_MODE: i32 = 0o100644;
 const REPOSITORY_IDENTITY: &str = "directory:stack-restack-fixture";
@@ -8053,6 +8054,7 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
     let blocked_reflog = scenario.repo().path().join("logs/refs/heads/stack/b");
     fs::remove_file(&blocked_reflog).unwrap();
     fs::create_dir(&blocked_reflog).unwrap();
+    fs::write(blocked_reflog.join(REFLOG_BLOCKER), b"").unwrap();
     let root = scenario.pause_root();
     let failed = continue_restack_with_drops(
         context(scenario.repo_path(), &root),
@@ -8067,7 +8069,7 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
     assert_eq!(tip(scenario.repo(), BRANCH_B), descendant);
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.dropped[0].entity.dropped_text, UPSTREAM.trim_end());
-    fs::remove_dir(&blocked_reflog).unwrap();
+    fs::remove_dir_all(&blocked_reflog).unwrap();
     (scenario, journal, paused_operation, original, descendant)
 }
 
@@ -8341,6 +8343,7 @@ fn partially_committed_apply_ref_move_restores_moved_branches() {
         let blocked_reflog = scenario.repo().path().join("logs").join(&blocked_ref);
         fs::remove_file(&blocked_reflog).unwrap();
         fs::create_dir(&blocked_reflog).unwrap();
+        fs::write(blocked_reflog.join(REFLOG_BLOCKER), b"").unwrap();
         let mut journal = RecordingJournal::default();
         let root = scenario.pause_root();
         let result = apply_restack_with_drops(
@@ -8364,7 +8367,7 @@ fn partially_committed_apply_ref_move_restores_moved_branches() {
         assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
         scenario.assert_refs_at_originals();
         assert!(journal.dropped.is_empty());
-        fs::remove_dir(&blocked_reflog).unwrap();
+        fs::remove_dir_all(&blocked_reflog).unwrap();
         assert_no_restack_residue(&scenario, &[]);
         if moved_before_failure {
             observed_partial_move = true;

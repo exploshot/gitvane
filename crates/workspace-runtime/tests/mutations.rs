@@ -6,6 +6,8 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
     DiffTarget, JobId, JobPhase, Signature,
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
@@ -15,6 +17,36 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const GIT_TAG_HOOK_REFUSAL_EXIT_CODE: u8 = 128;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tag_delete_hook_failure_propagates_git_exit_status() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    let commit = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.tag_lightweight("v1", commit.as_object(), false).unwrap();
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::DeleteTag { name: "v1".into() },
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitExit { operation: "delete_tag", exit_code: GIT_TAG_HOOK_REFUSAL_EXIT_CODE, .. }
+    ));
+    assert!(repo.find_reference("refs/tags/v1").is_ok());
+}
+
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
@@ -91,25 +123,26 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     let first = run!(MutationOperation::CreateCommit { request: commit("created") })
         .into_create_commit()
         .unwrap();
-    let refused = execute_mutation(
-        scope.clone(),
-        &scheduler,
-        path.clone(),
-        MutationOperation::AmendCommit { request: commit("unchanged") },
-        None,
-    )
-    .await;
-    assert!(matches!(refused, Err(Error::Commit { .. })));
+    let reworded = run!(MutationOperation::AmendCommit { request: commit("reworded") })
+        .into_amend_commit()
+        .unwrap();
+    assert_ne!(reworded.commit_oid, first.commit_oid);
+    let reworded_repo = git2::Repository::open(&path).unwrap();
+    let created =
+        reworded_repo.find_commit(git2::Oid::from_str(&first.commit_oid).unwrap()).unwrap();
+    let rewritten = reworded_repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(rewritten.tree_id(), created.tree_id());
     assert_eq!(
-        git2::Repository::open(&path).unwrap().head().unwrap().target().unwrap().to_string(),
-        first.commit_oid
+        rewritten.parent_ids().collect::<Vec<_>>(),
+        created.parent_ids().collect::<Vec<_>>()
     );
+    assert_eq!(rewritten.summary(), Some("reworded"));
     std::fs::write(path.join("file.txt"), "amended content\n").unwrap();
     run!(MutationOperation::StageFile { path: "file.txt".into() });
     let amended = run!(MutationOperation::AmendCommit { request: commit("amended") })
         .into_amend_commit()
         .unwrap();
-    assert_ne!(first.commit_oid, amended.commit_oid);
+    assert_ne!(reworded.commit_oid, amended.commit_oid);
     let amended_repo = git2::Repository::open(&path).unwrap();
     let amended_tree = amended_repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     let amended_entry = amended_tree.get_path(std::path::Path::new("file.txt")).unwrap();

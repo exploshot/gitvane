@@ -2102,6 +2102,35 @@ fn wait_for_file(path: &Path) {
     }
 }
 
+fn wait_for_foreground_handoff(terminal: &File, worker_group: i32) -> i32 {
+    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    loop {
+        let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+        assert!(group > 0);
+        if group != worker_group {
+            return group;
+        }
+        assert!(std::time::Instant::now() < deadline, "ssh never became the foreground group");
+        std::thread::sleep(JOB_CONTROL_POLL);
+    }
+}
+
+fn pty_output(terminal: &File) -> String {
+    let descriptor = terminal.as_raw_fd();
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) }, 0);
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = unsafe { libc::read(descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read <= 0 {
+            return String::from_utf8_lossy(&output).into_owned();
+        }
+        output.extend_from_slice(&buffer[..read as usize]);
+    }
+}
+
 fn wait_for_stop(pid: i32) {
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
     loop {
@@ -2165,8 +2194,7 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
         std::fs::write(root.join("send-passphrase"), "ready").unwrap();
     } else {
-        let ssh_group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
-        assert_ne!(ssh_group, worker_group);
+        let ssh_group = wait_for_foreground_handoff(&terminal, worker_group);
         assert_eq!(unsafe { libc::kill(-ssh_group, libc::SIGTSTP) }, 0);
         wait_for_stop(worker_group);
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
@@ -2243,7 +2271,7 @@ fn job_control_pty(name: &str, background_prompt: bool) {
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
     loop {
         if let Some(status) = shell.try_wait().unwrap() {
-            assert!(status.success(), "PTY shell failed: {status}");
+            assert!(status.success(), "PTY shell failed: {status}\n{}", pty_output(&terminal));
             return;
         }
         if std::time::Instant::now() >= deadline {

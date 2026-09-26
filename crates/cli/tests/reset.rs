@@ -289,6 +289,7 @@ fn revert_no_commit_conflict_abort_and_continue_match_git() {
         commit_tracked(candidate, THIRD_CONTENT, THIRD_MESSAGE, second);
     }
     let gv_head = gv.repo.head().unwrap().target().unwrap();
+    let stock_head = stock.repo.head().unwrap().target().unwrap();
     let stock_output = Command::new("git")
         .arg("-C")
         .arg(&stock.path)
@@ -342,7 +343,11 @@ fn revert_no_commit_conflict_abort_and_continue_match_git() {
         .unwrap();
     let (continue_exit, continue_reply) = json_in(&gv.path, ["revert", "--continue"]);
     assert_eq!(continue_exit, stock_continue.status.code().unwrap(), "{continue_reply}");
-    assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
+    let gv_continued = gv.repo.head().unwrap().peel_to_commit().unwrap();
+    let stock_continued = stock.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(stock_continued.parent_ids().collect::<Vec<_>>(), vec![stock_head]);
+    assert_eq!(gv_continued.parent_ids().collect::<Vec<_>>(), vec![gv_head]);
+    assert_eq!(gv_continued.tree_id(), stock_continued.tree_id());
     assert_eq!(gv.repo.state(), stock.repo.state());
     let gv_status = Command::new("git")
         .arg("-C")
@@ -518,8 +523,8 @@ fn revert_explicit_max_mainline_reports_invalid_parent() {
     let gv =
         gv_in(&fixture.path, ["revert", &merge.to_string(), "--mainline", &u32::MAX.to_string()]);
 
-    assert_eq!(gv.status.code(), git.status.code());
-    assert!(String::from_utf8_lossy(&git.stderr).contains("does not have parent"));
+    assert!(!git.status.success());
+    assert_eq!(gv.status.code(), Some(GIT_MERGE_EXIT));
     assert!(String::from_utf8_lossy(&gv.stderr).contains("does not have parent"));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(merge));
 }

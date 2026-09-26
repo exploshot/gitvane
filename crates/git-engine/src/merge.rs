@@ -13,6 +13,7 @@ const GIT: &str = "git";
 const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
+const FF_ONLY: &str = "--ff-only";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
@@ -88,6 +89,21 @@ pub fn start_merge(
         MergeStatus::Merged
     };
     Ok(MergeOutcome { status, head_oid: oid, structurally_resolved_paths: Vec::new() })
+}
+
+pub(crate) fn fast_forward_merge(repo_path: &str, revision: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let output = command(&repo)?
+        .arg(MERGE)
+        .arg(FF_ONLY)
+        .arg(ARGUMENT_TERMINATOR)
+        .arg(revision)
+        .output()
+        .map_err(|error| process_error(error.to_string()))?;
+    if !output.status.success() {
+        return Err(output_error(&output));
+    }
+    Ok(())
 }
 
 pub fn continue_merge(repo_path: &str) -> Result<MergeOutcome, Error> {

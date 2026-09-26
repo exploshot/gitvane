@@ -185,6 +185,65 @@ fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
 }
 
 #[test]
+fn fast_forward_preserves_unrelated_local_edits_like_git() {
+    const LOCAL_FILE: &str = "local-edit.txt";
+    const BASE_CONTENT: &str = "base\n";
+    const EDITED_CONTENT: &str = "edited\n";
+    const FILE_MODE: i32 = 0o100644;
+    for staged in [false, true] {
+        let fixture = BareRemoteFixture::new("pull-unrelated-edits");
+        let parent = fixture.remote.head().unwrap().peel_to_commit().unwrap();
+        let base_tree = parent.tree().unwrap();
+        let blob = fixture.remote.blob(BASE_CONTENT.as_bytes()).unwrap();
+        let mut builder = fixture.remote.treebuilder(Some(&base_tree)).unwrap();
+        builder.insert(LOCAL_FILE, blob, FILE_MODE).unwrap();
+        let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+        let signature = git2::Signature::now(COMMITTER_NAME, COMMITTER_EMAIL).unwrap();
+        fixture
+            .remote
+            .commit(Some(MAIN_REF), &signature, &signature, "add local file", &tree, &[&parent])
+            .unwrap();
+        assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+        let stock_path = fixture.root().join("stock-pull-unrelated-edits");
+        let stock =
+            git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+        for repository in [&fixture.local, &stock] {
+            write_file(repository.workdir().unwrap(), LOCAL_FILE, EDITED_CONTENT);
+            if staged {
+                let mut index = repository.index().unwrap();
+                index.add_path(Path::new(LOCAL_FILE)).unwrap();
+                index.write().unwrap();
+            }
+        }
+        let target = fixture.advance_remote();
+        let stock_output = Command::new("git")
+            .arg("-C")
+            .arg(&stock_path)
+            .arg("pull")
+            .arg("--ff-only")
+            .output()
+            .unwrap();
+        assert!(stock_output.status.success(), "{stock_output:?}");
+        let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
+        assert_eq!(outcome.status, PullStatus::FastForwarded);
+        assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+        assert_eq!(fixture.local.head().unwrap().target(), stock.head().unwrap().target());
+        for repository in [&fixture.local, &stock] {
+            assert_eq!(
+                std::fs::read_to_string(repository.workdir().unwrap().join(LOCAL_FILE)).unwrap(),
+                EDITED_CONTENT
+            );
+            let index = repository.index().unwrap();
+            let indexed = index.get_path(Path::new(LOCAL_FILE), 0).unwrap();
+            assert_eq!(
+                repository.find_blob(indexed.id).unwrap().content(),
+                if staged { EDITED_CONTENT.as_bytes() } else { BASE_CONTENT.as_bytes() }
+            );
+        }
+    }
+}
+
+#[test]
 fn pull_ff_false_creates_a_merge_commit_for_a_fast_forwardable_upstream_like_git() {
     const PULL_FF_CONFIG: &str = "pull.ff";
     let fixture = BareRemoteFixture::new("pull-no-ff");
@@ -324,13 +383,30 @@ fn explicit_rebase_integrates_disjoint_local_work() {
 fn pull_refuses_dirty_detached_missing_upstream_and_active_operation_without_mutation() {
     let fixture = BareRemoteFixture::new("pull-refusals");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let stock_path = fixture.root().join("stock-pull-conflict");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    fixture.advance_remote();
     fixture.dirty_worktree();
+    write_file(stock.workdir().unwrap(), TRACKED_FILE, common::bare_remote::DIRTY_CONTENT);
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .arg("pull")
+        .arg("--ff-only")
+        .output()
+        .unwrap();
+    assert!(!stock_output.status.success(), "{stock_output:?}");
     let bytes = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
     assert_eq!(
         pull(&fixture, PullPolicy::Rebase).refusal_reason,
         Some(PullRefusalReason::DirtyWorktree)
     );
     assert_eq!(std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(), bytes);
+    assert_eq!(
+        fixture.local.refname_to_id(MAIN_REF).unwrap(),
+        stock.refname_to_id(MAIN_REF).unwrap()
+    );
     fixture.local.set_head_detached(before).unwrap();
     assert_eq!(
         pull(&fixture, PullPolicy::FastForwardOnly).refusal_reason,

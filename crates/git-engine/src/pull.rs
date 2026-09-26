@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Repository, RepositoryState, StatusOptions};
+use git2::{build::CheckoutBuilder, ErrorCode, Repository, RepositoryState, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -7,7 +7,7 @@ use shared_types::{
 
 use crate::{
     credentials::CredentialSource,
-    merge::{abort_merge, start_merge},
+    merge::{abort_merge, fast_forward_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -186,9 +186,6 @@ fn pull_branch_with_conflict_policy(
         .collect::<Result<Vec<_>, _>>()?;
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
-    if dirty(&repo)? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
     if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled)? {
         outcome.status = PullStatus::Cancelled;
@@ -213,9 +210,7 @@ fn pull_branch_with_conflict_policy(
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    if dirty(&repo)? {
-        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
-    }
+    let has_local_changes = dirty(&repo)?;
     if target.id() == previous
         || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
     {
@@ -229,7 +224,22 @@ fn pull_branch_with_conflict_policy(
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
         }
-        execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
+        if has_local_changes {
+            let mut checkout = CheckoutBuilder::new();
+            checkout.dry_run();
+            match repo.checkout_tree(target.as_object(), Some(&mut checkout)) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
+                {
+                    return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                }
+                Err(error) => return Err(git_err(PULL, error)),
+            }
+            fast_forward_merge(repo_path, &tracking)?;
+        } else {
+            execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
+        }
         outcome.head_oid = outcome.target_oid.clone();
         outcome.status = PullStatus::FastForwarded;
         return Ok(outcome);
@@ -269,6 +279,9 @@ fn pull_branch_with_conflict_policy(
             shared_types::MergeStatus::Aborted => return Err(validation(INVALID_UPSTREAM)),
         };
         return Ok(outcome);
+    }
+    if has_local_changes {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
     }
     let execution =
         match run_native_rebase(repo_path, &target.id().to_string(), &previous.to_string()) {

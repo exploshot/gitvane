@@ -14,7 +14,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{canonical_existing_repo_path_raw, validated_diff_path, validated_oid},
+    validation::{existing_repo_file_metadata_raw, validated_diff_path, validated_oid},
 };
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
@@ -357,6 +357,15 @@ pub fn list_diff_files_filtered(
     target: &DiffTarget,
     tracked_only: bool,
 ) -> Result<Vec<DiffFileSummary>, Error> {
+    list_diff_files_filtered_with_checkpoint(repo_path, target, tracked_only, &|| Ok(()))
+}
+
+pub fn list_diff_files_filtered_with_checkpoint(
+    repo_path: &str,
+    target: &DiffTarget,
+    tracked_only: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFileSummary>, Error> {
     let repo = open_repository(repo_path)?;
     let diff = match target {
         DiffTarget::WorkdirToIndex => live_diff_with_untracked(&repo, false, false, !tracked_only)?,
@@ -365,8 +374,10 @@ pub fn list_diff_files_filtered(
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
     };
+    checkpoint()?;
     diff.deltas()
         .map(|delta| {
+            checkpoint()?;
             Ok(DiffFileSummary {
                 old_path: delta.old_file().path().map(|path| path.to_string_lossy().into_owned()),
                 new_path: delta.new_file().path().map(|path| path.to_string_lossy().into_owned()),
@@ -404,19 +415,18 @@ fn summary_identity(
         let path_bytes = new.path_bytes().ok_or_else(|| Error::Diff {
             detail: "Diff entry has no path for content identity".to_string(),
         })?;
-        let file = canonical_existing_repo_path_raw(repo, path_bytes)?;
-        let metadata = std::fs::metadata(file).map_err(|error| Error::Diff {
-            detail: format!("Diff content identity metadata failed: {error}"),
-        })?;
-        Some(format!(
-            "workdir:{}:{}:{}:{}:{}:{}",
-            metadata.len(),
-            metadata.mtime(),
-            metadata.mtime_nsec(),
-            metadata.ino(),
-            metadata.ctime(),
-            metadata.ctime_nsec(),
-        ))
+        match existing_repo_file_metadata_raw(repo, path_bytes)? {
+            Some(metadata) => Some(format!(
+                "workdir:{}:{}:{}:{}:{}:{}",
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            )),
+            None => Some(Oid::ZERO_SHA1.to_string()),
+        }
     } else {
         None
     };

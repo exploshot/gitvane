@@ -51,6 +51,7 @@ export interface ReviewAnalysisRecord {
   analysis: ReviewAnalysis | null
   density: ReviewDensity
   savedDensity: ReviewDensity
+  preferencesLoading: boolean
   expandedNodes: ReviewNodeId[]
   loading: boolean
   analyzing: boolean
@@ -149,6 +150,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     analysis: null,
     density: REVIEW_DEFAULT_DENSITY,
     savedDensity: REVIEW_DEFAULT_DENSITY,
+    preferencesLoading: false,
     expandedNodes: [],
     loading: false,
     analyzing: false,
@@ -204,6 +206,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async restorePreferences(scope: ReviewAnalysisScope, key: string, generation: number): Promise<void> {
       const record = this.activate(scope)
+      record.preferencesLoading = true
       try {
         const [density, expandedNodes] = await Promise.all([
           getReviewDensity(scope.providerAccountId),
@@ -217,11 +220,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.expandedNodes = expandedNodes ?? []
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
+      } finally {
+        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
       }
     },
     async load(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
@@ -260,7 +265,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
@@ -296,7 +301,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     async updateDensity(request: SetReviewDensityRequest): Promise<void> {
       const scopeKey = this.activeScopeKey
       const record = this.active
-      if (scopeKey === null || record.analysis === null || record.analysis.scope.providerAccountId !== request.providerAccountId) return
+      if (scopeKey === null || record.preferencesLoading || record.analysis === null
+        || record.analysis.scope.providerAccountId !== request.providerAccountId) return
       const generation = ++this.densityGeneration
       record.density = request.density
       const write = async (): Promise<void> => {

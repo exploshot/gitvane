@@ -72,6 +72,14 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewAnalysisPanel', () => {
+  it('disables density selection while preferences load', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '1x', densityBusy: true } })
+    const controls = wrapper.findAll(`[aria-label="${REVIEW_ANALYSIS_COPY.density}"] button`)
+    expect(controls.every((control) => control.attributes('disabled') !== undefined)).toBe(true)
+    await densityButton(wrapper, '10x').trigger('click')
+    expect(wrapper.emitted('setDensity')).toBeUndefined()
+  })
+
   it.each(densityCases)('uses the frozen density request for %s to %s', async (current, selected) => {
     const wrapper = panel(current)
     await densityButton(wrapper, selected).trigger('click')

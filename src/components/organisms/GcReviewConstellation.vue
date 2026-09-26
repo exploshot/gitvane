@@ -81,6 +81,7 @@ const GROUP_FOCUS_ZOOM = 0.8
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   density: ReviewDensity
+  densityBusy?: boolean
   expandedNodes?: readonly ReviewNodeId[]
   selectedStackId?: string | null
   loading?: boolean
@@ -101,6 +102,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   expandedNodes: () => [],
   selectedStackId: null,
+  densityBusy: false,
   loading: false,
   analyzing: false,
   phase: null,
@@ -583,7 +585,7 @@ function unfold(group: ReviewFoldGroup): void {
 
 function chooseDensity(density: ReviewDensity): void {
   const scope = props.analysis?.scope
-  if (scope === undefined || density === props.density) return
+  if (scope === undefined || props.densityBusy || density === props.density) return
   emit('setDensity', { providerAccountId: scope.providerAccountId, density })
 }
 
@@ -726,7 +728,7 @@ defineExpose({
         :density="density"
         :shown="view.visibleCount.value"
         :folded="view.foldedCount.value"
-        :busy="analysis === null || busy"
+        :busy="analysis === null || busy || densityBusy"
         @update:density="chooseDensity"
       />
       <GcReviewStackRail

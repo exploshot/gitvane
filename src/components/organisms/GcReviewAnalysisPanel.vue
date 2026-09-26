@@ -36,6 +36,7 @@ import type {
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   density: ReviewDensity
+  densityBusy?: boolean
   expandedNodes?: readonly ReviewNodeId[]
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
@@ -45,6 +46,7 @@ const props = withDefaults(defineProps<{
   analyzing?: boolean
 }>(), {
   expandedNodes: () => [],
+  densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
   error: null,
@@ -167,7 +169,7 @@ function sectionsOf(file: ReviewFile): readonly ReviewSection[] {
 }
 
 function chooseDensity(density: ReviewDensity): void {
-  if (props.analysis === null || density === props.density) return
+  if (props.analysis === null || props.densityBusy || density === props.density) return
   emit('setDensity', { providerAccountId: props.analysis.scope.providerAccountId, density })
 }
 
@@ -191,7 +193,7 @@ function unfold(group: ReviewFoldGroup): void {
         :label="copy.density"
         :model-value="density"
         :options="REVIEW_DENSITY_OPTIONS"
-        :disabled="analysis === null"
+        :disabled="analysis === null || densityBusy"
         @update:model-value="chooseDensity"
       />
     </header>

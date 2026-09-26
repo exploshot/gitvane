@@ -2,9 +2,10 @@ import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import type { DiffContextGap } from '@/constants/diffContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
 
 export interface DiffSpan {
   start: number
@@ -17,7 +18,13 @@ export interface DiffSpan {
   nextStart: number | null
   oldCount: number
   nextCount: number
+  oldLineRange: readonly [number, number] | null
+  newLineRange: readonly [number, number] | null
+  oldLineLimit: number
+  newLineLimit: number
 }
+
+type UnindexedDiffSpan = Omit<DiffSpan, 'oldLineRange' | 'newLineRange' | 'oldLineLimit' | 'newLineLimit'>
 
 export interface VisibleDiffRow {
   index: number
@@ -31,7 +38,7 @@ export interface VisibleDiffRow {
   nextIndex: number | null
 }
 
-function* gapSpans(gap: DiffContextGap | undefined, hunk: DiffHunk, mode: DiffMode, start: number): Generator<DiffSpan> {
+function* gapSpans(gap: DiffContextGap | undefined, hunk: DiffHunk, mode: DiffMode, start: number): Generator<UnindexedDiffSpan> {
   if (gap === undefined) return
   const kind = mode === 'unified' ? 'unified' : 'split'
   if (gap.head.length > 0) {
@@ -45,7 +52,7 @@ function* gapSpans(gap: DiffContextGap | undefined, hunk: DiffHunk, mode: DiffMo
   if (gap.tail.length > 0) yield { start, count: gap.tail.length, hunk, kind, sourceLines: gap.tail, oldStart: 0, nextStart: 0, oldCount: gap.tail.length, nextCount: gap.tail.length }
 }
 
-export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: readonly DiffContextGap[] = []): Generator<DiffSpan | null> {
+function* rawDiffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: readonly DiffContextGap[] = []): Generator<UnindexedDiffSpan | null> {
   let start = 0
   const gapsById = new Map(gaps.map(gap => [gap.id, gap]))
   for (const [index, hunk] of hunks.entries()) {
@@ -84,6 +91,43 @@ export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: rea
   if (lastHunk !== undefined) yield* gapSpans(gapsById.get(hunks.length), lastHunk, mode, start)
 }
 
+function lineRange(first: DiffLine | undefined, last: DiffLine | undefined, side: ReviewAnchor['side']): readonly [number, number] | null {
+  if (first === undefined || last === undefined || resolveDiffSide(first) !== side || resolveDiffSide(last) !== side) return null
+  const start = resolveLineNumber(first)
+  const end = resolveLineNumber(last)
+  return start === null || end === null ? null : [start, end]
+}
+
+function spanLineRange(span: UnindexedDiffSpan, side: ReviewAnchor['side']): readonly [number, number] | null {
+  if (span.kind === 'header' || span.kind === 'gap') return null
+  if (span.kind === 'unified' && span.sourceLines === undefined) {
+    const start = side === 'new' ? span.hunk.newStart : span.hunk.oldStart
+    const count = side === 'new' ? span.hunk.newLines : span.hunk.oldLines
+    return count > 0 ? [start, start + count - 1] : null
+  }
+  const lines = span.sourceLines ?? span.hunk.lines
+  const start = side === 'new' ? span.nextStart : span.oldStart
+  const count = side === 'new' ? span.nextCount : span.oldCount
+  if (start === null || count === 0) return null
+  return lineRange(lines[start], lines[start + count - 1], side)
+}
+
+export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: readonly DiffContextGap[] = []): Generator<DiffSpan | null> {
+  let oldLineLimit = Number.NEGATIVE_INFINITY
+  let newLineLimit = Number.NEGATIVE_INFINITY
+  for (const span of rawDiffSpans(hunks, mode, gaps)) {
+    if (span === null) {
+      yield null
+      continue
+    }
+    const oldLineRange = spanLineRange(span, 'old')
+    const newLineRange = spanLineRange(span, 'new')
+    if (oldLineRange !== null) oldLineLimit = Math.max(oldLineLimit, oldLineRange[1])
+    if (newLineRange !== null) newLineLimit = Math.max(newLineLimit, newLineRange[1])
+    yield { ...span, oldLineRange, newLineRange, oldLineLimit, newLineLimit }
+  }
+}
+
 export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last: number): VisibleDiffRow[] {
   let low = 0
   let high = spans.length
@@ -111,6 +155,35 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
     }
   }
   return result
+}
+
+export function findDiffAnchorIndex(spans: readonly DiffSpan[], anchor: Pick<ReviewAnchor, 'side' | 'lineStart' | 'lineEnd'>): number | null {
+  function matches(line: DiffLine | null): boolean {
+    if (line === null || resolveDiffSide(line) !== anchor.side) return false
+    const number = resolveLineNumber(line)
+    return number !== null && number >= anchor.lineStart && number <= anchor.lineEnd
+  }
+  let low = 0
+  let high = spans.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const limit = anchor.side === 'new' ? spans[middle]!.newLineLimit : spans[middle]!.oldLineLimit
+    if (limit < anchor.lineStart) low = middle + 1
+    else high = middle
+  }
+  for (let position = low; position < spans.length; position += 1) {
+    const span = spans[position]!
+    const range = anchor.side === 'new' ? span.newLineRange : span.oldLineRange
+    if (range === null || range[1] < anchor.lineStart) continue
+    if (range[0] > anchor.lineEnd) break
+    const lines = span.sourceLines ?? span.hunk.lines
+    for (let offset = 0; offset < span.count; offset += 1) {
+      const old = span.oldStart !== null && offset < span.oldCount ? lines[span.oldStart + offset]! : null
+      const next = span.nextStart !== null && offset < span.nextCount ? lines[span.nextStart + offset]! : null
+      if (matches(old) || matches(next)) return span.start + offset
+    }
+  }
+  return null
 }
 
 export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>, gaps: Readonly<Ref<readonly DiffContextGap[]>> = shallowRef([])) {

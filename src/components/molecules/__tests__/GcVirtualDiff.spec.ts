@@ -229,6 +229,24 @@ describe('GcVirtualDiff', () => {
     expect(getComputedStyle(highlighted.element).outlineStyle).not.toBe('solid')
   })
 
+  it('reveals an early anchor without reading every source line', async () => {
+    const hunk = largeHunk()
+    let reads = 0
+    const lines = new Proxy(hunk.lines, { get(target, property, receiver) {
+      if (typeof property === 'string' && /^\d+$/.test(property)) reads += 1
+      return Reflect.get(target, property, receiver)
+    } })
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [{ ...hunk, lines }] } })
+    await wrapper.setProps({ selectedAnchor: {
+      filePath: 'after.ts', side: 'new', lineStart: 30, lineEnd: 30,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+      contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64),
+    } })
+    await nextTick()
+    expect(wrapper.get('.diff-viewport').element.scrollTop).toBe((30 - 1 + DIFF_VIEWPORT.headerRows) * DIFF_VIEWPORT.rowHeight)
+    expect(reads).toBeLessThan(lines.length / 2)
+  })
+
   it('keeps vertical and horizontal position when the same file and comparison refresh', async () => {
     const hunk = largeHunk()
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [hunk], contextKey: 'repo/file/workdir' } })

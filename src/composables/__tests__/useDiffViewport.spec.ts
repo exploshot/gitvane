@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { diffSpans, visibleDiffRows } from '@/composables/useDiffViewport'
+import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
 import { splitDiffLines } from '@/composables/useSplitDiff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
@@ -64,5 +64,39 @@ describe('diff viewport indexing', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toMatchObject({ kind: 'header', index: 0, hunk: mixedHunk })
     expect(rows[1]!.line).toBe(mixedHunk.lines[0])
+  })
+
+  it.each(['unified', 'split'] as const)('finds the first matching source row in %s mode', mode => {
+    const spans = index(mode)
+    for (const [side, lineStart] of [['old', 9], ['new', 9], ['new', 10]] as const) {
+      const expected = visibleDiffRows(spans, 0, spans.at(-1)!.start + spans.at(-1)!.count)
+        .find(row => [row.line, row.old, row.next].some(line => line !== null
+          && (line.newLineno !== null ? 'new' : 'old') === side
+          && (line.newLineno ?? line.oldLineno) === lineStart))
+      expect(expected).toBeDefined()
+      expect(findDiffAnchorIndex(spans, { side, lineStart, lineEnd: lineStart })).toBe(expected!.index)
+    }
+    expect(findDiffAnchorIndex(spans, { side: 'old', lineStart: 10, lineEnd: 10 })).toBeNull()
+  })
+
+  it('finds expanded context before the hunk and keeps the earliest matching row', () => {
+    const line = { ...mixedHunk.lines[0]!, oldLineno: 7, newLineno: 7 }
+    const gaps = [{ id: 0, oldStart: 1, newStart: 1, count: 6, head: [line], tail: [line], loading: false, error: null, allowUp: true, allowDown: false }]
+    const spans = [...diffSpans([mixedHunk], 'split', gaps)].filter((span): span is DiffSpan => span !== null && span.count > 0)
+    expect(findDiffAnchorIndex(spans, { side: 'new', lineStart: 7, lineEnd: 8 })).toBe(0)
+  })
+
+  it.each(['unified', 'split'] as const)('skips preceding source spans when locating a late anchor in %s mode', mode => {
+    const early = { ...mixedHunk, lines: mixedHunk.lines.map(line => ({ ...line, oldLineno: line.oldLineno === null ? null : line.oldLineno - 7, newLineno: line.newLineno === null ? null : line.newLineno - 7 })), oldStart: 1, newStart: 1 }
+    const late = { ...mixedHunk, oldStart: 8, newStart: 8 }
+    const spans = [...diffSpans([early, late], mode)].filter((span): span is DiffSpan => span !== null && span.count > 0)
+    const unreadable = new Proxy(early.lines, { get(target, property) {
+      if (property !== 'length') throw new Error('Earlier source lines must not be read')
+      return target.length
+    } })
+    const indexed = spans.map(span => span.hunk === early ? { ...span, hunk: { ...early, lines: unreadable } } : span)
+    const target = indexed.filter(span => span.hunk === late && span.kind === mode).at(-1)
+    expect(target).toBeDefined()
+    expect(findDiffAnchorIndex(indexed, { side: 'new', lineStart: 10, lineEnd: 10 })).toBe(target!.start + target!.count - 1)
   })
 })

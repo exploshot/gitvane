@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue'
+import { computed } from 'vue'
 
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
+import { useExplorerListKeyboardNavigation } from '@/composables/useExplorerListKeyboardNavigation'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { EXPLORER_LIST_MAX_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import type { BranchRef } from '@/types/generated/bindings'
@@ -18,24 +19,7 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
   items, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS,
 )
 
-async function navigate(event: KeyboardEvent): Promise<void> {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-ref]') : null
-  const current = props.branches.findIndex(branch => branch.fullName === target?.dataset.ref)
-  const index = event.key === 'Home' ? 0 : event.key === 'End' ? props.branches.length - 1
-    : Math.max(0, Math.min(props.branches.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1)))
-  const container = containerRef.value
-  if (container === null || index < 0) return
-  event.preventDefault()
-  const top = index * EXPLORER_REF_ROW_HEIGHT_PX
-  if (top < container.scrollTop) container.scrollTop = top
-  else if (top + EXPLORER_REF_ROW_HEIGHT_PX > container.scrollTop + container.clientHeight) container.scrollTop = top + EXPLORER_REF_ROW_HEIGHT_PX - container.clientHeight
-  container.dispatchEvent(new Event('scroll'))
-  await nextTick()
-  const ref = props.branches[index]?.fullName
-  const row = [...container.querySelectorAll<HTMLElement>('[data-ref]')].find(row => row.dataset.ref === ref)
-  row?.querySelector<HTMLButtonElement>('[data-ui="explorer-select-ref"]')?.focus()
-}
+const navigate = useExplorerListKeyboardNavigation(items, containerRef, EXPLORER_REF_ROW_HEIGHT_PX, branch => branch.fullName)
 </script>
 
 <template>

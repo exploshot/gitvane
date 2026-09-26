@@ -4,12 +4,36 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
+import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS } from '@/constants/explorer'
 
 enableAutoUnmount(afterEach)
 
 describe('virtual remote navigation', () => {
+  it('focuses the first branch on ArrowUp from the remote container', async () => {
+    const first = makeBranch('origin/main', 'abc', 'remoteBranch')
+    const second = makeBranch('upstream/main', 'def', 'remoteBranch')
+    const wrapper = mount(GcVirtualRemoteList, {
+      props: { remotes: [
+        { name: 'empty', url: null, branches: [] },
+        { name: 'origin', url: null, branches: [first] },
+        { name: 'upstream', url: null, branches: [second] },
+      ] },
+      attachTo: document.body,
+      global: { plugins: [createPinia()] },
+    })
+    const list = wrapper.get('[data-ui="explorer-remote-list"]')
+    ;(list.element as HTMLElement).focus()
+    await list.trigger('keydown', { key: 'ArrowUp' })
+    await nextTick()
+    expect(document.activeElement?.closest('[data-ref]')?.getAttribute('data-ref')).toBe(first.fullName)
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement?.closest('[data-ref]')?.getAttribute('data-ref')).toBe(second.fullName)
+  })
+
   it('shows the remote metadata failure and offers retry while retaining branch navigation', async () => {
     const branch = makeBranch('origin/main', 'abc', 'remoteBranch')
     const wrapper = mount(GcVirtualRemoteList, {
@@ -57,5 +81,26 @@ describe('virtual remote navigation', () => {
     await nextTick()
     expect(document.activeElement?.closest('[data-ref]')?.getAttribute('data-ref')).toBe(remotes[1]!.branches[0]!.fullName)
     expect(wrapper.emitted('select')).toBeUndefined()
+  })
+})
+
+describe('virtual ref navigation', () => {
+  it('focuses the first branch on ArrowUp from the container and moves through refs', async () => {
+    const first = makeBranch('main', 'abc', 'localBranch')
+    const second = makeBranch('feature', 'def', 'localBranch')
+    const wrapper = mount(GcVirtualRefList, {
+      props: { branches: [first, second] },
+      attachTo: document.body,
+      global: { plugins: [createPinia()] },
+    })
+    const list = wrapper.get('[data-ui="explorer-ref-list"]')
+    ;(list.element as HTMLElement).focus()
+    await list.trigger('keydown', { key: 'ArrowUp' })
+    await nextTick()
+    expect(document.activeElement?.closest('[data-ref]')?.getAttribute('data-ref')).toBe(first.fullName)
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement?.closest('[data-ref]')?.getAttribute('data-ref')).toBe(second.fullName)
   })
 })

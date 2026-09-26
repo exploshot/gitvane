@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'gitvane-wdio-'))
+const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'gitvane-wdio-')))
 const fixture = join(fixtureRoot, 'repo')
 const FIXTURE_LINE_COUNT = 40
 const FIRST_HUNK_LINE = 1
@@ -35,6 +35,7 @@ try {
     ...process.env,
     HOME: fixtureRoot,
     GITVANE_E2E_REPOSITORY_PATH: fixture,
+    GITVANE_E2E_CLONE_PATH: join(fixtureRoot, 'clone'),
     XDG_CONFIG_HOME: join(fixtureRoot, 'config'),
     XDG_DATA_HOME: join(fixtureRoot, 'data'),
     XDG_CACHE_HOME: join(fixtureRoot, 'cache'),

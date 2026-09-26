@@ -104,6 +104,11 @@ function createTabController(
         }
         return
       }
+      const checking = store.resolveTab(tabId)
+      if (checking !== null) {
+        checking.state.refreshState = 'loading'
+        checking.state.refreshError = null
+      }
       const result = await commands.getRepositoryChangeToken(path)
       if (!alive || !visible() || current !== generation || path !== repoPath.value) return
       if (result.status === 'error') throw result.error
@@ -133,6 +138,10 @@ function createTabController(
     } finally {
       if (running === current) running = null
       if (current === generation) {
+        const settled = store.resolveTab(tabId)
+        if (settled !== null && path === settled.state.repoPath && settled.state.refreshState === 'loading') {
+          settled.state.refreshState = 'ready'
+        }
         const retryNow = pendingInvalidation && !deferred && alive && visible()
         if (retryNow) {
           void poll('native')

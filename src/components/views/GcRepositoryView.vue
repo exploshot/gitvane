@@ -714,7 +714,7 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
+  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />

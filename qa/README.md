@@ -22,10 +22,21 @@ failures and restores the picker path; it does not reset Vue state. Click Open
 again to reload. A null picker path simulates cancellation.
 
 For a `dev:qa` smoke check, start with cleared localStorage and click Open.
-After the repository view appears, run this assertion in the browser console:
+Run this assertion in the browser console. It waits for the asynchronous
+change-token check to reach a final refresh state:
 
 ```js
-if (!document.querySelector('[data-ui="repo.workspace"]')) throw new Error('Repository did not open')
+const timeoutMs = 10_000
+const pollMs = 50
+const deadline = performance.now() + timeoutMs
+let workspace
+while (performance.now() < deadline) {
+  workspace = document.querySelector('[data-ui="repo.workspace"]')
+  if (workspace?.dataset.refreshState === 'ready' || workspace?.dataset.refreshState === 'error') break
+  await new Promise(resolve => setTimeout(resolve, pollMs))
+}
+if (!workspace) throw new Error('Repository did not open')
+if (workspace.dataset.refreshState !== 'ready') throw new Error(`Refresh did not settle successfully: ${workspace.dataset.refreshState}`)
 if (document.querySelector('[data-ui="repo.refresh-retry"]')) throw new Error('Retry refresh appeared after open')
 ```
 

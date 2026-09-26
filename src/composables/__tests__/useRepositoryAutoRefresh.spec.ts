@@ -7,6 +7,7 @@ import { defineComponent, nextTick } from 'vue'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { control, internals } from '../../../qa/ipc-mock'
 
 const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
@@ -53,6 +54,25 @@ function watchFor(tabId: string): WatchInstance {
 }
 
 describe('automatic repository refresh', () => {
+  it('waits for the QA fixture change token before completing the open refresh', async () => {
+    control.reset()
+    let release = () => { throw new Error('Change-token check did not start') }
+    getToken.mockImplementation(() => new Promise<void>(resolve => { release = resolve }).then(async () => ({
+      status: 'ok', data: await internals.invoke('get_repository_change_token', { repoPath: '/repo' }),
+    })))
+    const { store, refresh } = setup()
+    expect(store.refreshState).toBe('loading')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+
+    release()
+    await flushPromises()
+    expect(control.log.filter(entry => entry.command === 'get_repository_change_token')).toHaveLength(1)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
   it('uses native invalidations without walking change tokens and retains periodic reconciliation', async () => {
     const { store, refresh, tabId } = setup()
     store.setTabWatchStatus(tabId, { kind: 'active', message: '' })

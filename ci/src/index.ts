@@ -93,6 +93,7 @@ const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
 const HOOK_SOURCE = ['.claude/hooks/**', 'tools/shims/**', 'Makefile']
 const HOOK_TESTS = '.claude/hooks/tests'
+const SHIM_TESTS = 'tools/shims/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
@@ -761,6 +762,8 @@ export class Ci {
     )
       .withExec(['python3', '-c', discoveryProbe(HOOK_TESTS, 'hook')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', HOOK_TESTS])
+      .withExec(['python3', '-c', discoveryProbe(SHIM_TESTS, 'shim')])
+      .withExec(['python3', '-m', 'unittest', 'discover', '-s', SHIM_TESTS])
       .stdout()
   }
 

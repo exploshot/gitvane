@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Commit, Oid, Repository, Sort};
+use git2::{Commit, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -1048,61 +1048,17 @@ fn visible_graph_parents_batch(
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let command = git_rev_list_command(
-        repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            NO_COMMIT_HEADER_OPTION.to_owned(),
-            TOPO_ORDER_OPTION.to_owned(),
-        ],
-        &parents,
-        hidden_refs,
-        filter,
-    )?;
-    let mut matches = HashSet::new();
-    scan_walk_records(command, &mut || Ok(()), |oid, _, _| {
-        matches.insert(oid);
-        Ok(Scan::Continue)
-    })?;
-    let mut cache: HashMap<Oid, Option<Oid>> = HashMap::new();
+    let roots = parents
+        .iter()
+        .map(|parent| crate::validation::validated_oid(parent))
+        .collect::<Result<Vec<_>, _>>()?;
+    let selected = first_matching_graph_parents(repo, &parents, &roots, hidden_refs, filter)?;
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
         let mut visible = Vec::new();
         for parent in row {
             let root = crate::validation::validated_oid(parent)?;
-            let selected = if let Some(selected) = cache.get(&root) {
-                *selected
-            } else {
-                let mut path = Vec::new();
-                let mut current = root;
-                let selected = loop {
-                    if let Some(selected) = cache.get(&current) {
-                        break *selected;
-                    }
-                    if matches.contains(&current) {
-                        break Some(current);
-                    }
-                    let commit = repo
-                        .find_commit(current)
-                        .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                    path.push(current);
-                    match commit.parent_count() {
-                        0 => break None,
-                        1 => {
-                            current = commit
-                                .parent_id(0)
-                                .map_err(|error| git_err(PAGE_OPERATION, error))?;
-                        }
-                        _ => break first_matching_graph_parent(repo, root, &matches)?,
-                    }
-                };
-                for oid in path {
-                    cache.insert(oid, selected);
-                }
-                cache.insert(root, selected);
-                selected
-            };
-            if let Some(oid) = selected {
+            if let Some(oid) = selected.get(&root).copied().flatten() {
                 let sha = oid.to_string();
                 if !visible.contains(&sha) {
                     visible.push(sha);
@@ -1114,22 +1070,103 @@ fn visible_graph_parents_batch(
     Ok(result)
 }
 
-fn first_matching_graph_parent(
+fn first_matching_graph_parents(
     repo: &Repository,
-    root: Oid,
-    matches: &HashSet<Oid>,
-) -> Result<Option<Oid>, Error> {
-    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.push(root).map_err(|error| git_err(PAGE_OPERATION, error))?;
-    for oid in walk {
-        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
-        if matches.contains(&oid) {
-            return Ok(Some(oid));
+    parents: &[String],
+    roots: &[Oid],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<HashMap<Oid, Option<Oid>>, Error> {
+    let options = [
+        WALK_RECORD_FORMAT.to_owned(),
+        NO_COMMIT_HEADER_OPTION.to_owned(),
+        TOPO_ORDER_OPTION.to_owned(),
+    ];
+    let matching_command = git_rev_list_command(repo, &options, parents, hidden_refs, filter)?;
+    let ancestry_command =
+        git_rev_list_command(repo, &options, parents, hidden_refs, &LogFilter::default())?;
+    let mut matching = GitLogStream::spawn(matching_command)?;
+    let mut ancestry = match GitLogStream::spawn(ancestry_command) {
+        Ok(stream) => stream,
+        Err(error) => {
+            matching.stop()?;
+            return Err(error);
+        }
+    };
+    let selected = read_matching_graph_parents(&mut matching, &mut ancestry, roots);
+    match selected {
+        Ok((selected, matching_done, ancestry_done)) => {
+            let matching_result = if matching_done { matching.finish() } else { matching.stop() };
+            let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
+            matching_result?;
+            ancestry_result?;
+            Ok(selected)
+        }
+        Err(error) => {
+            let matching_result = matching.stop();
+            let ancestry_result = ancestry.stop();
+            matching_result?;
+            ancestry_result?;
+            Err(error)
         }
     }
-    Ok(None)
+}
+
+fn read_matching_graph_parents(
+    matching: &mut GitLogStream,
+    ancestry: &mut GitLogStream,
+    roots: &[Oid],
+) -> Result<(HashMap<Oid, Option<Oid>>, bool, bool), Error> {
+    let mut selected = roots.iter().copied().map(|root| (root, None)).collect::<HashMap<_, _>>();
+    let mut pending = roots.iter().copied().collect::<HashSet<_>>();
+    let mut carriers = HashMap::<Oid, HashSet<Oid>>::new();
+    for root in &pending {
+        carriers.entry(*root).or_default().insert(*root);
+    }
+    let mut matching_line = Vec::new();
+    let mut ancestry_line = Vec::new();
+    let mut next_match = if matching.read_line(&mut matching_line)? {
+        Some(parse_walk_record(&matching_line)?.0)
+    } else {
+        None
+    };
+    let mut ancestry_done = false;
+    while !pending.is_empty() && next_match.is_some() {
+        if !ancestry.read_line(&mut ancestry_line)? {
+            ancestry_done = true;
+            break;
+        }
+        let (oid, _, parents) = parse_walk_record(&ancestry_line)?;
+        let mut reached = match carriers.remove(&oid) {
+            Some(reached) => reached,
+            None => HashSet::new(),
+        };
+        if pending.contains(&oid) {
+            reached.insert(oid);
+        }
+        if next_match == Some(oid) {
+            for root in &reached {
+                if pending.remove(root) {
+                    selected.insert(*root, Some(oid));
+                }
+            }
+            next_match = if matching.read_line(&mut matching_line)? {
+                Some(parse_walk_record(&matching_line)?.0)
+            } else {
+                None
+            };
+        }
+        reached.retain(|root| pending.contains(root));
+        if !reached.is_empty() {
+            for parent in parents {
+                carriers.entry(parent).or_default().extend(&reached);
+            }
+        }
+    }
+    if ancestry_done && next_match.is_some() {
+        return Err(invalid("filtered graph parent is absent from ancestry"));
+    }
+    Ok((selected, next_match.is_none(), ancestry_done))
 }
 
 fn render_batched_log_bodies(

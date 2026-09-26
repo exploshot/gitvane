@@ -62,6 +62,9 @@ const BATCHED_GRAPH_PAGE_LIMIT: u32 = 256;
 const MAX_BATCHED_GRAPH_GIT_PROCESSES: usize = 24;
 const MAX_BATCHED_GRAPH_ANCESTRY_QUERIES: usize = 12;
 const FILTERED_PARENT_CHAIN_LENGTH: usize = 41;
+const BOUNDED_FILTERED_CHAIN_LENGTH: usize = 5_000;
+const BOUNDED_FILTERED_PAGE_LIMIT: u32 = 8;
+const MAX_BOUNDED_FILTERED_RECORDS: usize = BOUNDED_FILTERED_CHAIN_LENGTH / 3;
 
 struct Fixture {
     directory: TempDir,
@@ -3563,6 +3566,93 @@ fn filtered_graph_parent_matches_each_individual_git_walk() {
     )
     .unwrap();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn filtered_graph_parent_batch_has_no_per_parent_revwalk() {
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("fn first_matching_graph_parents(").nth(1).unwrap();
+    let batch = batch.split("fn render_batched_log_bodies(").next().unwrap();
+    assert!(!batch.contains(".revwalk()"));
+    assert!(!batch.contains("graph_descendant_of"));
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_graph_parent_scan_stops_near_page_boundary() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "bounded_filtered_graph_page_worker", "--nocapture"])
+        .env("GV_BOUNDED_FILTERED_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_filtered_graph_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_BOUNDED_FILTERED_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut commits = Vec::new();
+    for index in 0..BOUNDED_FILTERED_CHAIN_LENGTH {
+        let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+        let author = if index.is_multiple_of(2) { ALICE } else { BOB };
+        commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+    }
+    assert_eq!(commits.len(), BOUNDED_FILTERED_CHAIN_LENGTH);
+    let tip = *commits.last().unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[tip.to_string()],
+        &filter,
+        true,
+        None,
+        BOUNDED_FILTERED_PAGE_LIMIT,
+    );
+    assert_eq!(page.nodes.len(), BOUNDED_FILTERED_PAGE_LIMIT as usize);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("records");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  rev-list)\n    \"$GV_REAL_GIT\" \"$@\" | while IFS= read -r line; do\n      printf '%s\\n' \"$line\"\n      printf '1\\n' >> \"$GV_COUNT_FILE\"\n    done\n    exit $?\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let text =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    assert!(!text.is_empty());
+    let records = std::fs::read_to_string(&counts).unwrap();
+    let record_count = records.lines().count();
+    assert!(record_count > 0);
+    assert!(
+        record_count <= MAX_BOUNDED_FILTERED_RECORDS,
+        "read {record_count} graph parent records"
+    );
 }
 
 #[cfg(unix)]

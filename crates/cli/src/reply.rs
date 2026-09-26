@@ -303,8 +303,12 @@ impl Output {
         self
     }
 
-    pub fn inherit_exit_class(mut self, output: &Self) -> Self {
+    pub fn inherit_outcome(mut self, output: Self) -> Self {
         self.exit_class = output.exit_class;
+        self.exit_status = output.exit_status;
+        if let Some(failure) = output.failure {
+            self = self.with_partial_failure(failure);
+        }
         self
     }
 

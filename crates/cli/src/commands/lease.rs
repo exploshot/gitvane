@@ -8,7 +8,7 @@ use serde_json::Value;
 use shared_errors::Error;
 use std::ffi::OsString;
 use std::future::Future;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -33,6 +33,7 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
+pub const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 #[cfg(unix)]
 const SIGNAL_EXIT_BASE: i32 = 128;
 
@@ -65,6 +66,8 @@ struct LeaseRecord {
     command_reply: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     child: Option<ChildRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_failure: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +76,8 @@ struct ChildRecord {
     exit_code: u8,
     stdout: String,
     stderr: String,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,8 +114,12 @@ async fn break_lease(target: &Target, lease_id: &str) -> Result<Output, Failure>
     let local = target.local()?;
     let admission = local.admission()?;
     let view = break_repository_lease(local.scope(), admission, lease_id)?;
-    let result =
-        LeaseResult::Lease(LeaseRecord { lease: view.clone(), command_reply: None, child: None });
+    let result = LeaseResult::Lease(LeaseRecord {
+        lease: view.clone(),
+        command_reply: None,
+        child: None,
+        release_failure: None,
+    });
     Output::new(BREAK_COMMAND, &result, views::leases(std::slice::from_ref(&view)))
 }
 
@@ -130,6 +139,7 @@ async fn take(
             lease: view.clone(),
             command_reply: None,
             child: None,
+            release_failure: None,
         });
         let output =
             Output::new(TAKE_COMMAND, &result, views::leases(std::slice::from_ref(&view)))?;
@@ -144,18 +154,36 @@ async fn take(
         Ok(handoff) => run_child(command, &handoff, global.json),
         Err(error) => Err(error),
     };
-    let child = Failure::settle(outcome.map_err(Failure::from), hold.release())?;
+    let release = hold.release();
+    let child = outcome.map_err(Failure::from)?;
     let exit_code = child.exit_code;
-    let mut output = released(view, None, Some(child))?;
-    if exit_code != EXIT_SUCCESS {
-        output = output.with_partial_failure(
-            Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: format!("{CHILD_FAILED} with exit status {exit_code}"),
-            }
-            .into(),
-        );
+    let release_failure = match &release {
+        Ok(()) => None,
+        Err(error) => Some(serde_json::json!({
+            "status": "failure",
+            "code": error.code(),
+            "class": error.class().as_str(),
+            "message": error.to_string()
+        })),
+    };
+    let mut output = lease_output(view, None, Some(child), release_failure, release.is_ok())?;
+    let child_failure = (exit_code != EXIT_SUCCESS).then(|| {
+        Failure::from(Error::Repo {
+            operation: CHILD_OPERATION,
+            path: None,
+            detail: format!("{CHILD_FAILED} with exit status {exit_code}"),
+        })
+    });
+    let failure = match (child_failure, release) {
+        (Some(primary), Err(cleanup)) => {
+            Some(Failure::Settlement { primary: Box::new(primary), cleanup })
+        }
+        (Some(primary), Ok(())) => Some(primary),
+        (None, Err(cleanup)) => Some(cleanup.into()),
+        (None, Ok(())) => None,
+    };
+    if let Some(failure) = failure {
+        output = output.with_partial_failure(failure);
     }
     Ok(output.with_exit_status(exit_code))
 }
@@ -180,7 +208,7 @@ where
     };
     let output = Failure::settle(outcome, hold.release())?;
     let reply = to_value(&Reply::from_output(&output))?;
-    Ok(released(view, Some(reply), None)?.inherit_exit_class(&output))
+    Ok(released(view, Some(reply), None)?.inherit_outcome(output))
 }
 
 fn released(
@@ -188,11 +216,25 @@ fn released(
     command_reply: Option<Value>,
     child: Option<ChildRecord>,
 ) -> Result<Output, Failure> {
-    let lease = RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view };
+    lease_output(view, command_reply, child, None, true)
+}
+
+fn lease_output(
+    view: RepositoryLeaseView,
+    command_reply: Option<Value>,
+    child: Option<ChildRecord>,
+    release_failure: Option<Value>,
+    release_succeeded: bool,
+) -> Result<Output, Failure> {
+    let lease = if release_succeeded {
+        RepositoryLeaseView { state: RepositoryLeaseState::Released, ..view }
+    } else {
+        view
+    };
     let text = views::leases(std::slice::from_ref(&lease));
     Output::new(
         RELEASE_COMMAND,
-        &LeaseResult::Lease(LeaseRecord { lease, command_reply, child }),
+        &LeaseResult::Lease(LeaseRecord { lease, command_reply, child, release_failure }),
         text,
     )
 }
@@ -212,15 +254,39 @@ fn run_child(
         .env(HANDOFF_FENCE_ENV, handoff.fence().to_string())
         .env(HANDOFF_COMMON_ENV, handoff.common());
     if json {
-        let output = child.stdin(Stdio::inherit()).output().map_err(|error| Error::Repo {
+        let mut process = child
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            })?;
+        let stdout = process.stdout.take().ok_or_else(|| Error::Repo {
             operation: CHILD_OPERATION,
             path: None,
-            detail: error.to_string(),
+            detail: "child stdout pipe is missing".to_owned(),
         })?;
+        let stderr = process.stderr.take().ok_or_else(|| Error::Repo {
+            operation: CHILD_OPERATION,
+            path: None,
+            detail: "child stderr pipe is missing".to_owned(),
+        })?;
+        let stdout_reader = std::thread::spawn(move || read_child_output(stdout));
+        let stderr_reader = std::thread::spawn(move || read_child_output(stderr));
+        let status = process.wait().map_err(child_io_error)?;
+        let (stdout, stdout_truncated) =
+            stdout_reader.join().map_err(|_| child_thread_error())?.map_err(child_io_error)?;
+        let (stderr, stderr_truncated) =
+            stderr_reader.join().map_err(|_| child_thread_error())?.map_err(child_io_error)?;
         Ok(ChildRecord {
-            exit_code: child_exit_code(output.status)?,
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            exit_code: child_exit_code(status)?,
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            stdout_truncated,
+            stderr_truncated,
         })
     } else {
         let status = child.status().map_err(|error| Error::Repo {
@@ -232,7 +298,30 @@ fn run_child(
             exit_code: child_exit_code(status)?,
             stdout: String::new(),
             stderr: String::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
         })
+    }
+}
+
+fn read_child_output(mut pipe: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::new();
+    pipe.by_ref().take((MAX_CHILD_OUTPUT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > MAX_CHILD_OUTPUT_BYTES;
+    bytes.truncate(MAX_CHILD_OUTPUT_BYTES);
+    std::io::copy(&mut pipe, &mut std::io::sink())?;
+    Ok((bytes, truncated))
+}
+
+fn child_io_error(error: std::io::Error) -> Error {
+    Error::Repo { operation: CHILD_OPERATION, path: None, detail: error.to_string() }
+}
+
+fn child_thread_error() -> Error {
+    Error::Repo {
+        operation: CHILD_OPERATION,
+        path: None,
+        detail: "child output reader stopped unexpectedly".to_owned(),
     }
 }
 

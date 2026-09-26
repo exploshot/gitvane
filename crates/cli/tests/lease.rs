@@ -5,7 +5,10 @@ use common::{
 };
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 
 const OWNER: &str = "marc";
 const TASK: &str = "ngg-507";
@@ -165,6 +168,79 @@ fn child_failure_has_one_json_reply_and_its_exit_status() {
     assert_eq!(replies[0]["result"]["data"]["state"], "released");
     assert_eq!(replies[0]["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
     assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child output");
+}
+
+#[test]
+fn child_record_and_exit_survive_release_failure() {
+    const CHILD_EXIT: i32 = 23;
+    let fixture = common::repository();
+    let marker = fixture.temp.path().join("child-ready");
+    let proceed = fixture.temp.path().join("child-proceed");
+    let script = "printf ready > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.01; done; printf child-output; exit 23";
+    let process = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--repo",
+            fixture.path.to_str().unwrap(),
+            "--json",
+            "lease",
+            "take",
+            "--owner",
+            OWNER,
+            "--task",
+            TASK,
+            "--",
+            "sh",
+            "-c",
+            script,
+            "sh",
+            marker.to_str().unwrap(),
+            proceed.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "child did not start");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let lease_id = listed["result"]["data"][0]["leaseId"].as_str().unwrap();
+    let (break_exit, broken) = json_in(&fixture.path, ["lease", "break", lease_id]);
+    assert_eq!(break_exit, 0, "{broken}");
+    std::fs::write(&proceed, "go").unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(CHILD_EXIT), "{output:?}");
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let reply = &replies[0];
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
+    assert_eq!(reply["result"]["data"]["child"]["stdout"], "child-output");
+    assert_eq!(reply["result"]["data"]["releaseFailure"]["status"], "failure");
+}
+
+#[test]
+fn json_child_output_is_bounded_and_reports_truncation() {
+    let fixture = common::repository();
+    let output_bytes = MAX_CHILD_OUTPUT_BYTES + 1;
+    let script =
+        "head -c \"$1\" /dev/zero | tr '\\000' x; head -c \"$1\" /dev/zero | tr '\\000' y >&2";
+    let count = output_bytes.to_string();
+    let (exit, replies) = child_take(&fixture.path, &["sh", "-c", script, "sh", &count]);
+    assert_eq!(exit, 0, "{replies:?}");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let child = &replies[0]["result"]["data"]["child"];
+    assert_eq!(child["stdout"].as_str().unwrap().len(), MAX_CHILD_OUTPUT_BYTES);
+    assert_eq!(child["stderr"].as_str().unwrap().len(), MAX_CHILD_OUTPUT_BYTES);
+    assert_eq!(child["stdoutTruncated"], true);
+    assert_eq!(child["stderrTruncated"], true);
 }
 
 #[test]

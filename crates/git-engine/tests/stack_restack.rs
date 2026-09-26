@@ -8081,19 +8081,22 @@ fn continued_pause_records_an_incomplete_inspection_when_file_budget_is_exceeded
         UPSTREAM,
         None,
     );
-    let repo = scenario.repo();
-    let parent = repo.find_commit(scenario.trunk).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
-    for index in 0..EXTRA_JSON_FILES {
-        let path = format!("extra-{index:02}.json");
-        let blob = repo.blob(b"{\"value\": 1}\n").unwrap();
-        builder.insert(&path, blob, FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    let trunk =
-        repo.commit(None, &signature, &signature, TRUNK_MESSAGE, &tree, &[&parent]).unwrap();
-    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    let trunk = {
+        let repo = scenario.repo();
+        let parent = repo.find_commit(scenario.trunk).unwrap();
+        let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+        for index in 0..EXTRA_JSON_FILES {
+            let path = format!("extra-{index:02}.json");
+            let blob = repo.blob(b"{\"value\": 1}\n").unwrap();
+            builder.insert(&path, blob, FILE_MODE).unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let signature = test_signature();
+        let trunk =
+            repo.commit(None, &signature, &signature, TRUNK_MESSAGE, &tree, &[&parent]).unwrap();
+        repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+        trunk
+    };
     scenario.trunk = trunk;
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);

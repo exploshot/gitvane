@@ -167,7 +167,7 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
     let cli = Cli::try_parse_from(arguments).unwrap();
     let output = commands::run(cli.command, &cli.global).await.unwrap();
-    serde_json::from_str(&Reply::success(&output).to_json().unwrap()).unwrap()
+    serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
 }
 #[tokio::test]
 async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_agent() {

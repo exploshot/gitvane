@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'gitvane-wdio-'))
+const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'gitvane-wdio-')))
 const fixture = join(fixtureRoot, 'repo')
 const remote = join(fixtureRoot, 'remote.git')
 const peer = join(fixtureRoot, 'peer')

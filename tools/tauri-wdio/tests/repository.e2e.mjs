@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
@@ -63,6 +63,12 @@ async function confirmNativeClone() {
 }
 
 describe('real binary repository workflow', () => {
+  it('passes canonical fixture paths to the app', async () => {
+    assert.equal(repo, await realpath(repo))
+    assert.equal(remote, await realpath(remote))
+    assert.equal(peer, await realpath(peer))
+  })
+
   it('opens a repository, stages one hunk, and commits through real IPC', async () => {
     const commits = Number((await git('rev-list', '--count', 'HEAD')).trim())
     assert.ok(commits >= MIN_INITIAL_COMMITS, 'fixture repository must contain a commit')
@@ -198,7 +204,9 @@ describe('real binary repository workflow', () => {
     const confirmation = await browser.$('[role="alertdialog"]')
     await confirmation.waitForDisplayed()
     assert.ok((await confirmation.getText()).includes(path))
-    await confirmation.$('button:last-child').click()
+    const confirmRemove = await confirmation.$('.gc-modal-body button:last-child')
+    assert.equal(await confirmRemove.getText(), 'Confirm')
+    await confirmRemove.click()
     await browser.waitUntil(async () => !(await git('worktree', 'list', '--porcelain')).includes(`worktree ${path}`))
     assert.equal((await git('branch', '--list', WORKTREE_BRANCH)).trim(), WORKTREE_BRANCH)
     assert.equal(await oid(repo), head)

@@ -41,7 +41,7 @@ pub enum WorktreeCommand {
         branch: Option<String>,
         #[arg(help = "Create and check out a new branch", short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
-        #[arg(help = "Revision where the new branch starts", value_parser = crate::parse_text)]
+        #[arg(help = "Check out revision without -b, or start a new branch with -b", value_parser = crate::parse_text)]
         start: Option<String>,
         #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
         name: Option<String>,

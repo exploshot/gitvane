@@ -60,3 +60,17 @@ fn every_help_entry_has_a_description() {
     assert!(population >= MINIMUM_HELP_ENTRIES, "only {population} help entries were found");
     assert!(missing.is_empty(), "help entries without descriptions:\n{}", missing.join("\n"));
 }
+
+#[test]
+fn worktree_add_start_help_describes_both_branch_modes() {
+    let arguments = ["worktree", "add", "--help"];
+    let output = gv(&arguments);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let help = String::from_utf8(output.stdout).unwrap();
+    let start_entries: Vec<_> =
+        help.lines().filter(|line| line.trim_start().starts_with("<START>")).collect();
+    assert_eq!(start_entries.len(), 1, "expected one <START> entry in:\n{help}");
+    let description = start_entries[0].trim_start();
+    assert!(description.contains("without -b"), "{description}");
+    assert!(description.contains("with -b"), "{description}");
+}

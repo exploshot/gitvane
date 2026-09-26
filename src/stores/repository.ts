@@ -545,7 +545,8 @@ export const useRepositoryStore = defineStore('repository', {
         const reloaded = this.resolveTab(scope)
         if (reloaded === null || repoPath !== reloaded.state.repoPath
           || reloaded.handles.loadGeneration !== reloadGeneration) return false
-        if (reloaded.state.loadState !== 'ready') {
+        if (reloaded.state.loadState !== 'ready' || reloaded.state.graphLoadError !== null
+          || reloaded.state.branchLoadError !== null) {
           reloaded.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
           return false
         }
@@ -1607,7 +1608,7 @@ export const useRepositoryStore = defineStore('repository', {
       void this.loadRemoteEntries(scope)
       await Promise.all([graphPromise, branchesPromise, statusPromise])
       const live = current()
-      if (live === null || live.state.loadState !== 'ready') return
+      if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
       useRecentRepositories().recordRepository(repoPath)
     },
   },

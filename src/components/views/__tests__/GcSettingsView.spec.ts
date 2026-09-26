@@ -180,7 +180,7 @@ describe('GcSettingsView', () => {
   it('keeps keyboard and engine details free of implementation and tracker copy', async () => {
     const { wrapper } = await panel(true)
     await wrapper.get('[data-settings-section="keyboard"]').trigger('click')
-    expect(wrapper.get('.gc-settings-detail').text()).toContain('Coming soon')
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_COPY.keyboardHint)
     expect(wrapper.text()).not.toMatch(/NGG-\d+|not implemented/i)
     await wrapper.get('[data-settings-section="engine"]').trigger('click')
     await flushPromises()

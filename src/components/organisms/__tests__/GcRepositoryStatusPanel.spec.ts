@@ -246,7 +246,8 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(wrapper.get('[role="alert"]').text()).toContain('Connection lost')
-    expect(wrapper.get('[role="alert"]').text()).toContain('ipc')
+    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)
+    expect(wrapper.get('[role="alert"]').text()).not.toContain('ipc')
   })
 
   it('rejects malformed entries without silently displaying a clean repository', async () => {

@@ -57,6 +57,10 @@ const MAX_ENCODED_ROOT_WALK_STEPS: usize =
     2 * ENCODED_ROOTED_FRONTIER_TIPS - ROOT_WALK_CHECKPOINT_INTERVAL / 8;
 const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
 const RESPONSE_BOUND_FIRST_MESSAGE_BYTES: usize = 32 * 1024;
+const BATCHED_GRAPH_CHAIN_LENGTH: usize = 600;
+const BATCHED_GRAPH_PAGE_LIMIT: u32 = 256;
+const MAX_BATCHED_GRAPH_GIT_PROCESSES: usize = 24;
+const MAX_BATCHED_GRAPH_ANCESTRY_QUERIES: usize = 12;
 
 struct Fixture {
     directory: TempDir,
@@ -3354,6 +3358,97 @@ fn dated_page_reads_no_more_than_the_page_and_frontier() {
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_graph_page_batches_git_processes() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "counted_filtered_graph_page_worker", "--nocapture"])
+        .env("GV_GRAPH_COUNT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn counted_filtered_graph_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_GRAPH_COUNT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut commits = Vec::new();
+    for index in 0..BATCHED_GRAPH_CHAIN_LENGTH {
+        let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+        let author = if index.is_multiple_of(2) { ALICE } else { BOB };
+        commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+    }
+    assert_eq!(commits.len(), BATCHED_GRAPH_CHAIN_LENGTH);
+    let tip = *commits.last().unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("processes");
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" log \"*) echo log >> \"$GV_GRAPH_COUNT_FILE\" ;;\n  *\" rev-list \"*) echo rev-list >> \"$GV_GRAPH_COUNT_FILE\" ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: BATCHED_GRAPH_PAGE_LIMIT,
+            },
+            &positive,
+            &filter,
+            true,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), BATCHED_GRAPH_PAGE_LIMIT as usize);
+    let text =
+        git_engine::render_graph_page(fixture.path(), None, &page, false, &[], &filter).unwrap();
+    assert!(!text.is_empty());
+    let counts = std::fs::read_to_string(&counts).unwrap();
+    let process_count = counts.lines().count();
+    let ancestry_queries = counts.lines().filter(|line| *line == "rev-list").count();
+    assert!(process_count > 0);
+    assert!(ancestry_queries > 0);
+    assert!(
+        process_count <= MAX_BATCHED_GRAPH_GIT_PROCESSES,
+        "started {process_count} git processes"
+    );
+    assert!(
+        ancestry_queries <= MAX_BATCHED_GRAPH_ANCESTRY_QUERIES,
+        "started {ancestry_queries} ancestry queries"
     );
 }
 

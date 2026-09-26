@@ -88,6 +88,7 @@ const PHASE_OVERLAP: &str = "topological walk crosses an excluded history";
 const WALK_INCOMPLETE: &str = "log walk ended before the page boundary";
 const MISSING_WALK_STATE: &str = "log cursor carries no walk state";
 const LINE_TERMINATOR: u8 = b'\n';
+const RECORD_TERMINATOR: u8 = 0;
 const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -822,19 +823,13 @@ pub fn render_graph_page(
     } else {
         None
     };
-    for (index, node) in page.nodes.iter().enumerate() {
-        let parents = visible_graph_parents(&repo, &node.parents, hidden_refs, filter)?;
-        let command = git_log_command(
-            &repo,
-            &["--no-decorate".to_owned(), NO_WALK_OPTION.to_owned()]
-                .into_iter()
-                .chain(oneline.then(|| "--oneline".to_owned()))
-                .collect::<Vec<_>>(),
-            std::slice::from_ref(&node.sha),
-            &[],
-            &LogFilter::default(),
-        )?;
-        let body = render_log_slice(command, std::slice::from_ref(&node.sha), 0, false, oneline)?;
+    let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
+    let visible_parents = visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter)?;
+    let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
+    let bodies = render_batched_log_bodies(&repo, &commits, oneline)?;
+    for (index, ((node, parents), body)) in
+        page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
+    {
         let step = advance_text_lanes(&mut lanes, &mut diagonal_lane, &node.sha, &parents);
         let mut commit_prefix = String::new();
         for column in 0..step.before_count {
@@ -903,7 +898,10 @@ pub fn render_graph_page(
             }
             if index + 1 < page.nodes.len() || page.has_more {
                 let following = if let Some(next) = page.nodes.get(index + 1) {
-                    visible_graph_parents(&repo, &next.parents, hidden_refs, filter)?.len()
+                    visible_parents
+                        .get(index + 1)
+                        .ok_or_else(|| invalid("graph page has no following parents"))?
+                        .len()
                 } else {
                     next_graph_parents
                         .ok_or_else(|| invalid("graph page has no following commit"))?
@@ -972,33 +970,166 @@ fn advance_text_lanes(
     TextLaneStep { lane, before_count, expansion, contraction, prior_diagonal_lane }
 }
 
-fn visible_graph_parents(
+fn visible_graph_parents_batch(
     repo: &Repository,
-    parents: &[String],
+    parent_rows: &[Vec<String>],
     hidden_refs: &[String],
     filter: &LogFilter,
-) -> Result<Vec<String>, Error> {
+) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
-        return Ok(parents.to_vec());
+        return Ok(parent_rows.to_vec());
     }
-    let mut visible = Vec::new();
-    for parent in parents {
-        let selected = log_commit_order_window(
-            repo,
-            std::slice::from_ref(parent),
-            hidden_refs,
-            filter,
-            true,
-            1,
-        )?;
-        if let Some(oid) = selected.first() {
-            let sha = oid.to_string();
-            if !visible.contains(&sha) {
-                visible.push(sha);
-            }
+    let parents = parent_rows.iter().flatten().cloned().collect::<Vec<_>>();
+    if parents.is_empty() {
+        return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
+    }
+    let command = git_rev_list_command(
+        repo,
+        &[
+            WALK_RECORD_FORMAT.to_owned(),
+            NO_COMMIT_HEADER_OPTION.to_owned(),
+            TOPO_ORDER_OPTION.to_owned(),
+        ],
+        &parents,
+        hidden_refs,
+        filter,
+    )?;
+    let mut ranks = HashMap::new();
+    scan_walk_records(command, &mut || Ok(()), |oid, _, _| {
+        let rank = ranks.len();
+        ranks.insert(oid, rank);
+        Ok(Scan::Continue)
+    })?;
+    let mut hidden = HashSet::new();
+    if !hidden_refs.is_empty() {
+        let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        for reference in hidden_refs {
+            walk.push(crate::validation::validated_oid(reference)?)
+                .map_err(|error| git_err(PAGE_OPERATION, error))?;
+        }
+        for oid in walk {
+            hidden.insert(oid.map_err(|error| git_err(PAGE_OPERATION, error))?);
         }
     }
-    Ok(visible)
+    let mut cache: HashMap<Oid, Option<(usize, Oid)>> = HashMap::new();
+    let mut result = Vec::with_capacity(parent_rows.len());
+    for row in parent_rows {
+        let mut visible = Vec::new();
+        for parent in row {
+            let root = crate::validation::validated_oid(parent)?;
+            let mut pending = vec![(root, false)];
+            while let Some((oid, expanded)) = pending.pop() {
+                if cache.contains_key(&oid) {
+                    continue;
+                }
+                if hidden.contains(&oid) {
+                    cache.insert(oid, None);
+                    continue;
+                }
+                let commit =
+                    repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                if expanded {
+                    let mut best = ranks.get(&oid).copied().map(|rank| (rank, oid));
+                    for ancestor in commit.parent_ids() {
+                        let candidate = cache
+                            .get(&ancestor)
+                            .ok_or_else(|| invalid("filtered parent walk lost an ancestor"))?;
+                        if let Some(candidate) = candidate {
+                            if best.is_none_or(|current| candidate.0 < current.0) {
+                                best = Some(*candidate);
+                            }
+                        }
+                    }
+                    cache.insert(oid, best);
+                } else {
+                    pending.push((oid, true));
+                    for ancestor in commit.parent_ids() {
+                        if !cache.contains_key(&ancestor) {
+                            pending.push((ancestor, false));
+                        }
+                    }
+                }
+            }
+            if let Some((_, oid)) =
+                cache.get(&root).ok_or_else(|| invalid("filtered parent walk lost its root"))?
+            {
+                let sha = oid.to_string();
+                if !visible.contains(&sha) {
+                    visible.push(sha);
+                }
+            }
+        }
+        result.push(visible);
+    }
+    Ok(result)
+}
+
+fn render_batched_log_bodies(
+    repo: &Repository,
+    commits: &[String],
+    oneline: bool,
+) -> Result<Vec<String>, Error> {
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut options = vec!["--no-decorate".to_owned(), NO_WALK_OPTION.to_owned(), "-z".to_owned()];
+    if oneline {
+        options.push("--oneline".to_owned());
+    }
+    let command = git_log_command(repo, &options, commits, &[], &LogFilter::default())?;
+    let mut stream = GitLogStream::spawn(command)?;
+    let bodies = read_batched_log_bodies(&mut stream, commits, oneline);
+    match bodies {
+        Ok(bodies) => {
+            stream.finish()?;
+            Ok(bodies)
+        }
+        Err(error) => {
+            stream.stop()?;
+            Err(error)
+        }
+    }
+}
+
+fn read_batched_log_bodies(
+    stream: &mut GitLogStream,
+    commits: &[String],
+    oneline: bool,
+) -> Result<Vec<String>, Error> {
+    let mut bodies = Vec::with_capacity(commits.len());
+    let mut bytes = 0;
+    for commit in commits {
+        let mut buffer = Vec::new();
+        let read = stream
+            .reader
+            .by_ref()
+            .take((MAX_RENDERED_LOG_BYTES + 1) as u64)
+            .read_until(RECORD_TERMINATOR, &mut buffer)
+            .map_err(git_log_failure)?;
+        if read == 0 || buffer.len() > MAX_RENDERED_LOG_BYTES {
+            return Err(invalid("log rendering omits a selected commit"));
+        }
+        if buffer.last() == Some(&RECORD_TERMINATOR) {
+            buffer.pop();
+        }
+        let mut body = String::from_utf8(buffer).map_err(git_log_failure)?;
+        let first =
+            body.lines().next().ok_or_else(|| invalid("log rendering has no commit line"))?;
+        let token = log_commit_token(first, false, oneline)
+            .ok_or_else(|| invalid("log rendering has no commit token"))?;
+        if !commit_token_matches(token, commit, oneline) {
+            return Err(invalid("log rendering diverges from the page commits"));
+        }
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        bytes += body.len();
+        if bytes > MAX_RENDERED_LOG_BYTES {
+            return Err(invalid("rendered log exceeds the remote response budget"));
+        }
+        bodies.push(body);
+    }
+    Ok(bodies)
 }
 
 fn push_graph_line(text: &mut String, prefix: &str, line: &str) -> Result<(), Error> {
@@ -2743,20 +2874,34 @@ impl GraphPageStore {
         nodes.truncate(end);
         let mut text_lanes = position.text_lanes.clone();
         let mut diagonal_lane = position.diagonal_lane;
-        if walk.graph {
-            for node in &nodes {
-                let parents =
-                    visible_graph_parents(walk.repo, &node.parents, walk.hidden, walk.filter)?;
+        let has_more = end > 0 && end < oids.len();
+        let next_graph_parents = if walk.graph {
+            let mut parent_rows = nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
+            if has_more {
+                let next_oid =
+                    oids.get(end).ok_or_else(|| invalid("log page has no next commit"))?;
+                let next_commit = walk
+                    .repo
+                    .find_commit(*next_oid)
+                    .map_err(|error| git_err(PAGE_OPERATION, error))?;
+                parent_rows.push(next_commit.parent_ids().map(|oid| oid.to_string()).collect());
+            }
+            let mut visible_parents =
+                visible_graph_parents_batch(walk.repo, &parent_rows, walk.hidden, walk.filter)?;
+            let next_graph_parents = if has_more {
+                Some(
+                    visible_parents
+                        .pop()
+                        .ok_or_else(|| invalid("log page has no following parents"))?
+                        .len(),
+                )
+            } else {
+                None
+            };
+            for (node, parents) in nodes.iter().zip(&visible_parents) {
                 advance_text_lanes(&mut text_lanes, &mut diagonal_lane, &node.sha, &parents);
             }
-        }
-        let has_more = end > 0 && end < oids.len();
-        let next_graph_parents = if walk.graph && has_more {
-            let next_oid = oids.get(end).ok_or_else(|| invalid("log page has no next commit"))?;
-            let next_commit =
-                walk.repo.find_commit(*next_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            let parents = next_commit.parent_ids().map(|oid| oid.to_string()).collect::<Vec<_>>();
-            Some(visible_graph_parents(walk.repo, &parents, walk.hidden, walk.filter)?.len())
+            next_graph_parents
         } else {
             None
         };

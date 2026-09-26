@@ -242,6 +242,31 @@ describe('pull request dashboard store', () => {
     expect(store.displayItems[0]?.number).toBe(2)
   })
 
+  it('drops an older page response after page zero reloads', async () => {
+    let resolveOldPage!: (value: PrPageResponse) => void
+    let resolveReload!: (value: PrPageResponse) => void
+    api.listCachedPullRequests
+      .mockResolvedValueOnce(page({ items: [pr({ number: 1 })], returned: 50 }))
+      .mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { resolveOldPage = resolve }))
+      .mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { resolveReload = resolve }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const loadingMore = store.loadMore()
+    const reloading = store.reload()
+    resolveReload(page({ items: [pr({ number: 2 })], returned: 1, providerAccountId: OTHER_ACCOUNT_ID }))
+    await reloading
+    resolveOldPage(page({ items: [pr({ number: 9 })], page: 1, returned: 1 }))
+    await loadingMore
+
+    expect(api.listCachedPullRequests).toHaveBeenCalledTimes(3)
+    expect(store.items.map(item => item.number)).toEqual([2])
+    expect(store.page).toBe(0)
+    expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID)
+    expect(store.loadState).toBe('ready')
+  })
+
   it('clamps roving selection across a populated list without underflow or overflow', async () => {
     const items = [pr({ number: 1 }), pr({ number: 2 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))

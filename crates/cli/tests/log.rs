@@ -22,6 +22,66 @@ const MIN_LANE_PAGES: usize = 3;
 const LANE_FEATURE: &str = "feature";
 const LANE_HIDDEN: &str = "^old";
 const LANE_UNTIL: &str = "--until=2028-01-05";
+const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
+const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
+
+#[cfg(unix)]
+#[test]
+fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = common::repository();
+    let hidden = fixture.head;
+    fixture.repo.reference("refs/heads/old", hidden, true, "old tip").unwrap();
+    let first = append_commit(&fixture.repo, &fixture.path, "two\n", "first visible");
+    let second = append_commit(&fixture.repo, &fixture.path, "three\n", "second visible");
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let git_path = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let wrapper = wrapper_dir.path().join("git");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nif [ \"$1\" = log ]; then\n  stdin=0\n  for arg in \"$@\"; do\n    [ \"$arg\" = --stdin ] && stdin=1\n    case \"$arg\" in ^*) exit 1;; esac\n  done\n  [ \"$stdin\" = 1 ] || exit 1\nfi\nexec \"$REAL_GIT\" \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", wrapper_dir.path().display(), std::env::var("PATH").unwrap());
+    let refs = std::iter::repeat_n("^old", NEAR_CAP_GRAPH_HIDDEN_REFS).collect::<Vec<_>>();
+    assert_eq!(refs.len(), NEAR_CAP_GRAPH_HIDDEN_REFS);
+    let mut cursor = None;
+    for expected in [second, first] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["log", "--graph", "--oneline", "--limit", "1", "HEAD"])
+            .args(&refs)
+            .env("PATH", &path)
+            .env("REAL_GIT", &git_path);
+        if let Some(value) = cursor.as_deref() {
+            command.args(["--cursor", value]);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_success(&reply, "log", "graphPage");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["sha"], expected.to_string());
+        cursor = page["nextCursor"].as_object().map(|value| {
+            format!(
+                "{}:{}",
+                value["snapshotId"].as_str().unwrap(),
+                value["position"].as_str().unwrap()
+            )
+        });
+    }
+    assert!(cursor.is_none());
+}
 
 #[test]
 fn log_does_not_clone_the_branch_collection_for_decorations() {

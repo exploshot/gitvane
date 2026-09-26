@@ -29,6 +29,8 @@ const MIN_DEEP_PAGES: usize = 3;
 const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
 const MULTI_NODE_RESPONSE_BYTES: usize = 2 * GRAPH_RESPONSE_ENVELOPE_BYTES;
+const NEAR_CAP_HIDDEN_REFS: usize = GRAPH_SEED_TIP_BUDGET - 1;
+const HIDDEN_REF_COMPONENT_BYTES: usize = 210;
 
 struct Fixture {
     directory: TempDir,
@@ -98,6 +100,43 @@ fn collect_pages(
             .unwrap();
     }
     nodes
+}
+
+#[test]
+fn log_graph_order_parses_rev_list_oid_lines() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(2);
+    let positive = vec![commits[1].to_string()];
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        limits.clone(),
+        1,
+        None,
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), commits.len());
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let first = store.insert(session, 1).unwrap();
+    assert_eq!(page_shas(&first), vec![commits[1].to_string()]);
+    let second = store
+        .log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            &positive,
+            &LogFilter::default(),
+            true,
+        )
+        .unwrap();
+    assert_eq!(page_shas(&second), vec![commits[0].to_string()]);
+    assert!(!second.has_more);
 }
 
 #[test]
@@ -1319,6 +1358,43 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
     assert_eq!(page_shas(&second), expected[1..2]);
+}
+
+#[test]
+fn streamed_topo_cursor_with_near_cap_negative_refs_matches_stock_git() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let middle = fixture.commit(2, &[root], "middle");
+    let tip = fixture.commit(3, &[middle], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let component = "h".repeat(HIDDEN_REF_COMPONENT_BYTES);
+    let hidden_ref = format!("refs/heads/{component}/{component}");
+    fixture.tip(&hidden_ref, root);
+    let case = LogCase {
+        positive: vec![tip.to_string()],
+        hidden: vec![hidden_ref.clone(); NEAR_CAP_HIDDEN_REFS],
+        filter: LogFilter::default(),
+        commits: 2,
+    };
+    assert_eq!(case.hidden.len(), NEAR_CAP_HIDDEN_REFS);
+    assert!(case.hidden.iter().map(String::len).sum::<usize>() > 4 * CURSOR_INPUT_BOUND);
+    let stock = LogCase {
+        positive: case.positive.clone(),
+        hidden: vec![hidden_ref],
+        filter: case.filter.clone(),
+        commits: case.commits,
+    };
+    let expected = git_log_output(&fixture, &["--format=%H", "--topo-order"], &stock)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(expected, vec![tip.to_string(), middle.to_string()]);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(page_shas(&first), expected[..1]);
+    let second = case_page(&store, &fixture, &case, true, first.next_cursor, 1).unwrap();
+    assert_eq!(page_shas(&second), expected[1..]);
+    assert!(!second.has_more);
 }
 
 #[test]

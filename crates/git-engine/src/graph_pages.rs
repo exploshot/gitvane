@@ -500,6 +500,39 @@ fn log_commit_order_window(
     log_commit_order_window_at(repo, positive_refs, hidden_refs, filter, graph, 0, count)
 }
 
+fn checked_topological_window<F>(
+    repo: &Repository,
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+    count: usize,
+    checkpoint: &mut F,
+) -> Result<Vec<Oid>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    if positive_refs.is_empty() && !hidden_refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let command = git_log_command(
+        repo,
+        &[
+            WALK_RECORD_FORMAT.to_owned(),
+            format!("--max-count={count}"),
+            TOPO_ORDER_OPTION.to_owned(),
+        ],
+        positive_refs,
+        hidden_refs,
+        filter,
+    )?;
+    let mut oids = Vec::new();
+    scan_walk_records(command, checkpoint, |oid, _, _| {
+        oids.push(oid);
+        Ok(Scan::Continue)
+    })?;
+    Ok(oids)
+}
+
 fn log_commit_order_window_at(
     repo: &Repository,
     positive_refs: &[String],
@@ -961,12 +994,8 @@ where
     V: FnMut(Oid, i64, Vec<Oid>) -> Result<Scan, Error>,
 {
     let mut buffer = Vec::new();
-    let mut records = 0usize;
     while stream.read_line(&mut buffer)? {
-        if records.is_multiple_of(CHECKPOINT_INTERVAL) {
-            checkpoint()?;
-        }
-        records += 1;
+        checkpoint()?;
         let (oid, time, parents) = parse_walk_record(&buffer)?;
         if let Scan::Stop = visit(oid, time, parents)? {
             return Ok(Scan::Stop);
@@ -1316,6 +1345,7 @@ struct DesktopGraphSession {
     positions: HashMap<usize, StreamedLogPosition>,
     position_order: VecDeque<usize>,
     position_bytes: usize,
+    reference_bytes: usize,
 }
 
 pub struct GraphPageStore {
@@ -1348,6 +1378,116 @@ impl GraphPageStore {
 
     pub fn is_portable(&self) -> bool {
         self.portable
+    }
+
+    pub fn detached_desktop_graph_store(&self, request: &GraphPageRequest) -> Result<Self, Error> {
+        let mut worker = Self::new(self.limits.clone())?;
+        if let Some(cursor) = &request.cursor {
+            let session = self.desktop_sessions.get(&cursor.snapshot_id).ok_or_else(|| {
+                rejected(cursor, "graph snapshot expired or unknown; reload history")
+            })?;
+            let (index, _) = cursor
+                .position
+                .split_once(CURSOR_SEPARATOR)
+                .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
+            let index = usize::from_str_radix(index, 16)
+                .map_err(|_| rejected(cursor, "malformed graph position"))?;
+            let position = session
+                .positions
+                .get(&index)
+                .ok_or_else(|| rejected(cursor, "graph position expired or unknown"))?
+                .clone();
+            let position_bytes = encoded_size(&position)?;
+            worker.desktop_sessions.insert(
+                cursor.snapshot_id.clone(),
+                DesktopGraphSession {
+                    snapshot: session.snapshot.clone(),
+                    filter: session.filter.clone(),
+                    pinned_sha: session.pinned_sha.clone(),
+                    inserted: session.inserted,
+                    key: session.key,
+                    positions: HashMap::from([(index, position)]),
+                    position_order: VecDeque::from([index]),
+                    position_bytes,
+                    reference_bytes: session.reference_bytes,
+                },
+            );
+        }
+        Ok(worker)
+    }
+
+    pub fn publish_desktop_graph_page(
+        &mut self,
+        mut worker: Self,
+        request: &GraphPageRequest,
+        page: &GraphPage,
+    ) -> Result<(), Error> {
+        let worker_session = worker
+            .desktop_sessions
+            .remove(&page.snapshot_id)
+            .ok_or_else(|| invalid("graph session disappeared"))?;
+        if let Some(session) = self.desktop_sessions.get_mut(&page.snapshot_id) {
+            if let Some(cursor) = &page.next_cursor {
+                let (index, _) = cursor
+                    .position
+                    .split_once(CURSOR_SEPARATOR)
+                    .ok_or_else(|| invalid("malformed graph position"))?;
+                let index = usize::from_str_radix(index, 16)
+                    .map_err(|_| invalid("malformed graph position"))?;
+                let position = worker_session
+                    .positions
+                    .get(&index)
+                    .ok_or_else(|| invalid("graph position disappeared"))?
+                    .clone();
+                Self::store_desktop_position(&self.limits, session, index, position)?;
+            }
+        } else {
+            if let Some(cursor) = &request.cursor {
+                return Err(rejected(cursor, "graph snapshot expired or unknown; reload history"));
+            }
+            if self.desktop_sessions.len() >= self.limits.max_sessions {
+                let oldest = self
+                    .desktop_sessions
+                    .iter()
+                    .min_by_key(|(_, session)| session.inserted)
+                    .map(|(key, _)| key.clone())
+                    .ok_or_else(|| invalid("graph store cannot fit session"))?;
+                self.desktop_sessions.remove(&oldest);
+            }
+            self.desktop_sessions.insert(page.snapshot_id.clone(), worker_session);
+        }
+        Ok(())
+    }
+
+    fn store_desktop_position(
+        limits: &GraphPageLimits,
+        session: &mut DesktopGraphSession,
+        index: usize,
+        position: StreamedLogPosition,
+    ) -> Result<(), Error> {
+        if session.positions.contains_key(&index) {
+            return Ok(());
+        }
+        let bytes = encoded_size(&position)?;
+        let budget = limits.max_session_bytes.min(limits.max_store_bytes / limits.max_sessions);
+        if session.reference_bytes > budget || bytes > budget - session.reference_bytes {
+            return Err(invalid("graph cursor exceeds the session byte budget"));
+        }
+        while session.position_bytes > budget - session.reference_bytes - bytes {
+            let oldest = session
+                .position_order
+                .pop_front()
+                .ok_or_else(|| invalid("graph cursor budget is inconsistent"))?;
+            let expired = session
+                .positions
+                .remove(&oldest)
+                .ok_or_else(|| invalid("graph cursor index is inconsistent"))?;
+            session.position_bytes -= encoded_size(&expired)?;
+        }
+        session.positions.insert(index, position);
+        session.position_order.push_back(index);
+        session.position_bytes += bytes;
+        Ok(())
     }
 
     pub fn desktop_graph_page<F>(
@@ -1432,7 +1572,7 @@ impl GraphPageStore {
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
                 let pinned = Oid::from_str(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
-                let mut included = false;
+                let mut possibly_in_window = false;
                 match repo.find_commit(pinned) {
                     Ok(_) => {
                         for tip in snapshot.tips() {
@@ -1443,16 +1583,48 @@ impl GraphPageStore {
                                     .graph_descendant_of(tip_oid, pinned)
                                     .map_err(|error| git_err(PAGE_OPERATION, error))?
                             {
-                                included = true;
-                                break;
+                                let (ahead, _) = repo
+                                    .graph_ahead_behind(tip_oid, pinned)
+                                    .map_err(|error| git_err(PAGE_OPERATION, error))?;
+                                if ahead < self.limits.max_nodes {
+                                    possibly_in_window = true;
+                                    break;
+                                }
                             }
                         }
                     }
                     Err(error) if error.code() == git2::ErrorCode::NotFound => {}
                     Err(error) => return Err(git_err(PAGE_OPERATION, error)),
                 }
-                if included {
-                    lanes.push(Some(pinned_sha.to_owned()));
+                if possibly_in_window {
+                    let starts = snapshot
+                        .tips()
+                        .iter()
+                        .map(|tip| tip.target_oid().to_owned())
+                        .collect::<Vec<_>>();
+                    let command = git_log_command(
+                        &repo,
+                        &[
+                            WALK_RECORD_FORMAT.to_owned(),
+                            format!("--max-count={}", self.limits.max_nodes),
+                            TOPO_ORDER_OPTION.to_owned(),
+                        ],
+                        &starts,
+                        &[],
+                        &LogFilter::default(),
+                    )?;
+                    let mut included = false;
+                    scan_walk_records(command, &mut checkpoint, |oid, _, _| {
+                        if oid == pinned {
+                            included = true;
+                            Ok(Scan::Stop)
+                        } else {
+                            Ok(Scan::Continue)
+                        }
+                    })?;
+                    if included {
+                        lanes.push(Some(pinned_sha.to_owned()));
+                    }
                 }
             }
             let session = DesktopGraphSession {
@@ -1464,6 +1636,7 @@ impl GraphPageStore {
                 positions: HashMap::new(),
                 position_order: VecDeque::new(),
                 position_bytes: 0,
+                reference_bytes,
             };
             let position = StreamedLogPosition { index: 0, lanes, walk: None };
             if self.desktop_sessions.len() >= self.limits.max_sessions {
@@ -1548,34 +1721,11 @@ impl GraphPageStore {
             return Err(invalid("graph response exceeds its byte budget"));
         }
         if let Some(next_position) = next_position {
-            let bytes = encoded_size(&next_position)?;
-            let budget = self
-                .limits
-                .max_session_bytes
-                .min(self.limits.max_store_bytes / self.limits.max_sessions);
-            if bytes > budget {
-                return Err(invalid("graph cursor exceeds the session byte budget"));
-            }
             let session = self
                 .desktop_sessions
                 .get_mut(&page.snapshot_id)
                 .ok_or_else(|| invalid("graph session disappeared"))?;
-            if !session.positions.contains_key(&next_index) {
-                while session.position_bytes + bytes > budget {
-                    let oldest = session
-                        .position_order
-                        .pop_front()
-                        .ok_or_else(|| invalid("graph cursor budget is inconsistent"))?;
-                    let expired = session
-                        .positions
-                        .remove(&oldest)
-                        .ok_or_else(|| invalid("graph cursor index is inconsistent"))?;
-                    session.position_bytes -= encoded_size(&expired)?;
-                }
-                session.positions.insert(next_index, next_position);
-                session.position_order.push_back(next_index);
-                session.position_bytes += bytes;
-            }
+            Self::store_desktop_position(&self.limits, session, next_index, next_position)?;
         }
         Ok(page)
     }
@@ -1721,13 +1871,13 @@ impl GraphPageStore {
                 for phase in topo_phases(stack, *root) {
                     checkpoint()?;
                     let (tips, lower) = phase_bounds(walk.starts, stack, phase)?;
-                    let found = log_commit_order_window(
+                    let found = checked_topological_window(
                         walk.repo,
                         tips,
                         &phase_negatives(walk.hidden, lower),
                         walk.filter,
-                        true,
                         count - oids.len(),
+                        checkpoint,
                     )?;
                     phase_rows.extend(std::iter::repeat_n(touched.len(), found.len()));
                     oids.extend(found);

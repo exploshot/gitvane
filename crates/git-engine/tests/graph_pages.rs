@@ -30,7 +30,7 @@ const CURSOR_INPUT_BOUND: usize = 1024 * 1024;
 const MAX_TEST_SEEN: usize = 256;
 const INCREMENTAL_GRAPH_POPULATION: usize = 1_025;
 const INCREMENTAL_GRAPH_PAGE_LIMIT: u32 = 32;
-const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 12;
+const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 96;
 
 struct Fixture {
     directory: TempDir,
@@ -107,6 +107,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
     let fixture = Fixture::new();
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
+    assert!(commits.len() > MAX_FIRST_GRAPH_CHECKPOINTS);
     let mut store = GraphPageStore::new(GraphPageLimits::default()).unwrap();
     let mut checkpoints = 0;
     let mut page = store
@@ -126,6 +127,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
         .unwrap();
     assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
     assert!(page.has_more);
+    assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
     let new_tip =
         fixture.commit(INCREMENTAL_GRAPH_POPULATION as i64, commits.last().as_slice(), "new");
@@ -226,6 +228,83 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
         .unwrap();
     assert_eq!(second.nodes[0].sha, pinned.to_string());
     assert_eq!(second.layout[0].lane, 0);
+}
+
+#[test]
+fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_the_node_window() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(5);
+    assert_eq!(commits.len(), 5);
+    let limits = GraphPageLimits { max_nodes: 3, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut layouts = Vec::new();
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: Some(commits[0].to_string()),
+                    cursor,
+                    limit: 1,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        layouts.extend(page.layout);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(layouts.len(), 3);
+    assert!(layouts.iter().all(|row| row.lane == 0));
+}
+
+#[test]
+fn desktop_graph_cursor_budget_includes_retained_references() {
+    const REF_COUNT: usize = 20;
+    const REF_NAME_PADDING: usize = 100;
+    const PAGE_COUNT: usize = 6;
+    const SESSION_BYTES: usize = 5_000;
+    let fixture = Fixture::new();
+    let commits = fixture.chain(PAGE_COUNT + 2);
+    assert_eq!(commits.len(), PAGE_COUNT + 2);
+    let tip = *commits.last().unwrap();
+    for index in 0..REF_COUNT {
+        fixture.tip(&format!("refs/heads/branch-{index}-{}", "x".repeat(REF_NAME_PADDING)), tip);
+    }
+    let limits = GraphPageLimits { max_session_bytes: SESSION_BYTES, ..GraphPageLimits::default() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut first_cursor = None;
+    for index in 0..PAGE_COUNT {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                || Ok(()),
+            )
+            .unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        cursor = page.next_cursor;
+        if index == 0 {
+            first_cursor = cursor.clone();
+        }
+    }
+    assert!(store
+        .desktop_graph_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: None,
+                cursor: first_cursor,
+                limit: 1,
+            },
+            || Ok(()),
+        )
+        .is_err());
 }
 
 #[test]

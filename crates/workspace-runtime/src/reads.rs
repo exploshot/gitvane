@@ -747,9 +747,16 @@ fn graph_page(
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    let mut worker = {
+        let pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.detached_desktop_graph_store(request)?
+    };
+    let page = worker.desktop_graph_page(path, request, checkpoint)?;
     let mut pages =
         pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-    pages.desktop_graph_page(path, request, checkpoint)
+    pages.publish_desktop_graph_page(worker, request, &page)?;
+    Ok(page)
 }
 
 fn log_page(

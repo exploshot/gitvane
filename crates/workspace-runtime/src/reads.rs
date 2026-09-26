@@ -754,23 +754,16 @@ fn graph_page(
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
-    if request.cursor.is_none() {
-        let session = git_engine::GraphPageSession::capture_for_page_pinned(
-            path,
-            git_engine::GraphPageLimits::default(),
-            request.limit,
-            request.seed_filter.as_ref(),
-            request.pinned_sha.as_deref(),
-            checkpoint,
-        )?;
-        let mut pages =
+    let mut worker = {
+        let pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.insert(session, request.limit)
-    } else {
-        let mut pages =
-            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.page(path, request)
-    }
+        pages.detached_desktop_graph_store(request)?
+    };
+    let page = worker.desktop_graph_page(path, request, checkpoint)?;
+    let mut pages =
+        pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+    pages.publish_desktop_graph_page(worker, request, &page)?;
+    Ok(page)
 }
 
 fn log_page(

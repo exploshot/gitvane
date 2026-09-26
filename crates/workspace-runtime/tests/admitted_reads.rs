@@ -336,7 +336,6 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     assert_eq!(baseline.nodes.len(), 1, "the capture fixture must contain a real commit");
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
-    // Refusal must occur during capture, before the worker can acquire the publication lock.
     let (locked, acquired) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let publication = std::thread::spawn(move || {
@@ -367,4 +366,57 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     publication.join().unwrap();
     assert!(matches!(result.unwrap(), Err(Error::RepositoryNotInSession { .. })));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn desktop_graph_walk_does_not_hold_the_shared_store_mutex() {
+    use shared_types::GraphPageRequest;
+    use std::sync::Mutex;
+
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "commit", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(root.path()).unwrap(),
+            root.path(),
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(root.path()).unwrap());
+    let pages = Arc::new(Mutex::new(
+        git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
+    ));
+    let services =
+        ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        services,
+        ReadOperation::GraphPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: 1,
+            },
+        },
+        None,
+        move || {
+            let _guard = pages.try_lock().map_err(|_| Error::Ipc {
+                detail: "graph store remained locked during the walk".to_owned(),
+            })?;
+            Ok(())
+        },
+    )
+    .await
+    .unwrap()
+    .into_graph_page()
+    .unwrap();
+    assert_eq!(result.nodes.len(), 1);
 }

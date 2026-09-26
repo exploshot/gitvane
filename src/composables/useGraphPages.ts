@@ -39,6 +39,7 @@ export function useGraphPages() {
   let disposed = false
   const queryKey = `history-pages-${crypto.randomUUID()}`
   let activeJob: JobId | null = null
+  let pendingEdges = new Map<string, number[]>()
   let ownedGraph = repository.commitGraph
   const pinnedSha = () => {
     const pinned = graphPinFor(repository.repoPath)
@@ -67,6 +68,7 @@ export function useGraphPages() {
     void stop(false)
     initialized.value = false; more.value = true; truncated.value = false
     cursor.value = null; snapshot = null; error.value = null
+    pendingEdges = new Map()
     ownedGraph = repository.commitGraph; ownedScope = scope()
   }
   watch(() => [scope(), repository.commitGraph] as const,
@@ -113,9 +115,28 @@ export function useGraphPages() {
         }
         snapshot = page.snapshotId; cursor.value = page.nextCursor
         more.value = page.hasMore; truncated.value = page.truncation !== null
+        const layout = previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index })))
+        const nextPending = new Map(pendingEdges)
+        page.nodes.forEach((node, index) => {
+          const row = layout[previous.length + index]!
+          node.parents.forEach(parent => {
+            if (row.edges.some(edge => edge.parentSha === parent)) return
+            nextPending.set(parent, [...(nextPending.get(parent) ?? []), previous.length + index])
+          })
+        })
+        page.nodes.forEach((node, index) => {
+          const parentRow = previous.length + index
+          const parentLane = layout[parentRow]!.lane
+          for (const childRow of nextPending.get(node.sha) ?? []) {
+            const child = layout[childRow]!
+            layout[childRow] = { ...child, edges: [...child.edges, { parentSha: node.sha, parentLane, parentRow }] }
+          }
+          nextPending.delete(node.sha)
+        })
+        pendingEdges = nextPending
         ownedGraph = markRaw(previous.concat(page.nodes))
         repository.commitGraph = ownedGraph
-        repository.commitGraphLayout = markRaw(previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index }))))
+        repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
         if (target !== null && ids.has(target)) return true
         if (!page.hasMore) {

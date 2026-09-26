@@ -3,9 +3,9 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
+use git_engine::current_author_signature;
 use shared_errors::Error;
-use shared_types::{CommitRequest, Signature};
-use std::time::{SystemTime, UNIX_EPOCH};
+use shared_types::CommitRequest;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -16,8 +16,6 @@ const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
-const OFFSET_MINUTES: i32 = 0;
-const TIMESTAMP_OPERATION: &str = "cli_commit_timestamp";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
@@ -48,13 +46,10 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         Some(identity) => identity.clone(),
         None => return Err(Error::Validation { reason: NO_IDENTITY.to_owned() }.into()),
     };
-    let timestamp = current_timestamp()?;
-    let author = Signature {
-        name: identity_override(AUTHOR_NAME_ENV, identity.name)?,
-        email: identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
-        timestamp,
-        offset_minutes: OFFSET_MINUTES,
-    };
+    let author = current_author_signature(
+        identity_override(AUTHOR_NAME_ENV, identity.name)?,
+        identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
+    )?;
     let request = CommitRequest {
         message: args.message,
         author,
@@ -81,20 +76,6 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     };
     let text = views::commit(amend, outcome);
     Output::new(COMMAND, &result, text)
-}
-
-fn current_timestamp() -> Result<i64, Failure> {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| Error::Repo {
-        operation: TIMESTAMP_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    let seconds = i64::try_from(elapsed.as_secs()).map_err(|error| Error::Repo {
-        operation: TIMESTAMP_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    Ok(seconds)
 }
 
 fn date_override(name: &str) -> Result<Option<String>, Failure> {

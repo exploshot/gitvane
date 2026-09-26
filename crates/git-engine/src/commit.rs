@@ -31,6 +31,14 @@ const USER_EMAIL_CONFIG: &str = "user.email";
 const IDENTITY_TIMESTAMP: i64 = 0;
 const IDENTITY_OFFSET_MINUTES: i32 = 0;
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
+const CURRENT_AUTHOR_SIGNATURE: &str = "current_author_signature";
+
+pub fn current_author_signature(name: String, email: String) -> Result<Signature, Error> {
+    let now = git2::Signature::now(&name, &email)
+        .map_err(|error| git_err(CURRENT_AUTHOR_SIGNATURE, error))?;
+    let when = now.when();
+    Ok(Signature { name, email, timestamp: when.seconds(), offset_minutes: when.offset_minutes() })
+}
 
 pub fn get_commit_identity(repo_path: &str) -> Result<Option<CommitIdentity>, Error> {
     let repo = open_repository(repo_path)?;

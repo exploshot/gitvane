@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -103,6 +103,7 @@ const INITIAL_APPLIED_STEP_COUNT: u32 = 0;
 
 struct RangeCommit {
     oid: Oid,
+    subject: Option<String>,
 }
 
 struct SequencerRepository {
@@ -212,7 +213,7 @@ pub fn build_rebase_plan(
         .map(|commit| RebaseStep {
             action: RebaseAction::Pick,
             commit_oid: commit.oid.to_string(),
-            message: None,
+            message: commit.subject,
         })
         .collect();
 
@@ -1529,19 +1530,20 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
     let upstream = parse_oid(&plan.upstream_oid)?;
     let head = parse_oid(&plan.head_oid)?;
     let range = commit_range(repository, upstream, head, REBASE_PARSE_STEP)?;
-    let range_oids: HashSet<Oid> = range.iter().map(|commit| commit.oid).collect();
+    let range_by_oid: HashMap<Oid, Option<&str>> =
+        range.iter().map(|commit| (commit.oid, commit.subject.as_deref())).collect();
     let mut seen_oids = HashSet::new();
     let mut applied_commit_count = NO_APPLIED_COMMITS;
     for step in &plan.steps {
         let oid = parse_oid(&step.commit_oid)?;
-        if !range_oids.contains(&oid) {
+        let Some(source_subject) = range_by_oid.get(&oid) else {
             return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() });
-        }
+        };
         if !seen_oids.insert(oid) {
             return Err(Error::RebasePlanDuplicateCommit { oid: oid.to_string() });
         }
 
-        validate_step_message(step)?;
+        validate_step_message(step, *source_subject)?;
         if requires_source_message(step.action) {
             let commit = repository
                 .find_commit(oid)
@@ -1590,7 +1592,9 @@ fn commit_range(
         if commit.parent_count() > MERGE_PARENT_THRESHOLD {
             return Err(rebase_error(operation, format!("{MERGE_ACTION_DETAIL}: {oid}")));
         }
-        range.push(RangeCommit { oid });
+        let subject =
+            commit.summary_bytes().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        range.push(RangeCommit { oid, subject });
     }
     if range.is_empty() {
         return Err(rebase_error(operation, EMPTY_RANGE_DETAIL));
@@ -2318,7 +2322,7 @@ fn parse_oid(value: &str) -> Result<Oid, Error> {
     validated_oid(value)
 }
 
-fn validate_step_message(step: &RebaseStep) -> Result<(), Error> {
+fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {
     if let Some(message) = step.message.as_deref() {
         if message.contains('\0') {
             return Err(Error::Validation {
@@ -2341,7 +2345,7 @@ fn validate_step_message(step: &RebaseStep) -> Result<(), Error> {
         | RebaseAction::Squash
         | RebaseAction::Fixup
         | RebaseAction::Drop => {
-            if step.message.is_some() {
+            if step.message.is_some() && step.message.as_deref() != source_subject {
                 return Err(rebase_error(REBASE_PARSE_STEP, UNEXPECTED_MESSAGE_DETAIL));
             }
         }

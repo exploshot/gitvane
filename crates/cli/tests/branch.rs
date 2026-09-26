@@ -249,6 +249,41 @@ fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
     fixture.repo.branch(name, &tip_commit, false).unwrap();
 }
 
+#[test]
+fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-topic", &head_commit, false).unwrap();
+    create_unmerged_branch(&fixture, "diverged-topic");
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let local_count = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert_eq!(local_count, 3);
+
+    let (json_exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(json_exit, 0, "{reply}");
+    let entries = reply["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), local_count - 1);
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), entries.len() + 2);
+    assert_eq!(lines[0], "Branch hygiene");
+    assert_eq!(lines[1], "BRANCH          VERDICT");
+    for (line, entry) in lines[2..].iter().zip(entries) {
+        let branch = entry["branchName"].as_str().unwrap();
+        let verdict = entry["verdict"]["kind"].as_str().unwrap();
+        assert_eq!(line.split_whitespace().collect::<Vec<_>>(), [branch, verdict]);
+    }
+    assert_eq!(entries[0]["branchName"], "diverged-topic");
+    assert_eq!(entries[0]["verdict"]["kind"], "diverged");
+    assert_eq!(entries[1]["branchName"], "landed-topic");
+    assert_eq!(entries[1]["verdict"]["kind"], "landed");
+}
+
 // NGG-597
 #[test]
 fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {

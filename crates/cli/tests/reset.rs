@@ -159,6 +159,171 @@ fn revert_creates_inverse_commit() {
 }
 
 #[test]
+fn revert_no_commit_matches_git_staged_inverse_without_advancing_head() {
+    let gv = repository();
+    let stock = repository();
+    for candidate in [&gv, &stock] {
+        configure_identity(&candidate.repo);
+        commit_second(candidate);
+    }
+    let gv_head = gv.repo.head().unwrap().target().unwrap();
+    let stock_head = stock.repo.head().unwrap().target().unwrap();
+
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--no-commit", "HEAD"])
+        .output()
+        .unwrap();
+    let (exit, reply) = json_in(&gv.path, ["revert", "--no-commit", "HEAD"]);
+
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "revert", "revertNoCommit");
+    assert_eq!(reply["result"]["data"]["commitOid"], gv_head.to_string());
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
+    assert_eq!(stock.repo.head().unwrap().target(), Some(stock_head));
+    assert_eq!(
+        fs::read_to_string(gv.path.join(TRACKED)).unwrap(),
+        fs::read_to_string(stock.path.join(TRACKED)).unwrap()
+    );
+    let gv_status = Command::new("git")
+        .arg("-C")
+        .arg(&gv.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    let stock_status = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    assert_eq!(gv_status.stdout, stock_status.stdout);
+    assert!(!stock_status.stdout.is_empty());
+}
+
+#[test]
+fn revert_no_commit_preserves_preexisting_staged_changes_like_git() {
+    let gv = repository();
+    let stock = repository();
+    for candidate in [&gv, &stock] {
+        configure_identity(&candidate.repo);
+        commit_second(candidate);
+        fs::write(candidate.path.join(OTHER_FILE), OTHER_CONTENT).unwrap();
+        let mut index = candidate.repo.index().unwrap();
+        index.add_path(Path::new(OTHER_FILE)).unwrap();
+        index.write().unwrap();
+    }
+    let gv_head = gv.repo.head().unwrap().target().unwrap();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--no-commit", "HEAD"])
+        .output()
+        .unwrap();
+    let (exit, reply) = json_in(&gv.path, ["revert", "--no-commit", "HEAD"]);
+
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
+    let gv_status = Command::new("git")
+        .arg("-C")
+        .arg(&gv.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    let stock_status = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    assert_eq!(gv_status.stdout, stock_status.stdout);
+    assert!(!stock_status.stdout.is_empty());
+}
+
+#[test]
+fn revert_no_commit_conflict_abort_and_continue_match_git() {
+    let gv = repository();
+    let stock = repository();
+    for candidate in [&gv, &stock] {
+        configure_identity(&candidate.repo);
+        let second = commit_second(candidate);
+        commit_tracked(candidate, THIRD_CONTENT, THIRD_MESSAGE, second);
+    }
+    let gv_head = gv.repo.head().unwrap().target().unwrap();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--no-commit", "HEAD~1"])
+        .output()
+        .unwrap();
+    let (exit, reply) = json_in(&gv.path, ["revert", "--no-commit", "HEAD~1"]);
+
+    assert_eq!(exit, 5, "{reply}");
+    assert!(!stock_output.status.success());
+    common::assert_failure(&reply, "revert_conflict", "conflict");
+    assert_eq!(gv.repo.state(), stock.repo.state());
+    assert_eq!(on_disk_conflicts(&gv.repo).len(), on_disk_conflicts(&stock.repo).len());
+    assert!(!on_disk_conflicts(&stock.repo).is_empty());
+
+    let stock_abort = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--abort"])
+        .output()
+        .unwrap();
+    let (abort_exit, abort_reply) = json_in(&gv.path, ["revert", "--abort"]);
+    assert_eq!(abort_exit, stock_abort.status.code().unwrap(), "{abort_reply}");
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
+    assert_eq!(gv.repo.state(), stock.repo.state());
+    assert_eq!(
+        fs::read_to_string(gv.path.join(TRACKED)).unwrap(),
+        fs::read_to_string(stock.path.join(TRACKED)).unwrap()
+    );
+
+    let stock_retry = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--no-commit", "HEAD~1"])
+        .output()
+        .unwrap();
+    let (retry_exit, retry_reply) = json_in(&gv.path, ["revert", "--no-commit", "HEAD~1"]);
+    assert!(!stock_retry.status.success());
+    assert_eq!(retry_exit, 5, "{retry_reply}");
+    for candidate in [&gv, &stock] {
+        fs::write(candidate.path.join(TRACKED), RESOLVED_CONTENT).unwrap();
+        let mut index = candidate.repo.index().unwrap();
+        index.add_path(Path::new(TRACKED)).unwrap();
+        index.write().unwrap();
+    }
+    let stock_continue = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["revert", "--continue"])
+        .output()
+        .unwrap();
+    let (continue_exit, continue_reply) = json_in(&gv.path, ["revert", "--continue"]);
+    assert_eq!(continue_exit, stock_continue.status.code().unwrap(), "{continue_reply}");
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
+    assert_eq!(gv.repo.state(), stock.repo.state());
+    let gv_status = Command::new("git")
+        .arg("-C")
+        .arg(&gv.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    let stock_status = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    assert_eq!(gv_status.stdout, stock_status.stdout);
+}
+
+#[test]
 fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
     let fixture = repository();
     configure_identity(&fixture.repo);

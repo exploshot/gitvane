@@ -27,6 +27,7 @@ const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_REVERT: &str = "revert";
 const GIT_NO_EDIT: &str = "--no-edit";
+const GIT_NO_COMMIT: &str = "--no-commit";
 const GIT_MAINLINE: &str = "--mainline";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
@@ -43,6 +44,18 @@ const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 
 pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
+    run_revert(repo_path, request, false)
+}
+
+pub fn revert_no_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
+    run_revert(repo_path, request, true)
+}
+
+fn run_revert(
+    repo_path: &str,
+    request: &RevertRequest,
+    no_commit: bool,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
@@ -55,10 +68,15 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     let head = head_commit(&repo, &request.commit_oid)?;
-    require_clean_worktree(&repo, &request.commit_oid)?;
-    require_identity(&repo, &request.commit_oid)?;
+    if !no_commit {
+        require_clean_worktree(&repo, &request.commit_oid)?;
+        require_identity(&repo, &request.commit_oid)?;
+    }
     let mut command = git_command(&repo)?;
     command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
+    if no_commit {
+        command.arg(GIT_NO_COMMIT);
+    }
     if mainline != NON_MERGE_MAINLINE {
         command.arg(GIT_MAINLINE).arg(mainline.to_string());
     }
@@ -70,12 +88,16 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
         let mut index = match repo.index() {
             Ok(index) => index,
             Err(err) => {
-                restore_failed_revert(&repo, &head)?;
+                if !no_commit {
+                    restore_failed_revert(&repo, &head)?;
+                }
                 return Err(git_err(REVERT, err));
             }
         };
         if let Err(err) = index.read(true) {
-            restore_failed_revert(&repo, &head)?;
+            if !no_commit {
+                restore_failed_revert(&repo, &head)?;
+            }
             return Err(git_err(REVERT, err));
         }
         if index.has_conflicts() {
@@ -85,7 +107,9 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
             });
         }
         let detail = bounded_stderr(&output);
-        restore_failed_revert(&repo, &head)?;
+        if !no_commit {
+            restore_failed_revert(&repo, &head)?;
+        }
         return Err(Error::RevertRefused {
             commit_oid: request.commit_oid.clone(),
             detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },

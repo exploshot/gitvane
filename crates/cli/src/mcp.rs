@@ -1,10 +1,11 @@
 use crate::commands::lease::{self, LeaseCommand};
 use crate::reply::{Failure, Output, Reply};
 use crate::{commands, Cli, Command, GlobalArgs, Target};
-use clap::{CommandFactory, Parser};
+use clap::{ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use shared_errors::Error;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -54,17 +55,10 @@ struct Request {
 #[serde(deny_unknown_fields)]
 struct ToolCall {
     name: String,
-    #[serde(default)]
-    arguments: ToolArguments,
+    #[serde(default = "empty_arguments")]
+    arguments: Value,
     #[serde(default)]
     _meta: Option<Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ToolArguments {
-    #[serde(default)]
-    argv: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +68,12 @@ struct Tool {
     description: Option<String>,
     #[serde(rename = "inputSchema")]
     input_schema: Value,
+    #[serde(skip)]
+    command: clap::Command,
+}
+
+fn empty_arguments() -> Value {
+    json!({})
 }
 
 pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
@@ -111,18 +111,56 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
                 result.push(Tool {
                     name: path.join("."),
                     description: child.get_about().map(ToString::to_string),
-                    input_schema: json!({
-                        "type": "object",
-                        "properties": {
-                            "argv": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS}
-                        },
-                        "additionalProperties": false
-                    }),
+                    input_schema: tool_schema(child),
+                    command: child.clone(),
                 });
             }
         }
         path.pop();
     }
+}
+
+fn tool_schema(command: &clap::Command) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for arg in command.get_arguments() {
+        let name = arg.get_id().as_str();
+        if arg.is_required_set() {
+            required.push(name.to_owned());
+        }
+        let mut field = match arg.get_action() {
+            ArgAction::SetTrue | ArgAction::SetFalse => json!({"type": "boolean"}),
+            ArgAction::Count => json!({"type": "integer", "minimum": 0, "maximum": MAX_ARGUMENTS}),
+            ArgAction::Append => {
+                json!({"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS})
+            }
+            _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+                json!({"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS})
+            }
+            _ if numeric_arg(arg) => json!({"type": "integer"}),
+            _ => json!({"type": "string"}),
+        };
+        let possible: Vec<_> = arg
+            .get_possible_values()
+            .into_iter()
+            .filter(|value| !value.is_hide_set())
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        if !possible.is_empty() && field["type"] == "string" {
+            field["enum"] = json!(possible);
+        }
+        if let Some(help) = arg.get_help() {
+            field["description"] = json!(help.to_string());
+        }
+        properties.insert(name.to_owned(), field);
+    }
+    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+}
+
+fn numeric_arg(arg: &clap::Arg) -> bool {
+    let parser = arg.get_value_parser().type_id();
+    parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
 }
 
 async fn process(
@@ -177,13 +215,14 @@ async fn call(
         },
         None => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
     };
-    if call.arguments.argv.len() > MAX_ARGUMENTS {
-        return Ok(rpc_error(id, INVALID_PARAMS, TOO_MANY_ARGUMENTS));
-    }
-    if !tools.iter().any(|tool| tool.name == call.name) {
+    let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
-    }
-    let (reply, is_error) = match run_tool(&call.name, call.arguments.argv, global, tools).await {
+    };
+    let arguments = match tool_arguments(tool, &call.arguments) {
+        Ok(arguments) => arguments,
+        Err(message) => return Ok(rpc_error(id, INVALID_PARAMS, message)),
+    };
+    let (reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(output) => (Reply::from_output(&output), output.is_error()),
         Err(failure) => (Reply::failure(&failure), true),
     };
@@ -198,6 +237,94 @@ async fn call(
             "isError": is_error
         }
     }))
+}
+
+fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static str> {
+    let object = input.as_object().ok_or(INVALID_TOOL_PARAMS)?;
+    let mut options = Vec::new();
+    let mut positionals = BTreeMap::new();
+    for (name, value) in object {
+        let arg = tool
+            .command
+            .get_arguments()
+            .find(|arg| arg.get_id().as_str() == name)
+            .ok_or(INVALID_TOOL_PARAMS)?;
+        let mut words = Vec::new();
+        match arg.get_action() {
+            ArgAction::SetTrue => {
+                let selected = value.as_bool().ok_or(INVALID_TOOL_PARAMS)?;
+                if selected {
+                    words.push(option_name(arg)?);
+                }
+            }
+            ArgAction::SetFalse => {
+                let selected = value.as_bool().ok_or(INVALID_TOOL_PARAMS)?;
+                if !selected {
+                    words.push(option_name(arg)?);
+                }
+            }
+            ArgAction::Count => {
+                let count = value.as_u64().ok_or(INVALID_TOOL_PARAMS)?;
+                if count > MAX_ARGUMENTS as u64 {
+                    return Err(TOO_MANY_ARGUMENTS);
+                }
+                for _ in 0..count {
+                    words.push(option_name(arg)?);
+                }
+            }
+            ArgAction::Append => {
+                let values = value.as_array().ok_or(INVALID_TOOL_PARAMS)?;
+                for value in values {
+                    words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned());
+                }
+            }
+            _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+                let values = value.as_array().ok_or(INVALID_TOOL_PARAMS)?;
+                for value in values {
+                    words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned());
+                }
+            }
+            _ if numeric_arg(arg) => {
+                words.push(value.as_u64().ok_or(INVALID_TOOL_PARAMS)?.to_string());
+            }
+            _ => words.push(value.as_str().ok_or(INVALID_TOOL_PARAMS)?.to_owned()),
+        }
+        if let Some(index) = arg.get_index() {
+            positionals.insert(index, words);
+        } else if matches!(arg.get_action(), ArgAction::Append) {
+            let flag = option_name(arg)?;
+            for word in words {
+                options.push(format!("{flag}={word}"));
+            }
+        } else if matches!(arg.get_action(), ArgAction::Set) {
+            let flag = option_name(arg)?;
+            for word in words {
+                options.push(format!("{flag}={word}"));
+            }
+        } else {
+            options.extend(words);
+        }
+    }
+    if !positionals.is_empty() {
+        options.push("--".to_owned());
+        for words in positionals.into_values() {
+            options.extend(words);
+        }
+    }
+    if options.len() > MAX_ARGUMENTS {
+        return Err(TOO_MANY_ARGUMENTS);
+    }
+    Ok(options)
+}
+
+fn option_name(arg: &clap::Arg) -> Result<String, &'static str> {
+    if let Some(long) = arg.get_long() {
+        return Ok(format!("--{long}"));
+    }
+    if let Some(short) = arg.get_short() {
+        return Ok(format!("-{short}"));
+    }
+    Err(INVALID_TOOL_PARAMS)
 }
 
 async fn run_tool(

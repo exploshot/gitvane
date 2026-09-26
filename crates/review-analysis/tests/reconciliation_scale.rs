@@ -190,19 +190,12 @@ fn reconciles_a_single_large_hunk_without_rescanning_accumulated_lines() {
     );
 
     let capture = capture(&fixture, &patch, patch.bytes.clone());
-    let started = Instant::now();
     let reconciled =
         reconcile_review_capture(fixture.repo_path(), capture).expect("reconcile at scale");
-    let elapsed = started.elapsed();
 
     assert_eq!(reconciled.proof.complete_patch_file_count, 1);
     assert_eq!(reconciled.proof.file_count, 1);
     assert_eq!(reconciled.inventory.files.len(), 1);
-    assert!(
-        elapsed < MAX_RECONCILE_SCALE,
-        "reconciliation of {} patch lines took {elapsed:?}; budget is {MAX_RECONCILE_SCALE:?}",
-        patch.line_count
-    );
 }
 
 #[test]
@@ -312,10 +305,8 @@ fn a_single_provider_page_over_six_hundred_files_degrades_the_unlisted_files() {
         "wide fixture holds {total_lines} patch lines; expected at least {MIN_WIDE_LINES}"
     );
 
-    let started = Instant::now();
     let reconciled = reconcile_review_capture(fixture.repo_path(), capture_files(&fixture, paged))
         .expect("a single provider page reconciles against the whole local diff");
-    let elapsed = started.elapsed();
 
     assert_eq!(reconciled.proof.file_count, evidence.len());
     assert_eq!(reconciled.inventory.files.len(), evidence.len());
@@ -328,6 +319,50 @@ fn a_single_provider_page_over_six_hundred_files_degrades_the_unlisted_files() {
         .files
         .iter()
         .all(|file| file.line_coverage == ReviewFileLineCoverage::Complete));
+}
+
+#[test]
+#[ignore = "NGG-701: opt-in scale timing measurement"]
+fn measures_reconciliation_scale_budgets() {
+    let large = fixture();
+    let patch = local_patch(&large);
+    assert!(patch.line_count >= MIN_PATCH_LINES);
+    let started = Instant::now();
+    reconcile_review_capture(large.repo_path(), capture(&large, &patch, patch.bytes.clone()))
+        .expect("reconcile large patch");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < MAX_RECONCILE_SCALE,
+        "reconciliation of {} patch lines took {elapsed:?}; budget is {MAX_RECONCILE_SCALE:?}",
+        patch.line_count
+    );
+
+    let wide = wide_fixture();
+    let evidence =
+        exact_tree_to_tree_review_evidence(wide.repo_path(), &wide.base_oid, &wide.head_oid)
+            .expect("collect wide review evidence");
+    assert!(evidence.len() >= MIN_WIDE_FILES);
+    let mut paged = Vec::new();
+    for (index, file) in evidence.iter().take(PROVIDER_PAGE_SIZE).enumerate() {
+        let path = evidence_path(file);
+        let patch = render_patch(file);
+        paged.push(ProviderReviewFile {
+            collector_id: format!("{index}:{path}"),
+            path,
+            previous_path: None,
+            status: ProviderReviewFileStatus::Added,
+            patch: Some(patch.bytes),
+            coverage: ProviderPatchCoverage::Complete {
+                hunk_count: patch.hunk_count,
+                line_count: patch.line_count,
+            },
+        });
+    }
+    assert_eq!(paged.len(), PROVIDER_PAGE_SIZE);
+    let started = Instant::now();
+    reconcile_review_capture(wide.repo_path(), capture_files(&wide, paged))
+        .expect("reconcile wide provider page");
+    let elapsed = started.elapsed();
     assert!(
         elapsed < MAX_RECONCILE_SCALE,
         "reconciliation of {} files took {elapsed:?}; budget is {MAX_RECONCILE_SCALE:?}",

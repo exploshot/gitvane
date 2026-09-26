@@ -261,6 +261,7 @@ fn a_destination_inside_a_granted_checkout_is_rejected_before_any_subprocess_spa
     let (_root, root) = canonical_tempdir();
     let checkout = root.join("checkout");
     fs::create_dir_all(checkout.join("nested")).unwrap();
+    git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
     ngg::ipc::dispatch::grant_repository_identity(
@@ -287,6 +288,7 @@ fn a_destination_reached_only_through_a_symlink_into_a_granted_checkout_is_rejec
     let (_root, root) = canonical_tempdir();
     let checkout = root.join("checkout");
     fs::create_dir_all(&checkout).unwrap();
+    git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
     ngg::ipc::dispatch::grant_repository_identity(
@@ -323,6 +325,7 @@ fn a_destination_that_is_the_parent_of_a_granted_checkout_is_rejected() {
     let parent = root.join("workspace");
     let checkout = parent.join("checkout");
     fs::create_dir_all(&checkout).unwrap();
+    git2::Repository::init(&checkout).unwrap();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(&checkout).unwrap();
     let identity_text = identity.as_str().to_owned();
     ngg::ipc::dispatch::grant_repository_identity(

@@ -18,9 +18,11 @@ fn granted_repository(scope: &RepositoryScope, directory: &Path) -> (String, Pat
 
 fn granted_directory_without_a_repository(scope: &RepositoryScope, directory: &Path) -> PathBuf {
     std::fs::create_dir(directory).unwrap();
+    git2::Repository::init(directory).unwrap();
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
     scope.grant_repository_identity(identity, &canonical, GrantSource::UserDialog).unwrap();
+    std::fs::remove_dir_all(canonical.join(".git")).unwrap();
     canonical
 }
 
@@ -45,7 +47,7 @@ fn a_grant_whose_repository_vanished_does_not_hide_the_remaining_worktrees() {
     std::fs::remove_dir_all(&dangling).unwrap();
     let refusal = scope.admit(&dangling);
     assert!(
-        matches!(refusal, Err(shared_errors::Error::RepositoryNotInSession { .. })),
+        matches!(refusal, Err(shared_errors::Error::RepositoryPathUnavailable { .. })),
         "the vanished grant must refuse as a stale grant: {refusal:?}"
     );
 

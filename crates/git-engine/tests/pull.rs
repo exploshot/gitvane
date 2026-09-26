@@ -406,10 +406,18 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
     assert_eq!(fixture.local.index().unwrap().write_tree().unwrap(), original_tree);
     assert_eq!(std::fs::read(&ignored).unwrap(), b"local ignored bytes");
-    let pause = retained_pause(&fixture);
+    let listing = git_engine::list_rebase_recoveries(path(&fixture)).unwrap();
+    assert!(listing.entries.is_empty(), "safe refusal must discard its sequencer");
     std::fs::remove_file(&ignored).unwrap();
-    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
-    assert_eq!(completed.sequencer_head_oid, target.to_string());
+    let completed = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap();
+    let target_oid = target.to_string();
+    assert_eq!(completed.target_oid.as_deref(), Some(target_oid.as_str()));
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
     assert_eq!(std::fs::read(&ignored).unwrap(), b"incoming tracked bytes");
 }

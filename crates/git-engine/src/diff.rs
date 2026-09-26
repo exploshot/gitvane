@@ -466,6 +466,10 @@ fn collect_diff_file_at(
     let patch = git2::Patch::from_diff(diff, index).map_err(|err| git_err("diff_patch", err))?;
     match patch {
         Some(patch) => {
+            let patch_delta = patch.delta();
+            if patch_delta.old_file().is_binary() || patch_delta.new_file().is_binary() {
+                accumulator.mark_binary();
+            }
             for hunk_index in 0..patch.num_hunks() {
                 checkpoint()?;
                 let (hunk, line_count) =

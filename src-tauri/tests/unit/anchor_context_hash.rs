@@ -64,6 +64,7 @@ fn commit_file(repo: &git2::Repository, directory: &Path, name: &str, lines: &[&
 // following the pattern in tests/unit/indexed_read_dispatch.rs.
 fn admitted_repository(directory: &tempfile::TempDir) -> PathBuf {
     let canonical = directory.path().canonicalize().unwrap();
+    init_repo(&canonical);
     let identity = repository_identity_from_directory(&canonical).unwrap();
     grant_repository_identity(identity, &canonical, GrantSource::UserDialog).unwrap();
     canonical

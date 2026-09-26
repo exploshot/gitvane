@@ -552,8 +552,17 @@ fn apply_whole_hunk(
     if matches!(location, ApplyLocation::WorkDir) {
         return discard_selected_diff(repo, path, &selected_diff, &mut options, &before);
     }
-    repo.apply(&selected_diff, location, Some(&mut options))
-        .map_err(|err| staging_err("apply_selected_hunk", err))
+    let (base, target) = partial_sides(repo, delta, staged, reverse, path)?;
+    let hunks = read_hunks(patch, reverse)?;
+    if recompose(&base, &hunks, &changed_masks(&hunks), reverse)? != target {
+        return Err(selection_error());
+    }
+    let mut masks = unchanged_masks(&hunks);
+    let selected = hunks.get(hunk_index).ok_or_else(selection_error)?;
+    let slot = masks.get_mut(hunk_index).ok_or_else(selection_error)?;
+    *slot = selected.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect();
+    let content = recompose(&base, &hunks, &masks, reverse)?;
+    write_partial_index(repo, path, &content)
 }
 
 fn invalid_line_selection() -> Error {

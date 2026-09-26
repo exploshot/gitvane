@@ -882,7 +882,7 @@ fn interrupted_pick_is_inspectable_and_abortable_without_automatic_replay() {
 }
 
 #[test]
-fn publication_interruption_is_not_reported_as_abortable_or_rolled_back() {
+fn prepublication_index_lock_retains_an_abortable_replay() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     fs::write(fixture.repository.path().join("index.lock"), b"external lock").unwrap();
@@ -890,13 +890,12 @@ fn publication_interruption_is_not_reported_as_abortable_or_rolled_back() {
     let listed = available_recoveries(fixture.path()).unwrap();
     assert!(!listed.is_empty(), "publication recovery population");
     let recovery = &listed[0];
-    assert_eq!(recovery.phase, RebaseRecoveryPhase::Publishing);
-    assert!(!recovery.can_abort);
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Replay);
+    assert!(recovery.can_abort);
     let snapshot = fixture.snapshot();
-    assert!(git_engine::abort_rebase(fixture.path(), recovery.execution.pause.clone().unwrap())
-        .is_err());
+    fs::remove_file(fixture.repository.path().join("index.lock")).unwrap();
+    git_engine::abort_rebase(fixture.path(), recovery.execution.pause.clone().unwrap()).unwrap();
     assert_eq!(fixture.snapshot(), snapshot);
-    assert!(Path::new(&recovery.execution.pause.as_ref().unwrap().sequencer_path).exists());
 }
 
 #[test]

@@ -61,6 +61,7 @@ class SourceFilters(unittest.TestCase):
     def test_rust_source_excludes_repository_push_policy_hook(self):
         includes = self.ci_array('RUST_SOURCE')
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
+        self.assertIn('tools/e2e/**', includes)
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')

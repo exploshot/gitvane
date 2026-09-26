@@ -85,6 +85,8 @@ const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const CHECKOUT_INDEX: &str = "checkout-index";
+const READ_TREE: &str = "read-tree";
+const HEAD_REVISION: &str = "HEAD";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
@@ -532,6 +534,7 @@ fn add_worktree_detached_at_revision(
 }
 
 fn checkout_worktree_with_git(path: &Path) -> Result<(), Error> {
+    run_worktree_git_command(path, &[READ_TREE, HEAD_REVISION])?;
     run_worktree_git_command(path, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
 }
 

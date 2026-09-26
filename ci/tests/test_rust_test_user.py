@@ -42,6 +42,13 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn("withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])", runner.group(1))
         self.assertIn('withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)', runner.group(1))
         self.assertIn('runuser -u ${RUST_TEST_USER} --', source)
+        self.assertIn('HOME=${RUST_TEST_HOME}', source)
+        self.assertIn('XDG_CONFIG_HOME=${RUST_TEST_HOME}/.config', source)
+        self.assertIn('XDG_DATA_HOME=${RUST_TEST_HOME}/.local/share', source)
+        self.assertIn('CARGO_TARGET_TMPDIR=/tmp', source)
+        self.assertIn("withExec(['chown', RUST_TEST_USER, CARGO_TARGET_PATH])", runner.group(1))
+        self.assertIn("'user.name', RUST_TEST_GIT_NAME", runner.group(1))
+        self.assertIn("'user.email', RUST_TEST_GIT_EMAIL", runner.group(1))
         self.assertIn('X86_64_UNKNOWN_LINUX_GNU', source)
         self.assertIn('AARCH64_UNKNOWN_LINUX_GNU', source)
 

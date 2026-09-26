@@ -1,8 +1,11 @@
+use std::process::{Command, Output, Stdio};
+
 use git2::{Commit, ErrorCode, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
+use crate::git_environment::scrub_repository_location;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
@@ -14,26 +17,51 @@ const INVALID_TAGGER_SIGNATURE: &str = "tag signature is malformed";
 const TAG_SIGNATURE: &str = "tag_signature";
 const MISSING_TAG_IDENTITY: &str =
     "configure repository user.name and user.email before creating an annotated tag";
-const MISSING_TAG_NAME: &str = "tag name is missing";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const GIT_TAG: &str = "tag";
+const GIT_DELETE: &str = "-d";
+const LIST_TAGS: &str = "list_tags";
+const DELETE_TAG: &str = "delete_tag";
+const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
-    let names = repo.tag_names(None).map_err(|err| git_err("list_tags", err))?;
-    let mut tags = Vec::with_capacity(names.len());
-    for name in names.iter() {
-        let name = name.map_err(|err| git_err("list_tag_name", err))?.ok_or_else(|| {
-            Error::Git { operation: "list_tag_name", detail: MISSING_TAG_NAME.to_owned() }
-        })?;
-        tags.push(name.to_owned());
-    }
-    tags.sort();
-    Ok(tags)
+    open_repository(repo_path)?;
+    let output = git_command(repo_path)
+        .arg(GIT_TAG)
+        .output()
+        .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
+    successful_output(&output, LIST_TAGS)?;
+    let names = String::from_utf8(output.stdout)
+        .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
+    Ok(names.lines().map(str::to_owned).collect())
 }
 
 pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
-    let repo = open_repository(repo_path)?;
-    repo.tag_delete(tag_name).map_err(|err| git_err("delete_tag", err))
+    open_repository(repo_path)?;
+    let output = git_command(repo_path)
+        .args([GIT_TAG, GIT_DELETE, tag_name])
+        .output()
+        .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
+    successful_output(&output, DELETE_TAG)
+}
+
+fn git_command(repo_path: &str) -> Command {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
+    scrub_repository_location(&mut command);
+    command.stdin(Stdio::null());
+    command
+}
+
+fn successful_output(output: &Output, operation: &'static str) -> Result<(), Error> {
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail =
+        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+    Err(Error::Git { operation, detail })
 }
 
 pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {

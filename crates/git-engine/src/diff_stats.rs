@@ -16,7 +16,7 @@ use shared_types::{DiffFileStats, DiffTarget};
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
 use crate::repository::{git_err, open_repository};
 use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
-use crate::validation::validated_path;
+use crate::validation::validated_diff_path;
 
 pub const MAX_STATS_PATHS: usize = 32;
 const MISSING_SELECTED_FILE: &str = "The selected changed file is no longer available";
@@ -270,7 +270,7 @@ pub fn get_diff_file_stats_with_checkpoint(
         });
     }
     for path in paths {
-        validated_path(path)?;
+        validated_diff_path(path)?;
     }
     let repo = open_repository(repo_path)?;
     let core_symlinks = core_symlinks_enabled(&repo)?;

@@ -39,7 +39,7 @@ function scan() {
   return counts
 }
 function entries(size: number): DiffFileSummary[] {
-  return Array.from({ length: size }, (_, index) => ({ oldPath: null, newPath: `file-${index}.ts`, status: 'added' as const }))
+  return Array.from({ length: size }, (_, index) => ({ oldPath: null, newPath: `file-${index}.ts`, status: 'added' as const, identity: `blob-${index}` }))
 }
 function settle(request: Pending, result?: Result<DiffFileStats[], IpcError>): void {
   request.settled = true
@@ -90,7 +90,7 @@ describe('progressive diff counts', () => {
 
   it('keeps stats for a file named __proto__ through refresh', async () => {
     const counts = scan()
-    const file: DiffFileSummary = { oldPath: null, newPath: '__proto__', status: 'added' }
+    const file: DiffFileSummary = { oldPath: null, newPath: '__proto__', status: 'added', identity: 'proto-content' }
     counts.start('/repo', { kind: 'workdirToIndex' }, [file])
     await vi.advanceTimersByTimeAsync(0)
     settle(pending[0])
@@ -125,7 +125,7 @@ describe('progressive diff counts', () => {
 
   it('pauses new batches for selected detail and retains hydrated counts over an older scan', async () => {
     const counts = scan()
-    counts.start('/repo', { kind: 'workdirToIndex' }, [diffFile])
+    counts.start('/repo', { kind: 'workdirToIndex' }, [{ ...diffFile, identity: 'selected-content' }])
     counts.pause()
     await vi.advanceTimersByTimeAsync(0)
     expect(pending).toHaveLength(0)
@@ -154,7 +154,7 @@ describe('progressive diff counts', () => {
     expect(counts.stats.value).toEqual({})
     expect(pending).toHaveLength(3)
   })
-  it('retains known counts during refresh, replaces them progressively, and removes vanished paths', async () => {
+  it('reuses retained counts during refresh, counts only new paths, and removes vanished paths', async () => {
     const counts = scan()
     counts.start('/repo', { kind: 'workdirToIndex' }, entries(2))
     await vi.advanceTimersByTimeAsync(0)
@@ -164,36 +164,89 @@ describe('progressive diff counts', () => {
     counts.invalidate()
     expect(counts.stats.value).toBe(previous)
     expect([...counts.updating.value]).toEqual(['file-0.ts', 'file-1.ts'])
-    counts.start('/repo', { kind: 'workdirToIndex' }, entries(1), () => true, true)
+    counts.start('/repo', { kind: 'workdirToIndex' }, entries(3).filter(entry => entry.newPath !== 'file-1.ts'), () => true, true)
     expect(counts.stats.value['file-0.ts']).toBe(previous['file-0.ts'])
     expect(counts.stats.value['file-1.ts']).toBeUndefined()
+    expect(counts.updating.value.size).toBe(0)
     await vi.advanceTimersByTimeAsync(0)
     expect(pending).toHaveLength(2)
-    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-0.ts', additions: 7, deletions: 1, binary: false, oldBytes: 70, newBytes: 130 }] })
+    expect(pending[1].paths).toEqual(['file-2.ts'])
+    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-2.ts', additions: 7, deletions: 1, binary: false, oldBytes: 70, newBytes: 130 }] })
     await vi.advanceTimersByTimeAsync(0)
-    expect(counts.stats.value['file-0.ts']).toMatchObject({ additions: 7, deletions: 1 })
+    expect(counts.stats.value['file-0.ts']).toBe(previous['file-0.ts'])
+    expect(counts.stats.value['file-2.ts']).toMatchObject({ additions: 7, deletions: 1 })
     expect(counts.updating.value.size).toBe(0)
   })
 
-  it('discards an invalidated batch and gives the refreshed selected body priority', async () => {
+  it('does not recount a hydrated path after refresh and still accepts a newer selected body', async () => {
     const counts = scan()
-    counts.start('/repo', { kind: 'workdirToIndex' }, [diffFile])
+    counts.start('/repo', { kind: 'workdirToIndex' }, [{ ...diffFile, identity: 'selected-content' }])
     await vi.advanceTimersByTimeAsync(0)
     counts.hydrate(diffFile)
     const previous = counts.stats.value['after.ts']
     counts.invalidate()
-    counts.start('/repo', { kind: 'workdirToIndex' }, [diffFile], () => true, true)
+    counts.start('/repo', { kind: 'workdirToIndex' }, [{ ...diffFile, identity: 'selected-content' }], () => true, true)
     await vi.advanceTimersByTimeAsync(0)
-    expect(pending).toHaveLength(2)
+    expect(pending).toHaveLength(1)
     settle(pending[0])
     await vi.advanceTimersByTimeAsync(0)
     expect(counts.stats.value['after.ts']).toBe(previous)
-    expect(counts.updating.value.has('after.ts')).toBe(true)
+    expect(counts.updating.value.has('after.ts')).toBe(false)
     counts.hydrate({ ...diffFile, binary: true, hunks: [] })
     expect(counts.updating.value.has('after.ts')).toBe(false)
+    expect(counts.stats.value['after.ts']).toMatchObject({ binary: true, additions: 0, deletions: 0 })
+  })
+
+  it('makes no stats request when every path is preserved on the same target', async () => {
+    const counts = scan()
+    counts.start('/repo', { kind: 'indexToHead' }, entries(2))
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    const previous = counts.stats.value
+    counts.start('/repo', { kind: 'indexToHead' }, entries(2), () => true, true)
+    expect(counts.stats.value).toEqual(previous)
+    expect(counts.updating.value.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(1)
+  })
+
+  it('retries an unavailable result when the file identity is unchanged', async () => {
+    const counts = scan()
+    const files = entries(1)
+    counts.start('/repo', { kind: 'workdirToIndex' }, files)
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0], { status: 'ok', data: [{ kind: 'unavailable', path: 'file-0.ts', reason: 'temporary failure' }] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ kind: 'unavailable' })
+    counts.invalidate()
+    counts.start('/repo', { kind: 'workdirToIndex' }, files, () => true, true)
+    expect(counts.stats.value['file-0.ts']).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(2)
+    expect(pending[1].paths).toEqual(['file-0.ts'])
     settle(pending[1])
     await vi.advanceTimersByTimeAsync(0)
-    expect(counts.stats.value['after.ts']).toMatchObject({ binary: true, additions: 0, deletions: 0 })
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ kind: 'ready', additions: 12 })
+  })
+
+  it('recounts a file whose content changes at the same path', async () => {
+    const counts = scan()
+    const original = entries(1)
+    counts.start('/repo', { kind: 'workdirToIndex' }, original)
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ additions: 12, deletions: 3 })
+    counts.invalidate()
+    counts.start('/repo', { kind: 'workdirToIndex' }, [{ ...original[0]!, identity: 'edited-blob' }], () => true, true)
+    expect(counts.stats.value['file-0.ts']).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(2)
+    expect(pending[1].paths).toEqual(['file-0.ts'])
+    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-0.ts', additions: 5, deletions: 2, binary: false, oldBytes: 120, newBytes: 200 }] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value['file-0.ts']).toMatchObject({ additions: 5, deletions: 2 })
   })
 
   it('clears counts and discards an old batch when switching between two root commits', async () => {

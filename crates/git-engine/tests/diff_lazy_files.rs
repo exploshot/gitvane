@@ -10,6 +10,260 @@ const CHANGED_FILE_COUNT: usize = 851;
 const FILE_BODY_BYTES: usize = 48 * 1024;
 const RESULT_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 const FILE_LIST_BUDGET_BYTES: usize = 256 * 1024;
+const CONTROL_NAME_PATHS: [&str; 3] = ["line\nbreak.txt", "tab\tname.txt", "plain.txt"];
+const INITIAL_CONTENT: &str = "before\n";
+const CHANGED_CONTENT: &str = "after\n";
+const REFRESHED_CONTENT: &str = "after\nextra\n";
+
+#[test]
+fn changed_control_character_names_list_and_refresh_stats() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for path in CONTROL_NAME_PATHS {
+        write_file(directory.path(), path, INITIAL_CONTENT);
+    }
+    let mut index = repo.index().expect("index");
+    for path in CONTROL_NAME_PATHS {
+        index.add_path(std::path::Path::new(path)).expect("stage original file");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    for path in CONTROL_NAME_PATHS {
+        write_file(directory.path(), path, CHANGED_CONTENT);
+    }
+
+    let repo_path = directory.path().to_str().expect("UTF-8 repository path");
+    let target = DiffTarget::WorkdirToIndex;
+    let before = git_engine::list_diff_files(repo_path, &target).expect("list changed files");
+    assert_eq!(before.len(), CONTROL_NAME_PATHS.len());
+    let paths: Vec<String> =
+        before.iter().map(|file| file.new_path.clone().expect("changed path")).collect();
+    for path in CONTROL_NAME_PATHS {
+        assert!(before
+            .iter()
+            .any(|file| { file.new_path.as_deref() == Some(path) && file.identity.is_some() }));
+    }
+    let first_stats =
+        git_engine::get_diff_file_stats(repo_path, &target, &paths).expect("initial stats");
+    assert_eq!(first_stats.len(), CONTROL_NAME_PATHS.len());
+    for (stat, path) in first_stats.iter().zip(&paths) {
+        assert!(
+            matches!(stat, DiffFileStats::Ready { path: actual, additions: 1, deletions: 1, .. } if actual == path)
+        );
+    }
+
+    for changed_path in [CONTROL_NAME_PATHS[0], CONTROL_NAME_PATHS[1]] {
+        write_file(directory.path(), changed_path, REFRESHED_CONTENT);
+        let after = git_engine::list_diff_files(repo_path, &target).expect("refresh file list");
+        assert_eq!(after.len(), CONTROL_NAME_PATHS.len());
+        let old = before
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(changed_path))
+            .expect("previous file");
+        let new = after
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(changed_path))
+            .expect("updated file");
+        assert_ne!(old.identity, new.identity);
+        let stats =
+            git_engine::get_diff_file_stats(repo_path, &target, &[changed_path.to_string()])
+                .expect("refreshed stats");
+        assert!(
+            matches!(stats.as_slice(), [DiffFileStats::Ready { path, additions: 2, deletions: 1, .. }] if path == changed_path)
+        );
+    }
+}
+const LARGE_SPARSE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+
+#[test]
+fn listing_a_large_unreadable_workdir_file_uses_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "large.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("large.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    let file_path = directory.path().join("large.txt");
+    let file = std::fs::OpenOptions::new().write(true).open(&file_path).expect("open sparse file");
+    file.set_len(LARGE_SPARSE_FILE_BYTES).expect("grow sparse file");
+    drop(file);
+    std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o000))
+        .expect("deny file reads");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let listed = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+        .expect("list without reading file content");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].identity.is_some());
+    std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o600))
+        .expect("restore file permissions");
+}
+
+#[test]
+fn summary_identity_tracks_effective_diff_attribute_and_driver_binary_setting() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "tracked.txt", "before\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("tracked.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "tracked.txt", "after\n");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let identity = || {
+        let listed = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+            .expect("list changed file");
+        assert_eq!(listed.len(), 1);
+        listed[0].identity.clone().expect("file identity")
+    };
+    let plain = identity();
+    write_file(directory.path(), ".gitattributes", "tracked.txt diff=custom\n");
+    let attributed = identity();
+    assert_ne!(plain, attributed);
+    repo.config()
+        .expect("repository config")
+        .set_bool("diff.custom.binary", true)
+        .expect("binary driver");
+    let binary = identity();
+    assert_ne!(attributed, binary);
+    repo.config()
+        .expect("repository config")
+        .set_bool("diff.custom.binary", false)
+        .expect("text driver");
+    let text = identity();
+    assert_ne!(binary, text);
+}
+
+#[test]
+fn summary_identity_tracks_content_attributes_and_core_settings() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "tracked.txt", "before\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("tracked.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "tracked.txt", "after\n");
+    repo.config().expect("config").set_str("core.autocrlf", "false").expect("baseline autocrlf");
+    repo.config().expect("config").set_str("core.eol", "lf").expect("baseline eol");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let identity = || {
+        let files = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+            .expect("list changed file");
+        assert!(!files.is_empty());
+        files
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some("tracked.txt"))
+            .expect("tracked file")
+            .identity
+            .clone()
+            .expect("file identity")
+    };
+    let plain = identity();
+    for attributes in [
+        "tracked.txt text\n",
+        "tracked.txt eol=lf\n",
+        "tracked.txt crlf\n",
+        "tracked.txt -diff\n",
+        "tracked.txt binary\n",
+        "tracked.txt filter=custom\n",
+    ] {
+        write_file(directory.path(), ".gitattributes", attributes);
+        assert_ne!(identity(), plain, "{attributes}");
+    }
+    write_file(directory.path(), ".gitattributes", "tracked.txt filter=custom\n");
+    let unconfigured_filter = identity();
+    repo.config().expect("config").set_str("filter.custom.clean", "cat").expect("clean filter");
+    assert_ne!(identity(), unconfigured_filter);
+    let configured_filter = identity();
+    repo.config()
+        .expect("config")
+        .set_bool("filter.custom.required", true)
+        .expect("required filter");
+    assert_ne!(identity(), configured_filter);
+    write_file(directory.path(), ".gitattributes", "");
+    assert_eq!(identity(), plain);
+    repo.config().expect("config").set_str("core.autocrlf", "true").expect("autocrlf");
+    assert_ne!(identity(), plain);
+    repo.config().expect("config").set_str("core.autocrlf", "false").expect("reset autocrlf");
+    repo.config().expect("config").set_str("core.eol", "crlf").expect("core eol");
+    assert_ne!(identity(), plain);
+}
+
+#[test]
+fn non_utf8_workdir_path_keeps_lossy_display_and_raw_identity() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let raw_path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"non-utf8-\xff.txt"));
+    std::fs::write(directory.path().join(raw_path), b"before\n").expect("original file");
+    let mut index = repo.index().expect("index");
+    index.add_path(raw_path).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    std::fs::write(directory.path().join(raw_path), b"after\n").expect("changed file");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let files = git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex)
+        .expect("list non-UTF-8 path");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].new_path.as_deref(), Some("non-utf8-�.txt"));
+    assert!(files[0].identity.is_some());
+}
+
+#[test]
+fn summary_identity_changes_when_workdir_content_changes_at_the_same_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "same.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "same.txt", "first\n");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let before =
+        git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex).expect("first list");
+    assert_eq!(before.len(), 1);
+    write_file(directory.path(), "same.txt", "second\n");
+    let after =
+        git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex).expect("second list");
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].new_path, after[0].new_path);
+    assert!(before[0].identity.is_some());
+    assert!(after[0].identity.is_some());
+    assert_ne!(before[0].identity, after[0].identity);
+}
+
+#[test]
+fn summary_identity_changes_when_staged_content_changes_at_the_same_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "same.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "same.txt", "first\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage first edit");
+    index.write().expect("write index");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let before = git_engine::list_diff_files(path, &DiffTarget::IndexToHead).expect("first list");
+    assert_eq!(before.len(), 1);
+    write_file(directory.path(), "same.txt", "second\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage second edit");
+    index.write().expect("write index");
+    let after = git_engine::list_diff_files(path, &DiffTarget::IndexToHead).expect("second list");
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].new_path, after[0].new_path);
+    assert!(before[0].identity.is_some());
+    assert!(after[0].identity.is_some());
+    assert_ne!(before[0].identity, after[0].identity);
+}
 
 #[test]
 fn path_diff_returns_no_files_for_a_clean_tracked_path() {

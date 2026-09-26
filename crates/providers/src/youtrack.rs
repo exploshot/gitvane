@@ -95,7 +95,11 @@ impl IssueClient {
             .timeout(Duration::from_secs(TIMEOUT_SECONDS))
             .build()
             .map_err(|_| failure(CONNECTION_FAILED))?;
-        Ok(Self { token, client })
+        Ok(Self::with_client(token, client))
+    }
+
+    pub fn with_client(token: ApiToken, client: Client) -> Self {
+        Self { token, client }
     }
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {

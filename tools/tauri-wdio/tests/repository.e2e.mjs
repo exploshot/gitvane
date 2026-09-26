@@ -113,6 +113,8 @@ describe('real binary repository workflow', () => {
     const branch = (await git('symbolic-ref', 'HEAD')).trim()
     await browser.$('[data-ui="repo.refresh"]').click()
     await openSurface('graph')
+    await browser.$('[data-ui="repo.history"]').click()
+    await browser.$('[data-ui="repo.history.purge"]').waitForDisplayed()
     await browser.$('[data-ui="repo.history.purge"]').click()
     const wizard = await browser.$('[data-ui="history-purge.wizard"]')
     await wizard.$('[data-ui="history-purge.paths"]').setValue('private.txt')

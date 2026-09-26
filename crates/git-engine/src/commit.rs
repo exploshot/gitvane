@@ -186,8 +186,8 @@ fn write_commit(
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
     Ok(CommitOutcome {
         commit_oid: commit.id().to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stdout: Some(String::from_utf8_lossy(&output.stdout).into_owned()),
+        stderr: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
     })
 }
 

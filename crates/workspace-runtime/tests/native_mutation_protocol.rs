@@ -15,8 +15,7 @@ fn assert_remote_pair(operation: MutationOperation, result: MutationResult) {
 #[test]
 fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
     let oid = "0123456789abcdef0123456789abcdef01234567".to_owned();
-    let commit =
-        CommitOutcome { commit_oid: oid.clone(), stdout: String::new(), stderr: String::new() };
+    let commit = CommitOutcome { commit_oid: oid.clone(), stdout: None, stderr: None };
     let execution =
         RebaseExecution { sequencer_head_oid: oid.clone(), applied_step_count: 1, pause: None };
     let request = RevertRequest { commit_oid: oid.clone(), mainline_parent_index: Some(1) };

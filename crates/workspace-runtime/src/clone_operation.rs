@@ -13,6 +13,7 @@ use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcMethod, R
 
 const CLONE_REGISTRY_LOCK_POISONED: &str = "clone job registry lock is poisoned";
 const CLONE_JOB_CAPACITY: &str = "remote clone job capacity reached";
+const CLONE_JOB_ID_CONFLICT: &str = "remote clone job id is already active";
 const CLONE_JOB_DESTINATION_CONFLICT: &str = "remote clone destination is already active";
 const CLONE_JOB_THREAD_UNAVAILABLE: &str = "clone job thread failed to start";
 const CLONE_JOB_THREAD_NAME: &str = "gitvane-clone-job";
@@ -108,6 +109,9 @@ impl CloneJobRegistry {
         let handle = process.cancel_handle();
         {
             let mut jobs = lock(&self.jobs)?;
+            if jobs.contains_key(&job_id) {
+                return Err(transport(CLONE_JOB_ID_CONFLICT));
+            }
             if jobs.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                 return Err(transport(CLONE_JOB_CAPACITY));
             }

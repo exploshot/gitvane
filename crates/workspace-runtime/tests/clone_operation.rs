@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ const JOB_C: &str = "ngg291-job-ccccc";
 // the mitigation must still deliver the terminal update within it.
 const FLAKY_PUBLISH_FAILURES: u32 = 2;
 const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish refusal";
+const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
 
 static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -130,6 +132,50 @@ impl CloneProgressPublisher for FlakyThenOkPublisher {
         self.delivered.notify_all();
         Ok(())
     }
+}
+
+#[test]
+fn duplicate_active_job_id_preserves_the_first_job() {
+    let root = tempfile::tempdir().unwrap();
+    let first_destination = root.path().join("first");
+    let second_destination = root.path().join("second");
+    let registry = Arc::new(CloneJobRegistry::new());
+    let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(RecordingPublisher::default());
+    let id = job_id(JOB_A);
+    let (started_sender, started_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+    let (cancelled_sender, cancelled_receiver) = mpsc::channel();
+
+    registry
+        .start_with_run(
+            id.clone(),
+            request(&first_destination),
+            publisher.clone(),
+            move |process, _| {
+                let handle = process.cancel_handle();
+                started_sender.send(()).unwrap();
+                release_receiver.recv_timeout(WAIT_DEADLINE).unwrap();
+                cancelled_sender.send(handle.is_cancelled()).unwrap();
+                Ok(CloneCompletion::Cancelled)
+            },
+        )
+        .unwrap();
+    started_receiver.recv_timeout(WAIT_DEADLINE).unwrap();
+
+    let duplicate =
+        registry.start_with_run(id.clone(), request(&second_destination), publisher, |_, _| {
+            Ok(CloneCompletion::Cancelled)
+        });
+    assert!(
+        matches!(&duplicate, Err(Error::RemoteTransport { reason }) if *reason == DUPLICATE_JOB_ID_REFUSAL),
+        "duplicate active clone job ID was accepted: {duplicate:?}"
+    );
+    assert_eq!(registry.active_job_count(), 1);
+    assert!(registry.cancel(&id).unwrap().accepted);
+    release_sender.send(()).unwrap();
+    assert!(cancelled_receiver.recv_timeout(WAIT_DEADLINE).unwrap());
+    registry.cancel_all_and_join();
+    assert_eq!(registry.active_job_count(), 0);
 }
 
 // see NGG-291

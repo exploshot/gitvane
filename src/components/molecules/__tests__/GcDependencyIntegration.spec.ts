@@ -109,6 +109,35 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcDependencyPopover).props('insight')?.declared.raw).toBe('1.0')
   })
+  it.each([
+    'serde = { version = "2", features = ["workspace = true"] }',
+    'serde = { version = "2", features = ["derive, workspace = true"] }',
+    'serde = { version = "2", metadata = { workspace = true } }',
+  ])('does not decorate inherited Cargo metadata without a workspace field: %s', async (line) => {
+    const path = 'crates/cli/Cargo.toml'
+    const token = line.slice(line.indexOf('{'))
+    const data = report()
+    const insight = dependencyInsight('serde')
+    insight.identity = { ...insight.identity, ecosystem: 'cratesIo', manifestPath: path }
+    insight.declared = {
+      raw: '1.0', kind: 'inherited',
+      span: { byteStart: line.indexOf(token), byteEnd: line.indexOf(token) + token.length,
+        line: 1, column: line.indexOf(token) + 1 },
+    }
+    data.insights = [insight]
+    data.provenance = [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }]
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+      status: 'ok', data: { ...data, scope: requestScope },
+    }))
+    const file = { ...historyFile, oldPath: path, newPath: path,
+      hunks: parseProviderPatch(`@@ -1,1 +1,1 @@\n-${line}\n+${line}\n`) }
+    const wrapper = mount(GcRepositoryDiffPanel, { props: {
+      file, path, repoPath: REPO, comparison: 'workspace-inheritance', focused: false,
+    }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
+    expect(wrapper.text()).toContain(COPY.spanUnavailable)
+  })
   it('pr_and_history_views_use_the_same_analysis_contract', async () => {
     const pr = mount(GcPrDiffViewer, {
       props: { files: [providerFile], selectedPath: PATH, reviewTabId: TAB, headOid: HEAD, baseOid: BASE },

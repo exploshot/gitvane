@@ -26,11 +26,41 @@ export interface DependencyDiffContext {
   surface: 'pr' | 'history'
 }
 
+function hasWorkspaceInheritanceField(declaration: string): boolean {
+  if (!declaration.startsWith('{') || !declaration.endsWith('}')) return false
+  const fields: string[] = []
+  const nesting: string[] = []
+  let quote: '"' | "'" | null = null
+  let escaped = false
+  let fieldStart = 1
+  for (let index = fieldStart; index < declaration.length - 1; index += 1) {
+    const character = declaration[index]
+    if (quote !== null) {
+      if (quote === '"' && escaped) escaped = false
+      else if (quote === '"' && character === '\\') escaped = true
+      else if (character === quote) quote = null
+      continue
+    }
+    if (character === '"' || character === "'") quote = character
+    else if (character === '{' || character === '[') nesting.push(character)
+    else if (character === '}' || character === ']') {
+      const opening = nesting.pop()
+      if (opening !== (character === '}' ? '{' : '[')) return false
+    } else if (character === ',' && nesting.length === 0) {
+      fields.push(declaration.slice(fieldStart, index).trim())
+      fieldStart = index + 1
+    }
+  }
+  if (quote !== null || nesting.length !== 0) return false
+  fields.push(declaration.slice(fieldStart, -1).trim())
+  return fields.some(field => /^workspace\s*=\s*true$/.test(field))
+}
+
 function matchesConstraint(token: string, constraint: string, ecosystem: string, inherited: boolean): boolean {
   if (ecosystem === 'cratesIo' && inherited) {
     const declaration = token.trim()
     return declaration === 'true' || /^workspace\s*=\s*true$/.test(declaration)
-      || /^\{.*\bworkspace\s*=\s*true\b.*\}$/.test(declaration)
+      || hasWorkspaceInheritanceField(declaration)
   }
   if (token === constraint || token === JSON.stringify(constraint) || token === `'${constraint}'`) return true
   if (ecosystem !== 'npm') return false

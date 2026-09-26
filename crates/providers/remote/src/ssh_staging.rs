@@ -365,19 +365,6 @@ async fn execute(
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
             Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
-            #[cfg(feature = "bootstrap-write-test-support")]
-            Input::BootstrapWithGate(frame, gate) => {
-                let split =
-                    frame.as_bytes().len() - shared_types::daemon_bootstrap::BOOTSTRAP_TOKEN_BYTES;
-                input.write_all(&frame.as_bytes()[..split]).await?;
-                gate.reached.add_permits(1);
-                let _release = gate
-                    .release
-                    .acquire()
-                    .await
-                    .map_err(|_| std::io::Error::other("bootstrap write gate closed"))?;
-                input.write_all(&frame.as_bytes()[split..]).await?;
-            }
         }
         input.shutdown().await
     });
@@ -576,25 +563,6 @@ pub(crate) enum Input {
     Empty,
     Artifact(Arc<VerifiedDaemonArtifact>),
     Bootstrap(DaemonBootstrapFrame),
-    #[cfg(feature = "bootstrap-write-test-support")]
-    BootstrapWithGate(DaemonBootstrapFrame, Arc<BootstrapWriteGate>),
-}
-#[cfg(feature = "bootstrap-write-test-support")]
-pub struct BootstrapWriteGate {
-    pub reached: tokio::sync::Semaphore,
-    pub release: tokio::sync::Semaphore,
-}
-#[cfg(feature = "bootstrap-write-test-support")]
-impl BootstrapWriteGate {
-    pub fn new() -> Self {
-        Self { reached: tokio::sync::Semaphore::new(0), release: tokio::sync::Semaphore::new(0) }
-    }
-}
-#[cfg(feature = "bootstrap-write-test-support")]
-impl Default for BootstrapWriteGate {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 impl StagedDaemon {
     pub(crate) fn bootstrap_request(

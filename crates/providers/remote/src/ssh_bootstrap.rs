@@ -1,5 +1,3 @@
-#[cfg(feature = "bootstrap-write-test-support")]
-use crate::ssh_staging::BootstrapWriteGate;
 use crate::ssh_staging::Input;
 use crate::{AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, StagedDaemon};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -8,8 +6,6 @@ use shared_types::daemon_bootstrap::{
     DaemonBootstrapRequest, BOOTSTRAP_TOKEN_BYTES,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
-#[cfg(feature = "bootstrap-write-test-support")]
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -62,38 +58,11 @@ pub async fn prepare_and_launch(
     staged: StagedDaemon,
     intent: RemoteConnectIntent,
 ) -> Result<OwnedRemoteDaemon> {
-    #[cfg(feature = "bootstrap-write-test-support")]
-    {
-        prepare_and_launch_inner(staged, intent, None).await
-    }
-    #[cfg(not(feature = "bootstrap-write-test-support"))]
-    {
-        prepare_and_launch_inner(staged, intent).await
-    }
-}
-
-#[cfg(feature = "bootstrap-write-test-support")]
-pub async fn prepare_and_launch_with_write_gate(
-    staged: StagedDaemon,
-    intent: RemoteConnectIntent,
-    gate: Arc<BootstrapWriteGate>,
-) -> Result<OwnedRemoteDaemon> {
-    prepare_and_launch_inner(staged, intent, Some(gate)).await
-}
-
-async fn prepare_and_launch_inner(
-    staged: StagedDaemon,
-    intent: RemoteConnectIntent,
-    #[cfg(feature = "bootstrap-write-test-support")] gate: Option<Arc<BootstrapWriteGate>>,
-) -> Result<OwnedRemoteDaemon> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
-        #[cfg(feature = "bootstrap-write-test-support")]
-        let result = supervise(staged, intent, stop, gate).await;
-        #[cfg(not(feature = "bootstrap-write-test-support"))]
         let result = supervise(staged, intent, stop).await;
         deliver_owned(sender, result).await
     });
@@ -108,11 +77,7 @@ async fn prepare_and_launch_inner(
         .map_err(|_| Error::SupervisorStopped)?
 }
 
-fn input(
-    staged: &StagedDaemon,
-    intent: &RemoteConnectIntent,
-    #[cfg(feature = "bootstrap-write-test-support")] gate: Option<Arc<BootstrapWriteGate>>,
-) -> Result<PreparedInput> {
+fn input(staged: &StagedDaemon, intent: &RemoteConnectIntent) -> Result<PreparedInput> {
     let mut session = [0; SESSION_BYTES];
     let mut token = [0; BOOTSTRAP_TOKEN_BYTES];
     getrandom::fill(&mut session).map_err(|_| random_error())?;
@@ -120,12 +85,6 @@ fn input(
     let session: String = session.iter().map(|byte| format!("{byte:02x}")).collect();
     let request = staged.bootstrap_request(intent, &session)?;
     let frame = encode_bootstrap_frame(&request, &BootstrapToken::from_bytes(token))?;
-    #[cfg(feature = "bootstrap-write-test-support")]
-    let frame = match gate {
-        Some(gate) => Input::BootstrapWithGate(frame, gate),
-        None => Input::Bootstrap(frame),
-    };
-    #[cfg(not(feature = "bootstrap-write-test-support"))]
     let frame = Input::Bootstrap(frame);
     Ok(PreparedInput { request, frame, secret: AuthSecret::from_bytes(token) })
 }
@@ -134,11 +93,7 @@ async fn supervise(
     staged: StagedDaemon,
     intent: RemoteConnectIntent,
     stop: Cancellation,
-    #[cfg(feature = "bootstrap-write-test-support")] gate: Option<Arc<BootstrapWriteGate>>,
 ) -> Result<OwnedRemoteDaemon> {
-    #[cfg(feature = "bootstrap-write-test-support")]
-    let prepared = input(&staged, &intent, gate);
-    #[cfg(not(feature = "bootstrap-write-test-support"))]
     let prepared = input(&staged, &intent);
     let prepared = match prepared {
         Ok(prepared) => prepared,

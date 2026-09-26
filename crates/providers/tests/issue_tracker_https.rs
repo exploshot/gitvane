@@ -18,6 +18,7 @@ use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
 };
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{
@@ -32,11 +33,10 @@ const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,i
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
-const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
-    certificate: Vec<u8>,
+    _certificate_file: tempfile::NamedTempFile,
 }
 fn tls() -> &'static Tls {
     static TLS: OnceLock<Tls> = OnceLock::new();
@@ -46,7 +46,7 @@ fn tls() -> &'static Tls {
         )
         .unwrap();
         let mut name = X509NameBuilder::new().unwrap();
-        name.append_entry_by_text("CN", "tracker.test").unwrap();
+        name.append_entry_by_text("CN", "localhost").unwrap();
         let name = name.build();
         let mut certificate = X509::builder().unwrap();
         certificate.set_version(2).unwrap();
@@ -62,8 +62,7 @@ fn tls() -> &'static Tls {
             .append_extension(BasicConstraints::new().critical().ca().build().unwrap())
             .unwrap();
         let names = SubjectAlternativeName::new()
-            .dns("tracker.test")
-            .dns("other.test")
+            .dns("localhost")
             .build(&certificate.x509v3_context(None, None))
             .unwrap();
         certificate.append_extension(names).unwrap();
@@ -73,7 +72,11 @@ fn tls() -> &'static Tls {
         acceptor.set_certificate(&certificate).unwrap();
         acceptor.set_private_key(&key).unwrap();
         acceptor.check_private_key().unwrap();
-        Tls { acceptor: Arc::new(acceptor.build()), certificate: certificate.to_der().unwrap() }
+        let certificate_file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(certificate_file.path(), certificate.to_pem().unwrap()).unwrap();
+        std::env::set_var("SSL_CERT_FILE", certificate_file.path());
+        std::env::set_var("NO_PROXY", "localhost,127.0.0.1");
+        Tls { acceptor: Arc::new(acceptor.build()), _certificate_file: certificate_file }
     })
 }
 
@@ -171,32 +174,18 @@ impl Server {
     }
 
     fn client(&self, trusted: bool) -> TrackerClient {
-        self.client_for_host("tracker.test", trusted)
+        let host = if trusted { "localhost" } else { "127.0.0.1" };
+        self.client_for_host(host)
     }
 
-    fn client_for_host(&self, host: &str, trusted: bool) -> TrackerClient {
+    fn client_for_host(&self, host: &str) -> TrackerClient {
         let connection = ValidatedTrackerConnection::new(&TrackerConnection {
             connection_id: "test-tracker".into(),
             base_url: format!("https://{host}:{}/youtrack/", self.address.port()),
             label: "Test".into(),
         })
         .unwrap();
-        let certificate =
-            trusted.then(|| reqwest::Certificate::from_der(&tls().certificate).unwrap());
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(CLIENT_TIMEOUT)
-            .no_proxy()
-            .resolve(host, self.address);
-        if let Some(certificate) = certificate {
-            builder = builder.add_root_certificate(certificate);
-        }
-        TrackerClient::with_transport(
-            connection,
-            ApiToken::new(TOKEN).unwrap(),
-            builder.build().unwrap(),
-        )
-        .unwrap()
+        TrackerClient::new(connection, ApiToken::new(TOKEN).unwrap()).unwrap()
     }
     fn captured(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
@@ -215,7 +204,7 @@ fn issue() -> serde_json::Value {
 fn assert_request(request: &str, path: &str, fields: &str) {
     let line = request.lines().next().unwrap();
     let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
-    let url = reqwest::Url::parse(&format!("https://tracker.test{target}")).unwrap();
+    let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
     assert_eq!(url.path(), path);
     let pairs: Vec<_> = url.query_pairs().collect();
     assert_eq!(pairs, [("fields".into(), fields.into())]);
@@ -239,7 +228,7 @@ async fn actual_client_sends_bound_bearer_query_and_parses_https_issue() {
 }
 
 #[tokio::test]
-async fn actual_client_requires_tls_trust_and_rejects_keys_before_network() {
+async fn actual_client_requires_matching_tls_identity_and_rejects_keys_before_network() {
     let server = Server::new(vec![Reply::json(200, issue())]);
     assert!(matches!(
         server.client(false).issue_preview("NGG-303").await.unwrap(),
@@ -247,7 +236,7 @@ async fn actual_client_requires_tls_trust_and_rejects_keys_before_network() {
     ));
     assert!(server.captured().is_empty());
     assert!(matches!(
-        server.client_for_host("wrong.test", true).issue_preview("NGG-303").await.unwrap(),
+        server.client_for_host("127.0.0.1").issue_preview("NGG-303").await.unwrap(),
         TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::Network, .. }
     ));
     assert!(matches!(
@@ -293,7 +282,7 @@ async fn actual_client_preserves_typed_status_outcomes() {
 
 #[tokio::test]
 async fn actual_client_never_follows_same_or_other_origin_redirects() {
-    for host in ["tracker.test", "other.test"] {
+    for host in ["localhost", "other.test"] {
         let server = Server::new(vec![Reply {
             status: 302,
             body: vec![],
@@ -390,7 +379,7 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     let target = requests[0].lines().next().unwrap().split_whitespace().nth(1).unwrap();
-    let url = reqwest::Url::parse(&format!("https://tracker.test{target}")).unwrap();
+    let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
     assert_eq!(url.path(), "/youtrack/api/issues");
     let parameters: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert_eq!(
@@ -698,7 +687,7 @@ async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
     assert!(client.asset("NGG-404", &id).await.is_err());
     let other_connection = ValidatedTrackerConnection::new(&TrackerConnection {
         connection_id: "another-tracker".into(),
-        base_url: format!("https://tracker.test:{}/youtrack/", server.address.port()),
+        base_url: format!("https://localhost:{}/youtrack/", server.address.port()),
         label: "Test".into(),
     })
     .unwrap();

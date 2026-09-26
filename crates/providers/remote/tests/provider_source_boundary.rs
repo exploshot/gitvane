@@ -108,3 +108,16 @@ fn source_boundary_recognizes_linked_modules_and_conditional_test_attributes() {
     hooks.visit_file(&syntax);
     assert_eq!(hooks.offenders.len(), 5);
 }
+
+#[test]
+fn bootstrap_write_hook_is_absent_under_every_feature() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo = fs::read_to_string(manifest.join("Cargo.toml")).unwrap();
+    assert!(!cargo.contains("bootstrap-write-test-support"));
+    for name in ["ssh_staging.rs", "ssh_bootstrap.rs", "lib.rs"] {
+        let source = fs::read_to_string(manifest.join("src").join(name)).unwrap();
+        assert!(!source.contains("BootstrapWriteGate"), "{name}");
+        assert!(!source.contains("BootstrapWithGate"), "{name}");
+        assert!(!source.contains("prepare_and_launch_with_write_gate"), "{name}");
+    }
+}

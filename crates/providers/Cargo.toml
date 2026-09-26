@@ -8,9 +8,6 @@ license.workspace = true
 name = "providers"
 path = "src/lib.rs"
 
-[features]
-issue-tracker-test-support = []
-
 [dependencies]
 node-semver = { workspace = true }
 semver = { workspace = true }
@@ -31,7 +28,6 @@ reqwest = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
 
 [dev-dependencies]
-providers = { path = ".", features = ["issue-tracker-test-support"] }
 git2 = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }

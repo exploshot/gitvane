@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
     daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
-    prepare_and_launch_with_write_gate, stage_daemon, verify_daemon_artifact_bundle,
-    BootstrapWriteGate, DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig,
-    StagedDaemon, VerifiedDaemonArtifact,
+    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
+    SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use std::fs;
@@ -83,15 +82,6 @@ fn exited(error: &RemoteConnectError) -> bool {
         RemoteConnectError::Exited { code: Some(42), .. } => true,
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             exited(primary) || exited(cleanup)
-        }
-        _ => false,
-    }
-}
-fn incomplete_writer(error: &RemoteConnectError) -> bool {
-    match error {
-        RemoteConnectError::Io { operation: "frame_incomplete", .. } => true,
-        RemoteConnectError::CleanupFailed { primary, cleanup } => {
-            incomplete_writer(primary) || incomplete_writer(cleanup)
         }
         _ => false,
     }
@@ -204,32 +194,4 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
     fixture.no_stage().await;
     assert!(!fixture.root.path().join("prepared").exists());
     assert!(!fixture.root.path().join("serving").exists());
-}
-
-#[tokio::test]
-async fn receipt_while_bootstrap_writer_is_incomplete_cannot_launch() {
-    let fixture = Fixture::new("normal", HELPER);
-    let staged = fixture.staged().await;
-    fs::write(fixture.root.path().join("shim-helper"), HELPER).unwrap();
-    fs::write(fixture.root.path().join("shim-mode"), "early-receipt").unwrap();
-    fs::write(fixture.root.path().join("shim-descriptor"), b"armed").unwrap();
-    fs::write(
-        fixture.root.path().join("shim-executable"),
-        std::env::current_exe().unwrap().to_str().unwrap(),
-    )
-    .unwrap();
-    let gate = std::sync::Arc::new(BootstrapWriteGate::new());
-    let task = tokio::spawn(prepare_and_launch_with_write_gate(
-        staged,
-        fixture.config.intent.clone(),
-        std::sync::Arc::clone(&gate),
-    ));
-    tokio::time::timeout(support::WAIT, gate.reached.acquire()).await.unwrap().unwrap().forget();
-    fixture.marker("early-receipt").await;
-    assert_eq!(gate.release.available_permits(), 0);
-    let result = tokio::time::timeout(support::WAIT, task).await.unwrap().unwrap();
-    let error = result.err().unwrap();
-    assert!(incomplete_writer(&error));
-    assert!(!fixture.root.path().join("serving").exists());
-    fixture.no_stage().await;
 }

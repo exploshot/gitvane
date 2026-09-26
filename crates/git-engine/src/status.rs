@@ -1,5 +1,5 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
-use git2::{ObjectType, Oid, Repository, Status, StatusOptions};
+use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
@@ -14,6 +14,41 @@ const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
 const INDEX_LOCK_FILE: &str = "index.lock";
+const STATUS_CONFIG_OPERATION: &str = "status_config";
+const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
+const SHOW_UNTRACKED_FILES_NO: &str = "no";
+const SHOW_UNTRACKED_FILES_NORMAL: &str = "normal";
+const SHOW_UNTRACKED_FILES_ALL: &str = "all";
+
+enum UntrackedFilesMode {
+    No,
+    Normal,
+    All,
+}
+
+fn untracked_files_mode(repo: &Repository) -> Result<UntrackedFilesMode, Error> {
+    let config = repo.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+    let value = match config.get_string(SHOW_UNTRACKED_FILES_KEY) {
+        Ok(value) => value,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(UntrackedFilesMode::Normal);
+        }
+        Err(error) => return Err(git_err(STATUS_CONFIG_OPERATION, error)),
+    };
+    if value.eq_ignore_ascii_case(SHOW_UNTRACKED_FILES_NO) {
+        Ok(UntrackedFilesMode::No)
+    } else if value.eq_ignore_ascii_case(SHOW_UNTRACKED_FILES_NORMAL) {
+        Ok(UntrackedFilesMode::Normal)
+    } else if value.eq_ignore_ascii_case(SHOW_UNTRACKED_FILES_ALL) {
+        Ok(UntrackedFilesMode::All)
+    } else {
+        match git2::Config::parse_bool(&value) {
+            Ok(true) => Ok(UntrackedFilesMode::Normal),
+            Ok(false) => Ok(UntrackedFilesMode::No),
+            Err(error) => Err(git_err(STATUS_CONFIG_OPERATION, error)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusSnapshot {
@@ -107,11 +142,12 @@ pub fn get_repository_status_with_retry(
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let (head, head_sha, detached) = head_info(&repo)?;
+        let untracked_mode = untracked_files_mode(&repo)?;
 
         let mut options = StatusOptions::new();
         options
-            .include_untracked(true)
-            .recurse_untracked_dirs(true)
+            .include_untracked(!matches!(untracked_mode, UntrackedFilesMode::No))
+            .recurse_untracked_dirs(matches!(untracked_mode, UntrackedFilesMode::All))
             .renames_head_to_index(true)
             .renames_index_to_workdir(true);
 

@@ -130,8 +130,9 @@ fn tool_schema(command: &clap::Command) -> Value {
             required.push(name.to_owned());
         }
         let mut field = match arg.get_action() {
-            ArgAction::SetTrue | ArgAction::SetFalse => json!({"type": "boolean"}),
-            ArgAction::Count => json!({"type": "integer", "minimum": 0, "maximum": MAX_ARGUMENTS}),
+            ArgAction::SetTrue | ArgAction::SetFalse | ArgAction::Count => {
+                json!({"type": "boolean"})
+            }
             ArgAction::Append => {
                 json!({"type": "array", "items": {"type": "string"}})
             }
@@ -250,9 +251,7 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
         ArgAction::SetFalse => {
             json!({"required": [name], "properties": {(name): {"const": false}}})
         }
-        ArgAction::Count => {
-            json!({"required": [name], "properties": {(name): {"minimum": MIN_EMITTED_VALUES}}})
-        }
+        ArgAction::Count => json!({"required": [name], "properties": {(name): {"const": true}}}),
         ArgAction::Append => {
             json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
         }
@@ -407,11 +406,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, &'static st
                 }
             }
             ArgAction::Count => {
-                let count = value.as_u64().ok_or(INVALID_TOOL_PARAMS)?;
-                if count > MAX_ARGUMENTS as u64 {
-                    return Err(TOO_MANY_ARGUMENTS);
-                }
-                for _ in 0..count {
+                if value.as_bool().ok_or(INVALID_TOOL_PARAMS)? {
                     words.push(option_name(arg)?);
                 }
             }

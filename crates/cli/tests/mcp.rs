@@ -100,6 +100,16 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
         if field.is_null() {
             return schema["additionalProperties"] != false;
         }
+        let valid_type = match field["type"].as_str() {
+            Some("boolean") => value.is_boolean(),
+            Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
+            Some("string") => value.is_string(),
+            Some("array") => value.is_array(),
+            _ => true,
+        };
+        if !valid_type {
+            return false;
+        }
         if !field["const"].is_null() && field["const"] != *value {
             return false;
         }
@@ -142,7 +152,7 @@ fn sample_value(arg: &clap::Arg) -> Value {
     match arg.get_action() {
         clap::ArgAction::SetTrue => json!(true),
         clap::ArgAction::SetFalse => json!(false),
-        clap::ArgAction::Count => json!(1),
+        clap::ArgAction::Count => json!(true),
         clap::ArgAction::Append => json!([text]),
         _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => json!([text]),
         _ => json!(text),
@@ -417,6 +427,38 @@ fn positional_array_limits_include_separator_and_other_options() {
         "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS]}}
     }));
     assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn worktree_remove_force_is_boolean_and_rejects_numeric_counts() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 102, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let remove = tools.iter().find(|tool| tool["name"] == "worktree.remove").unwrap();
+    assert_eq!(remove["inputSchema"]["properties"]["force"]["type"], "boolean");
+    for force in [false, true] {
+        let arguments = json!({"path": "missing", "force": force});
+        assert!(schema_accepts(&remove["inputSchema"], &arguments));
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 104, "method": "tools/call",
+            "params": {"name": "worktree.remove", "arguments": arguments}
+        }));
+        assert!(response["error"].is_null(), "{response}");
+    }
+    for force in [json!(2), json!(MAX_ARGUMENTS)] {
+        assert!(!schema_accepts(
+            &remove["inputSchema"],
+            &json!({"path": "missing", "force": force})
+        ));
+        let invalid = server.send(&json!({
+            "jsonrpc": "2.0", "id": 103, "method": "tools/call",
+            "params": {"name": "worktree.remove", "arguments": {"path": "missing", "force": force}}
+        }));
+        assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
+        assert_eq!(invalid["error"]["message"], "invalid tool parameters");
+    }
 }
 
 #[test]

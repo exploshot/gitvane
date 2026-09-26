@@ -1523,13 +1523,6 @@ impl<'a> DatedScan<'a> {
                     }
                 }
             }
-            for parent in merge_parents.values().flat_map(|parents| parents.iter().copied()) {
-                let values = root_cache
-                    .get(&parent)
-                    .ok_or_else(|| invalid("commit root walk lost a merge parent"))?;
-                roots.entry(parent).or_insert_with(|| values.as_ref().clone());
-                frontier_merge_parents.insert(parent);
-            }
         }
         let frontier_roots = frontier
             .iter()

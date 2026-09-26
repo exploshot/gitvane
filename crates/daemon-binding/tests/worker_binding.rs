@@ -41,6 +41,8 @@ type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 const WAIT: Duration = Duration::from_secs(10);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_secs(3);
+const OUTPUT_QUEUE_FILL: Duration = Duration::from_millis(500);
+const FENCE_WAIT: Duration = Duration::from_secs(2);
 const LEASE_CAPACITY: usize = 8;
 const SHELL: &str = "/bin/sh";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
@@ -706,6 +708,48 @@ async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
     other.session_closed(&welcome.session_id);
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn shared_break_fences_worker_while_output_queue_is_full() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (first, leases) = binding(&repository, marker_dir.path())?;
+    let first_welcome = welcome("session-stalled-output")?;
+    first.session_opened(&first_welcome)?;
+    let grant = agent_grant(&first, &first_welcome)?;
+    let frames = first.take_worker_output(&first_welcome)?.ok_or("missing worker output")?;
+    let launching =
+        request(&first_welcome, grant, 1, launch(STREAM, "task-stalled-output", "input")?)?;
+    let lease = match first.execute(launching, Cancellation::default()).await? {
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { lease_id, .. }) => lease_id,
+        other => return Err(format!("unexpected launch result {other:?}").into()),
+    };
+    first.response_delivered(&first_welcome.session_id, RequestId::new(1)?, true)?;
+    tokio::time::sleep(OUTPUT_QUEUE_FILL).await;
+    assert_eq!(leases.snapshot()?.len(), 1);
+    let (other, _) = binding(&repository, marker_dir.path())?;
+    let other_welcome = welcome("session-stalled-output-control")?;
+    other.session_opened(&other_welcome)?;
+    let other_grant = agent_grant(&other, &other_welcome)?;
+    let breaking = request(
+        &other_welcome,
+        other_grant,
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: lease.clone() }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { lease_id })
+            if lease_id == lease
+    ));
+    timeout(FENCE_WAIT, lease_drained(&leases)).await??;
+    drop(frames);
+    first.session_closed(&first_welcome.session_id);
+    other.session_closed(&other_welcome.session_id);
+    timeout(WAIT, first.shutdown_and_drain()).await??;
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    Ok(())
 }
 
 #[tokio::test]

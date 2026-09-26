@@ -955,6 +955,26 @@ fn worker_repository_lease(
         && view.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
 }
 
+fn fence_worker_if_lease_revoked(
+    scope: &Arc<RepositoryScope>,
+    bound: &BoundRepository,
+    repository_lease: &RepositoryLeaseHold,
+    leases: &LeaseService,
+    process: &OwnedProcess,
+) {
+    let current = inspect_repository_lease(Arc::clone(scope), bound.admission());
+    let shared_active = matches!(current, Ok(Some(view))
+        if view.lease_id == repository_lease.view().lease_id
+            && view.state == RepositoryLeaseState::Active);
+    let stop_requested = worker_stop_requested(&bound.admission(), &process.id().to_hex());
+    if !shared_active || !matches!(stop_requested, Ok(false)) {
+        if let Err(error) = leases.break_lease(process.id()) {
+            eprintln!("remote worker lease fence: {error}");
+        }
+        process.cancel();
+    }
+}
+
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     let Forwarder {
         bound,
@@ -979,20 +999,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         let update = tokio::select! {
             biased;
             _ = lease_check.tick() => {
-                let current = inspect_repository_lease(
-                    Arc::clone(&scope),
-                    bound.admission(),
-                );
-                let shared_active = matches!(current, Ok(Some(view))
-                    if view.lease_id == repository_lease.view().lease_id
-                        && view.state == RepositoryLeaseState::Active);
-                let stop_requested = worker_stop_requested(&bound.admission(), &process.id().to_hex());
-                if !shared_active || !matches!(stop_requested, Ok(false)) {
-                    if let Err(error) = leases.break_lease(process.id()) {
-                        eprintln!("remote worker lease fence: {error}");
-                    }
-                    process.cancel();
-                }
+                fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process);
                 continue;
             }
             update = output.recv() => update,
@@ -1007,7 +1014,20 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             continue;
         }
         let Some(active) = stream.as_mut() else { continue };
-        if active.send(&sink, update).await.is_err() {
+        let sent = {
+            let sending = active.send(&sink, update);
+            tokio::pin!(sending);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = lease_check.tick() => {
+                        fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process);
+                    }
+                    result = &mut sending => break result,
+                }
+            }
+        };
+        if sent.is_err() {
             process.cancel();
             stream = None;
             bound.session.invalidations.discontinue();

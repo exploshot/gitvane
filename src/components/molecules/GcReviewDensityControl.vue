@@ -17,12 +17,17 @@ function choose(density: ReviewDensity): void {
   emit('update:density', density)
 }
 
-function moveFocus(delta: 1 | -1): void {
+function moveFocus(delta: 1 | -1, event: KeyboardEvent): void {
   if (props.busy) return
   const count = REVIEW_DENSITY_OPTIONS.length
   const nextIndex = (selectedIndex.value + delta + count) % count
   const next = REVIEW_DENSITY_OPTIONS[nextIndex]
   if (next === undefined) return
+  const current = event.currentTarget
+  if (!(current instanceof HTMLButtonElement)) return
+  const target = current.parentElement?.children.item(nextIndex)
+  if (!(target instanceof HTMLButtonElement)) return
+  target.focus()
   choose(next.value)
 }
 </script>
@@ -43,10 +48,10 @@ function moveFocus(delta: 1 | -1): void {
         :aria-description="option.hint"
         :disabled="busy"
         @click="choose(option.value)"
-        @keydown.left.prevent="moveFocus(-1)"
-        @keydown.up.prevent="moveFocus(-1)"
-        @keydown.right.prevent="moveFocus(1)"
-        @keydown.down.prevent="moveFocus(1)"
+        @keydown.left.prevent="moveFocus(-1, $event)"
+        @keydown.up.prevent="moveFocus(-1, $event)"
+        @keydown.right.prevent="moveFocus(1, $event)"
+        @keydown.down.prevent="moveFocus(1, $event)"
       >{{ option.label }}</button>
     </div>
     <p class="review-density-hint">{{ selectedHint }}</p>

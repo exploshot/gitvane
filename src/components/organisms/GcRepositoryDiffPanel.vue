@@ -15,11 +15,11 @@ import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/consta
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffFile, DiffHunk, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, DiffTarget, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
-const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
+const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
-  const target = props.file?.context?.target
+  const target = props.target === undefined ? props.file?.context?.target : props.target
   if (target?.kind !== 'treeToTree' && target?.kind !== 'emptyTreeToTree') return null
   return {
     repoPath: props.repoPath ?? null, reviewTabId: null, headRevision: target.newSha,

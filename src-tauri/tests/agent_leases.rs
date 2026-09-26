@@ -26,7 +26,7 @@ async fn list_agent_worktree_leases(
 ) -> Result<Vec<AgentWorktreeLease>, IpcError> {
     let leases = owner().leases();
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        workspace_runtime::agent_leases::list_active_leases(&repo_path, leases.as_ref())
+        workspace_runtime::agent_leases::list_repository_leases(&repo_path, leases.as_ref())
     })
     .await
 }
@@ -134,7 +134,7 @@ async fn active_lease_is_listed_with_its_owner_task_and_remaining_time() {
 }
 
 #[tokio::test]
-async fn expired_lease_is_not_presented_as_active() {
+async fn expired_lease_remains_visible_until_its_reservation_is_released() {
     let _guard = serialized().await;
     let (_root, repo_path, canonical, common) = enrolled_repository();
     let leases = owner().leases();
@@ -157,9 +157,13 @@ async fn expired_lease_is_not_presented_as_active() {
         Ok(listed) => listed,
         Err(error) => panic!("expected a listing, got {error:?}"),
     };
-    assert!(listed.is_empty(), "expired lease must not be presented as active: {listed:?}");
+    assert_eq!(listed.len(), 1, "expired lease still reserves the worktree: {listed:?}");
+    assert_eq!(listed[0].status, AgentLeaseStatus::Expired);
 
     drop(worker);
+    let released = list_agent_worktree_leases(repo_path.clone()).await.unwrap();
+    assert!(released.is_empty(), "released lease must leave the listing: {released:?}");
+
     drop(session);
 }
 
@@ -280,7 +284,8 @@ async fn breaking_a_lease_fences_the_worker_without_freeing_the_reservation() {
         Ok(listed) => listed,
         Err(error) => panic!("expected a listing, got {error:?}"),
     };
-    assert!(listed.is_empty(), "a broken lease must not be presented as active: {listed:?}");
+    assert_eq!(listed.len(), 1, "a broken lease still reserves the worktree: {listed:?}");
+    assert_eq!(listed[0].status, AgentLeaseStatus::Broken);
 
     match leases.reserve_repository(&handle) {
         Err(LeaseError::OccupiedByAgent { .. }) => (),
@@ -292,5 +297,7 @@ async fn breaking_a_lease_fences_the_worker_without_freeing_the_reservation() {
     }
 
     drop(worker);
+    let released = list_agent_worktree_leases(repo_path.clone()).await.unwrap();
+    assert!(released.is_empty(), "released lease must leave the listing: {released:?}");
     drop(session);
 }

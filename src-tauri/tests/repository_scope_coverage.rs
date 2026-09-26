@@ -104,8 +104,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 42;
-const TYPED_READ_COMMANDS: usize = 26;
+const READ_REGISTRY_COMMANDS: usize = 43;
+const TYPED_READ_COMMANDS: usize = 27;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -119,6 +119,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "DiffFiles",
     "DiffStats",
     "GraphPage",
+    "HistoryPurges",
     "MergeConflicts",
     "ParseRebase",
     "RebaseRecoveries",
@@ -180,8 +181,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "pull",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 38;
-const MUTATION_REGISTRY_VARIANTS: usize = 58;
+const MUTATION_REGISTRY_COMMANDS: usize = 41;
+const MUTATION_REGISTRY_VARIANTS: usize = 61;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -214,6 +215,9 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "ContinueRevert",
     "AbortRevert",
     "HistoryEdit",
+    "PurgeHistory",
+    "UndoHistoryPurge",
+    "FinalizeHistoryPurge",
     "StageFile",
     "UnstageFile",
     "UnstagePaths",
@@ -264,9 +268,9 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "RenameRemote",
 ];
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 1] = ["MergeLocalPullRequest"];
-const IPC_TRANSPORT_VARIANTS: [&str; 4] =
-    ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];
-const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "PushRefspec"];
+const IPC_TRANSPORT_VARIANTS: [&str; 5] =
+    ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
@@ -426,7 +430,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 66] = [
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
     // see NGG-243
-    ("../crates/workspace-runtime/src/agent_leases.rs", "list_active_leases"),
+    ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",

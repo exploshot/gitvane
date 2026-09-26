@@ -141,7 +141,7 @@ fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
 }
 
 #[test]
-fn pr_list_and_show_render_cached_fields_without_network() {
+fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     use shared_types::provider::{
         ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
     };
@@ -184,6 +184,10 @@ fn pr_list_and_show_render_cached_fields_without_network() {
         full_path: "owner/repo".to_owned(),
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut second_registration = registration.clone();
+    second_registration.remote_repository_id = "43".to_owned();
+    second_registration.display_name = "other/repo".to_owned();
+    second_registration.full_path = "other/repo".to_owned();
     let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
     assert_eq!(registered.repository.provider_account_id, registered.account.id);
     let scope = PullRequestSyncScope {
@@ -266,6 +270,14 @@ fn pr_list_and_show_render_cached_fields_without_network() {
     assert!(text.contains("Fetched at: 11"));
     assert!(text.contains("Updated at: 11"));
 
+    fixture.repo.remote("secondary", "https://github.com/other/repo.git").unwrap();
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let second = runtime.block_on(sql.register_pull_request_cache(second_registration)).unwrap();
+    assert_ne!(second.repository.id, registered.repository.id);
+    drop(sql);
+    drop(runtime);
+
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])
         .arg(&fixture.path)
@@ -301,4 +313,112 @@ fn branch_hygiene_classifies_a_real_repository_and_shapes_json() {
     let entries = reply["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), population - 1);
     assert_eq!(entries[0]["branchName"], "topic");
+}
+
+#[test]
+fn pr_list_uses_existing_link_when_two_cached_remotes_match() {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&sql, &profile).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = |full_path: &str, remote_id: &str| store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").unwrap(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("tester".to_owned()),
+        remote_repository_id: remote_id.to_owned(),
+        display_name: full_path.to_owned(),
+        full_path: full_path.to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let origin = runtime
+        .block_on(sql.register_pull_request_cache(registration("owner/repo", "42")))
+        .unwrap();
+    let origin_scope = store::PullRequestSyncScope {
+        provider_account_id: origin.account.id.clone(),
+        provider_repository_id: origin.repository.id.clone(),
+    };
+    let refresh =
+        runtime.block_on(sql.begin_pull_request_refresh(origin_scope.clone(), 10)).unwrap();
+    runtime
+        .block_on(sql.ingest_pull_request_page(store::PullRequestPage {
+            scope: origin_scope,
+            generation: refresh.generation,
+            expected_revision: refresh.revision,
+            items: vec![store::PullRequestObservation {
+                remote_pull_request_id: "123".to_owned(),
+                number: 123,
+                title: "Origin pull request".to_owned(),
+                state: store::PullRequestState::Open,
+                head_oid: store::CommitOid::parse(&"a".repeat(40)).unwrap(),
+                base_oid: None,
+                author: None,
+                labels: None,
+                review_decision: None,
+                provider_updated_at: None,
+                reviewers: None,
+            }],
+            next_cursor: None,
+            observed_at: 11,
+        }))
+        .unwrap();
+    drop(sql);
+    let first = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(0));
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
+    let fork = runtime
+        .block_on(sql.register_pull_request_cache(registration("owner/fork", "43")))
+        .unwrap();
+    assert_ne!(origin.repository.id, fork.repository.id);
+    drop(sql);
+    drop(runtime);
+    fixture.repo.remote("upstream", "https://github.com/owner/fork.git").unwrap();
+    let second = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert!(second.stderr.is_empty());
+    assert_eq!(second.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["providerAccountId"], origin.account.id.as_str());
+    assert_eq!(reply["result"]["returned"], 1);
+    assert_eq!(reply["result"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["result"]["items"][0]["title"], "Origin pull request");
 }

@@ -8,11 +8,12 @@ use shared_errors::RemoteConnectError as Error;
 use specta::Type;
 
 pub const REMOTE_CONSENT_SCHEMA_VERSION: u16 = 1;
-pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 2;
+pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 3;
 pub const MAX_REMOTE_CONSENT_KEY_BYTES: usize = 512;
 pub const REMOTE_CONSENT_STAGING_PATH: &str = "~/.gitvane-stage-<32 hex characters>";
 pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
-pub const REMOTE_CONSENT_RUNTIME_PATH: &str = "/tmp/gv-<remote account uid>";
+pub const LINUX_RUNTIME_ROOT: &str = "/tmp";
+pub const MACOS_RUNTIME_ROOT: &str = "/private/tmp";
 const CONSENT_KEY_SCHEME: &str = "ssh";
 const CONSENT_KEY_SEPARATOR: char = '|';
 const PROXY_COMMAND_BYTES: usize = 2048;
@@ -254,13 +255,35 @@ pub struct RemoteDeploymentConsentRequest {
     proxy_jump: Option<String>,
     remote_staging_path: String,
     remote_executable_name: String,
-    remote_runtime_path: String,
+    remote_runtime_path: Option<String>,
     artifacts: Vec<RemoteConsentArtifact>,
     runs_as_invoking_ssh_user: bool,
     staging_removed_after_launch: bool,
     staging_may_remain_after_interrupted_upload: bool,
 }
 impl RemoteDeploymentConsentRequest {
+    pub fn for_discovered_host(
+        mut self,
+        host_target: DaemonArtifactTarget,
+        uid: u32,
+        runtime_base: &str,
+    ) -> Result<Self> {
+        if !self.artifacts.iter().any(|artifact| artifact.target == host_target) {
+            return Err(invalid("artifacts"));
+        }
+        let root = match host_target {
+            DaemonArtifactTarget::Aarch64UnknownLinuxMusl
+            | DaemonArtifactTarget::X86_64UnknownLinuxMusl => LINUX_RUNTIME_ROOT,
+            DaemonArtifactTarget::Aarch64AppleDarwin => MACOS_RUNTIME_ROOT,
+        };
+        let expected = format!("{root}/gv-{uid}");
+        if runtime_base != expected {
+            return Err(invalid("remoteRuntimePath"));
+        }
+        self.remote_runtime_path = Some(expected);
+        Ok(self)
+    }
+
     pub fn new(
         target: RemoteDeploymentTarget,
         artifacts: Vec<RemoteConsentArtifact>,
@@ -275,7 +298,7 @@ impl RemoteDeploymentConsentRequest {
             proxy_jump: target.proxy_jump,
             remote_staging_path: REMOTE_CONSENT_STAGING_PATH.to_owned(),
             remote_executable_name: REMOTE_CONSENT_EXECUTABLE_NAME.to_owned(),
-            remote_runtime_path: REMOTE_CONSENT_RUNTIME_PATH.to_owned(),
+            remote_runtime_path: None,
             artifacts,
             runs_as_invoking_ssh_user: RUNS_AS_INVOKING_SSH_USER,
             staging_removed_after_launch: STAGING_REMOVED_AFTER_LAUNCH,

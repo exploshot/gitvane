@@ -33,6 +33,9 @@ const MACOS_DEPLOYMENT_TARGET = '11.0'
 const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
+const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
+const DAEMON_BINARY = 'gitvane-daemon'
+const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
 const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64/x86_64 apple-darwin targets'
 const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
@@ -999,6 +1002,41 @@ export class Ci {
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
     return builder.file(`/cli-output/${CLI_BINARY}`)
   }
+
+  @func()
+  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
+    const cargoJobs = await this.probedCargoJobs(source)
+    const builder = dag.container().from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${DAEMON_MACOS_TARGET}'], check=True)`])
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withExec(['cargo', 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--tests', '--no-fail-fast'])
+      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--tests', '--target', DAEMON_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['cargo', 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
+      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
+      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', 'target/release/verify_daemon_bundle', `target/release/${DAEMON_BINARY}`])
+    return builder.directory(DAEMON_MACOS_OUTPUT)
+  }
+
 
   @func()
   async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<File> {

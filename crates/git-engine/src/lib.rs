@@ -19,6 +19,7 @@ mod git_environment;
 mod graph_layout;
 mod graph_pages;
 mod history_edit;
+pub mod history_purge;
 mod incremental_graph_layout;
 mod local_check_worktree;
 mod local_pull_request;
@@ -171,7 +172,8 @@ pub use remotes::{
 };
 pub use repository::{
     configure_repository_selection, discover_repository_root, repository_identity,
-    repository_metadata, status_relative_paths, with_repository_binding, RepositoryMetadata,
+    repository_metadata, status_relative_paths, with_repository_binding,
+    worktree_metadata_directory, RepositoryMetadata,
 };
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{

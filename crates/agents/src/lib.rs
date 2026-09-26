@@ -15,7 +15,9 @@ pub use lease_control::{
 };
 
 mod worker;
-pub use worker::{start_owned_worker, OwnedWorker, WorkerContext, WorkerTiming};
+pub use worker::{
+    cancellation_refusal, start_owned_worker, OwnedWorker, WorkerContext, WorkerTiming,
+};
 mod process;
 pub use process::{
     start_owned_process, OwnedProcess, WorkerOutputReceiver, WorkerProcessLaunch,

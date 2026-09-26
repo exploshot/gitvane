@@ -13,6 +13,8 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
 
 export interface GlobalSearchResult {
   id: string
@@ -39,6 +41,7 @@ export function useGlobalSearch() {
   const recent = useRecentRepositories()
   const inbox = usePullRequestInboxStore()
   const navigation = useRepositoryNavigation()
+  const historyPurge = useHistoryPurgeStore()
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
 
@@ -101,6 +104,9 @@ export function useGlobalSearch() {
     })))
 
   const sections = computed<GlobalSearchSection[]>(() => ([
+    { id: 'actions', label: GLOBAL_SEARCH_COPY.sections.actions, results: repoPath.value !== null && query.value.trim().length > 0 && matches(query.value, HISTORY_PURGE_COPY.action)
+      ? [{ id: 'action:history-purge', label: HISTORY_PURGE_COPY.action, detail: repoPath.value,
+        activate: () => { if (repoPath.value !== null) historyPurge.open(repoPath.value) } }] : [] },
     { id: 'repositories', label: GLOBAL_SEARCH_COPY.sections.repositories, results: repositoryResults.value },
     { id: 'refs', label: GLOBAL_SEARCH_COPY.sections.refs, results: refResults.value },
     { id: 'pullRequests', label: GLOBAL_SEARCH_COPY.sections.pullRequests, results: pullRequestResults.value },

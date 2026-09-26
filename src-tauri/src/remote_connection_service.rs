@@ -7,17 +7,22 @@ use providers_remote::{
     VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
-use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
+use shared_types::remote_connect::{
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
+    RemoteRepositoryEventKind,
+};
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
+use std::collections::HashMap;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::TransportOperation;
@@ -29,6 +34,9 @@ const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh bina
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 const AUTHORITY_REFUSED: &str = "remote window authority refused";
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
+const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
+const RECONNECT_ATTEMPTS: usize = 3;
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
@@ -47,12 +55,18 @@ struct Service {
 }
 #[derive(Clone)]
 pub struct RegisteredRemoteWindow(Arc<WindowScope>);
+impl RegisteredRemoteWindow {
+    pub fn retire(&self) {
+        self.0.retire();
+    }
+}
 struct WindowScope {
     service: Arc<()>,
     label: String,
     owner: RemoteWindow,
     stop: Cancellation,
     attempts: Mutex<Vec<Arc<Attempt>>>,
+    intents: Arc<Mutex<HashMap<(String, String), RemoteConnectIntent>>>,
     closing: AtomicBool,
     observer: AsyncMutex<Option<Cleanup>>,
 }
@@ -61,6 +75,7 @@ impl WindowScope {
         self.owner.closed.store(true, Ordering::Release);
         self.owner.close_outputs();
         self.stop.request();
+        super::recover(&self.intents).clear();
     }
 }
 impl Drop for WindowScope {
@@ -112,7 +127,7 @@ impl RemoteTransportConfig {
     }
 }
 
-pub(super) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
+pub(crate) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
     let search_path = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
         reason: SSH_SEARCH_PATH_UNSET.to_owned(),
     })?;
@@ -185,7 +200,6 @@ impl RemoteConnectionService {
         window: tauri::Window,
     ) -> ConnectResult<RegisteredRemoteWindow> {
         let label = window.label().to_owned();
-        self.release_window(&label).await?;
         let registered = self.scope(label, RemoteWindow::new(window.clone()));
         let weak_service = Arc::downgrade(&self.0);
         let weak_scope = Arc::downgrade(&registered.0);
@@ -210,15 +224,93 @@ impl RemoteConnectionService {
     }
 
     pub(super) fn scope(&self, label: String, owner: RemoteWindow) -> RegisteredRemoteWindow {
-        RegisteredRemoteWindow(Arc::new(WindowScope {
+        let stop = Cancellation::default();
+        let intents = Arc::new(Mutex::new(HashMap::new()));
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let mut owner = owner;
+        let emit = Arc::clone(&owner.emit);
+        let event_intents = Arc::clone(&intents);
+        let event_stop = stop.clone();
+        owner.emit = Arc::new(move |event: RemoteRepositoryEvent| {
+            if !matches!(
+                event.event(),
+                RemoteRepositoryEventKind::Disconnected {
+                    reason: RemoteDisconnectReason::TransportLost
+                }
+            ) || event_stop.requested()
+            {
+                return emit(event);
+            }
+            let key =
+                (event.session_id().as_str().to_owned(), event.incarnation().as_str().to_owned());
+            match lock(&event_intents)?.remove(&key) {
+                None => emit(event),
+                Some(intent) => {
+                    emit(event.clone().reconnecting())?;
+                    match sender.send((event, intent)) {
+                        Ok(()) => Ok(()),
+                        Err(mpsc::error::SendError((event, _))) => emit(event),
+                    }
+                }
+            }
+        });
+        let registered = RegisteredRemoteWindow(Arc::new(WindowScope {
             service: Arc::clone(&self.0.identity),
             label,
             owner,
-            stop: Cancellation::default(),
+            stop,
             attempts: Mutex::new(Vec::new()),
+            intents,
             closing: AtomicBool::new(false),
             observer: AsyncMutex::new(None),
-        }))
+        }));
+        let weak = Arc::downgrade(&registered.0);
+        let weak_service = Arc::downgrade(&self.0);
+        self.0.runtime.spawn(async move {
+            while let Some((event, intent)) = receiver.recv().await {
+                let Some(scope) = weak.upgrade() else { break };
+                let Some(service) = weak_service.upgrade() else { break };
+                let service = RemoteConnectionService(service);
+                if let Err(error) = service.reconnect(scope, event, intent).await {
+                    eprintln!("remote reconnect failed: {error}");
+                }
+            }
+        });
+        registered
+    }
+
+    async fn reconnect(
+        &self,
+        scope: Arc<WindowScope>,
+        event: RemoteRepositoryEvent,
+        intent: RemoteConnectIntent,
+    ) -> ConnectResult<()> {
+        let observed = tokio::time::timeout(
+            SHUTDOWN_DEADLINE,
+            self.0
+                .registry
+                .observe_retired(event.session_id().as_str(), event.incarnation().as_str()),
+        )
+        .await;
+        if !matches!(observed, Ok(Err(ref error)) if observed_launcher_exit(error)) {
+            return (scope.owner.emit)(event);
+        }
+        let registered = RegisteredRemoteWindow(Arc::clone(&scope));
+        for attempt in 0..RECONNECT_ATTEMPTS {
+            if scope.stop.requested() || self.0.closed.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            tokio::select! {
+                _ = scope.stop.cancelled() => return Ok(()),
+                _ = tokio::time::sleep(RECONNECT_DELAY * attempt as u32) => {}
+            }
+            match self.connect(&registered, intent.clone()).await {
+                Ok(catalog) => return (scope.owner.emit)(event.reconnected(catalog)),
+                Err(error) if reconnectable(&error) => {}
+                Err(_) => break,
+            }
+        }
+        (scope.owner.emit)(event)
     }
 
     async fn reap_windows(&self) -> ConnectResult<()> {
@@ -272,6 +364,7 @@ impl RemoteConnectionService {
         self.reap_attempts(window).await?;
         let stop = Cancellation::default();
         let _cancel = CancelOnDrop(stop.clone());
+        let retained_intent = intent.clone();
         let (sender, receiver) = oneshot::channel();
         {
             let mut attempts = lock(&window.0.attempts)?;
@@ -308,7 +401,24 @@ impl RemoteConnectionService {
             });
             attempts.push(Arc::new(Attempt { worker: AsyncMutex::new(Some(worker)) }));
         }
-        receiver.await.map_err(|_| RemoteConnectError::SupervisorStopped)??.commit()
+        let publication = receiver.await.map_err(|_| RemoteConnectError::SupervisorStopped)??;
+        let catalog = publication.catalog();
+        let key =
+            (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned());
+        {
+            let mut intents = lock(&window.0.intents)?;
+            if intents.contains_key(&key) {
+                return Err(refused("remote session identity already registered"));
+            }
+            intents.insert(key.clone(), retained_intent);
+        }
+        match publication.commit() {
+            Ok(catalog) => Ok(catalog),
+            Err(error) => {
+                lock(&window.0.intents)?.remove(&key);
+                Err(error)
+            }
+        }
     }
 
     async fn reap_attempts(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {
@@ -482,7 +592,14 @@ impl RemoteConnectionService {
             }));
         }
         let worker = observer.as_mut().ok_or(RemoteConnectError::SupervisorStopped)?;
-        let result = worker.await;
+        let result = match tokio::time::timeout(SHUTDOWN_DEADLINE, &mut *worker).await {
+            Ok(result) => result,
+            Err(_) => {
+                return Err(RemoteConnectError::Timeout {
+                    phase: shared_errors::RemoteConnectPhase::Shutdown,
+                });
+            }
+        };
         *observer = None;
         result.map_err(|_| RemoteConnectError::SupervisorStopped)?
     }
@@ -513,9 +630,44 @@ async fn observe_close(scope: &WindowScope) -> ConnectResult<()> {
     let Some(worker) = retained.as_mut() else {
         return Ok(());
     };
-    let result = worker.await;
+    let result = match tokio::time::timeout(SHUTDOWN_DEADLINE, &mut *worker).await {
+        Ok(result) => result,
+        Err(_) => {
+            return Err(RemoteConnectError::Timeout {
+                phase: shared_errors::RemoteConnectPhase::Shutdown,
+            });
+        }
+    };
     *retained = None;
     result.map_err(|_| RemoteConnectError::SupervisorStopped)?
+}
+
+fn reconnectable(error: &RemoteConnectError) -> bool {
+    matches!(
+        error,
+        RemoteConnectError::Io { .. }
+            | RemoteConnectError::Timeout { .. }
+            | RemoteConnectError::Exited { .. }
+    )
+}
+
+fn observed_launcher_exit(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport { reason }) => {
+            *reason == super::REMOTE_LAUNCHER_EXITED
+        }
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            observed_launcher_exit(primary)
+                && matches!(
+                    cleanup.as_ref(),
+                    RemoteConnectError::Exited {
+                        phase: shared_errors::RemoteConnectPhase::Launch,
+                        ..
+                    }
+                )
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

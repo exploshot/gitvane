@@ -12,6 +12,7 @@ import time
 import tomllib
 
 MAX_BINARY_BYTES = 128 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4096
 MAX_PROCESS_BYTES = 4096
 PROCESS_TIMEOUT_SECONDS = 15
 CLEANUP_TIMEOUT_SECONDS = 5
@@ -19,6 +20,14 @@ TARGETS = {
     'x86_64-unknown-linux-musl': (62, 'x86_64'),
     'aarch64-unknown-linux-musl': (183, 'aarch64'),
 }
+MACOS_TARGET = 'aarch64-apple-darwin'
+MACHO_MAGIC = b'\xcf\xfa\xed\xfe'
+MACHO_CPU_ARM64 = 0x0100000c
+MACHO_EXECUTE = 2
+MACHO_HEADER_SIZE = 32
+MACHO_SEGMENT_64 = 0x19
+MACHO_CODE_SIGNATURE = 0x1d
+MACHO_SEGMENT_HEADER_SIZE = 72
 ELF_HEADER_SIZE = 64
 PROGRAM_HEADER_SIZE = 56
 PT_LOAD = 1
@@ -119,6 +128,42 @@ def verify_elf(data, target):
         raise ValueError('ELF has no populated load segment')
 
 
+def verify_macho(data):
+    if len(data) < MACHO_HEADER_SIZE or data[:4] != MACHO_MAGIC:
+        raise ValueError('expected little-endian Mach-O 64')
+    cpu, _, kind, commands, command_bytes, _, _ = struct.unpack_from('<IIIIIII', data, 4)
+    if (cpu != MACHO_CPU_ARM64 or kind != MACHO_EXECUTE or commands == 0
+            or command_bytes < commands * 8
+            or MACHO_HEADER_SIZE + command_bytes > len(data)):
+        raise ValueError('invalid Mach-O executable header')
+    offset = MACHO_HEADER_SIZE
+    end = offset + command_bytes
+    segments = 0
+    signatures = 0
+    for _ in range(commands):
+        if offset + 8 > end:
+            raise ValueError('truncated Mach-O load command')
+        kind, size = struct.unpack_from('<II', data, offset)
+        if size < 8 or offset + size > end:
+            raise ValueError('invalid Mach-O load command')
+        if kind == MACHO_SEGMENT_64:
+            if size < MACHO_SEGMENT_HEADER_SIZE:
+                raise ValueError('invalid Mach-O segment')
+            segments += 1
+        if kind == MACHO_CODE_SIGNATURE:
+            if size != 16:
+                raise ValueError('invalid Mach-O code signature command')
+            signature_offset, signature_size = struct.unpack_from('<II', data, offset + 8)
+            if signature_size == 0 or signature_offset < end or signature_offset + signature_size > len(data):
+                raise ValueError('invalid Mach-O code signature range')
+            signatures += 1
+        offset += size
+    if offset != end or segments == 0:
+        raise ValueError('Mach-O load commands do not fill header')
+    if signatures != 1:
+        raise ValueError('Mach-O must contain one code signature')
+
+
 def read_probe(binary, target, expected_version):
     identity = json.loads(bounded_process([str(binary), '--probe']))
     keys = {'schemaVersion', 'product', 'binaryVersion', 'protocolVersion', 'os', 'arch'}
@@ -169,13 +214,117 @@ def produce(directory, target, expected_version):
     return manifest
 
 
+def produce_macos(directory, expected_version, native_probe):
+    directory = Path(directory)
+    if {path.name for path in directory.iterdir()} != {'gitvane-daemon'}:
+        raise ValueError('fresh bundle must contain only gitvane-daemon')
+    binary = directory / 'gitvane-daemon'
+    metadata = binary.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or not metadata.st_mode & 0o111
+            or not 0 < metadata.st_size <= MAX_BINARY_BYTES):
+        raise ValueError('invalid daemon binary file')
+    with binary.open('rb') as stream:
+        data = stream.read(MAX_BINARY_BYTES + 1)
+    if len(data) != metadata.st_size:
+        raise ValueError('daemon binary changed or exceeds size limit')
+    verify_macho(data)
+    identity = json.loads(bounded_process([str(native_probe), '--probe']))
+    keys = {'schemaVersion', 'product', 'binaryVersion', 'protocolVersion', 'os', 'arch'}
+    if (not isinstance(identity, dict) or set(identity) != keys
+            or type(identity['schemaVersion']) is not int or identity['schemaVersion'] != 1
+            or identity['product'] != 'gitvane-daemon'
+            or identity['binaryVersion'] != expected_version
+            or type(identity['protocolVersion']) is not int
+            or not 0 < identity['protocolVersion'] <= 65535
+            or identity['os'] != 'linux' or identity['arch'] not in ('x86_64', 'aarch64')):
+        raise ValueError('native build probe identity does not match source')
+    with binary.open('rb') as stream:
+        if stream.read(MAX_BINARY_BYTES + 1) != data:
+            raise ValueError('daemon binary changed during probe')
+    manifest = {
+        'schemaVersion': 1,
+        'product': 'gitvane-daemon',
+        'binaryVersion': identity['binaryVersion'],
+        'protocolVersion': identity['protocolVersion'],
+        'target': MACOS_TARGET,
+        'byteLength': len(data),
+        'sha256': hashlib.sha256(data).hexdigest(),
+    }
+    with (directory / 'manifest.json').open('x', encoding='utf-8') as stream:
+        json.dump(manifest, stream, indent=2)
+        stream.write('\n')
+    return manifest
+
+
+def verify_exported_macos(directory, expected_version, refresh_signed=False):
+    directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError('invalid macOS daemon bundle directory')
+    if {path.name for path in directory.iterdir()} != {'gitvane-daemon', 'manifest.json'}:
+        raise ValueError('macOS daemon bundle has unexpected entries')
+    binary = directory / 'gitvane-daemon'
+    metadata = binary.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+            or not metadata.st_mode & 0o111
+            or not 0 < metadata.st_size <= MAX_BINARY_BYTES):
+        raise ValueError('invalid macOS daemon binary')
+    manifest_path = directory / 'manifest.json'
+    manifest_metadata = manifest_path.lstat()
+    if (not stat.S_ISREG(manifest_metadata.st_mode) or manifest_metadata.st_nlink != 1
+            or not 0 < manifest_metadata.st_size <= MAX_MANIFEST_BYTES):
+        raise ValueError('invalid macOS daemon manifest')
+    with binary.open('rb') as stream:
+        data = stream.read(MAX_BINARY_BYTES + 1)
+    verify_macho(data)
+    with manifest_path.open('rb') as stream:
+        manifest = json.loads(stream.read(MAX_MANIFEST_BYTES + 1))
+    keys = {'schemaVersion', 'product', 'binaryVersion', 'protocolVersion',
+            'target', 'byteLength', 'sha256'}
+    if (not isinstance(manifest, dict) or set(manifest) != keys
+            or type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != 1
+            or manifest['product'] != 'gitvane-daemon'
+            or manifest['binaryVersion'] != expected_version
+            or type(manifest['protocolVersion']) is not int
+            or not 0 < manifest['protocolVersion'] <= 65535
+            or manifest['target'] != MACOS_TARGET
+            or type(manifest['byteLength']) is not int
+            or not 0 < manifest['byteLength'] <= MAX_BINARY_BYTES
+            or type(manifest['sha256']) is not str
+            or len(manifest['sha256']) != 64
+            or any(character not in '0123456789abcdef' for character in manifest['sha256'])
+            or len(data) != metadata.st_size
+            or (not refresh_signed and manifest['byteLength'] != len(data))
+            or (not refresh_signed and manifest['sha256'] != hashlib.sha256(data).hexdigest())):
+        raise ValueError('macOS daemon manifest does not match its binary')
+    if refresh_signed:
+        manifest['byteLength'] = len(data)
+        manifest['sha256'] = hashlib.sha256(data).hexdigest()
+        replacement = directory / 'manifest.new.json'
+        with replacement.open('x', encoding='utf-8') as stream:
+            json.dump(manifest, stream, indent=2)
+            stream.write('\n')
+        os.replace(replacement, manifest_path)
+    return manifest
+
+
 def main():
-    if len(sys.argv) != 5:
-        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier>')
-    directory, target, cargo_manifest, verifier = sys.argv[1:]
+    if len(sys.argv) == 4 and sys.argv[1] in ('--verify-macos', '--refresh-signed-macos'):
+        with open(sys.argv[3], 'rb') as stream:
+            expected_version = tomllib.load(stream)['workspace']['package']['version']
+        verify_exported_macos(sys.argv[2], expected_version,
+                              refresh_signed=sys.argv[1] == '--refresh-signed-macos')
+        return
+    if len(sys.argv) not in (5, 6):
+        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> [native-probe]')
+    directory, target, cargo_manifest, verifier = sys.argv[1:5]
     with open(cargo_manifest, 'rb') as stream:
         expected_version = tomllib.load(stream)['workspace']['package']['version']
-    produce(directory, target, expected_version)
+    if target == MACOS_TARGET and len(sys.argv) == 6:
+        produce_macos(directory, expected_version, sys.argv[5])
+    elif target in TARGETS and len(sys.argv) == 5:
+        produce(directory, target, expected_version)
+    else:
+        raise ValueError('unsupported daemon target or missing native probe')
     bounded_process([verifier, directory, target, expected_version])
 
 

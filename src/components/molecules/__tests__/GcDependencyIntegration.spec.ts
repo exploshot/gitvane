@@ -2,7 +2,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
@@ -15,6 +17,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
+import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
@@ -75,6 +78,92 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('shows dependency insights in a loaded revision comparison', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = { kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'd'.repeat(40) }
+    repository.diffFiles = [historyFile]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: 'd'.repeat(40), baseRevision: 'c'.repeat(40) }),
+    )
+    expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(1)
+    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(wrapper.getComponent(GcReviewDetailPane).text()).toContain(COPY.title)
+    expect(wrapper.get('article').classes()).toContain('relative')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a $target.kind comparison when diff context is unavailable', async ({ target, baseRevision }) => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = target
+    repository.diffFiles = [{ ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' }]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  })
+  it('shows a failed analysis when a context-free comparison cannot be analyzed', async () => {
+    commands.analyzeDependencies.mockRejectedValue(new Error('source exceeds analysis limit'))
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO
+    repository.diffTarget = { kind: 'treeToTree', oldSha: BASE, newSha: HEAD }
+    repository.diffFiles = [{ ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' }]
+    repository.diffFileSummaries = [{ oldPath: PATH, newPath: PATH, status: 'modified' }]
+    repository.workingDiffPath = PATH
+    repository.diffLoadState = 'ready'
+    const wrapper = mount(GcDiffViewer, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis]').text()).toContain('source exceeds analysis limit')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a context-free repository panel $target.kind comparison', async ({ target, baseRevision }) => {
+    const wrapper = mount(GcRepositoryDiffPanel, { props: {
+      file: { ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' },
+      path: PATH, repoPath: REPO, comparison: 'fixture', focused: false, target,
+    }, attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  })
+  it.each([
+    { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },
+    { target: { kind: 'emptyTreeToTree' as const, newSha: HEAD }, baseRevision: null },
+  ])('analyzes a context-free commit preview $target.kind comparison', async ({ target, baseRevision }) => {
+    const wrapper = mount(GcCommitDiffPreview, { props: {
+      file: { ...historyFile, context: null, contextUnavailableReason: 'source exceeds context limit' },
+      path: PATH, repoPath: REPO, target,
+    }, attachTo: document.body })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null },
+      expect.objectContaining({ headRevision: HEAD, baseRevision }),
+    )
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  })
   it.each([
     { line: 'serde = { workspace = true }', token: '{ workspace = true }' },
     { line: 'serde = { "workspace" = true }', token: '{ "workspace" = true }' },

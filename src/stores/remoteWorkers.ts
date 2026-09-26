@@ -40,7 +40,8 @@ function apply(run: WorkerRun, frame: RemoteWorkerOutputEvent): boolean {
 }
 function connected(endpoint: string) {
   const connection = useRemoteConnectionsStore().recordFor(endpoint)
-  return connection !== null && connection.health.status !== 'disconnected' ? connection : null
+  return connection !== null && (connection.health.status === 'connected' || connection.health.status === 'invalidated')
+    ? connection : null
 }
 export const useRemoteWorkersStore = defineStore('remoteWorkers', {
   state: () => ({

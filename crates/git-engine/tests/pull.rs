@@ -1,7 +1,7 @@
 pub mod common;
 
 use common::{
-    bare_remote::{BareRemoteFixture, MAIN_REF, REMOTE_CONTENT, TRACKED_FILE},
+    bare_remote::{BareRemoteFixture, MAIN_REF, REMOTE_CONTENT, TRACKED_FILE, TRACKING_REF},
     commit_all, write_file,
 };
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
@@ -241,6 +241,94 @@ fn fast_forward_preserves_unrelated_local_edits_like_git() {
             );
         }
     }
+}
+
+#[test]
+fn dirty_fast_forward_uses_the_checked_commit_when_tracking_advances() {
+    const LOCAL_FILE: &str = "local-edit.txt";
+    const LOCAL_CONTENT: &str = "local edit\n";
+    const LATER_CONTENT: &str = "later remote change\n";
+    const FILE_MODE: i32 = 0o100644;
+    let fixture = BareRemoteFixture::new("pull-tracking-race");
+    let target = fixture.advance_remote();
+    write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, LOCAL_CONTENT);
+    let seen_target = std::cell::Cell::new(false);
+    let later = std::cell::Cell::new(None);
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| {
+            if fixture.local.refname_to_id(TRACKING_REF).unwrap() == target
+                && seen_target.replace(true)
+                && later.get().is_none()
+            {
+                let parent = fixture.local.find_commit(target).unwrap();
+                let blob = fixture.local.blob(LATER_CONTENT.as_bytes()).unwrap();
+                let mut builder = fixture.local.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+                builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
+                let tree = fixture.local.find_tree(builder.write().unwrap()).unwrap();
+                let signature = common::test_signature();
+                let advanced = fixture
+                    .local
+                    .commit(None, &signature, &signature, "later", &tree, &[&parent])
+                    .unwrap();
+                fixture.local.reference(TRACKING_REF, advanced, true, "advance tracking").unwrap();
+                later.set(Some(advanced));
+            }
+            false
+        },
+    )
+    .unwrap();
+    assert!(later.get().is_some());
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(outcome.target_oid, Some(target.to_string()));
+    assert_eq!(outcome.head_oid, Some(target.to_string()));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), later.get().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(LOCAL_FILE)).unwrap(),
+        LOCAL_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT
+    );
+}
+
+#[test]
+fn dirty_fast_forward_refuses_a_branch_switch_after_preflight() {
+    const LOCAL_FILE: &str = "local-edit.txt";
+    let fixture = BareRemoteFixture::new("pull-dirty-head-switch");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    fixture.local.branch("other", &fixture.local.find_commit(before).unwrap(), false).unwrap();
+    let target = fixture.advance_remote();
+    write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, "local edit\n");
+    let seen_target = std::cell::Cell::new(false);
+    let switched = std::cell::Cell::new(false);
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| {
+            if fixture.local.refname_to_id(TRACKING_REF).unwrap() == target
+                && seen_target.replace(true)
+                && !switched.replace(true)
+            {
+                fixture.local.set_head("refs/heads/other").unwrap();
+            }
+            false
+        },
+    )
+    .unwrap();
+    assert!(switched.get());
+    assert_eq!(outcome.refusal_reason, Some(PullRefusalReason::HeadChanged));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(fixture.local.refname_to_id("refs/heads/other").unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(LOCAL_FILE)).unwrap(),
+        "local edit\n"
+    );
 }
 
 #[test]

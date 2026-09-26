@@ -1,4 +1,4 @@
-use git2::{build::CheckoutBuilder, ErrorCode, Repository, RepositoryState, StatusOptions};
+use git2::{build::CheckoutBuilder, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -201,10 +201,7 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    let current = repo.head().map_err(|err| git_err(PULL, err))?;
-    if current.name().map_err(|_| validation(INVALID_UTF8))? != branch_ref
-        || current.target() != Some(previous)
-    {
+    if !head_matches(&repo, &branch_ref, previous)? {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
     if repo.state() != RepositoryState::Clean {
@@ -224,6 +221,9 @@ fn pull_branch_with_conflict_policy(
             outcome.status = PullStatus::Cancelled;
             return Ok(outcome);
         }
+        if !head_matches(&repo, &branch_ref, previous)? {
+            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+        }
         if has_local_changes {
             let mut checkout = CheckoutBuilder::new();
             checkout.dry_run();
@@ -236,7 +236,9 @@ fn pull_branch_with_conflict_policy(
                 }
                 Err(error) => return Err(git_err(PULL, error)),
             }
-            fast_forward_merge(repo_path, &tracking)?;
+            if !fast_forward_merge(repo_path, &branch_ref, previous, target.id())? {
+                return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+            }
         } else {
             execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
         }
@@ -259,7 +261,10 @@ fn pull_branch_with_conflict_policy(
         return Ok(outcome);
     }
     if request.policy == PullPolicy::Merge {
-        let merged = start_merge(repo_path, &tracking, no_ff, None)?;
+        if !head_matches(&repo, &branch_ref, previous)? {
+            return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+        }
+        let merged = start_merge(repo_path, &target.id().to_string(), no_ff, None)?;
         if abort_conflicts
             && matches!(
                 merged.status,
@@ -323,6 +328,12 @@ fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {
     outcome.status = PullStatus::Refused;
     outcome.refusal_reason = Some(reason);
     outcome
+}
+
+fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bool, Error> {
+    let current = repo.head().map_err(|error| git_err(PULL, error))?;
+    Ok(current.name().map_err(|_| validation(INVALID_UTF8))? == branch_ref
+        && current.target() == Some(previous))
 }
 
 fn dirty(repo: &Repository) -> Result<bool, Error> {

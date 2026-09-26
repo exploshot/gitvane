@@ -4,7 +4,7 @@ use providers_remote::{
     stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
     SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
-use shared_errors::RemoteConnectError;
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 #[path = "support/bootstrap.rs"]
 mod support;
@@ -83,6 +83,22 @@ fn exited(error: &RemoteConnectError) -> bool {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             exited(primary) || exited(cleanup)
         }
+        _ => false,
+    }
+}
+fn incomplete_writer(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "frame_incomplete",
+            source,
+        } => source.kind() == std::io::ErrorKind::UnexpectedEof,
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "upload_stdin",
+            source,
+        } => source.kind() == std::io::ErrorKind::BrokenPipe,
+        RemoteConnectError::CleanupFailed { primary, .. } => incomplete_writer(primary),
         _ => false,
     }
 }
@@ -222,7 +238,11 @@ async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete()
     let staged = fixture.staged().await;
     let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
     fixture.marker("early-receipt").await;
-    assert!(result.is_err());
+    let error = match result {
+        Ok(_) => panic!("early receipt launched before the bootstrap writer completed"),
+        Err(error) => error,
+    };
+    assert!(incomplete_writer(&error), "{error:?}");
     fixture.no_stage().await;
     assert!(!fixture.root.path().join("serving").exists());
     assert!(fixture.runtime().join("token").exists());

@@ -26,7 +26,6 @@ const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
 pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
 const EARLY_REPOSITORY_PATH_BYTES: usize = 3900;
 const EARLY_PATH_SEGMENT_BYTES: usize = 200;
-const FIXTURE_RUNTIME_BASE: &str = "/tmp/gv-1000";
 const F_GETPIPE_SZ: i32 = 1032;
 const FIONREAD: u64 = 0x541b;
 const SESSION_ID_BYTES: usize = 32;
@@ -35,6 +34,7 @@ const MAX_EARLY_PREFIX_BYTES: usize = 1024;
 const SESSION_FIELD: &[u8] = b"\"sessionId\":\"";
 unsafe extern "C" {
     fn fcntl(fd: i32, operation: i32, ...) -> i32;
+    fn getuid() -> u32;
     fn ioctl(fd: i32, request: u64, ...) -> i32;
 }
 pub struct Fixture {
@@ -212,7 +212,7 @@ fn early_receipt(root: &Path) {
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bundle/manifest.json")).unwrap()).unwrap();
     let hash = manifest["sha256"].as_str().unwrap();
-    let runtime = format!("{FIXTURE_RUNTIME_BASE}/gv-{session}");
+    let runtime = format!("/tmp/gv-{}/gv-{session}", unsafe { getuid() });
     let executable = root.join(format!("home/.gitvane/bin/{hash}/gitvane-daemon"));
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     fs::copy(root.join("bundle/gitvane-daemon"), &executable).unwrap();

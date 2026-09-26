@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -13,6 +13,7 @@ use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const MAX_WATCH_PATHS: usize = 4096;
+const MAX_REF_CHANGES: usize = 4096;
 const MAX_RECOVERY_PARENT_ENTRIES: usize = MAX_WATCH_PATHS;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
@@ -28,11 +29,11 @@ const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
 // NGG-242/NGG-268: max span a burst may extend the flush by.
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
-const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(50);
+const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // NGG-242/NGG-268: quiet gap that ends a burst early instead of always
 // paying the full coalesce window for a single isolated event.
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
-const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(10);
+const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Clone, Copy)]
 pub enum WatchProfile {
@@ -97,6 +98,9 @@ pub struct RepositoryWatchEvent {
     pub generation: u32,
     pub sequence: u32,
     pub error: Option<String>,
+    #[serde(skip)]
+    #[specta(skip)]
+    pub ref_changes: Option<Vec<String>>,
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
@@ -548,6 +552,10 @@ impl RepositoryWatchService {
         let callback_stop = Arc::clone(&stop);
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
+        let ref_changes = remote.then(|| Arc::new(Mutex::new(Some(BTreeSet::new()))));
+        let callback_ref_changes = ref_changes.clone();
+        let callback_common =
+            if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if callback_stop.load(Ordering::Acquire)
@@ -569,7 +577,30 @@ impl RepositoryWatchService {
                         callback_topology.store(true, Ordering::Release);
                     }
                     Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
-                    Ok(_) => {}
+                    Ok(event) => {
+                        if let (Some(ref_changes), Some(common)) =
+                            (&callback_ref_changes, &callback_common)
+                        {
+                            match ref_changes.lock() {
+                                Ok(mut pending) => {
+                                    let changes = event_ref_changes(&event, common);
+                                    match (pending.as_mut(), changes) {
+                                        (Some(all), Some(changes)) => {
+                                            all.extend(changes);
+                                            if all.len() > MAX_REF_CHANGES {
+                                                *pending = None;
+                                            }
+                                        }
+                                        _ => *pending = None,
+                                    }
+                                }
+                                Err(_) => {
+                                    callback_stop.store(true, Ordering::Release);
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     Err(error) => match callback_error.lock() {
                         Ok(mut latest) => {
                             *latest = Some(
@@ -605,9 +636,10 @@ impl RepositoryWatchService {
             generation,
             sequence: 0,
             error: None,
+            ref_changes: None,
         };
         let policy = self.profile.policy();
-        let worker_context = RecoveryWorker { policy, watcher, recovery };
+        let worker_context = RecoveryWorker { policy, watcher, recovery, ref_changes };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -810,12 +842,70 @@ fn topology_invalidated(
     })
 }
 
+fn event_ref_changes(event: &notify::Event, common: &std::path::Path) -> Option<Vec<String>> {
+    if event.need_rescan() || event.paths.is_empty() || matches!(event.kind, EventKind::Any) {
+        return None;
+    }
+    let mut changes = Vec::new();
+    for path in &event.paths {
+        if !path.starts_with(common) {
+            continue;
+        }
+        let relative = path.strip_prefix(common).ok()?;
+        if relative == std::path::Path::new("packed-refs") {
+            return None;
+        }
+        if relative.starts_with("refs") {
+            let name = relative.to_str()?;
+            if name == "refs" {
+                return None;
+            }
+            if !name.ends_with(".lock") {
+                changes.push(name.to_owned());
+            }
+        } else if !ignored_git_metadata(relative) {
+            return None;
+        }
+    }
+    Some(changes)
+}
+
+fn ignored_git_metadata(relative: &std::path::Path) -> bool {
+    let metadata = if relative.starts_with("worktrees") {
+        let mut components = relative.components();
+        if !matches!(components.nth(1), Some(std::path::Component::Normal(_))) {
+            return false;
+        }
+        components.as_path()
+    } else {
+        relative
+    };
+    matches!(
+        metadata.to_str(),
+        Some(
+            "HEAD"
+                | "HEAD.lock"
+                | "index"
+                | "index.lock"
+                | "FETCH_HEAD"
+                | "FETCH_HEAD.lock"
+                | "ORIG_HEAD"
+                | "ORIG_HEAD.lock"
+                | "COMMIT_EDITMSG"
+                | "COMMIT_EDITMSG.lock"
+                | "packed-refs.lock"
+        )
+    ) || metadata.starts_with("objects")
+        || metadata.starts_with("logs")
+}
+
 // NGG-302: bundles the sole watcher owner plus its coalesce policy and
 // optional recovery coverage so run_events stays under clippy's arg cap.
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
     recovery: Option<RecoveryCoverage>,
+    ref_changes: Option<Arc<Mutex<Option<BTreeSet<String>>>>>,
 }
 
 // Reconciles recovery coverage. An attach failure is the caller's to
@@ -936,6 +1026,13 @@ fn run_events(
                     Some(TOPOLOGY_RESYNC.to_string())
                 } else {
                     lock(&last_error)?.take()
+                };
+                event.ref_changes = match &worker.ref_changes {
+                    Some(ref_changes) => {
+                        std::mem::replace(&mut *lock(ref_changes)?, Some(BTreeSet::new()))
+                            .map(|changes| changes.into_iter().collect())
+                    }
+                    None => None,
                 };
                 emit(event.clone())?;
                 if terminal {

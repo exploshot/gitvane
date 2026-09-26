@@ -75,6 +75,26 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     expect(wrapper.get('[data-ui="remote-consent-grants.empty"]').text()).toBe(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.empty)
   })
 
+  it('revokes the selected proxy route when one host has two approvals', async () => {
+    const first = { ...GRANT_A, proxyCommand: 'ssh -W %h:%p gateway-a' }
+    const second = { ...GRANT_A, proxyCommand: 'ssh -W %h:%p gateway-b' }
+    listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [first, second], unreadableCount: 0 } })
+    revokeRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: true })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="remote-consent-grants.row"]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-ui="remote-consent-grants.row.proxy-command"]').map(row => row.text())).toEqual([
+      `SSH proxy command: ${first.proxyCommand}`, `SSH proxy command: ${second.proxyCommand}`,
+    ])
+    await wrapper.findAll('[data-ui="remote-consent-grants.row.revoke"]')[1]!.trigger('click')
+    await wrapper.get('[data-ui="remote-consent-grants.confirm.confirm"]').trigger('click')
+    await flushPromises()
+    expect(revokeRemoteDeploymentConsent).toHaveBeenCalledWith({
+      schemaVersion: 1, host: GRANT_A.host, user: GRANT_A.user, port: GRANT_A.port,
+      proxyCommand: second.proxyCommand,
+    })
+  })
+
   it('cancelling the confirmation revokes nothing', async () => {
     listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
     const wrapper = mountPanel()

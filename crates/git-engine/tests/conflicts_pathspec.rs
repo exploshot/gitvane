@@ -106,7 +106,7 @@ fn repo_path(fixture: &Fixture) -> &str {
 }
 
 #[test]
-fn resolve_merge_conflicts_treats_checkout_pathspec_as_literal() {
+fn resolve_merge_conflicts_treats_metacharacters_as_literal() {
     let fixture = build_fixture();
     let conflicts =
         git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");

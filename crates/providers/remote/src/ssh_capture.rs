@@ -292,7 +292,11 @@ fn macos_acl_writable(path: &Path) -> Result<bool, TrustRefusal> {
         loop {
             match unsafe { acl_get_entry(acl, entry_id, &mut entry) } {
                 0 => {}
-                1 => return Ok(false),
+                -1 if std::io::Error::last_os_error().raw_os_error()
+                    == Some(rustix::io::Errno::INVAL.raw_os_error()) =>
+                {
+                    return Ok(false);
+                }
                 _ => return Err(TrustRefusal { reason: TRUST_UNREADABLE }),
             }
             entry_id = ACL_NEXT_ENTRY;

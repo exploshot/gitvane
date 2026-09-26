@@ -39,6 +39,18 @@ describe('useStashStore load', () => {
     expect(commands.listStashes).toHaveBeenCalledWith(REPO_PATH, expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }))
   })
 
+  it('reuses its query key and advances the sequence across loads', async () => {
+    commands.listStashes.mockResolvedValue({ status: 'ok', data: listing([]) })
+    const store = useStashStore()
+    await store.load(REPO_PATH)
+    const first = commands.listStashes.mock.calls[0]?.[1]
+    await store.load(REPO_PATH)
+    const second = commands.listStashes.mock.calls[1]?.[1]
+    expect(commands.listStashes).toHaveBeenCalledTimes(2)
+    expect(first?.queryKey).toBe(second?.queryKey)
+    expect(second?.sequence).toBe((first?.sequence ?? 0) + 1)
+  })
+
   it('surfaces an IPC error without clearing a prior listing state incorrectly', async () => {
     commands.listStashes.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'stash list failed' } })
     const store = useStashStore()

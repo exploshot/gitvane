@@ -332,8 +332,17 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         CommitOutcome,
-        CommitOutcome { commit_oid: "oid".into(), stdout: String::new(), stderr: String::new() },
+        CommitOutcome {
+            commit_oid: "oid".into(),
+            stdout: Some("hook output".into()),
+            stderr: Some("hook warning".into())
+        },
         ["commitOid", "stderr", "stdout"]
+    );
+    check!(
+        CommitOutcome,
+        CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
+        ["commitOid"]
     );
     check!(
         PushRefspecRequest,

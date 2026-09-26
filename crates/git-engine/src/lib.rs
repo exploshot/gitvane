@@ -228,7 +228,9 @@ pub use history_stream::{
 };
 
 mod watch_snapshot;
-pub use watch_snapshot::{repository_watch_snapshot, RepositoryWatchSnapshot};
+pub use watch_snapshot::{
+    repository_watch_snapshot, RepositoryWatchSnapshot, RepositoryWatchSnapshotReader,
+};
 
 mod index_lock_retry;
 pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};

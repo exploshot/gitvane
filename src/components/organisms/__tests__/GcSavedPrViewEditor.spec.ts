@@ -40,7 +40,7 @@ function mountEditor(entry: SavedPrViewEvaluableEntry | null) {
   const store = useSavedPrViewsStore()
   store.$patch({ providerAccountId: SAVED_PR_VIEW_ACCOUNT_ID })
   const wrapper = mount(GcSavedPrViewEditor, {
-    props: { open: true, entry, namespace: NAMESPACE, nextSortOrder: 9, pending: false },
+    props: { open: true, entry, savedId: null, namespace: NAMESPACE, nextSortOrder: 9, pending: false },
     global: { plugins: [pinia], stubs: { teleport: true } },
     attachTo: document.body,
   })

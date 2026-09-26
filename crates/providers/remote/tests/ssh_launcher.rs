@@ -53,6 +53,9 @@ impl Fixture {
             host: "fixture.example.test".to_owned(),
             user: Some("fixture-user".to_owned()),
             port: 2222,
+            pinned_host: None,
+            pinned_proxy_command: None,
+            pinned_proxy_jump: None,
             graceful_timeout: Duration::from_millis(200),
         }
     }

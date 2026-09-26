@@ -1,5 +1,4 @@
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -147,189 +146,212 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-const TIP_MASK_BITS: usize = u64::BITS as usize;
-
-struct TipWalk<'repo> {
-    repo: &'repo Repository,
-    full_mask: Vec<u64>,
-    masks: HashMap<Oid, Vec<u64>>,
-    parents: HashMap<Oid, Vec<Oid>>,
-    queue: BinaryHeap<(i64, Reverse<u64>, Oid)>,
-    queued: HashMap<Oid, bool>,
-    open: usize,
-    sequence: u64,
-}
-
-impl<'repo> TipWalk<'repo> {
-    fn new(repo: &'repo Repository, tip_count: usize) -> Self {
-        let mask_words = tip_count.div_ceil(TIP_MASK_BITS);
-        let full_mask = (0..mask_words)
-            .map(|word_index| {
-                let bits = tip_count - word_index * TIP_MASK_BITS;
-                if bits >= TIP_MASK_BITS {
-                    u64::MAX
-                } else {
-                    (1_u64 << bits) - 1
-                }
-            })
-            .collect();
-        Self {
-            repo,
-            full_mask,
-            masks: HashMap::new(),
-            parents: HashMap::new(),
-            queue: BinaryHeap::new(),
-            queued: HashMap::new(),
-            open: 0,
-            sequence: 0,
-        }
-    }
-
-    fn is_full(&self, mask: &[u64]) -> bool {
-        mask == self.full_mask.as_slice()
-    }
-
-    fn merge(&mut self, oid: Oid, bits: &[u64]) -> Result<(), Error> {
-        let mut pending = vec![(oid, bits.to_vec())];
-        while let Some((oid, bits)) = pending.pop() {
-            let empty = vec![0; self.full_mask.len()];
-            let mask = self.masks.entry(oid).or_insert(empty);
-            let before = mask.clone();
-            for (target, source) in mask.iter_mut().zip(&bits) {
-                *target |= source;
-            }
-            if *mask == before {
-                continue;
-            }
-            let merged = mask.clone();
-            let full = self.is_full(&merged);
-            if let Some(parents) = self.parents.get(&oid) {
-                pending.extend(parents.iter().map(|parent| (*parent, merged.clone())));
-                continue;
-            }
-            match self.queued.get(&oid).copied() {
-                Some(was_full) => {
-                    if !was_full && full {
-                        self.open -= 1;
-                        self.queued.insert(oid, true);
-                    }
-                }
-                None => self.enqueue(oid, full)?,
-            }
-        }
-        Ok(())
-    }
-
-    fn enqueue(&mut self, oid: Oid, full: bool) -> Result<(), Error> {
-        let commit = self.repo.find_commit(oid).map_err(|err| git_err("branches_commit", err))?;
-        self.sequence += 1;
-        self.queue.push((commit.time().seconds(), Reverse(self.sequence), oid));
-        self.queued.insert(oid, full);
-        if !full {
-            self.open += 1;
-        }
-        Ok(())
-    }
-
-    fn run(&mut self) -> Result<(), Error> {
-        while self.open > 0 {
-            let Some((_, _, oid)) = self.queue.pop() else {
-                return Err(Error::Git {
-                    operation: "branches_walk",
-                    detail: format!("{} open commits missing from the walk queue", self.open),
-                });
-            };
-            let full = self.queued.remove(&oid).ok_or_else(|| Error::Git {
-                operation: "branches_walk",
-                detail: format!("dequeued commit {oid} was not queued"),
-            })?;
-            if !full {
-                self.open -= 1;
-            }
-            let commit =
-                self.repo.find_commit(oid).map_err(|err| git_err("branches_commit", err))?;
-            let parents: Vec<Oid> = commit.parent_ids().collect();
-            self.parents.insert(oid, parents.clone());
-            let mask = self.masks.get(&oid).cloned().ok_or_else(|| Error::Git {
-                operation: "branches_reachability",
-                detail: format!("missing reachability for commit {oid}"),
-            })?;
-            for parent in parents {
-                self.merge(parent, &mask)?;
-            }
-        }
-        Ok(())
-    }
-}
-
 fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
-    let mut tips = Vec::new();
-    let mut tip_indices = HashMap::new();
-    for &(local, upstream) in pairs {
-        if local == upstream {
-            continue;
-        }
-        for oid in [local, upstream] {
-            if let std::collections::hash_map::Entry::Vacant(entry) = tip_indices.entry(oid) {
-                entry.insert(tips.len());
-                tips.push(oid);
-            }
-        }
-    }
-    if tips.is_empty() {
+    let active: Vec<_> =
+        pairs.iter().enumerate().filter(|(_, (local, upstream))| local != upstream).collect();
+    if active.is_empty() {
         return Ok(vec![(0, 0); pairs.len()]);
     }
 
-    let mut walk = TipWalk::new(repo, tips.len());
-    for (index, oid) in tips.iter().copied().enumerate() {
-        let mut bits = vec![0; walk.full_mask.len()];
-        bits[index / TIP_MASK_BITS] |= 1 << (index % TIP_MASK_BITS);
-        walk.merge(oid, &bits)?;
+    let mut indices = HashMap::new();
+    let mut tips = Vec::new();
+    for &(_, &(local, upstream)) in &active {
+        for tip in [local, upstream] {
+            if let std::collections::hash_map::Entry::Vacant(entry) = indices.entry(tip) {
+                entry.insert(tips.len());
+                tips.push(tip);
+            }
+        }
     }
     walk.run()?;
 
-    let pair_indices: Vec<_> = pairs
+    let word_bits = u64::BITS as usize;
+    let word_count = tips.len().div_ceil(word_bits);
+    let endpoints: Vec<_> = active
         .iter()
-        .map(|(local, upstream)| {
-            if local == upstream {
-                return Ok(None);
-            }
-            let local_index = tip_indices.get(local).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
+        .map(|(_, (local, upstream))| {
+            let local_index = indices.get(local).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
                 detail: format!("missing local tip {local}"),
             })?;
-            let upstream_index = tip_indices.get(upstream).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
+            let upstream_index = indices.get(upstream).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
                 detail: format!("missing upstream tip {upstream}"),
             })?;
-            Ok(Some((local_index, upstream_index)))
+            Ok((*local_index, *upstream_index))
         })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let mut counts = vec![(0_u32, 0_u32); pairs.len()];
-    for (oid, mask) in &walk.masks {
-        if walk.is_full(mask) {
-            continue;
+        .collect::<Result<_, Error>>()?;
+
+    let mut connections = vec![Vec::new(); tips.len()];
+    for (pair_index, &(local, upstream)) in endpoints.iter().enumerate() {
+        connections[local].push((pair_index, upstream, true));
+        connections[upstream].push((pair_index, local, false));
+    }
+
+    let reachability = collect_reachability(repo, &tips, word_count)?;
+    let mut signatures = HashMap::new();
+    for state in reachability.into_values() {
+        let entry = signatures.entry(state.mask).or_insert((0_usize, None));
+        entry.0 = entry.0.checked_add(1).ok_or_else(|| Error::Git {
+            operation: "branches_count",
+            detail: "commit count overflows".to_string(),
+        })?;
+        if entry.1.is_none() {
+            entry.1 = state.missing;
         }
-        for (indices, (ahead, behind)) in pair_indices.iter().zip(&mut counts) {
-            let Some((local, upstream)) = indices else {
-                continue;
-            };
-            let local_reaches =
-                mask[*local / TIP_MASK_BITS] & (1_u64 << (*local % TIP_MASK_BITS)) != 0;
-            let upstream_reaches =
-                mask[*upstream / TIP_MASK_BITS] & (1_u64 << (*upstream % TIP_MASK_BITS)) != 0;
-            if local_reaches && !upstream_reaches {
-                *ahead = ahead.checked_add(1).ok_or_else(|| Error::Git {
-                    operation: "branches_ahead_count",
-                    detail: format!("ahead count overflows for commit {oid}"),
-                })?;
-            } else if upstream_reaches && !local_reaches {
-                *behind = behind.checked_add(1).ok_or_else(|| Error::Git {
-                    operation: "branches_behind_count",
-                    detail: format!("behind count overflows for commit {oid}"),
-                })?;
+    }
+
+    let mut counts = vec![(0_usize, 0_usize); active.len()];
+    for (mask, (count, missing)) in signatures {
+        let mut asymmetric = false;
+        for (word_index, &bits) in mask.iter().enumerate() {
+            let mut remaining = bits;
+            while remaining != 0 {
+                let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                for &(pair_index, opposite, is_local) in &connections[tip_index] {
+                    if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
+                        continue;
+                    }
+                    asymmetric = true;
+                    let pair = counts.get_mut(pair_index).ok_or_else(|| Error::Git {
+                        operation: "branches_count",
+                        detail: format!("missing branch pair at index {pair_index}"),
+                    })?;
+                    let side = if is_local { &mut pair.0 } else { &mut pair.1 };
+                    *side = side.checked_add(count).ok_or_else(|| Error::Git {
+                        operation: "branches_count",
+                        detail: "commit count overflows".to_string(),
+                    })?;
+                }
+            }
+        }
+        if asymmetric {
+            if let Some(err) = missing {
+                return Err(git_err("branches_find_commit", err));
             }
         }
     }
-    Ok(counts)
+
+    let active_counts: Vec<_> = counts
+        .into_iter()
+        .map(|(ahead, behind)| {
+            let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
+                operation: "branches_ahead_count",
+                detail: err.to_string(),
+            })?;
+            let behind = u32::try_from(behind).map_err(|err| Error::Git {
+                operation: "branches_behind_count",
+                detail: err.to_string(),
+            })?;
+            Ok((ahead, behind))
+        })
+        .collect::<Result<_, Error>>()?;
+    let mut result = vec![(0, 0); pairs.len()];
+    for ((original_index, _), count) in active.into_iter().zip(active_counts) {
+        result[original_index] = count;
+    }
+    Ok(result)
+}
+
+struct Reachability {
+    mask: Vec<u64>,
+    parents: Vec<Oid>,
+    missing: Option<git2::Error>,
+    loaded: bool,
+}
+
+fn collect_reachability(
+    repo: &Repository,
+    tips: &[Oid],
+    word_count: usize,
+) -> Result<HashMap<Oid, Reachability>, Error> {
+    let word_bits = u64::BITS as usize;
+    let full_mask: Vec<_> = (0..word_count)
+        .map(|index| {
+            let remaining = tips.len().saturating_sub(index * word_bits);
+            if remaining >= word_bits {
+                u64::MAX
+            } else {
+                (1_u64 << remaining) - 1
+            }
+        })
+        .collect();
+    let mut states = HashMap::new();
+    let mut ready = VecDeque::new();
+    let mut queued = HashSet::new();
+    for (index, tip) in tips.iter().enumerate() {
+        let state = states.entry(*tip).or_insert_with(|| Reachability {
+            mask: vec![0_u64; word_count],
+            parents: Vec::new(),
+            missing: None,
+            loaded: false,
+        });
+        state.mask[index / word_bits] |= 1_u64 << (index % word_bits);
+        if queued.insert(*tip) {
+            ready.push_back(*tip);
+        }
+    }
+
+    while let Some(oid) = ready.pop_front() {
+        queued.remove(&oid);
+        let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing ready commit {oid}"),
+        })?;
+        if !state.loaded {
+            match repo.find_commit(oid) {
+                Ok(commit) => state.parents = commit.parent_ids().collect(),
+                Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
+                Err(err) => return Err(git_err("branches_find_commit", err)),
+            }
+            state.loaded = true;
+        }
+        if state.mask == full_mask {
+            continue;
+        }
+        let mask = state.mask.clone();
+        let parents = state.parents.clone();
+        for parent in parents {
+            let state = states.entry(parent).or_insert_with(|| Reachability {
+                mask: vec![0_u64; word_count],
+                parents: Vec::new(),
+                missing: None,
+                loaded: false,
+            });
+            let mut changed = false;
+            for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
+                changed |= *parent_word & *word != *word;
+                *parent_word |= *word;
+            }
+            if changed && queued.insert(parent) {
+                ready.push_back(parent);
+            }
+        }
+    }
+
+    let mut shared: Vec<_> = states
+        .iter()
+        .filter_map(|(oid, state)| (state.mask == full_mask).then_some(*oid))
+        .collect();
+    while let Some(oid) = shared.pop() {
+        let parents = states
+            .get(&oid)
+            .ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
+                detail: format!("missing shared commit {oid}"),
+            })?
+            .parents
+            .clone();
+        for parent in parents {
+            if let Some(state) = states.get_mut(&parent) {
+                if state.mask != full_mask {
+                    state.mask.clone_from(&full_mask);
+                    shared.push(parent);
+                }
+            }
+        }
+    }
+
+    Ok(states)
 }

@@ -85,10 +85,33 @@ pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()>
         ));
     }
 
-    let applied = applied_migration_count(connection)?;
-    let embedded = embedded_migration_count()?;
-    if applied == 0 || applied > embedded {
-        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    let applied = connection
+        .applied_migrations()
+        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let mut embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let applied_count = u32::try_from(applied.len())
+        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let embedded_count = u32::try_from(embedded.len())
+        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if applied_count == 0 || applied_count > embedded_count {
+        return Err(Error::Migration {
+            version_found: applied_count,
+            version_expected: embedded_count,
+        });
+    }
+
+    embedded.sort_unstable_by(|left, right| left.name().version().cmp(&right.name().version()));
+    if embedded
+        .iter()
+        .take(applied.len())
+        .any(|migration| !applied.contains(&migration.name().version()))
+    {
+        return Err(sql_failure(
+            RESTORE_SOURCE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            MIGRATION_VERSIONS_MISMATCH.to_string(),
+        ));
     }
 
     if user_table_count(connection)? == 0 {

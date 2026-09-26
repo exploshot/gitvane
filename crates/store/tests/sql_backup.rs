@@ -2,6 +2,7 @@ mod sql_support;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{LocalDirectoryPath, RepositoryRecord, SqlStore};
 
@@ -21,6 +22,16 @@ const TRUNCATED_SOURCE_FILE: &str = "truncated.sqlite3";
 const FOREIGN_SOURCE_FILE: &str = "foreign.sqlite3";
 const ALIEN_TABLE_STATEMENT: &str =
     "CREATE TABLE alien_ledger (id TEXT PRIMARY KEY NOT NULL) STRICT;";
+const FOREIGN_MIGRATION_VERSION: &str = "99999999999999";
+const CHANGED_MIGRATION_ROWS: usize = 1;
+const RESTORE_SOURCE_OPERATION: &str = "sql_schema_restore_source";
+
+diesel::table! {
+    #[sql_name = "__diesel_schema_migrations"]
+    recorded_migrations (version) {
+        version -> Text,
+    }
+}
 
 fn second_repository() -> RepositoryRecord {
     RepositoryRecord {
@@ -97,6 +108,13 @@ async fn assert_restore_refused(sql_store: &SqlStore, source: std::path::PathBuf
     }
 }
 
+async fn assert_staged_restore_refused(sql_store: &SqlStore, source: std::path::PathBuf) {
+    match sql_store.restore_from(source).await {
+        Err(Error::Store { operation, .. }) => assert_eq!(operation, RESTORE_SOURCE_OPERATION),
+        other => panic!("migration history was not rejected during staging: {other:?}"),
+    }
+}
+
 async fn assert_live_store_intact(sql_store: &SqlStore) {
     let survivors = sql_store.list_repositories().await.expect("repository listing");
     assert!(!survivors.is_empty(), "the refused restore emptied the live database");
@@ -153,6 +171,64 @@ async fn a_restore_from_a_foreign_database_is_refused() {
     let sql_store = store_with_one_repository(&app_data_dir).await;
     assert_restore_refused(&sql_store, source).await;
 
+    assert_live_store_intact(&sql_store).await;
+}
+
+#[tokio::test]
+async fn a_restore_with_a_foreign_migration_version_keeps_the_live_store_open() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store_with_one_repository(&app_data_dir).await;
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+
+    let rendered = backup_path.to_str().expect("backup path is utf-8");
+    let mut backup = SqliteConnection::establish(rendered).expect("backup opened");
+    let applied = backup.applied_migrations().expect("backup migrations");
+    assert!(!applied.is_empty(), "backup has no migration history");
+    let replaced = applied.first().expect("backup has an applied migration").to_string();
+    let changed = diesel::update(
+        recorded_migrations::table.filter(recorded_migrations::version.eq(replaced)),
+    )
+    .set(recorded_migrations::version.eq(FOREIGN_MIGRATION_VERSION))
+    .execute(&mut backup)
+    .expect("foreign migration recorded");
+    assert_eq!(changed, CHANGED_MIGRATION_ROWS);
+    assert_eq!(
+        backup.applied_migrations().expect("altered backup migrations").len(),
+        applied.len()
+    );
+    drop(backup);
+
+    assert_staged_restore_refused(&sql_store, backup_path).await;
+    assert_live_store_intact(&sql_store).await;
+}
+
+#[tokio::test]
+async fn a_restore_with_a_gap_in_migration_history_keeps_the_live_store_open() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store_with_one_repository(&app_data_dir).await;
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+
+    let rendered = backup_path.to_str().expect("backup path is utf-8");
+    let mut backup = SqliteConnection::establish(rendered).expect("backup opened");
+    let applied = backup.applied_migrations().expect("backup migrations");
+    assert!(applied.len() > CHANGED_MIGRATION_ROWS, "backup needs multiple migrations");
+    let oldest = applied.iter().min().expect("backup has migrations").to_string();
+    let deleted =
+        diesel::delete(recorded_migrations::table.filter(recorded_migrations::version.eq(oldest)))
+            .execute(&mut backup)
+            .expect("old migration removed");
+    assert_eq!(deleted, CHANGED_MIGRATION_ROWS);
+    assert_eq!(
+        backup.applied_migrations().expect("altered backup migrations").len(),
+        applied.len() - CHANGED_MIGRATION_ROWS
+    );
+    drop(backup);
+
+    assert_staged_restore_refused(&sql_store, backup_path).await;
     assert_live_store_intact(&sql_store).await;
 }
 

@@ -1,6 +1,7 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -181,15 +182,26 @@ pub fn stage_pathspec_with_retry(
     let repo = open_repository(repo_path)?;
     let specs =
         pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
-    let compiled: Vec<String> = specs.iter().map(|spec| escaped_libgit2_pathspec(spec)).collect();
+    let literal_identities: Vec<bool> = pathspecs
+        .iter()
+        .zip(specs.iter())
+        .map(|(raw, spec)| raw.as_bytes() != spec.as_slice())
+        .collect();
+    let compiled: Vec<Vec<u8>> = specs
+        .iter()
+        .zip(literal_identities.iter())
+        .map(|(spec, literal)| if *literal { spec.clone() } else { escaped_libgit2_pathspec(spec) })
+        .collect();
     let add_option = if force { IndexAddOption::FORCE } else { IndexAddOption::DEFAULT };
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         if !force {
             let mut ignored_paths: Vec<String> = Vec::new();
-            for (raw, spec) in pathspecs.iter().zip(specs.iter()) {
-                if ignored_literal_path(&repo, &index, spec)? {
+            for ((raw, spec), literal) in
+                pathspecs.iter().zip(specs.iter()).zip(literal_identities.iter())
+            {
+                if ignored_literal_path(&repo, &index, spec, *literal)? {
                     ignored_paths.push(raw.clone());
                 }
             }
@@ -199,16 +211,23 @@ pub fn stage_pathspec_with_retry(
         }
         let mut touched: Vec<String> = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
+        for (((raw, spec), compiled), literal) in
+            pathspecs.iter().zip(specs.iter()).zip(compiled.iter()).zip(literal_identities.iter())
+        {
             let spec_touched = if spec.is_empty() {
                 stage_whole_repository(&mut index, add_option)?
             } else {
-                stage_matching_paths(&mut index, compiled, add_option)?
+                let option = if *literal {
+                    add_option | IndexAddOption::DISABLE_PATHSPEC_MATCH
+                } else {
+                    add_option
+                };
+                stage_matching_paths(&mut index, compiled, option)?
             };
             if spec_touched.is_empty()
                 && !spec.is_empty()
-                && !pathspec_matches(&repo, &index, compiled, &touched)?
-                && !ignored_glob_matches(&repo, spec, compiled)?
+                && !pathspec_matches(&repo, &index, compiled, &touched, *literal)?
+                && !ignored_glob_matches(&repo, spec, compiled, *literal)?
             {
                 return Err(Error::StagePathspecUnmatched { path: raw.clone() });
             }
@@ -229,12 +248,12 @@ pub fn stage_pathspec_with_retry(
 
 fn stage_matching_paths(
     index: &mut Index,
-    compiled: &str,
+    compiled: &[u8],
     add_option: IndexAddOption,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut spec_touched = std::collections::BTreeSet::new();
     let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-        spec_touched.insert(path.to_string_lossy().into_owned());
+        spec_touched.insert(crate::path_identity::encode(path.as_os_str().as_bytes()));
         0
     };
     index
@@ -256,7 +275,7 @@ fn stage_whole_repository(
         .iter()
         .filter(|(key, state)| after.get(*key) != Some(*state))
         .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
-        .map(|((path, _), _)| String::from_utf8_lossy(path).into_owned())
+        .map(|((path, _), _)| crate::path_identity::encode(path))
         .collect();
     Ok(changed)
 }
@@ -268,16 +287,24 @@ fn index_entry_states(index: &Index) -> IndexEntryStates {
         .collect()
 }
 
-fn is_literal_pathspec(spec: &str) -> bool {
-    !spec.chars().any(|character| PATHSPEC_GLOB_CHARS.contains(&character))
+fn is_literal_pathspec(spec: &[u8]) -> bool {
+    !spec.iter().any(|byte| PATHSPEC_GLOB_CHARS.contains(&char::from(*byte)))
 }
 
-fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<bool, Error> {
-    if spec.is_empty() || !is_literal_pathspec(spec) {
+fn ignored_literal_path(
+    repo: &Repository,
+    index: &Index,
+    spec: &[u8],
+    literal: bool,
+) -> Result<bool, Error> {
+    if spec.is_empty() || (!literal && !is_literal_pathspec(spec)) {
         return Ok(false);
     }
-    let trimmed = spec.trim_end_matches(PATHSPEC_DIRECTORY_MARKER);
-    let relative = Path::new(trimmed);
+    let trimmed = match spec.strip_suffix(&[PATHSPEC_DIRECTORY_MARKER as u8]) {
+        Some(trimmed) => trimmed,
+        None => spec,
+    };
+    let relative = Path::new(std::ffi::OsStr::from_bytes(trimmed));
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
@@ -293,9 +320,9 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
     };
     let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
         || (metadata.is_dir() && {
-            let directory_prefix =
-                format!("{}{PATHSPEC_DIRECTORY_MARKER}", relative.to_string_lossy());
-            index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_bytes()))
+            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
+            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
+            index.iter().any(|entry| entry.path.starts_with(&directory_prefix))
         });
     if tracked {
         return Ok(false);
@@ -303,26 +330,28 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
     repo.status_should_ignore(relative).map_err(|err| staging_err("stage_ignore_check", err))
 }
 
-fn escaped_libgit2_pathspec(spec: &str) -> String {
-    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER)
-        || spec.starts_with(PATHSPEC_NEGATION_MARKER)
+fn escaped_libgit2_pathspec(spec: &[u8]) -> Vec<u8> {
+    let commented = if spec.starts_with(&[PATHSPEC_COMMENT_MARKER as u8])
+        || spec.starts_with(&[PATHSPEC_NEGATION_MARKER as u8])
     {
-        format!("{PATHSPEC_ESCAPE}{spec}")
+        let mut escaped = Vec::with_capacity(spec.len() + 1);
+        escaped.push(PATHSPEC_ESCAPE as u8);
+        escaped.extend_from_slice(spec);
+        escaped
     } else {
-        spec.to_owned()
+        spec.to_vec()
     };
     escape_trailing_pathspec_spaces(commented)
 }
 
-fn escape_trailing_pathspec_spaces(spec: String) -> String {
-    let bytes = spec.as_bytes();
-    let mut end = bytes.len();
+fn escape_trailing_pathspec_spaces(spec: Vec<u8>) -> Vec<u8> {
+    let mut end = spec.len();
     let mut trailing_spaces = 0usize;
     loop {
-        if end >= 2 && bytes[end - 2] == PATHSPEC_ESCAPE as u8 && bytes[end - 1] == b' ' {
+        if end >= 2 && spec[end - 2] == PATHSPEC_ESCAPE as u8 && spec[end - 1] == b' ' {
             end -= 2;
             trailing_spaces += 1;
-        } else if end >= 1 && bytes[end - 1] == b' ' {
+        } else if end >= 1 && spec[end - 1] == b' ' {
             end -= 1;
             trailing_spaces += 1;
         } else {
@@ -332,11 +361,11 @@ fn escape_trailing_pathspec_spaces(spec: String) -> String {
     if trailing_spaces == 0 {
         return spec;
     }
-    let mut escaped = String::with_capacity(end + trailing_spaces * 2);
-    escaped.push_str(&spec[..end]);
+    let mut escaped = Vec::with_capacity(end + trailing_spaces * 2);
+    escaped.extend_from_slice(&spec[..end]);
     for _ in 0..trailing_spaces {
-        escaped.push(PATHSPEC_ESCAPE);
-        escaped.push(PATHSPEC_TRAILING_SPACE);
+        escaped.push(PATHSPEC_ESCAPE as u8);
+        escaped.push(PATHSPEC_TRAILING_SPACE as u8);
     }
     escaped
 }
@@ -344,12 +373,34 @@ fn escape_trailing_pathspec_spaces(spec: String) -> String {
 fn pathspec_matches(
     repo: &Repository,
     index: &Index,
-    compiled: &str,
+    compiled: &[u8],
     staged: &[String],
+    literal: bool,
 ) -> Result<bool, Error> {
+    if literal {
+        let relative = Path::new(std::ffi::OsStr::from_bytes(compiled));
+        if index.get_path(relative, 0).is_some() {
+            return Ok(true);
+        }
+        return match std::fs::symlink_metadata(
+            repo.workdir()
+                .ok_or_else(|| Error::Validation {
+                    reason: GITIGNORE_WORKDIR_REQUIRED.to_string(),
+                })?
+                .join(relative),
+        ) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(staging_io_err("pathspec_match_workdir", error)),
+        };
+    }
     let pathspec = Pathspec::new([compiled]).map_err(|err| staging_err("pathspec_compile", err))?;
-    if staged.iter().any(|path| pathspec.matches_path(Path::new(path), PathspecFlags::DEFAULT)) {
-        return Ok(true);
+    for path in staged {
+        let decoded = crate::path_identity::decode(path)?;
+        let relative = Path::new(std::ffi::OsStr::from_bytes(&decoded));
+        if pathspec.matches_path(relative, PathspecFlags::DEFAULT) {
+            return Ok(true);
+        }
     }
     let index_matches = pathspec
         .match_index(index, PathspecFlags::DEFAULT)
@@ -363,8 +414,13 @@ fn pathspec_matches(
     Ok(workdir_matches.entries().next().is_some())
 }
 
-fn ignored_glob_matches(repo: &Repository, spec: &str, compiled: &str) -> Result<bool, Error> {
-    if is_literal_pathspec(spec) {
+fn ignored_glob_matches(
+    repo: &Repository,
+    spec: &[u8],
+    compiled: &[u8],
+    literal: bool,
+) -> Result<bool, Error> {
+    if literal || is_literal_pathspec(spec) {
         return Ok(false);
     }
     let mut options = StatusOptions::new();
@@ -379,28 +435,29 @@ fn ignored_glob_matches(repo: &Repository, spec: &str, compiled: &str) -> Result
     Ok(statuses.iter().any(|entry| entry.status().contains(Status::IGNORED)))
 }
 
-fn gitignore_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len() + GITIGNORE_ANCHOR.len_utf8());
-    pattern.push(GITIGNORE_ANCHOR);
-    for character in path.chars() {
-        if GITIGNORE_ESCAPED.contains(&character) {
-            pattern.push(GITIGNORE_ESCAPE);
+fn gitignore_pattern(path: &[u8]) -> Vec<u8> {
+    let mut pattern = Vec::with_capacity(path.len() + GITIGNORE_ANCHOR.len_utf8());
+    pattern.push(GITIGNORE_ANCHOR as u8);
+    for &byte in path {
+        if GITIGNORE_ESCAPED.contains(&char::from(byte)) {
+            pattern.push(GITIGNORE_ESCAPE as u8);
         }
-        pattern.push(character);
+        pattern.push(byte);
     }
     pattern
 }
 
 pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
+    let relative = crate::validation::validated_path(path)?;
     validated_repo_path(&repo, path)?;
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
-    let existing = match std::fs::read_to_string(&gitignore) {
+    let existing = match std::fs::read(&gitignore) {
         Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
             return Err(Error::Repo {
                 operation: READ_GITIGNORE,
@@ -409,16 +466,16 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
             })
         }
     };
-    let pattern = gitignore_pattern(path);
-    if existing.lines().any(|line| line == pattern) {
+    let pattern = gitignore_pattern(relative.as_os_str().as_bytes());
+    if existing.split(|byte| *byte == NEWLINE).any(|line| line == pattern) {
         return Ok(());
     }
     let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
+    if !updated.is_empty() && !updated.ends_with(&[NEWLINE]) {
+        updated.push(NEWLINE);
     }
-    updated.push_str(&pattern);
-    updated.push('\n');
+    updated.extend_from_slice(&pattern);
+    updated.push(NEWLINE);
     std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
         operation: WRITE_GITIGNORE,
         path: Some(gitignore),

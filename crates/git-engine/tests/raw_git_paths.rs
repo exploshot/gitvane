@@ -9,9 +9,12 @@ const FIRST_PATH: &[u8] = b"invalid-\xff.txt";
 const SECOND_PATH: &[u8] = b"invalid-\xfe.txt";
 const PREFIX_COLLISION_PATH: &[u8] = b"git-raw-path:696e76616c69642dff2e747874";
 const CONTROL_PATH: &[u8] = b"invalid-\x1f\xff.txt";
+const GLOB_PATH: &[u8] = b"invalid-\xff[1].txt";
+const GLOB_NEIGHBOR: &[u8] = b"invalid-\xff1.txt";
 const ORIGINAL: &[u8] = b"before\n";
 const CHANGED: &[u8] = b"after\n";
 const EXPECTED_CHANGED_PATHS: usize = 3;
+const EXPECTED_GLOB_STATUS_ENTRIES: usize = 3;
 const PORCELAIN_STATUS_PREFIX_BYTES: usize = 3;
 
 #[test]
@@ -184,4 +187,53 @@ fn non_utf8_hunk_selection_can_be_applied() {
     git_engine::discard_hunk(repo_path, discard_selection[0].hunks[0].selection.as_ref().unwrap())
         .unwrap();
     assert_eq!(std::fs::read(temp.path().join(relative)).unwrap(), ORIGINAL);
+}
+
+#[test]
+fn stage_pathspec_accepts_listed_non_utf8_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    let relative = Path::new(std::ffi::OsStr::from_bytes(FIRST_PATH));
+    std::fs::write(temp.path().join(relative), ORIGINAL).unwrap();
+    let repo_path = temp.path().to_str().unwrap();
+    let status = git_engine::get_repository_status(repo_path).unwrap();
+    assert_eq!(status.entries.len(), 1);
+    let identity = status.entries[0].path.clone();
+    assert!(identity.starts_with("git-raw-path:"));
+
+    let touched = git_engine::stage_pathspec_with_retry(
+        repo_path,
+        &[identity.clone()],
+        false,
+        &mut git_engine::SystemIndexLockWait,
+        || Ok(()),
+    )
+    .unwrap();
+
+    assert_eq!(touched, [identity]);
+    assert!(repo.index().unwrap().get_path(relative, 0).is_some());
+
+    let glob = Path::new(std::ffi::OsStr::from_bytes(GLOB_PATH));
+    let neighbor = Path::new(std::ffi::OsStr::from_bytes(GLOB_NEIGHBOR));
+    std::fs::write(temp.path().join(glob), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(neighbor), ORIGINAL).unwrap();
+    let glob_identity = format!(
+        "git-raw-path:{}",
+        GLOB_PATH.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    let status = git_engine::get_repository_status(repo_path).unwrap();
+    assert_eq!(status.entries.len(), EXPECTED_GLOB_STATUS_ENTRIES);
+    assert!(status.entries.iter().any(|entry| entry.path == glob_identity));
+    let touched = git_engine::stage_pathspec_with_retry(
+        repo_path,
+        &[glob_identity.clone()],
+        false,
+        &mut git_engine::SystemIndexLockWait,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(touched, [glob_identity]);
+    let index = repo.index().unwrap();
+    assert!(index.get_path(glob, 0).is_some());
+    assert!(index.get_path(neighbor, 0).is_none());
 }

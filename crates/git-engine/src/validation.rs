@@ -64,12 +64,11 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
     Ok(candidate.to_path_buf())
 }
 
-pub(crate) fn validated_pathspec(pathspec: &str) -> Result<String, Error> {
+pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
     if pathspec.is_empty() {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
-    validated_path(pathspec)?;
-    Ok(pathspec.to_owned())
+    Ok(validated_path(pathspec)?.as_os_str().as_bytes().to_vec())
 }
 
 pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {

@@ -1,5 +1,6 @@
 pub mod common;
 
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
@@ -14,6 +15,8 @@ const GITIGNORE: &str = ".gitignore";
 const DOCUMENT_DIRECTORY: &str = "docs";
 const RAW_BRACKET_PATH: &str = "a[1].txt";
 const ESCAPED_BRACKET_PATTERN: &str = "/a\\[1\\].txt";
+const NON_UTF8_PATH: &[u8] = b"untracked-\xff.txt";
+const NON_UTF8_PATTERN: &[u8] = b"/untracked-\xff.txt\n";
 
 struct Case {
     target: &'static str,
@@ -158,4 +161,22 @@ fn ignore_file_separates_a_file_without_a_trailing_newline() {
     assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
     assert_eq!(lines[0], SEEDED_PATTERNS[0]);
     assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
+}
+
+#[test]
+fn ignore_file_uses_listed_non_utf8_path_bytes() {
+    let scratch = scratch("ignore-non-utf8");
+    let relative = Path::new(std::ffi::OsStr::from_bytes(NON_UTF8_PATH));
+    std::fs::write(scratch.path.join(relative), b"content").unwrap();
+    let status = git_engine::get_repository_status(repo_argument(&scratch)).unwrap();
+    assert_eq!(status.entries.len(), 1);
+    let identity = &status.entries[0].path;
+    assert!(identity.starts_with("git-raw-path:"));
+
+    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
+
+    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
+    assert!(Repository::open(&scratch.path).unwrap().is_path_ignored(relative).unwrap());
+    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
+    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
 }

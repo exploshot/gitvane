@@ -29,7 +29,10 @@ async function load(): Promise<void> {
   const target = choice.value
   outcome.value = null
   actionMessage.value = null
-  if (path === null || target === undefined) return
+  if (path === null || target === undefined) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const result = await commands.listAssignedIssueTrackerIssues(path, target.connectionId, target.prefix, offset.value)

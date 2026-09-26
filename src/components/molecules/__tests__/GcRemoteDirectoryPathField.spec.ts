@@ -201,6 +201,35 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(wrapper.text()).not.toContain('old-project')
   })
 
+  it('keeps the new host keyboard selection when the previous host responds late', async () => {
+    let resolveOldHost: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOldHost = resolve }))
+      .mockResolvedValueOnce(ok('/home/new', [
+        { name: 'alpha', kind: 'directory', isGitRepository: true },
+        { name: 'beta', kind: 'directory', isGitRepository: true },
+      ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+
+    wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
+    await nextTick()
+    await flushPromises()
+
+    const input = wrapper.get('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.findAll('[data-ui="remote-connect.directory-entry"]')[1]?.attributes('data-highlighted')).toBe('true')
+
+    resolveOldHost(ok('/home/old', [{ name: 'old-project', kind: 'directory', isGitRepository: true }]))
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-ui="remote-connect.directory-entry"]')[1]?.attributes('data-highlighted')).toBe('true')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toBe('/home/new/beta')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
   it('cancels a queued old-host browse and displays a rejected new-host browse', async () => {
     vi.useFakeTimers()
     mockCommands.listRemoteDirectory.mockRejectedValueOnce(new Error('new host unavailable'))

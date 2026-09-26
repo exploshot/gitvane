@@ -32,6 +32,7 @@ const listboxId = `remote-directory-listbox-${useId()}`
 const currentPathId = `remote-directory-current-path-${useId()}`
 
 let lastRequestedParent: string | null = null
+let requestSequence = 0
 
 const browsable = computed(() => props.coordinates !== null && props.coordinates.host.trim().length > 0)
 
@@ -55,14 +56,17 @@ function optionId(index: number): string {
 
 async function runList(path: string): Promise<void> {
   if (props.coordinates === null) return
+  const sequence = ++requestSequence
   lastRequestedParent = path
   await browser.list(props.coordinates, path)
+  if (sequence !== requestSequence) return
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
 }
 
 const debouncedFetch = useDebouncedFn((path: string) => { void runList(path) }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
 
 watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates?.port], () => {
+  requestSequence += 1
   debouncedFetch.cancel()
   lastRequestedParent = null
   highlightedIndex.value = -1

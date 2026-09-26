@@ -4241,6 +4241,69 @@ fn additional_root_does_not_change_a_merge_parents_first_match() {
 }
 
 #[test]
+fn matching_root_still_delays_another_merges_filtered_parent() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let left = fixture.commit_as(1, &[base], "left", ALICE);
+    let right = fixture.commit_as(2, &[base], "right", ALICE);
+    let merge = fixture.commit_as(100, &[left, right], "merge", BOB);
+    let delaying_match = fixture.commit_as(0, &[right], "delaying match", ALICE);
+    let delaying_root = fixture.commit_as(1, &[delaying_match, base], "delaying merge", BOB);
+    let main_tip = fixture.commit_as(102, &[merge], "main tip", ALICE);
+    let side_tip = fixture.commit_as(101, &[delaying_root], "side tip", ALICE);
+    fixture.tip("refs/heads/main", main_tip);
+    fixture.tip("refs/heads/side", side_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[main_tip.to_string(), side_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let selected = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    assert_eq!(selected, right.to_string());
+    let mut expected_page = page.clone();
+    let main =
+        expected_page.nodes.iter_mut().find(|node| node.sha == main_tip.to_string()).unwrap();
+    assert_eq!(main.parents, vec![merge.to_string()]);
+    main.parents = vec![selected];
+    let side =
+        expected_page.nodes.iter_mut().find(|node| node.sha == side_tip.to_string()).unwrap();
+    assert_eq!(side.parents, vec![delaying_root.to_string()]);
+    side.parents = vec![delaying_match.to_string()];
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn merge_waits_for_both_branches_before_selecting_a_shared_match() {
     let fixture = Fixture::new();
     let shared = fixture.commit_as(0, &[], "shared match", ALICE);
@@ -4331,6 +4394,7 @@ fn converged_filtered_parents_reuse_shared_ancestry() {
     let batch = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
     let batch = batch.split("fn render_batched_log_bodies(").next().unwrap();
     assert!(!batch.contains("carriers.entry"));
+    assert!(!batch.contains("for root in roots {\n        let mut pending"));
 }
 
 #[test]

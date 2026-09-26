@@ -1355,6 +1355,7 @@ fn read_matching_graph_parents(
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let mut records = HashMap::new();
+    let mut record_order = Vec::new();
     let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
@@ -1379,6 +1380,7 @@ fn read_matching_graph_parents(
                 let (record_oid, _, parents) = parse_walk_record(&ancestry_line)?;
                 let matched = next_match == Some(record_oid);
                 records.insert(record_oid, (parents, matched));
+                record_order.push(record_oid);
                 if matched {
                     matching_order.insert(record_oid, matching_count);
                     next_match = if matching.read_line_before(&mut matching_line, deadline)? {
@@ -1466,45 +1468,69 @@ fn read_matching_graph_parents(
     if ancestry_done && next_match.is_some() {
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
-    let mut match_owners = HashMap::<Oid, HashSet<Oid>>::new();
-    let mut incomplete_roots = HashSet::new();
-    let mut owner_visits = 0usize;
+    let mut owners = HashMap::<Oid, Option<Oid>>::new();
     for root in roots {
+        owners
+            .entry(*root)
+            .and_modify(|owner| {
+                if *owner != Some(*root) {
+                    *owner = None;
+                }
+            })
+            .or_insert(Some(*root));
+    }
+    for (index, oid) in record_order.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(owner) = owners.get(oid).copied() else {
+            continue;
+        };
+        let (parents, _) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        for parent in parents {
+            owners
+                .entry(*parent)
+                .and_modify(|existing| {
+                    if *existing != owner {
+                        *existing = None;
+                    }
+                })
+                .or_insert(owner);
+        }
+    }
+    let mut uncertain_roots = Vec::new();
+    for root in roots.iter().filter(|root| uncertain.contains(root)) {
         let mut pending = vec![*root];
         let mut visited = HashSet::new();
+        let mut needs_exact = false;
         while let Some(oid) = pending.pop() {
             if !visited.insert(oid) {
                 continue;
             }
-            owner_visits += 1;
-            if owner_visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline
+            if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+                && Instant::now() >= deadline
             {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
             match records.get(&oid) {
                 Some((_, true)) => {
-                    match_owners.entry(oid).or_default().insert(*root);
+                    if owners.get(&oid) == Some(&None) {
+                        needs_exact = true;
+                        break;
+                    }
                 }
                 Some((parents, false)) => pending.extend(parents.iter().copied()),
                 None => {
-                    incomplete_roots.insert(*root);
+                    needs_exact = true;
+                    break;
                 }
             }
         }
+        if needs_exact {
+            uncertain_roots.push(*root);
+        }
     }
-    let overlapping_roots = match_owners
-        .values()
-        .filter(|owners| owners.len() > 1)
-        .flat_map(|owners| owners.iter().copied())
-        .collect::<HashSet<_>>();
-    let uncertain_roots = roots
-        .iter()
-        .filter(|root| {
-            uncertain.contains(root)
-                && (overlapping_roots.contains(root) || incomplete_roots.contains(root))
-        })
-        .copied()
-        .collect();
     Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))
 }
 

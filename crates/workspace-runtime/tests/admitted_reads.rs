@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use shared_errors::Error;
@@ -7,6 +11,183 @@ use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadOperati
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
+
+async fn replaced_git_file_is_refused(checkout: &Path) {
+    let root = tempfile::tempdir().unwrap();
+    let unrelated = root.path().join("unrelated");
+    let unrelated_repository = git2::Repository::init(&unrelated).unwrap();
+    let mut config = unrelated_repository.config().unwrap();
+    config.set_str("core.worktree", checkout.to_str().unwrap()).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(checkout).unwrap(),
+            checkout,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(checkout).unwrap());
+    let swapped = Arc::new(AtomicBool::new(false));
+    let changed = Arc::clone(&swapped);
+    let git_file = checkout.join(".git");
+    let target = unrelated.join(".git");
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        ReadServices::default(),
+        ReadOperation::Status {},
+        None,
+        move || {
+            if !changed.swap(true, Ordering::SeqCst) {
+                std::fs::write(&git_file, format!("gitdir: {}\n", target.display())).unwrap();
+                assert!(git_engine::get_repository_status(
+                    git_file.parent().unwrap().to_str().unwrap()
+                )
+                .is_ok());
+            }
+            Ok(())
+        },
+    )
+    .await;
+    assert!(swapped.load(Ordering::SeqCst));
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&checkout).unwrap(),
+            &checkout,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&checkout).unwrap());
+    let gitdir = checkout.join(".git");
+    let admitted = std::fs::metadata(&gitdir).unwrap();
+    let swapped = Arc::new(AtomicBool::new(false));
+    let changed = Arc::clone(&swapped);
+    let checkpoint_gitdir = gitdir.clone();
+    let checkpoint_root = root.path().to_path_buf();
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope.clone(), admission.clone(), HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        ReadServices::default(),
+        ReadOperation::Status {},
+        None,
+        move || {
+            if !changed.swap(true, Ordering::SeqCst) {
+                std::fs::rename(&checkpoint_gitdir, checkpoint_root.join("old.git")).unwrap();
+                let replacement = checkpoint_root.join("replacement");
+                git2::Repository::init(&replacement).unwrap();
+                std::fs::rename(replacement.join(".git"), &checkpoint_gitdir).unwrap();
+            }
+            Ok(())
+        },
+    )
+    .await;
+    let replacement = std::fs::metadata(&gitdir).unwrap();
+    assert!(swapped.load(Ordering::SeqCst));
+    assert_ne!((admitted.dev(), admitted.ino()), (replacement.dev(), replacement.ino()));
+    assert_eq!(admission.gitdir(), gitdir.canonicalize().unwrap());
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        scope.validate_repository_admission(&admission),
+        Err(Error::Validation { .. })
+    ));
+    let checkout = checkout.to_str().unwrap();
+    let direct =
+        git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
+            git_engine::get_repository_status(checkout)
+        });
+    assert!(matches!(direct, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn linked_worktree_git_file_replaced_after_validation_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let linked = root.path().join("linked");
+    let repository = git2::Repository::init(&main).unwrap();
+    let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
+    let tree = repository.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repository.worktree("linked", &linked, None).unwrap();
+    replaced_git_file_is_refused(&linked).await;
+}
+
+#[tokio::test]
+async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let repository = git2::Repository::init(&main).unwrap();
+    let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
+    let tree = repository.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repository.worktree("first", &first, None).unwrap();
+    repository.worktree("second", &second, None).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&first).unwrap(),
+            &first,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&first).unwrap());
+    let second_gitdir = git2::Repository::open(&second).unwrap().path().to_path_buf();
+    assert_eq!(admission.common(), git2::Repository::open(&second).unwrap().commondir());
+    let swapped = Arc::new(AtomicBool::new(false));
+    let changed = Arc::clone(&swapped);
+    let git_file = first.join(".git");
+    std::fs::write(second_gitdir.join("gitdir"), format!("{}\n", git_file.display())).unwrap();
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        ReadServices::default(),
+        ReadOperation::Status {},
+        None,
+        move || {
+            if !changed.swap(true, Ordering::SeqCst) {
+                std::fs::write(&git_file, format!("gitdir: {}\n", second_gitdir.display()))
+                    .unwrap();
+                assert!(git_engine::get_repository_status(
+                    git_file.parent().unwrap().to_str().unwrap()
+                )
+                .is_ok());
+            }
+            Ok(())
+        },
+    )
+    .await;
+    assert!(swapped.load(Ordering::SeqCst));
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn main_checkout_git_file_replaced_after_validation_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let metadata = root.path().join("metadata.git");
+    let output = std::process::Command::new("git")
+        .arg("init")
+        .arg("--separate-git-dir")
+        .arg(&metadata)
+        .arg(&checkout)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    replaced_git_file_is_refused(&checkout).await;
+}
 
 #[tokio::test]
 async fn a_remote_grant_keeps_its_original_admission_after_regrant() {

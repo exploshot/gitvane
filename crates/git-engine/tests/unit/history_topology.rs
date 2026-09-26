@@ -68,7 +68,7 @@ fn two_processes_require_exact_size_coverage_and_success() {
     let body = format!("cat >/dev/null\ncase \"$*\" in\n *rev-list*) printf '123 {ID}\\n' ;;\n *) printf '{ID} commit 20\\n' ;;\nesac");
     let (directory, executable) = program(&body);
     let rows =
-        read_with_program(directory.path(), &[oid(ID).unwrap()], &mut || Ok(()), &executable)
+        read_with_program(directory.path(), None, &[oid(ID).unwrap()], &mut || Ok(()), &executable)
             .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[&oid(ID).unwrap()].timestamp, 123);
@@ -81,6 +81,7 @@ fn two_processes_require_exact_size_coverage_and_success() {
         let (directory, executable) = program(&body);
         assert!(read_with_program(
             directory.path(),
+            None,
             &[oid(ID).unwrap()],
             &mut || Ok(()),
             &executable
@@ -101,6 +102,7 @@ fn process_rejects_truncated_nonzero_and_excessive_diagnostic_streams() {
         assert!(stream(
             &executable,
             directory.path(),
+            None,
             &[],
             std::iter::empty(),
             &mut || Ok(()),
@@ -120,6 +122,7 @@ fn cancellation_kills_and_reaps_process_before_returning() {
     let result = stream(
         &executable,
         directory.path(),
+        None,
         &[],
         std::iter::empty(),
         &mut || {
@@ -318,8 +321,14 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
     std::fs::write(repo.path().join("shallow"), format!("{merge}\n")).unwrap();
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
     std::fs::write(repo.path().join("info/grafts"), format!("{merge}\n")).unwrap();
-    let metadata =
-        read_with_program(repo.path(), &[merge, right], &mut || Ok(()), Path::new("git")).unwrap();
+    let metadata = read_with_program(
+        repo.path(),
+        repo.workdir(),
+        &[merge, right],
+        &mut || Ok(()),
+        Path::new("git"),
+    )
+    .unwrap();
     assert_eq!(metadata[&merge].parents, vec![left, right]);
     assert_eq!(metadata.len(), 4);
 }

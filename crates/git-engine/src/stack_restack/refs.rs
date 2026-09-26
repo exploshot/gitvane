@@ -494,9 +494,10 @@ fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Erro
     match checkout.presence {
         CheckoutPresence::Prunable => Ok(None),
         CheckoutPresence::Missing => Err(missing_checkout_rejection(checkout)),
-        CheckoutPresence::Present => Repository::open(&checkout.worktree_path)
-            .map(Some)
-            .map_err(|err| git_err(OPERATION, err)),
+        CheckoutPresence::Present => {
+            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)
+                .map(Some)
+        }
     }
 }
 
@@ -556,7 +557,7 @@ pub(super) fn stale_checkouts(
             continue;
         }
         let repository =
-            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)?;
         if !holds_tree_of(&repository, *stale_oid)? {
             continue;
         }
@@ -596,7 +597,7 @@ fn refreshable_checkout(
     checkout: &StackRefreshedCheckout,
 ) -> Result<Option<(Repository, PathBuf)>, Error> {
     let repository =
-        Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)?;
     let target_path = canonical_input_path(&checkout.worktree_path)?;
     if !repository.is_worktree() || target_path == caller_path {
         return Ok(None);

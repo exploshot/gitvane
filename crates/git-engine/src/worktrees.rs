@@ -252,11 +252,12 @@ fn add_worktree_with_placement_internal(
             return Err(with_rollback(original, rollback_add(&repo, &rollback)));
         }
     };
-    if let Err(original) = checkout_worktree_with_git(&target_path) {
+    let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir) {
         return Err(with_rollback(original, rollback_add(&repo, &rollback)));
     }
     if run_hook {
-        if let Err(original) = run_post_checkout_hook(&target_path) {
+        if let Err(original) = run_post_checkout_hook(&target_path, &git_dir) {
             return Err(with_rollback(original, rollback_add(&repo, &rollback)));
         }
     }
@@ -514,15 +515,14 @@ fn add_worktree_detached_at_revision(
         Ok(state) => state,
         Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
     };
-    if let Err(error) =
-        detach_worktree_head(repo, &state.worktree.path, commit_oid, &temp_branch_name)
-    {
+    let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if let Err(error) = detach_worktree_head(repo, &git_dir, commit_oid, &temp_branch_name) {
         return Err(with_rollback(
             error,
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    if let Err(error) = run_post_checkout_hook(Path::new(&state.worktree.path)) {
+    if let Err(error) = run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir) {
         return Err(with_rollback(
             error,
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
@@ -531,12 +531,12 @@ fn add_worktree_detached_at_revision(
     get_worktree_state(repo_path, &state.worktree.path)
 }
 
-fn checkout_worktree_with_git(path: &Path) -> Result<(), Error> {
-    run_worktree_git_command(path, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
+fn checkout_worktree_with_git(path: &Path, git_dir: &Path) -> Result<(), Error> {
+    run_worktree_git_command(path, git_dir, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
 }
 
-fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
-    let repo = Repository::open(path).map_err(|err| git_err(ADD_OPERATION, err))?;
+fn run_post_checkout_hook(path: &Path, git_dir: &Path) -> Result<(), Error> {
+    let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
     let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
     let hooks_directory = match config.get_path(HOOKS_PATH_CONFIG) {
         Ok(configured) if configured.is_absolute() => configured,
@@ -576,15 +576,16 @@ fn run_post_checkout_hook(path: &Path) -> Result<(), Error> {
         .current_dir(path)
         .stdin(Stdio::null());
     scrub_repository_location_without_selection(&mut command);
-    command.env(GIT_DIR_ENV, repo.path()).env(GIT_WORK_TREE_ENV, path);
+    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
     git_command_output(output)
 }
 
-fn run_worktree_git_command(path: &Path, args: &[&str]) -> Result<(), Error> {
+fn run_worktree_git_command(path: &Path, git_dir: &Path, args: &[&str]) -> Result<(), Error> {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
     scrub_repository_location_without_selection(&mut command);
+    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
     git_command_output(output)
 }
@@ -607,12 +608,11 @@ fn git_command_output(output: std::process::Output) -> Result<(), Error> {
 
 fn detach_worktree_head(
     repo: &Repository,
-    worktree_path: &str,
+    git_dir: &Path,
     commit_oid: Oid,
     temp_branch_name: &str,
 ) -> Result<(), Error> {
-    let worktree_repo =
-        Repository::open(worktree_path).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let worktree_repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
     worktree_repo.set_head_detached(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     delete_created_branch(repo, temp_branch_name)
 }
@@ -1086,7 +1086,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         });
     }
 
-    let repo = Repository::open(worktree.path()).map_err(|err| git_err(STATE_OPERATION, err))?;
+    let repo = crate::repository::open_repository_worktree(worktree.path(), STATE_OPERATION)?;
     let (branch_name, head_oid) = head_details(&repo)?;
 
     Ok(Worktree {
@@ -1341,7 +1341,7 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
         return Err(invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION));
     }
 
-    Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))
+    crate::repository::open_repository_directory(&common_dir, LIST_OPERATION)
 }
 
 fn push_worktree_record(

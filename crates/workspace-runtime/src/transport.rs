@@ -155,12 +155,18 @@ where
                     external_checkpoint(phase)?;
                     publication()
                 };
-                result = Some(dispatch_transport(
-                    path,
-                    operation.clone(),
-                    credentials.as_ref(),
-                    &context,
-                    &checkpoint,
+                result = Some(git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.metadata(),
+                    || {
+                        dispatch_transport(
+                            path,
+                            operation.clone(),
+                            credentials.as_ref(),
+                            &context,
+                            &checkpoint,
+                        )
+                    },
                 )?);
                 Ok(())
             })?;

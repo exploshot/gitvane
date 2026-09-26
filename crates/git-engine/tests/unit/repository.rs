@@ -1,4 +1,7 @@
-use super::{across_filesystem_enabled, observed_ref_target};
+use super::{
+    across_filesystem_enabled, observed_ref_target, repository_directories,
+    subprocess_git_directory, with_repository_binding,
+};
 use shared_errors::Error;
 
 const DIRECT_REF: &str = "refs/heads/direct";
@@ -35,4 +38,23 @@ fn observed_ref_target_preserves_direct_symbolic_missing_and_error_results() {
     let error =
         observed_ref_target(&repository, "invalid ref", OPERATION).expect_err("invalid reference");
     assert!(matches!(error, Error::Git { operation, .. } if operation == OPERATION));
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let original = git2::Repository::init(&checkout).expect("original repository");
+    let admitted = repository_directories(&original).expect("admitted metadata");
+    let old_gitdir = root.path().join("old.git");
+    std::fs::rename(checkout.join(".git"), &old_gitdir).expect("move admitted gitdir");
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&replacement).expect("replacement repository");
+    std::fs::rename(replacement.join(".git"), checkout.join(".git"))
+        .expect("replace gitdir at same path");
+    assert_eq!(admitted.gitdir(), checkout.join(".git").canonicalize().unwrap());
+    let result =
+        with_repository_binding(&checkout, &admitted, || subprocess_git_directory(&original));
+    assert!(matches!(result, Err(Error::Validation { .. })));
 }

@@ -49,8 +49,8 @@ pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitO
     let mainline = validated_mainline(&target, &request.commit_oid, request.mainline_parent_index)?;
     let head = head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
-    require_identity(repo_path, &request.commit_oid)?;
-    let mut command = git_command(repo_path);
+    require_identity(&repo, &request.commit_oid)?;
+    let mut command = git_command(&repo)?;
     command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
     if mainline != NON_MERGE_MAINLINE {
         command.arg(GIT_MAINLINE).arg(mainline.to_string());
@@ -109,7 +109,7 @@ pub fn revert_commit_aborting_conflicts(
 pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
-    run_revert_control(repo_path, GIT_CONTINUE)?;
+    run_revert_control(&repo, GIT_CONTINUE)?;
     let oid = repo
         .head()
         .map_err(|err| git_err(REVERT, err))?
@@ -122,7 +122,7 @@ pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
 pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
-    run_revert_control(repo_path, GIT_ABORT)?;
+    run_revert_control(&repo, GIT_ABORT)?;
     let oid = repo
         .head()
         .map_err(|err| git_err(REVERT, err))?
@@ -132,9 +132,9 @@ pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
     Ok(CommitOutcome { commit_oid: oid.to_string() })
 }
 
-fn require_identity(repo_path: &str, commit_oid: &str) -> Result<(), Error> {
+fn require_identity(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
     for identity in [AUTHOR_IDENT, COMMITTER_IDENT] {
-        let output = git_command(repo_path)
+        let output = git_command(repo)?
             .arg(GIT_VAR)
             .arg(identity)
             .output()
@@ -161,8 +161,8 @@ fn require_revert(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_revert_control(repo_path: &str, action: &str) -> Result<(), Error> {
-    let output = git_command(repo_path)
+fn run_revert_control(repo: &Repository, action: &str) -> Result<(), Error> {
+    let output = git_command(repo)?
         .arg(GIT_REVERT)
         .arg(action)
         .output()
@@ -177,13 +177,16 @@ fn run_revert_control(repo_path: &str, action: &str) -> Result<(), Error> {
     })
 }
 
-fn git_command(repo_path: &str) -> Command {
+fn git_command(repo: &Repository) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    scrub_repository_location(&mut command);
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: "revert requires a worktree".to_owned() })?;
+    command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
+    scrub_repository_location(&mut command, repo)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
-    command
+    Ok(command)
 }
 
 fn bounded_stderr(output: &Output) -> String {

@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use git2::{Oid, Repository, Signature};
 use git_engine::{
-    capture_commit_graph_refs, get_commit_graph_from_snapshot, CommitGraphRefSnapshot,
+    capture_commit_graph_refs, capture_commit_history_snapshot, get_commit_graph_from_snapshot,
+    stream_commit_history, stream_first_parent_history, with_repository_binding,
+    CommitGraphRefSnapshot, GraphPageLimits, GraphPageSession,
 };
+use shared_errors::Error;
 use shared_types::CommitNode;
 use tempfile::TempDir;
 
@@ -58,6 +61,46 @@ fn assert_graph(nodes: &[CommitNode], expected: &[Oid]) {
     let expected: BTreeSet<_> = expected.iter().map(ToString::to_string).collect();
     assert_eq!(actual.len(), nodes.len(), "no duplicate commits");
     assert_eq!(actual, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn captured_reads_refuse_replaced_main_git_directory() {
+    let fixture = Fixture::new();
+    let original = fixture.commit("original", &[]);
+    fixture.branch("refs/heads/main", original);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let graph = fixture.snapshot();
+    let history = capture_commit_history_snapshot(fixture.path(), None, || Ok(())).unwrap();
+    let metadata = git_engine::repository_metadata(fixture.path()).unwrap();
+    let replacement = fixture.directory.path().join("replacement");
+    Repository::init(&replacement).unwrap();
+    let gitdir = fixture.directory.path().join(".git");
+    std::fs::rename(&gitdir, fixture.directory.path().join("old.git")).unwrap();
+    std::fs::rename(replacement.join(".git"), &gitdir).unwrap();
+    let result = with_repository_binding(fixture.directory.path(), &metadata, || {
+        assert!(matches!(get_commit_graph_from_snapshot(&graph), Err(Error::Validation { .. })));
+        assert!(matches!(
+            stream_commit_history(&history, 1, || Ok(()), |_, _| Ok(())),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            stream_first_parent_history(
+                &history,
+                "refs/heads/main",
+                &original.to_string(),
+                || Ok(()),
+                |_| Ok(()),
+            ),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())),
+            Err(Error::Validation { .. })
+        ));
+        Ok(())
+    });
+    assert!(result.is_ok());
 }
 
 #[test]

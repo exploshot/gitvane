@@ -113,8 +113,7 @@ fn graph_window(
     cached_nodes: Vec<CommitNode>,
     limit: usize,
 ) -> Result<CommitGraphBuild, Error> {
-    let repo = Repository::open(snapshot.repository_id())
-        .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
+    let repo = open_repository(snapshot.repository_id())?;
     let mut cached = HashMap::new();
     for node in cached_nodes {
         Oid::from_str(&node.sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
@@ -516,8 +515,8 @@ fn collect_seed_tips(
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
-        let worktree_repo = Repository::open_from_worktree(&worktree)
-            .map_err(|err| git_err(WORKTREE_OPEN_OPERATION, err))?;
+        let worktree_repo =
+            crate::repository::open_repository_from_worktree(&worktree, WORKTREE_OPEN_OPERATION)?;
         let seed_name = format!("worktree:{worktree_name}:{HEAD_REF_NAME}");
         collect_repository_head_seed(
             &worktree_repo,

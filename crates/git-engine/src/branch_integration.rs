@@ -665,11 +665,11 @@ fn temporary_worktree(
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&branch));
     repo.worktree(&name, &path, Some(&options)).map_err(|error| git_err(OPERATION, error))?;
-    let opened = match Repository::open(&path) {
+    let opened = match crate::repository::open_repository_worktree(&path, OPERATION) {
         Ok(opened) => opened,
         Err(error) => {
             prune_temporary(repo, &name)?;
-            return Err(git_err(OPERATION, error));
+            return Err(error);
         }
     };
     Ok((opened, path, name))
@@ -965,8 +965,10 @@ fn rebase(
         let execution =
             execute_rebase_with_reflog(&source_path, &request.source_ref, plan, REFLOG_MESSAGE)?;
         if let Some(pause) = execution.pause {
-            let sequencer = Repository::open(&pause.sequencer_path)
-                .map_err(|error| git_err(OPERATION, error))?;
+            let sequencer = crate::repository::open_repository_worktree(
+                Path::new(&pause.sequencer_path),
+                OPERATION,
+            )?;
             let paths =
                 conflict_paths(&sequencer.index().map_err(|error| git_err(OPERATION, error))?)?;
             return Ok(BranchIntegrationOutcome::Conflicted {

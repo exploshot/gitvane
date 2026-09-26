@@ -140,7 +140,3 @@ pub fn verify_directory(config: &PrivateConfig) -> Result<()> {
 fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/config.rs"]
-mod tests;

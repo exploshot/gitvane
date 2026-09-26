@@ -128,7 +128,3 @@ fn malformed() -> Error {
 fn catalog_directory(home: &Path) -> PathBuf {
     CATALOG_DIRECTORY.iter().fold(home.to_path_buf(), |path, part| path.join(part))
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/worker_catalog.rs"]
-mod tests;

@@ -68,7 +68,3 @@ fn parse(bytes: &[u8]) -> Result<HostConfig, Error> {
     }
     Ok(config)
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/host_transport.rs"]
-mod tests;

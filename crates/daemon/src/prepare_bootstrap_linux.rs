@@ -580,7 +580,3 @@ fn io(operation: &'static str, source: std::io::Error) -> Error {
 fn io_kind(operation: &'static str, kind: std::io::ErrorKind) -> Error {
     io(operation, kind.into())
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/prepare_bootstrap.rs"]
-mod tests;

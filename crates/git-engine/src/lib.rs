@@ -78,7 +78,9 @@ pub use clone_process::{
     classify_clone_failure, parse_clone_progress_record, CloneCancelHandle, CloneProcess,
     GIT_PROGRAM, STDERR_FAILURE_MARKERS,
 };
-pub use commit::{amend_commit, create_commit, current_author_signature, get_commit_identity};
+pub use commit::{
+    amend_commit, author_signature_at, create_commit, current_author_signature, get_commit_identity,
+};
 pub use commit_graph::{
     capture_commit_graph_refs, capture_commit_graph_refs_filtered,
     capture_commit_graph_refs_for_log, get_commit_graph, get_commit_graph_from_snapshot,

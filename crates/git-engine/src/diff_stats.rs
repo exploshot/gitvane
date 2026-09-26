@@ -1,8 +1,11 @@
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Component, Path};
 
 use git2::{Delta, Diff, DiffFile, ErrorCode, FileMode, Odb, Patch, Repository};
-use rustix::fs::{open, openat, statat, AtFlags, FileType, Mode, OFlags, Stat};
+use rustix::fs::{
+    fstat, open, openat, readlinkat_raw, statat, AtFlags, FileType, Mode, OFlags, Stat,
+};
 use rustix::io::Errno;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
@@ -37,21 +40,23 @@ fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct WorkdirEntryIdentity {
-    device: u64,
-    inode: u64,
-    is_symlink: bool,
-}
-
 struct DeltaStatsOptions<'a> {
     workdir_new: bool,
     core_symlinks: bool,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
 }
 
-fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Error> {
+fn workdir_entry_parent(
+    repo: &Repository,
+    relative: &Path,
+) -> Result<(std::os::fd::OwnedFd, std::path::PathBuf), Error> {
+    if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+        return Err(Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() });
+    }
     let root = repo.workdir().ok_or_else(|| Error::Diff { detail: MISSING_WORKDIR.to_string() })?;
+    if !root.is_absolute() {
+        return Err(Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() });
+    }
     let file_name = relative
         .file_name()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
@@ -59,28 +64,44 @@ fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Er
         .parent()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
     let directory_flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
-    let mut path = root.to_path_buf();
+    let mut path = std::path::PathBuf::from("/");
     let mut directory =
-        open(root, directory_flags, Mode::empty()).map_err(|error| Error::Repo {
+        open(&path, directory_flags, Mode::empty()).map_err(|error| Error::Repo {
             operation: OP_DIFF_WORKDIR_SIZE,
             path: Some(path.clone()),
             detail: error.to_string(),
         })?;
-    for component in parent.components() {
-        path.push(component.as_os_str());
-        directory = openat(&directory, component.as_os_str(), directory_flags, Mode::empty())
-            .map_err(|error| match error {
-                Errno::LOOP | Errno::NOTDIR => {
-                    Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
-                }
-                _ => Error::Repo {
-                    operation: OP_DIFF_WORKDIR_SIZE,
-                    path: Some(path.clone()),
-                    detail: error.to_string(),
+    for component in root.components().chain(parent.components()) {
+        if component == Component::RootDir {
+            continue;
+        }
+        let Component::Normal(name) = component else {
+            return Err(Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() });
+        };
+        path.push(name);
+        directory =
+            openat(&directory, name, directory_flags, Mode::empty()).map_err(
+                |error| match error {
+                    Errno::LOOP | Errno::NOTDIR => {
+                        Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
+                    }
+                    _ => Error::Repo {
+                        operation: OP_DIFF_WORKDIR_SIZE,
+                        path: Some(path.clone()),
+                        detail: error.to_string(),
+                    },
                 },
-            })?;
+            )?;
     }
     path.push(file_name);
+    Ok((directory, path))
+}
+
+fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Error> {
+    let (directory, path) = workdir_entry_parent(repo, relative)?;
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
     statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| Error::Repo {
         operation: OP_DIFF_WORKDIR_SIZE,
         path: Some(path),
@@ -88,21 +109,70 @@ fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Er
     })
 }
 
-fn verify_workdir_entry_unchanged(
+fn workdir_entry_content(
     repo: &Repository,
     relative: &Path,
-    before: WorkdirEntryIdentity,
-) -> Result<(), Error> {
-    let metadata = workdir_entry_metadata(repo, relative)?;
-    let after = WorkdirEntryIdentity {
-        device: metadata.st_dev,
-        inode: metadata.st_ino,
-        is_symlink: FileType::from_raw_mode(metadata.st_mode).is_symlink(),
-    };
-    if after != before {
-        return Err(Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() });
+    expected_symlink: bool,
+    core_symlinks: bool,
+    max_bytes: usize,
+) -> Result<Vec<u8>, Error> {
+    let (directory, path) = workdir_entry_parent(repo, relative)?;
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+    let replaced = || Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() };
+    if expected_symlink && core_symlinks {
+        let metadata =
+            statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| replaced())?;
+        if !FileType::from_raw_mode(metadata.st_mode).is_symlink() {
+            return Err(replaced());
+        }
+        let size = usize::try_from(metadata.st_size)
+            .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
+        if size > max_bytes {
+            return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
+        }
+        let mut buffer = vec![0; size.saturating_add(1)];
+        let content =
+            readlinkat_raw(&directory, file_name, buffer.as_mut_slice()).map_err(|_| replaced())?;
+        if content.len() > size {
+            return Err(replaced());
+        }
+        return Ok(content.to_vec());
     }
-    Ok(())
+    let descriptor = openat(
+        &directory,
+        file_name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| replaced())?;
+    let metadata = fstat(&descriptor).map_err(|error| Error::Repo {
+        operation: OP_DIFF_WORKDIR_SIZE,
+        path: Some(path.clone()),
+        detail: error.to_string(),
+    })?;
+    if !FileType::from_raw_mode(metadata.st_mode).is_file() {
+        return Err(replaced());
+    }
+    let size = usize::try_from(metadata.st_size)
+        .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
+    if size > max_bytes {
+        return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
+    }
+    let mut content = Vec::with_capacity(size);
+    std::fs::File::from(descriptor)
+        .take((max_bytes as u64) + 1)
+        .read_to_end(&mut content)
+        .map_err(|error| Error::Repo {
+            operation: OP_DIFF_WORKDIR_SIZE,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+    if content.len() > max_bytes {
+        return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
+    }
+    Ok(content)
 }
 
 pub fn get_diff_file_stats(
@@ -158,9 +228,9 @@ pub fn get_diff_file_stats_with_checkpoint(
                 stats.push(truncated_stats(stats.len(), total)?);
                 break;
             }
-            let (old_bytes, _) =
+            let old_bytes =
                 file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)?;
-            let (new_bytes, _) = file_bytes(
+            let new_bytes = file_bytes(
                 &repo,
                 &odb,
                 delta.new_file(),
@@ -210,21 +280,19 @@ fn file_bytes(
     file: DiffFile<'_>,
     workdir_side: bool,
     core_symlinks: bool,
-) -> Result<(u64, Option<WorkdirEntryIdentity>), Error> {
+) -> Result<u64, Error> {
     if file.mode() == FileMode::Commit {
-        return Ok((0, None));
+        return Ok(0);
     }
     if workdir_side {
         let relative =
             file.path().ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?;
-        if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
-            return Err(Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() });
-        }
         let metadata = workdir_entry_metadata(repo, relative)?;
-        let entry_is_symlink = FileType::from_raw_mode(metadata.st_mode).is_symlink();
+        let file_type = FileType::from_raw_mode(metadata.st_mode);
+        let entry_is_symlink = file_type.is_symlink();
         let expected_symlink = file.mode() == FileMode::Link;
         let symlink_state_unsafe =
-            if expected_symlink { entry_is_symlink != core_symlinks } else { entry_is_symlink };
+            if expected_symlink { entry_is_symlink != core_symlinks } else { !file_type.is_file() };
         if symlink_state_unsafe {
             return Err(Error::WorkdirFileReplaced {
                 path: relative.to_string_lossy().into_owned(),
@@ -232,21 +300,16 @@ fn file_bytes(
         }
         let bytes = u64::try_from(metadata.st_size)
             .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
-        let identity = WorkdirEntryIdentity {
-            device: metadata.st_dev,
-            inode: metadata.st_ino,
-            is_symlink: entry_is_symlink,
-        };
-        return Ok((bytes, Some(identity)));
+        return Ok(bytes);
     }
     if file.id().is_zero() {
-        return Ok((0, None));
+        return Ok(0);
     }
     let (bytes, _) =
         odb.read_header(file.id()).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
     let bytes =
         u64::try_from(bytes).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?;
-    Ok((bytes, None))
+    Ok(bytes)
 }
 
 fn truncated_stats(shown: usize, total: usize) -> Result<DiffFileStats, Error> {
@@ -293,29 +356,64 @@ fn stat_for_delta(
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
-    let (old_bytes, _) = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
-    let workdir_side = options.workdir_new && delta.status() != Delta::Deleted;
-    let (new_bytes, new_identity) =
+    let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
+    let workdir_side = options.workdir_new
+        && delta.status() != Delta::Deleted
+        && delta.new_file().mode() != FileMode::Commit;
+    let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;
-    if let Some(identity) = new_identity {
+    let (additions, deletions) = if workdir_side {
+        let remaining_bytes = (MAX_REVIEW_DIFF_PATCH_BYTES as u64)
+            .checked_sub(old_bytes)
+            .ok_or_else(|| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
+        let remaining_bytes = usize::try_from(remaining_bytes)
+            .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
         let relative = delta
             .new_file()
             .path()
             .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?;
-        verify_workdir_entry_unchanged(repo, relative, identity)?;
-    }
-    let patch =
-        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
-    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
-    let (additions, deletions) = match patch {
-        Some(patch) => {
-            let (_, additions, deletions) =
-                patch.line_stats().map_err(|error| git_err("diff_count_lines", error))?;
-            (additions, deletions)
+        let new_content = workdir_entry_content(
+            repo,
+            relative,
+            delta.new_file().mode() == FileMode::Link,
+            options.core_symlinks,
+            remaining_bytes,
+        )?;
+        new_bytes = u64::try_from(new_content.len())
+            .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() })?;
+        let old_content = if delta.old_file().id().is_zero() {
+            Vec::new()
+        } else {
+            odb.read(delta.old_file().id())
+                .map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?
+                .data()
+                .to_vec()
+        };
+        let patch = Patch::from_buffers(
+            &old_content,
+            delta.old_file().path(),
+            &new_content,
+            delta.new_file().path(),
+            None,
+        )
+        .map_err(|error| git_err("diff_count_patch", error))?;
+        let (_, additions, deletions) =
+            patch.line_stats().map_err(|error| git_err("diff_count_lines", error))?;
+        (additions, deletions)
+    } else {
+        let patch =
+            Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
+        match patch {
+            Some(patch) => {
+                let (_, additions, deletions) =
+                    patch.line_stats().map_err(|error| git_err("diff_count_lines", error))?;
+                (additions, deletions)
+            }
+            None => (0, 0),
         }
-        None => (0, 0),
     };
+    let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
     Ok(DiffFileStats::Ready {
         path,
         additions: u32::try_from(additions)

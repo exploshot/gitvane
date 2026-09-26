@@ -12,6 +12,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
+use crate::views;
 
 const DRAFT_COMMAND: &str = "review.draft";
 const SUBMIT_COMMAND: &str = "review.submit";
@@ -127,7 +128,7 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
     for thread in &detail.threads {
         lines.push(format!("thread\t{}", thread.id));
         for comment in &thread.comments {
-            lines.push(format!("  {}\t{}", comment.id, comment.body));
+            lines.push(format!("  {}\t{}", comment.id, views::sanitize(&comment.body)));
         }
     }
     lines.join("\n")

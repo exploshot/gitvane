@@ -1,7 +1,9 @@
 mod common;
 
-use common::{assert_success, json_in, repository};
+use common::{assert_success, gv_in, json_in, repository};
 use serde_json::Value;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn review(repo: &Path, args: &[&str]) -> (i32, Value) {
@@ -116,4 +118,122 @@ fn local_review_missing_and_duplicate_are_reported() {
     assert_eq!(code, 0);
     let (code, duplicate) = review(&fixture.path, &args);
     assert_ne!(code, 0, "{duplicate}");
+}
+
+#[test]
+fn local_review_comment_and_show_escape_stored_terminal_controls() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
+    let (code, created) = review(
+        &fixture.path,
+        &["create", "topic", "--title", "A local change", "--base", "HEAD^", "--head", "HEAD"],
+    );
+    assert_eq!(code, 0, "{created}");
+    let revision = created["result"]["data"]["revisionOid"].as_str().unwrap();
+    let body = "check\u{001b}[31m\nnext";
+    let args = [
+        "review",
+        "comment",
+        "topic",
+        "--revision",
+        revision,
+        "--thread",
+        "thread-one",
+        "--comment-id",
+        "comment-one",
+        "--file",
+        common::TRACKED,
+        "--line",
+        "1",
+        "--body",
+        body,
+    ];
+    let commented = gv_in(&fixture.path, args);
+    assert!(commented.status.success(), "{}", String::from_utf8_lossy(&commented.stderr));
+    let commented_text = String::from_utf8(commented.stdout).unwrap();
+    assert!(commented_text.contains("check\\u{1b}[31m\\nnext"), "{commented_text}");
+    assert!(!commented_text.contains('\u{001b}'));
+    let shown = gv_in(&fixture.path, ["review", "show", "topic"]);
+    assert!(shown.status.success(), "{}", String::from_utf8_lossy(&shown.stderr));
+    let shown_text = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown_text.contains("check\\u{1b}[31m\\nnext"), "{shown_text}");
+    assert!(!shown_text.contains('\u{001b}'));
+    let (code, json) = review(&fixture.path, &["show", "topic"]);
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(json["result"]["data"]["threads"][0]["comments"][0]["body"], body);
+}
+
+#[cfg(unix)]
+#[test]
+fn local_review_create_obeys_configured_reference_transaction_hook() {
+    let fixture = repository();
+    let hooks = fixture.path.join("configured-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let head = fixture.head.to_string();
+    let (code, result) = review(
+        &fixture.path,
+        &["create", "topic", "--title", "Review", "--base", &head, "--head", &head],
+    );
+    assert_ne!(code, 0, "{result}");
+    assert_eq!(std::fs::read_to_string(hooks.join("trace")).unwrap(), "prepared\naborted\n");
+    assert!(fixture.repo.find_reference("refs/local-prs/topic").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn local_review_comment_obeys_configured_reference_transaction_hook() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
+    let (code, created) = review(
+        &fixture.path,
+        &["create", "topic", "--title", "Review", "--base", "HEAD^", "--head", "HEAD"],
+    );
+    assert_eq!(code, 0, "{created}");
+    let revision = created["result"]["data"]["revisionOid"].as_str().unwrap();
+    let hooks = fixture.path.join("configured-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let (code, result) = review(
+        &fixture.path,
+        &[
+            "comment",
+            "topic",
+            "--revision",
+            revision,
+            "--thread",
+            "thread-one",
+            "--comment-id",
+            "comment-one",
+            "--file",
+            common::TRACKED,
+            "--line",
+            "1",
+            "--body",
+            "Blocked",
+        ],
+    );
+    assert_ne!(code, 0, "{result}");
+    assert_eq!(std::fs::read_to_string(hooks.join("trace")).unwrap(), "prepared\naborted\n");
+    assert_eq!(fixture.repo.refname_to_id("refs/local-prs/topic").unwrap().to_string(), revision);
 }

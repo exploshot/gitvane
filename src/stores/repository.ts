@@ -1468,7 +1468,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.diffLoadState = 'error'
           live.state.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }; return
         }
-        live.state.diffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
+        live.state.diffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status, identity }) => ({ oldPath, newPath, status, identity })))
         const first = result.data[0]
         const wantedPath = live.handles.diffFileGeneration === initialFileGeneration ? previousPath : live.state.workingDiffPath
         live.state.workingDiffPath = result.data.some(file => diffFilePath(file) === wantedPath)

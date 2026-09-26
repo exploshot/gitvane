@@ -2,7 +2,7 @@ import type { Mock } from 'vitest'
 import type { DiffFile, DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 export function summaries(files: readonly DiffFile[]): DiffFileSummary[] {
-  return files.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status }))
+  return files.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status, identity: `content:${newPath ?? oldPath}` }))
 }
 
 export function installLazyFileResponses(list: Mock, file: Mock): void {

@@ -19,7 +19,7 @@ vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: vie
 type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void }
 let pending: Pending[] = []
 let wrappers: VueWrapper[] = []
-const file = (path: string): DiffFileSummary => ({ oldPath: path, newPath: path, status: 'modified' })
+const file = (path: string): DiffFileSummary => ({ oldPath: path, newPath: path, status: 'modified', identity: `content:${path}` })
 const groupSelector = (comparison: WorkingComparison) => `[data-comparison="${comparison}"]`
 
 function create() {

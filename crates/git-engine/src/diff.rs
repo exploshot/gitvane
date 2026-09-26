@@ -5,7 +5,7 @@ use git2::{
     Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions, DiffHunk as GitDiffHunk,
     DiffLine as GitDiffLine,
 };
-use git2::{DiffOptions, Repository, Tree};
+use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
@@ -13,7 +13,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{validated_oid, validated_path},
+    validation::{canonical_existing_repo_path, validated_oid, validated_path},
 };
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
@@ -362,14 +362,70 @@ pub fn list_diff_files_filtered(
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
     };
-    Ok(diff
-        .deltas()
-        .map(|delta| DiffFileSummary {
-            old_path: delta.old_file().path().map(|path| path.to_string_lossy().into_owned()),
-            new_path: delta.new_file().path().map(|path| path.to_string_lossy().into_owned()),
-            status: file_status(delta.status()),
+    diff.deltas()
+        .map(|delta| {
+            Ok(DiffFileSummary {
+                old_path: delta.old_file().path().map(|path| path.to_string_lossy().into_owned()),
+                new_path: delta.new_file().path().map(|path| path.to_string_lossy().into_owned()),
+                status: file_status(delta.status()),
+                identity: summary_identity(&repo, target, &delta)?,
+            })
         })
-        .collect())
+        .collect()
+}
+
+fn summary_identity(
+    repo: &Repository,
+    target: &DiffTarget,
+    delta: &DiffDelta<'_>,
+) -> Result<Option<String>, Error> {
+    let old = delta.old_file();
+    let new = delta.new_file();
+    let old_id = if !old.exists() {
+        Some(Oid::ZERO_SHA1)
+    } else if old.is_valid_id() {
+        Some(old.id())
+    } else {
+        None
+    };
+    let new_id = if !new.exists() {
+        Some(Oid::ZERO_SHA1)
+    } else if new.is_valid_id() {
+        Some(new.id())
+    } else if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
+        && matches!(
+            new.mode(),
+            FileMode::Blob | FileMode::BlobExecutable | FileMode::BlobGroupWritable
+        )
+    {
+        let path = new.path().and_then(|path| path.to_str()).ok_or_else(|| Error::Diff {
+            detail: "Diff path cannot be used for content identity".to_string(),
+        })?;
+        let file = canonical_existing_repo_path(repo, path)?;
+        let bytes = std::fs::read(file).map_err(|error| Error::Diff {
+            detail: format!("Diff content identity read failed: {error}"),
+        })?;
+        Some(
+            Oid::hash_object(ObjectType::Blob, &bytes)
+                .map_err(|error| git_err("diff_content_identity", error))?,
+        )
+    } else {
+        None
+    };
+    let (Some(old_id), Some(new_id)) = (old_id, new_id) else { return Ok(None) };
+    let source = format!(
+        "{:?}:{}:{}:{}:{}:{:?}:{:?}",
+        delta.status(),
+        old_id,
+        new_id,
+        u32::from(old.mode()),
+        u32::from(new.mode()),
+        old.path_bytes(),
+        new.path_bytes(),
+    );
+    Oid::hash_object(ObjectType::Blob, source.as_bytes())
+        .map(|id| Some(id.to_string()))
+        .map_err(|error| git_err("diff_summary_identity", error))
 }
 
 pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {

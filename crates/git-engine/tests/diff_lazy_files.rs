@@ -12,6 +12,58 @@ const RESULT_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 const FILE_LIST_BUDGET_BYTES: usize = 256 * 1024;
 
 #[test]
+fn summary_identity_changes_when_workdir_content_changes_at_the_same_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "same.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "same.txt", "first\n");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let before =
+        git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex).expect("first list");
+    assert_eq!(before.len(), 1);
+    write_file(directory.path(), "same.txt", "second\n");
+    let after =
+        git_engine::list_diff_files(path, &DiffTarget::WorkdirToIndex).expect("second list");
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].new_path, after[0].new_path);
+    assert!(before[0].identity.is_some());
+    assert!(after[0].identity.is_some());
+    assert_ne!(before[0].identity, after[0].identity);
+}
+
+#[test]
+fn summary_identity_changes_when_staged_content_changes_at_the_same_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "same.txt", "base\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage file");
+    index.write().expect("write index");
+    commit_all(&repo, "base", None);
+    write_file(directory.path(), "same.txt", "first\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage first edit");
+    index.write().expect("write index");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let before = git_engine::list_diff_files(path, &DiffTarget::IndexToHead).expect("first list");
+    assert_eq!(before.len(), 1);
+    write_file(directory.path(), "same.txt", "second\n");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("same.txt")).expect("stage second edit");
+    index.write().expect("write index");
+    let after = git_engine::list_diff_files(path, &DiffTarget::IndexToHead).expect("second list");
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].new_path, after[0].new_path);
+    assert!(before[0].identity.is_some());
+    assert!(after[0].identity.is_some());
+    assert_ne!(before[0].identity, after[0].identity);
+}
+
+#[test]
 fn path_diff_returns_no_files_for_a_clean_tracked_path() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");

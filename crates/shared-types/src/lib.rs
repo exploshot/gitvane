@@ -424,6 +424,9 @@ pub struct DiffFileSummary {
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub status: DiffFileStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub identity: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

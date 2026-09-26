@@ -26,6 +26,7 @@ export function useDiffFileStats() {
   let paused = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const hydrated = new Set<string>()
+  let identities = new Map<string, string>()
 
   function schedule(): void {
     waitingScans.add(pump)
@@ -76,17 +77,23 @@ export function useDiffFileStats() {
   }
   function start(repoPath: string, nextTarget: DiffTarget, entries: readonly DiffFileSummary[], isCurrent: () => boolean = () => true, preserve = false): void {
     const sameTarget = sameDiffTarget(target, nextTarget)
-    const retained = preserve && repository === repoPath && sameTarget ? stats.value : {}
+    const canPreserve = preserve && repository === repoPath && sameTarget
+    const retained = canPreserve ? stats.value : {}
+    const previousIdentities = identities
     cancel()
     repository = repoPath
     target = { ...nextTarget }
     current = isCurrent
+    const nextIdentities = new Map<string, string>()
     const entryPaths = entries.flatMap(entry => {
       const path = diffFilePath(entry)
+      if (path !== null && entry.identity !== undefined && entry.identity !== null) nextIdentities.set(path, entry.identity)
       return path === null ? [] : [path]
     })
     const paths = new Set(entryPaths)
-    stats.value = Object.fromEntries(Object.entries(retained).filter(([path]) => paths.has(path)))
+    stats.value = Object.fromEntries(Object.entries(retained).filter(([path]) =>
+      paths.has(path) && nextIdentities.has(path) && previousIdentities.get(path) === nextIdentities.get(path)))
+    identities = nextIdentities
     queue = entryPaths.filter(path => !Object.hasOwn(stats.value, path))
     updating.value = new Set()
     if (queue.length > 0) schedule()
@@ -122,6 +129,7 @@ export function useDiffFileStats() {
   function stop(): void {
     cancel()
     repository = null
+    identities.clear()
     stats.value = {}
     updating.value = new Set()
   }
@@ -156,7 +164,9 @@ export function isDiffFileSummaryArray(value: unknown): value is DiffFileSummary
     const record = entry as Record<string, unknown>
     if (!(record.oldPath === null || typeof record.oldPath === 'string')
       || !(record.newPath === null || typeof record.newPath === 'string')
-      || typeof record.status !== 'string' || !Object.hasOwn(DIFF_COPY.statuses, record.status)) return false
+      || typeof record.status !== 'string' || !Object.hasOwn(DIFF_COPY.statuses, record.status)
+      || (record.identity !== undefined && record.identity !== null
+        && (typeof record.identity !== 'string' || record.identity.length === 0))) return false
     const path = record.newPath ?? record.oldPath
     if (typeof path !== 'string' || path.length === 0 || paths.has(path)) return false
     paths.add(path)

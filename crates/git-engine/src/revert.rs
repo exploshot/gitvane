@@ -1,6 +1,6 @@
 use std::process::{Command, Output, Stdio};
 
-use git2::{Commit, Index, Repository, RepositoryState, ResetType, Status, StatusOptions};
+use git2::{Commit, Index, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -67,7 +67,7 @@ fn run_revert(
         None => FIRST_MAINLINE_INDEX,
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
-    let head = head_commit(&repo, &request.commit_oid)?;
+    head_commit(&repo, &request.commit_oid)?;
     if !no_commit {
         require_clean_worktree(&repo, &request.commit_oid)?;
         require_identity(&repo, &request.commit_oid)?;
@@ -85,21 +85,8 @@ fn run_revert(
         .output()
         .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
     if !output.status.success() {
-        let mut index = match repo.index() {
-            Ok(index) => index,
-            Err(err) => {
-                if !no_commit {
-                    restore_failed_revert(&repo, &head)?;
-                }
-                return Err(git_err(REVERT, err));
-            }
-        };
-        if let Err(err) = index.read(true) {
-            if !no_commit {
-                restore_failed_revert(&repo, &head)?;
-            }
-            return Err(git_err(REVERT, err));
-        }
+        let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
+        index.read(true).map_err(|err| git_err(REVERT, err))?;
         if index.has_conflicts() {
             return Err(Error::RevertConflict {
                 commit_oid: request.commit_oid.clone(),
@@ -107,9 +94,6 @@ fn run_revert(
             });
         }
         let detail = bounded_stderr(&output);
-        if !no_commit {
-            restore_failed_revert(&repo, &head)?;
-        }
         return Err(Error::RevertRefused {
             commit_oid: request.commit_oid.clone(),
             detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
@@ -173,14 +157,6 @@ fn require_identity(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
         if !output.status.success() {
             return Err(refused(commit_oid, MISSING_IDENTITY));
         }
-    }
-    Ok(())
-}
-
-fn restore_failed_revert(repo: &Repository, head: &Commit<'_>) -> Result<(), Error> {
-    repo.reset(head.as_object(), ResetType::Hard, None).map_err(|err| git_err(REVERT, err))?;
-    if repo.state() != RepositoryState::Clean {
-        repo.cleanup_state().map_err(|err| git_err(REVERT, err))?;
     }
     Ok(())
 }

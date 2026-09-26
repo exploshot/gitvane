@@ -36,6 +36,7 @@ const USER_NAME: &str = "Revert Author";
 const USER_EMAIL: &str = "revert@example.test";
 const USER_USE_CONFIG_ONLY: &str = "user.useConfigOnly";
 const PREPARE_COMMIT_MSG_HOOK: &str = "prepare-commit-msg";
+const HOOK_EDIT: &str = "edited by rejecting hook\n";
 const GIT_DIRECTORY: &str = ".git";
 const FIRST_MAINLINE: u32 = 1;
 const SECOND_MAINLINE: u32 = 2;
@@ -354,15 +355,16 @@ fn missing_identity_refuses_revert_before_changing_checkout() {
 
 #[cfg(unix)]
 #[test]
-fn failing_prepare_commit_msg_hook_restores_checkout_for_cli_and_gui_revert() {
+fn failing_prepare_commit_msg_hook_preserves_tracked_edits_for_cli_and_gui_revert() {
     for (name, gui) in [("revert-hook-cli", false), ("revert-hook-gui", true)] {
         let fixture = fixture(name);
         let (alpha, beta) = linear_history(&fixture);
         let hook = fixture.local.path().join("hooks").join(PREPARE_COMMIT_MSG_HOOK);
-        common::script_fixture::write_executable(&hook, "#!/bin/sh\nexit 1\n");
+        common::script_fixture::write_executable(
+            &hook,
+            &format!("#!/bin/sh\nprintf '%s' '{HOOK_EDIT}' > {FILE_B}\nexit 1\n"),
+        );
         let workdir = fixture.local.workdir().unwrap();
-        let before = snapshot(workdir);
-        assert!(before.len() >= 2);
 
         let result = if gui {
             revert_commit_aborting_conflicts(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE))
@@ -372,13 +374,8 @@ fn failing_prepare_commit_msg_hook_restores_checkout_for_cli_and_gui_revert() {
 
         assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
         let repo = reopen(&fixture);
-        assert_eq!(repo.state(), git2::RepositoryState::Clean);
         assert_eq!(repo.head().unwrap().target(), Some(beta));
-        assert_eq!(
-            repo.index().unwrap().write_tree().unwrap(),
-            repo.find_commit(beta).unwrap().tree_id()
-        );
-        assert_eq!(snapshot(workdir), before);
+        assert_eq!(std::fs::read_to_string(workdir.join(FILE_B)).unwrap(), HOOK_EDIT);
     }
 }
 

@@ -206,9 +206,16 @@ async fn selected_files(
     let ReadResult::DiffFiles(summaries) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    let tracked: HashSet<_> =
-        summaries.into_iter().map(|file| (file.old_path, file.new_path)).collect();
-    selected.retain(|file| tracked.contains(&(file.old_path.clone(), file.new_path.clone())));
+    let tracked: HashSet<_> = summaries
+        .into_iter()
+        .filter(|file| path_entry_matches(file, path))
+        .flat_map(|file| [file.old_path, file.new_path])
+        .flatten()
+        .collect();
+    selected.retain(|file| {
+        file.old_path.as_ref().is_some_and(|old| tracked.contains(old))
+            || file.new_path.as_ref().is_some_and(|new| tracked.contains(new))
+    });
     Ok(selected)
 }
 

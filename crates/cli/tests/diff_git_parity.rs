@@ -73,6 +73,61 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
 }
 
 #[test]
+fn directory_patch_keeps_a_rename_across_its_boundary() {
+    const SOURCE: &str = "nested/source.txt";
+    const DESTINATION: &str = "moved/source.txt";
+
+    let fixture = common::repository();
+    std::fs::create_dir_all(fixture.path.join("nested")).unwrap();
+    std::fs::create_dir_all(fixture.path.join("moved")).unwrap();
+    std::fs::write(fixture.path.join(SOURCE), RENAME_BASE).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(SOURCE)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let old = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "source", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    std::fs::rename(fixture.path.join(SOURCE), fixture.path.join(DESTINATION)).unwrap();
+    std::fs::write(fixture.path.join(DESTINATION), RENAME_EDITED).unwrap();
+    index.remove_path(Path::new(SOURCE)).unwrap();
+    index.add_path(Path::new(DESTINATION)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(old).unwrap();
+    let new = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "destination", &tree, &[&parent])
+        .unwrap();
+    let range = format!("{old}..{new}");
+
+    for directory in ["nested/", "moved/"] {
+        let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, directory]);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "diff", "diff");
+        let files = reply["result"]["data"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["status"], "renamed");
+        assert_eq!(files[0]["oldPath"], SOURCE);
+        assert_eq!(files[0]["newPath"], DESTINATION);
+        let text =
+            String::from_utf8(gv_in(&fixture.path, ["diff", "--range", &range, directory]).stdout)
+                .unwrap();
+        assert!(text.contains("+feature line"), "{text}");
+
+        let (exit, reply) =
+            json_in(&fixture.path, ["diff", "--hunks", "--range", &range, directory]);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "diff", "diffHunks");
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
     const COLLISION: &str = "collision";
     const CHILD: &str = "collision/child.txt";

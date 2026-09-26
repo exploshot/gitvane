@@ -413,26 +413,40 @@ pub fn get_diff_path_with_checkpoint(
     let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
     let snapshot = if live { Some(crate::staging::snapshot(&repo)?) } else { None };
     let mut diff = pathspec_diff(&repo, target, &[path])?;
-    if !path.ends_with('/')
-        && diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted))
-    {
+    if diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted)) {
         let listed = list_diff_files_filtered(repo_path, target, false)?;
-        let counterpart = listed.into_iter().find_map(|file| {
+        let mut paths = vec![path.to_owned()];
+        for file in listed {
             if file.status != DiffFileStatus::Renamed {
-                return None;
+                continue;
             }
-            match (file.old_path, file.new_path) {
-                (Some(old), Some(new)) if old == path => Some(new),
-                (Some(old), Some(new)) if new == path => Some(old),
-                _ => None,
+            if let (Some(old), Some(new)) = (file.old_path, file.new_path) {
+                if path_component_matches(&old, path) || path_component_matches(&new, path) {
+                    paths.push(old);
+                    paths.push(new);
+                }
             }
-        });
-        if let Some(counterpart) = counterpart {
-            diff = pathspec_diff(&repo, target, &[path, &counterpart])?;
+        }
+        if paths.len() > 1 {
+            diff = pathspec_diff(
+                &repo,
+                target,
+                &paths.iter().map(String::as_str).collect::<Vec<_>>(),
+            )?;
         }
     }
-    let selected =
-        if path.ends_with('/') { None } else { selected_delta_index(&diff, Some(path))? };
+    let requested = std::path::Path::new(path.trim_end_matches('/'));
+    let descendants = diff.deltas().any(|delta| {
+        [delta.old_file().path(), delta.new_file().path()]
+            .into_iter()
+            .flatten()
+            .any(|candidate| candidate != requested && candidate.starts_with(requested))
+    });
+    let selected = if path.ends_with('/') || descendants {
+        None
+    } else {
+        selected_delta_index(&diff, Some(path))?
+    };
     let mut files = match selected {
         Some(index) => collect_diff_file_at(&diff, index, checkpoint)?,
         None => collect_diff_files(&diff, checkpoint)?,
@@ -466,6 +480,12 @@ pub fn get_diff_path_with_checkpoint(
     checkpoint()?;
     attach_selected_context(&repo, &diff, &mut files, target, None, selected)?;
     Ok(files)
+}
+
+fn path_component_matches(candidate: &str, path: &str) -> bool {
+    let requested = path.trim_end_matches('/');
+    candidate == requested && !path.ends_with('/')
+        || candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn pathspec_diff<'repo>(

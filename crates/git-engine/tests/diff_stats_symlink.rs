@@ -144,10 +144,41 @@ fn whole_range_stats_honour_core_symlinks_false_for_modified_tracked_symlink() {
     let stats = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
         .expect("core.symlinks=false must not misreport a modified tracked symlink as replaced");
     assert_eq!(stats.len(), 1);
-    assert!(matches!(
-        stats.as_slice(),
-        [DiffFileStats::Ready { path, .. }] if path.as_str() == SYMLINK_PATH
-    ));
+    match stats.as_slice() {
+        [DiffFileStats::Ready { path, additions, deletions, binary, .. }] => {
+            assert_eq!(path.as_str(), SYMLINK_PATH);
+            assert_eq!(*additions, 1);
+            assert_eq!(*deletions, 1);
+            assert!(!binary);
+        }
+        other => {
+            panic!(
+                "expected a single ready entry for the modified symlink placeholder, got {other:?}"
+            )
+        }
+    }
+}
+
+#[test]
+fn whole_range_stats_reject_real_symlink_on_disk_when_core_symlinks_disabled() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    symlink(SYMLINK_TARGET, directory.path().join(SYMLINK_PATH)).expect("create tracked symlink");
+    let mut index = repo.index().expect("index");
+    index.add_path(Path::new(SYMLINK_PATH)).expect("stage symlink");
+    index.write().expect("write index");
+    commit_all(&repo, "add symlink", None);
+    let mut config = repo.config().expect("repository config");
+    config.set_bool(CORE_SYMLINKS_KEY, false).expect("disable core.symlinks");
+    std::fs::remove_file(directory.path().join(SYMLINK_PATH)).expect("remove tracked symlink");
+    symlink(SYMLINK_MODIFIED_BODY, directory.path().join(SYMLINK_PATH))
+        .expect("replace with a real on-disk symlink while core.symlinks is disabled");
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    let result = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[]);
+    match result {
+        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, SYMLINK_PATH),
+        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
+    }
 }
 
 #[test]

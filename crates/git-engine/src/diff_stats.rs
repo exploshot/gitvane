@@ -44,6 +44,12 @@ struct WorkdirEntryIdentity {
     is_symlink: bool,
 }
 
+struct DeltaStatsOptions<'a> {
+    workdir_new: bool,
+    core_symlinks: bool,
+    checkpoint: &'a dyn Fn() -> Result<(), Error>,
+}
+
 fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Error> {
     let root = repo.workdir().ok_or_else(|| Error::Diff { detail: MISSING_WORKDIR.to_string() })?;
     let file_name = relative
@@ -142,6 +148,7 @@ pub fn get_diff_file_stats_with_checkpoint(
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha, None)?,
         };
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
+        let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
         let total = diff.deltas().len();
         let mut stats = Vec::new();
         let mut bytes = 0u64;
@@ -151,13 +158,14 @@ pub fn get_diff_file_stats_with_checkpoint(
                 stats.push(truncated_stats(stats.len(), total)?);
                 break;
             }
-            let (old_bytes, _) = file_bytes(&repo, &odb, delta.old_file(), false, core_symlinks)?;
+            let (old_bytes, _) =
+                file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)?;
             let (new_bytes, _) = file_bytes(
                 &repo,
                 &odb,
                 delta.new_file(),
-                workdir_new && delta.status() != Delta::Deleted,
-                core_symlinks,
+                options.workdir_new && delta.status() != Delta::Deleted,
+                options.core_symlinks,
             )?;
             let next_bytes =
                 bytes.checked_add(old_bytes).and_then(|size| size.checked_add(new_bytes));
@@ -175,16 +183,7 @@ pub fn get_diff_file_stats_with_checkpoint(
                 .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
                 .to_string_lossy()
                 .into_owned();
-            stats.push(stat_for_delta(
-                &repo,
-                &odb,
-                &diff,
-                index,
-                path,
-                workdir_new,
-                core_symlinks,
-                checkpoint,
-            )?);
+            stats.push(stat_for_delta(&repo, &odb, &diff, index, path, &options)?);
             checkpoint()?;
         }
         return Ok(stats);
@@ -224,8 +223,9 @@ fn file_bytes(
         let metadata = workdir_entry_metadata(repo, relative)?;
         let entry_is_symlink = FileType::from_raw_mode(metadata.st_mode).is_symlink();
         let expected_symlink = file.mode() == FileMode::Link;
-        let benign_checkout_copy = !core_symlinks && expected_symlink && !entry_is_symlink;
-        if entry_is_symlink != expected_symlink && !benign_checkout_copy {
+        let symlink_state_unsafe =
+            if expected_symlink { entry_is_symlink != core_symlinks } else { entry_is_symlink };
+        if symlink_state_unsafe {
             return Err(Error::WorkdirFileReplaced {
                 path: relative.to_string_lossy().into_owned(),
             });
@@ -278,7 +278,8 @@ fn file_stats(
     let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
     let workdir_new =
         matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
-    stat_for_delta(repo, &odb, &diff, 0, path.to_string(), workdir_new, core_symlinks, checkpoint)
+    let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
+    stat_for_delta(repo, &odb, &diff, 0, path.to_string(), &options)
 }
 
 fn stat_for_delta(
@@ -287,20 +288,16 @@ fn stat_for_delta(
     diff: &Diff<'_>,
     index: usize,
     path: String,
-    workdir_new: bool,
-    core_symlinks: bool,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    options: &DeltaStatsOptions<'_>,
 ) -> Result<DiffFileStats, Error> {
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
-    let (old_bytes, _) = file_bytes(repo, odb, delta.old_file(), false, core_symlinks)?;
-    let workdir_side = workdir_new && delta.status() != Delta::Deleted;
+    let (old_bytes, _) = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
+    let workdir_side = options.workdir_new && delta.status() != Delta::Deleted;
     let (new_bytes, new_identity) =
-        file_bytes(repo, odb, delta.new_file(), workdir_side, core_symlinks)?;
-    checkpoint()?;
-    let patch =
-        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
+        file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
+    (options.checkpoint)()?;
     if let Some(identity) = new_identity {
         let relative = delta
             .new_file()
@@ -308,6 +305,8 @@ fn stat_for_delta(
             .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?;
         verify_workdir_entry_unchanged(repo, relative, identity)?;
     }
+    let patch =
+        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
     let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
     let (additions, deletions) = match patch {
         Some(patch) => {

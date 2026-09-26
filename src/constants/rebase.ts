@@ -8,9 +8,11 @@ export const REBASE_RECOVERY_PHASES = {
 } as const satisfies Record<RebaseRecoveryPhase, string>
 
 export const REBASE_RECOVERY_UNAVAILABLE_REASONS = {
+  abandonedIncomplete: 'Sequencer creation was interrupted',
   registrationInvalid: 'Journal entry is invalid', sessionUnreadable: 'Session files cannot be read',
-  sessionForeign: 'Session belongs to another repository', sessionLocked: 'Session is locked by another operation',
+  sessionForeign: 'Session belongs to another repository',
   sessionNotPaused: 'Session is not in a resumable pause',
+  sequencerDamaged: 'Sequencer marker is damaged',
 } as const satisfies Record<RebaseRecoveryUnavailableReason, string>
 
 export const REBASE_ACTION_LABELS = {

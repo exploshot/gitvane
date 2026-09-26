@@ -30,7 +30,10 @@ const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const STASH_BASE_PARENT: usize = 0;
+const STASH_INDEX_PARENT: usize = 1;
 const MERGED_INDEX_STAGE: i32 = 0;
+const REINSTATE_CONFLICT_PATHS_EMPTY: &str =
+    "reinstate-index conflict reported but no differing stash path was found";
 const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
     .union(Status::WT_DELETED)
     .union(Status::WT_TYPECHANGE)
@@ -104,7 +107,19 @@ fn apply_without_conflict(
     match repository.stash_apply(index, Some(&mut options)) {
         Ok(()) => {}
         Err(err) if err.code() == ErrorCode::Conflict => {
-            return Err(conflict_refusal(operation, conflicts.borrow().clone()));
+            let checkout_conflicts = conflicts.borrow().clone();
+            if !checkout_conflicts.is_empty() || !reinstate_index {
+                return Err(conflict_refusal(operation, checkout_conflicts));
+            }
+            // see NGG-638
+            let paths = reinstate_index_conflict_paths(operation, repository, stash_oid)?;
+            if paths.is_empty() {
+                return Err(Error::Git {
+                    operation,
+                    detail: REINSTATE_CONFLICT_PATHS_EMPTY.to_owned(),
+                });
+            }
+            return Err(conflict_refusal(operation, paths));
         }
         Err(err) => return Err(git_err(operation, err)),
     }
@@ -187,6 +202,41 @@ fn paths_rewritten_by_stash(
         }
     }
     Ok(rewritten)
+}
+
+// see NGG-638
+fn reinstate_index_conflict_paths(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<BTreeSet<String>, Error> {
+    let stash_oid = Oid::from_str(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
+    let base_tree = stash
+        .parent(STASH_BASE_PARENT)
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(operation, err))?;
+    let stashed_index_tree = stash
+        .parent(STASH_INDEX_PARENT)
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(operation, err))?;
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(operation, err))?;
+
+    let merged = repository
+        .merge_trees(&base_tree, &head_tree, &stashed_index_tree, None)
+        .map_err(|err| git_err(operation, err))?;
+    if !merged.has_conflicts() {
+        return Ok(BTreeSet::new());
+    }
+    conflicted_index_paths(&merged, operation).map_err(|error| match error {
+        ConflictPathsError::NonUtf8(error) => {
+            Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
+        }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
+    })
 }
 
 fn conflicts_from_index(

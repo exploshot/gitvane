@@ -3,7 +3,9 @@ use std::sync::Once;
 
 use git2::{ConfigLevel, Repository, Signature};
 use shared_errors::{Error, StashMutationRefusal};
-use shared_types::{StashApplyRequest, StashDropRequest, StashPopRequest, StashSaveRequest};
+use shared_types::{
+    StashApplyRequest, StashDropRequest, StashListing, StashPopRequest, StashSaveRequest,
+};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -19,6 +21,10 @@ const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
 const CONFLICT_MARKER: &str = "<<<<<<<";
+const NOTES_FILE: &str = "notes.txt";
+const NOTES_BASE_BODY: &str = "note one\nnote two\nnote three\n";
+const NOTES_STASH_BODY: &str = "stash note one\nnote two\nnote three\n";
+const NOTES_HEAD_BODY: &str = "note one\nnote two\nhead note three\n";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -55,6 +61,17 @@ fn commit_readme_change(fixture: &Fixture, message: &str) {
     index.add_path(Path::new(README_FILE)).unwrap();
     index.write().unwrap();
     commit(&fixture.repository, message);
+}
+
+fn stage_readme_change(fixture: &Fixture, body: &str) {
+    stage_file_change(fixture, README_FILE, body);
+}
+
+fn stage_file_change(fixture: &Fixture, relative: &str, body: &str) {
+    write_file(fixture.directory.path(), relative, body);
+    let mut index = fixture.repository.index().unwrap();
+    index.add_path(Path::new(relative)).unwrap();
+    index.write().unwrap();
 }
 
 fn write_file(root: &Path, relative: &str, body: &str) {
@@ -500,6 +517,112 @@ fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
         worktree.contains(CONFLICT_MARKER),
         "worktree must carry conflict markers, got {worktree:?}"
     );
+}
+
+enum ReinstateOp {
+    Apply,
+    Pop,
+}
+
+impl ReinstateOp {
+    fn run(&self, repo_path: &str, oid: String) -> Result<StashListing, Error> {
+        match self {
+            ReinstateOp::Apply => {
+                let request = StashApplyRequest { index: 0, oid, reinstate_index: true };
+                git_engine::apply_stash(repo_path, &request)
+            }
+            ReinstateOp::Pop => {
+                let request = StashPopRequest { index: 0, oid, reinstate_index: true };
+                git_engine::pop_stash(repo_path, &request)
+            }
+        }
+    }
+}
+
+fn assert_reinstate_index_conflict_names_the_path(op: ReinstateOp) {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(MERGE_BASE_BODY);
+    commit_readme_change(&fixture, "multi-line base");
+
+    stage_readme_change(&fixture, STASH_LINE_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(HEAD_LINE_BODY);
+    commit_readme_change(&fixture, "advance head");
+    let head_before = fixture.head_oid();
+
+    let error = op.run(&fixture.path_argument(), entry.oid.clone()).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(
+                paths,
+                vec![README_FILE.to_string()],
+                "expected exactly the reinstate-index conflict path"
+            );
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(
+        fixture.read_readme(),
+        HEAD_LINE_BODY,
+        "worktree must be untouched: libgit2 fails before checkout runs"
+    );
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    assert!(!index.has_conflicts(), "index must be untouched: the merge never reached checkout");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted apply/pop must retain the stash entry");
+    assert_eq!(listing.entries[0].oid, entry.oid, "must not drop the stash on conflict");
+}
+
+#[test]
+fn apply_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
+    assert_reinstate_index_conflict_names_the_path(ReinstateOp::Apply);
+}
+
+#[test]
+fn pop_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
+    assert_reinstate_index_conflict_names_the_path(ReinstateOp::Pop);
+}
+
+#[test]
+fn reinstate_index_conflict_excludes_a_path_that_merges_cleanly() {
+    let fixture = Fixture::new();
+    stage_file_change(&fixture, README_FILE, MERGE_BASE_BODY);
+    stage_file_change(&fixture, NOTES_FILE, NOTES_BASE_BODY);
+    commit(&fixture.repository, "multi-line base");
+
+    stage_readme_change(&fixture, STASH_LINE_BODY);
+    stage_file_change(&fixture, NOTES_FILE, NOTES_STASH_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    stage_readme_change(&fixture, HEAD_LINE_BODY);
+    stage_file_change(&fixture, NOTES_FILE, NOTES_HEAD_BODY);
+    commit(&fixture.repository, "advance head");
+
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: true };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(
+                paths,
+                vec![README_FILE.to_string()],
+                "notes.txt changed on both sides but on different lines and must merge cleanly"
+            );
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
 }
 
 #[cfg(unix)]

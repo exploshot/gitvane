@@ -265,7 +265,7 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     );
     let followup = server.send(&json!({"jsonrpc": "2.0", "id": 23, "method": "tools/list"}));
     assert!(
-        followup["result"]["tools"].as_array().unwrap().len() > 0,
+        !followup["result"]["tools"].as_array().unwrap().is_empty(),
         "json-rpc stream desynchronised after lease.take: {followup}"
     );
 }

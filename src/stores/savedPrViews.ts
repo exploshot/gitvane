@@ -178,19 +178,21 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const generation = this.generation
       this.mutationPending = true
       this.mutationError = null
-      let result: T
       try {
-        result = await operation(accountId)
-      } catch (reason: unknown) {
-        if (generation === this.generation) this.mutationError = failureMessage(reason)
-        return false
+        let result: T
+        try {
+          result = await operation(accountId)
+        } catch (reason: unknown) {
+          if (generation === this.generation) this.mutationError = failureMessage(reason)
+          return false
+        }
+        if (generation !== this.generation) return false
+        apply?.(result)
+        await this.load()
+        return generation === this.generation
       } finally {
         if (generation === this.generation) this.mutationPending = false
       }
-      if (generation !== this.generation) return false
-      apply?.(result)
-      await this.load()
-      return generation === this.generation
     },
     async reorder(id: string, offset: number): Promise<boolean> {
       if (!this.reorderable) return false

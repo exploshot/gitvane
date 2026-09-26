@@ -217,6 +217,23 @@ describe('savedPrViews store', () => {
     expect(store.mutationPending).toBe(false)
   })
 
+  it('keeps a save pending until its reload finishes and refuses an overlapping save', async () => {
+    const reload = deferred<unknown>()
+    const store = await loadedStore()
+    mockCommands.listSavedPrViews.mockReturnValueOnce(reload.promise)
+
+    const saving = store.save({ id: null, name: 'First', filter: { state: 'open' }, sortOrder: store.nextSortOrder })
+    await vi.waitFor(() => expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2))
+
+    expect(store.mutationPending).toBe(true)
+    expect(await store.save({ id: null, name: 'Second', filter: { state: 'open' }, sortOrder: store.nextSortOrder })).toBe(false)
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+
+    reload.resolve({ status: 'ok', data: savedPrViewPage() })
+    expect(await saving).toBe(true)
+    expect(store.mutationPending).toBe(false)
+  })
+
   it('reports a save as stale when the account changes during its reload', async () => {
     const oldReload = deferred<unknown>()
     const store = await loadedStore()

@@ -70,7 +70,7 @@ fn whole_range_stats_reject_symlinked_ancestor_swapped_after_diff() {
     write_file(outside.path(), OUTSIDE_FILE_PATH, OUTSIDE_BODY);
     assert_ne!(OUTSIDE_BODY.len(), UPDATED_BODY.len());
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let checkpoints = Cell::new(0usize);
     let result = git_engine::get_diff_file_stats_with_checkpoint(
@@ -98,7 +98,7 @@ fn whole_range_stats_reject_symlinked_ancestor_swapped_after_diff() {
 fn whole_range_stats_reject_fifo_replacement_without_blocking() {
     let (directory, repo) = modified_nested_repo();
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     let checkpoints = Cell::new(0usize);
     let result = git_engine::get_diff_file_stats_with_checkpoint(
         directory.path().to_str().expect("UTF-8 path"),
@@ -157,7 +157,7 @@ fn whole_range_stats_do_not_follow_final_symlink_swapped_after_diff() {
     let outside_body = "symlink target content must never be read or counted\n";
     write_file(outside.path(), OUTSIDE_FILE_PATH, outside_body);
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let checkpoints = Cell::new(0usize);
     let result = git_engine::get_diff_file_stats_with_checkpoint(
@@ -235,7 +235,7 @@ fn whole_range_stats_reject_real_symlink_on_disk_when_core_symlinks_disabled() {
     symlink(SYMLINK_MODIFIED_BODY, directory.path().join(SYMLINK_PATH))
         .expect("replace with a real on-disk symlink while core.symlinks is disabled");
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     let result = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[]);
     match result {
@@ -252,7 +252,7 @@ fn whole_range_stats_detect_symlink_swap_between_size_check_and_open() {
     let outside_body = "symlink target content must never be read or counted\n";
     write_file(outside.path(), OUTSIDE_FILE_PATH, outside_body);
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let checkpoints = Cell::new(0usize);
     let result = git_engine::get_diff_file_stats_with_checkpoint(

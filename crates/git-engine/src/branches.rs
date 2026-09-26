@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository, Sort};
+use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -146,99 +146,217 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-const TIP_MASK_BITS: usize = u64::BITS as usize;
-
 fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
-    let mut tips = Vec::new();
-    let mut tip_indices = HashMap::new();
-    for &(local, upstream) in pairs {
-        if local == upstream {
-            continue;
-        }
-        for oid in [local, upstream] {
-            if let std::collections::hash_map::Entry::Vacant(entry) = tip_indices.entry(oid) {
-                entry.insert(tips.len());
-                tips.push(oid);
-            }
-        }
-    }
-    if tips.is_empty() {
+    let active: Vec<_> =
+        pairs.iter().enumerate().filter(|(_, (local, upstream))| local != upstream).collect();
+    if active.is_empty() {
         return Ok(vec![(0, 0); pairs.len()]);
     }
 
-    let mask_words = tips.len().div_ceil(TIP_MASK_BITS);
-    let mut pending = HashMap::new();
-    let mut walk = repo.revwalk().map_err(|err| git_err("branches_revwalk", err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err("branches_sort", err))?;
-    for (index, oid) in tips.iter().copied().enumerate() {
-        let mask = pending.entry(oid).or_insert_with(|| vec![0; mask_words]);
-        mask[index / TIP_MASK_BITS] |= 1 << (index % TIP_MASK_BITS);
-        walk.push(oid).map_err(|err| git_err("branches_push", err))?;
-    }
-    match repo.merge_base_octopus(&tips) {
-        Ok(common) => walk.hide(common).map_err(|err| git_err("branches_hide", err))?,
-        Err(err) if err.code() == ErrorCode::NotFound => {}
-        Err(err) => return Err(git_err("branches_common_base", err)),
+    let mut indices = HashMap::new();
+    let mut tips = Vec::new();
+    for &(_, &(local, upstream)) in &active {
+        for tip in [local, upstream] {
+            if let std::collections::hash_map::Entry::Vacant(entry) = indices.entry(tip) {
+                entry.insert(tips.len());
+                tips.push(tip);
+            }
+        }
     }
 
-    let pair_indices: Vec<_> = pairs
+    let word_bits = u64::BITS as usize;
+    let word_count = tips.len().div_ceil(word_bits);
+    let endpoints: Vec<_> = active
         .iter()
-        .map(|(local, upstream)| {
-            if local == upstream {
-                return Ok(None);
-            }
-            let local_index = tip_indices.get(local).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
+        .map(|(_, (local, upstream))| {
+            let local_index = indices.get(local).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
                 detail: format!("missing local tip {local}"),
             })?;
-            let upstream_index = tip_indices.get(upstream).copied().ok_or_else(|| Error::Git {
-                operation: "branches_tip_index",
+            let upstream_index = indices.get(upstream).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
                 detail: format!("missing upstream tip {upstream}"),
             })?;
-            Ok(Some((local_index, upstream_index)))
+            Ok((*local_index, *upstream_index))
         })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let mut counts = vec![(0_u32, 0_u32); pairs.len()];
-    for oid in walk {
-        let oid = oid.map_err(|err| git_err("branches_walk", err))?;
-        let mask = pending.remove(&oid).ok_or_else(|| Error::Git {
+        .collect::<Result<_, Error>>()?;
+
+    let mut connections = vec![Vec::new(); tips.len()];
+    for (pair_index, &(local, upstream)) in endpoints.iter().enumerate() {
+        connections[local].push((pair_index, upstream, true));
+        connections[upstream].push((pair_index, local, false));
+    }
+
+    let boundary = match repo.merge_base_many(&tips) {
+        Ok(oid) => Some(oid),
+        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Err(err) => return Err(git_err("branches_merge_base", err)),
+    };
+    let mut reachability = collect_reachability(repo, &tips, word_count, boundary)?;
+    if let Some(oid) = boundary {
+        let boundary_state = reachability.get(&oid).ok_or_else(|| Error::Git {
             operation: "branches_reachability",
-            detail: format!("missing reachability for commit {oid}"),
+            detail: format!("missing common ancestor candidate {oid}"),
         })?;
-        let shared_by_all = mask.iter().enumerate().all(|(word_index, &word)| {
-            let bits = tips.len() - word_index * TIP_MASK_BITS;
-            let expected = if bits >= TIP_MASK_BITS { u64::MAX } else { (1_u64 << bits) - 1 };
-            word == expected
+        let reached_by_all = (0..tips.len()).all(|index| {
+            boundary_state.mask[index / word_bits] & (1_u64 << (index % word_bits)) != 0
         });
-        if !shared_by_all {
-            for (indices, (ahead, behind)) in pair_indices.iter().zip(&mut counts) {
-                let Some((local, upstream)) = indices else {
-                    continue;
-                };
-                let local_reaches =
-                    mask[*local / TIP_MASK_BITS] & (1_u64 << (*local % TIP_MASK_BITS)) != 0;
-                let upstream_reaches =
-                    mask[*upstream / TIP_MASK_BITS] & (1_u64 << (*upstream % TIP_MASK_BITS)) != 0;
-                if local_reaches && !upstream_reaches {
-                    *ahead = ahead.checked_add(1).ok_or_else(|| Error::Git {
-                        operation: "branches_ahead_count",
-                        detail: format!("ahead count overflows for commit {oid}"),
+        if !reached_by_all {
+            reachability = collect_reachability(repo, &tips, word_count, None)?;
+        }
+    }
+    let mut signatures = HashMap::new();
+    for state in reachability.into_values() {
+        let entry = signatures.entry(state.mask).or_insert((0_usize, None));
+        entry.0 = entry.0.checked_add(1).ok_or_else(|| Error::Git {
+            operation: "branches_count",
+            detail: "commit count overflows".to_string(),
+        })?;
+        if entry.1.is_none() {
+            entry.1 = state.missing;
+        }
+    }
+
+    let mut counts = vec![(0_usize, 0_usize); active.len()];
+    for (mask, (count, missing)) in signatures {
+        let mut asymmetric = false;
+        for (word_index, &bits) in mask.iter().enumerate() {
+            let mut remaining = bits;
+            while remaining != 0 {
+                let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                for &(pair_index, opposite, is_local) in &connections[tip_index] {
+                    if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
+                        continue;
+                    }
+                    asymmetric = true;
+                    let pair = counts.get_mut(pair_index).ok_or_else(|| Error::Git {
+                        operation: "branches_count",
+                        detail: format!("missing branch pair at index {pair_index}"),
                     })?;
-                } else if upstream_reaches && !local_reaches {
-                    *behind = behind.checked_add(1).ok_or_else(|| Error::Git {
-                        operation: "branches_behind_count",
-                        detail: format!("behind count overflows for commit {oid}"),
+                    let side = if is_local { &mut pair.0 } else { &mut pair.1 };
+                    *side = side.checked_add(count).ok_or_else(|| Error::Git {
+                        operation: "branches_count",
+                        detail: "commit count overflows".to_string(),
                     })?;
                 }
             }
         }
-        let commit = repo.find_commit(oid).map_err(|err| git_err("branches_commit", err))?;
-        for parent in commit.parent_ids() {
-            let parent_mask = pending.entry(parent).or_insert_with(|| vec![0; mask_words]);
-            for (target, source) in parent_mask.iter_mut().zip(&mask) {
-                *target |= source;
+        if asymmetric {
+            if let Some(err) = missing {
+                return Err(git_err("branches_find_commit", err));
             }
         }
     }
-    Ok(counts)
+
+    let active_counts: Vec<_> = counts
+        .into_iter()
+        .map(|(ahead, behind)| {
+            let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
+                operation: "branches_ahead_count",
+                detail: err.to_string(),
+            })?;
+            let behind = u32::try_from(behind).map_err(|err| Error::Git {
+                operation: "branches_behind_count",
+                detail: err.to_string(),
+            })?;
+            Ok((ahead, behind))
+        })
+        .collect::<Result<_, Error>>()?;
+    let mut result = vec![(0, 0); pairs.len()];
+    for ((original_index, _), count) in active.into_iter().zip(active_counts) {
+        result[original_index] = count;
+    }
+    Ok(result)
+}
+
+struct Reachability {
+    mask: Vec<u64>,
+    parents: Vec<Oid>,
+    pending_children: usize,
+    missing: Option<git2::Error>,
+}
+
+fn collect_reachability(
+    repo: &Repository,
+    tips: &[Oid],
+    word_count: usize,
+    boundary: Option<Oid>,
+) -> Result<HashMap<Oid, Reachability>, Error> {
+    let word_bits = u64::BITS as usize;
+    let mut states = HashMap::new();
+    let mut discovery = VecDeque::from_iter(tips.iter().copied());
+    while let Some(oid) = discovery.pop_front() {
+        if states.contains_key(&oid) {
+            continue;
+        }
+        let (parents, missing) = match repo.find_commit(oid) {
+            Ok(_) if boundary == Some(oid) => (Vec::new(), None),
+            Ok(commit) => (commit.parent_ids().collect::<Vec<_>>(), None),
+            Err(err) if err.code() == ErrorCode::NotFound => (Vec::new(), Some(err)),
+            Err(err) => return Err(git_err("branches_find_commit", err)),
+        };
+        discovery.extend(parents.iter().copied());
+        states.insert(
+            oid,
+            Reachability { mask: vec![0_u64; word_count], parents, pending_children: 0, missing },
+        );
+    }
+
+    let edges: Vec<_> = states.values().flat_map(|state| state.parents.iter().copied()).collect();
+    for parent in edges {
+        let state = states.get_mut(&parent).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing parent commit {parent}"),
+        })?;
+        state.pending_children =
+            state.pending_children.checked_add(1).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
+                detail: "child count overflows".to_string(),
+            })?;
+    }
+
+    for (index, tip) in tips.iter().enumerate() {
+        let state = states.get_mut(tip).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing tip commit {tip}"),
+        })?;
+        state.mask[index / word_bits] |= 1_u64 << (index % word_bits);
+    }
+
+    let mut ready: VecDeque<_> = states
+        .iter()
+        .filter_map(|(oid, state)| (state.pending_children == 0).then_some(*oid))
+        .collect();
+    let mut processed = 0_usize;
+    while let Some(oid) = ready.pop_front() {
+        let state = states.get(&oid).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing ready commit {oid}"),
+        })?;
+        let mask = state.mask.clone();
+        let parents = state.parents.clone();
+        for parent in parents {
+            let state = states.get_mut(&parent).ok_or_else(|| Error::Git {
+                operation: "branches_reachability",
+                detail: format!("missing parent commit {parent}"),
+            })?;
+            for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
+                *parent_word |= *word;
+            }
+            state.pending_children -= 1;
+            if state.pending_children == 0 {
+                ready.push_back(parent);
+            }
+        }
+        processed += 1;
+    }
+    if processed != states.len() {
+        return Err(Error::Git {
+            operation: "branches_reachability",
+            detail: "commit ancestry contains a cycle".to_string(),
+        });
+    }
+
+    Ok(states)
 }

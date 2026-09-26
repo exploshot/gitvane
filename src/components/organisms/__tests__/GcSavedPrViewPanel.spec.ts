@@ -44,7 +44,7 @@ async function mountPanel() {
   const pinia = createPinia()
   setActivePinia(pinia)
   usePullRequestDashboardStore().$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
-  const wrapper = mount(GcSavedPrViewPanel, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcSavedPrViewPanel, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   const store = useSavedPrViewsStore()
   return { wrapper, store }
@@ -176,6 +176,85 @@ describe('GcSavedPrViewPanel', () => {
     await flushPromises()
 
     expect(mockCommands.deleteSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, 'preset-0')
+  })
+
+  it('closes an edit when the account changes before submission', async () => {
+    const { wrapper, store } = await mountPanel()
+    await wrapper.findAll('[data-ui="saved-pr-views.row.edit"]').at(0)?.trigger('click')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
+
+    store.setAccount('account-2')
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(false)
+    expect(mockCommands.upsertSavedPrView).not.toHaveBeenCalled()
+  })
+
+  it('starts a fresh create after an account switch closes an edit', async () => {
+    const { wrapper, store } = await mountPanel()
+    mockCommands.upsertSavedPrView.mockResolvedValue({
+      status: 'ok',
+      data: customView({ providerAccountId: 'account-2' }),
+    })
+    await wrapper.findAll('[data-ui="saved-pr-views.row.edit"]').at(0)?.trigger('click')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
+
+    store.setAccount('account-2')
+    await flushPromises()
+    await wrapper.get('[data-ui="saved-pr-views.create"]').trigger('click')
+    await wrapper.get('[data-ui="saved-pr-views.editor.name"]').setValue('New account view')
+    await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(mockCommands.upsertSavedPrView.mock.calls[0][0]).toBe('account-2')
+    expect(mockCommands.upsertSavedPrView.mock.calls[0][1].id).toBeNull()
+  })
+
+  it('retries a created view with its returned id after the reload fails', async () => {
+    const { wrapper, store } = await mountPanel()
+    mockCommands.upsertSavedPrView.mockResolvedValue({
+      status: 'ok',
+      data: customView({ id: 'new-view' }),
+    })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'reload failed' },
+    })
+
+    await wrapper.get('[data-ui="saved-pr-views.create"]').trigger('click')
+    await wrapper.get('[data-ui="saved-pr-views.editor.name"]').setValue('New view')
+    await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(mockCommands.upsertSavedPrView.mock.calls[0][1].id).toBeNull()
+    expect(store.loadError).toBe('reload failed')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
+
+    await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(2)
+    expect(mockCommands.upsertSavedPrView.mock.calls[1][1].id).toBe('new-view')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(false)
+  })
+
+  it('keeps the editor open when the save reload fails', async () => {
+    const { wrapper, store } = await mountPanel()
+    mockCommands.upsertSavedPrView.mockResolvedValueOnce({ status: 'ok', data: customView() })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'reload failed' },
+    })
+
+    await wrapper.findAll('[data-ui="saved-pr-views.row.edit"]').at(0)?.trigger('click')
+    await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(store.loadError).toBe('reload failed')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
   })
 
   it('says so, and offers no list, while no provider account is selected', async () => {

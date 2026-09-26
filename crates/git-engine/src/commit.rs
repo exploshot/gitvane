@@ -50,10 +50,8 @@ pub fn author_signature_at(
     email: String,
     timestamp: i64,
 ) -> Result<Signature, Error> {
-    let epoch = libc::time_t::try_from(timestamp)
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
-    let result = unsafe { libc::localtime_r(&epoch, local.as_mut_ptr()) };
+    let result = unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) };
     if result.is_null() {
         return Err(Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() });
     }
@@ -141,11 +139,8 @@ fn write_commit(
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
     scrub_repository_location(&mut command, &repo)?;
     command.stdin(Stdio::null());
-    match request.committer_date.as_deref() {
-        Some(committer_date) => {
-            command.env(COMMITTER_DATE_ENV, committer_date);
-        }
-        None => {}
+    if let Some(committer_date) = request.committer_date.as_deref() {
+        command.env(COMMITTER_DATE_ENV, committer_date);
     }
     match request.author_date.as_deref() {
         Some(author_date) => {

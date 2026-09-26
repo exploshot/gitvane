@@ -330,12 +330,7 @@ impl Output {
     }
 
     pub fn with_partial_failure(mut self, failure: Failure) -> Self {
-        let mut stderr = match self.stderr.take() {
-            Some(stderr) => stderr,
-            None => String::new(),
-        };
-        stderr.push_str(&views::error(&failure.message()));
-        self.stderr = Some(stderr);
+        self.stderr.get_or_insert_default().push_str(&views::error(&failure.message()));
         self.failure = Some(failure);
         self
     }

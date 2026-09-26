@@ -1,3 +1,5 @@
+#[path = "../src/path_identity.rs"]
+mod path_identity;
 #[allow(dead_code)]
 #[path = "../src/validation.rs"]
 mod validation;

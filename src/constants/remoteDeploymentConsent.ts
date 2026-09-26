@@ -13,8 +13,8 @@ export function buildRemoteDeploymentTarget(destination: { host: string; user: s
   }
 }
 
-export function remoteDeploymentConsentKey(target: Pick<RemoteDeploymentTarget, 'host' | 'user' | 'port'>): string {
-  return `${target.host}|${target.user ?? ''}|${target.port}`
+export function remoteDeploymentConsentKey(target: Pick<RemoteDeploymentTarget, 'host' | 'user' | 'port'> & { proxyCommand?: string | null; proxyJump?: string | null }): string {
+  return JSON.stringify([target.host, target.user, target.port, target.proxyCommand ?? null, target.proxyJump ?? null])
 }
 
 const SHA256_DISPLAY_PREFIX_CHARS = 12
@@ -42,6 +42,8 @@ export const REMOTE_CONSENT_COPY = {
   host: 'Host',
   user: 'User',
   port: 'Port',
+  proxyCommand: 'SSH proxy command',
+  proxyJump: 'SSH jump host',
   configuredPort: 'From SSH configuration',
   defaultUser: '(your SSH login)',
   stagingHeading: 'What gets written to the host',
@@ -85,6 +87,8 @@ export function remoteConsentCleanupCopy(removedAfterLaunch: boolean, mayRemainA
 
 export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
   configuredPort: 'SSH config',
+  proxyCommand: 'SSH proxy command',
+  proxyJump: 'SSH jump host',
   heading: 'Remote deployment approvals',
   description: 'Every host you have approved GitVane to deploy its remote daemon to. Revoke a host to require approval again before GitVane deploys to it.',
   loading: 'Loading remote deployment approvals…',

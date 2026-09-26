@@ -58,6 +58,9 @@ pub use ssh_connect::{
 mod ssh_capture;
 mod ssh_invocation;
 
+mod ssh_destination;
+pub use ssh_destination::resolve_ssh_deployment_target;
+
 mod ssh_config;
 pub use ssh_config::{
     list_ssh_config_hosts, list_ssh_config_hosts_at, MAX_FILE_BYTES as MAX_SSH_CONFIG_FILE_BYTES,

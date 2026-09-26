@@ -268,6 +268,9 @@ impl ReadOperation {
             }
             Self::Remotes { .. } => GitOperationKind::Read,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
+            Self::ConfiguredFetchRefspecs { .. } | Self::ConfiguredPullPolicy {} => {
+                GitOperationKind::Read
+            }
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,

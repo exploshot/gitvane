@@ -41,6 +41,8 @@ fn a_rejected_ref_name_replaces_control_characters_and_caps_the_remainder() {
 #[test]
 fn a_short_rejected_ref_name_survives_unchanged() {
     assert_eq!(sanitized_rejected_ref_name(REQUESTED_REF), REQUESTED_REF);
+    let remote_ref = format!("{}origin/main", ref_prefixes::REMOTE_BRANCH_REF_PREFIX);
+    assert_eq!(sanitized_rejected_ref_name(&remote_ref), remote_ref);
 }
 
 #[test]

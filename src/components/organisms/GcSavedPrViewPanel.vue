@@ -26,7 +26,13 @@ const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPan
 const open = ref(true)
 const editorOpen = ref(false)
 const editorEntry = ref<SavedPrViewEvaluableEntry | null>(null)
+const editorSavedId = ref<string | null>(null)
 const confirmingRemovalId = ref<string | null>(null)
+
+watch(providerAccountId, () => {
+  closeEditor()
+  confirmingRemovalId.value = null
+}, { flush: 'sync' })
 
 watch(entries, (next) => {
   const pending = confirmingRemovalId.value
@@ -39,22 +45,28 @@ function toggleOpen(): void {
 
 function openCreate(): void {
   editorEntry.value = null
+  editorSavedId.value = null
   editorOpen.value = true
 }
 
 function openEdit(entry: SavedPrViewEntry): void {
   if (entry.kind !== 'evaluable') return
   editorEntry.value = entry
+  editorSavedId.value = null
   editorOpen.value = true
 }
 
 function closeEditor(): void {
   editorOpen.value = false
   editorEntry.value = null
+  editorSavedId.value = null
 }
 
 async function submitEditor(input: SavedPrViewInput): Promise<void> {
-  const saved = await store.save(input)
+  const accountId = providerAccountId.value
+  const saved = await store.save(input, id => {
+    if (providerAccountId.value === accountId && editorOpen.value) editorSavedId.value = id
+  })
   if (saved) closeEditor()
 }
 
@@ -130,6 +142,7 @@ async function confirmRemoval(id: string): Promise<void> {
     <GcSavedPrViewEditor
       :open="editorOpen"
       :entry="editorEntry"
+      :saved-id="editorSavedId"
       :namespace="`${NAMESPACE}.editor`"
       :next-sort-order="nextSortOrder"
       :pending="mutationPending"

@@ -106,7 +106,7 @@ pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, M
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     pin_requires_reserved_lane, render_graph_page, render_stock_log, GraphPageLimits,
-    GraphPageSession, GraphPageStore, LogFilter, LogPageSelection, StockLogOptions,
+    GraphPageSession, GraphPageStore, LogFilter, LogPageSelection, PinLaneWindow, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;
@@ -228,7 +228,9 @@ pub use history_stream::{
 };
 
 mod watch_snapshot;
-pub use watch_snapshot::{repository_watch_snapshot, RepositoryWatchSnapshot};
+pub use watch_snapshot::{
+    repository_watch_snapshot, RepositoryWatchSnapshot, RepositoryWatchSnapshotReader,
+};
 
 mod index_lock_retry;
 pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};

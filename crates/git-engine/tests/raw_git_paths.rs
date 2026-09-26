@@ -203,7 +203,7 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
 
     let touched = git_engine::stage_pathspec_with_retry(
         repo_path,
-        &[identity.clone()],
+        std::slice::from_ref(&identity),
         false,
         &mut git_engine::SystemIndexLockWait,
         || Ok(()),
@@ -226,7 +226,7 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
     assert!(status.entries.iter().any(|entry| entry.path == glob_identity));
     let touched = git_engine::stage_pathspec_with_retry(
         repo_path,
-        &[glob_identity.clone()],
+        std::slice::from_ref(&glob_identity),
         false,
         &mut git_engine::SystemIndexLockWait,
         || Ok(()),

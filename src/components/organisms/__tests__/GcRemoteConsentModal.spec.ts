@@ -117,6 +117,23 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
 
+  it('shows and grants the resolved SSH proxy route', async () => {
+    const proxyCommand = 'ssh -W %h:%p gateway-a'
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...REQUEST, proxyCommand },
+    })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...REQUEST, proxyCommand, grantedAtUnixSeconds: 1_700_000_000 },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.proxy-command"]').text()).toBe(proxyCommand)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({ ...TARGET, proxyCommand })
+  })
+
+
   it('declining calls no IPC and records no consent', async () => {
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()

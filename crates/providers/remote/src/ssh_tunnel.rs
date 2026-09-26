@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use shared_errors::SshTunnelError;
-use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{ssh_label, valid_ssh_host, HOST_BYTES, USER_BYTES};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
@@ -13,7 +13,7 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::ssh_invocation::add_port;
+use crate::ssh_invocation::{add_pinned_host, add_port};
 
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
@@ -31,6 +31,9 @@ pub struct SshTunnelConfig {
     pub host: String,
     pub user: Option<String>,
     pub port: u16,
+    pub pinned_host: Option<String>,
+    pub pinned_proxy_command: Option<String>,
+    pub pinned_proxy_jump: Option<String>,
     pub remote_socket: PathBuf,
     pub startup_timeout: Duration,
 }
@@ -142,6 +145,14 @@ impl SshTunnel {
             "StreamLocalBindUnlink=no",
         ]);
         add_port(&mut command, config.port);
+        if let Some(host) = &config.pinned_host {
+            add_pinned_host(
+                &mut command,
+                host,
+                config.pinned_proxy_command.as_deref(),
+                config.pinned_proxy_jump.as_deref(),
+            );
+        }
         command.arg("-L").arg(format!("{local}:{remote}"));
         if let Some(user) = &config.user {
             command.arg("-l").arg(user);
@@ -299,6 +310,9 @@ async fn read_stderr(
 }
 
 fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
+    if config.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {
+        return Err(invalid("pinned_host"));
+    }
     if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }

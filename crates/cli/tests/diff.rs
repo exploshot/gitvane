@@ -359,11 +359,32 @@ fn name_only_path_filter_keeps_only_the_requested_change() {
 }
 
 #[test]
-fn more_than_one_explicit_path_without_stat_or_name_only_is_refused() {
+fn patch_accepts_multiple_explicit_paths() {
+    const OTHER: &str = "other.txt";
+
     let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["diff", TRACKED, "other.txt"]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    std::fs::write(fixture.path.join(OTHER), "before\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(OTHER)).unwrap();
+    index.write().unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "after\n").unwrap();
+    std::fs::write(fixture.path.join(OTHER), "after\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", TRACKED, OTHER]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["newPath"], OTHER);
+    assert_eq!(files[1]["newPath"], TRACKED);
+
+    let human = gv_in(&fixture.path, ["diff", TRACKED, OTHER]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert_eq!(text.matches("diff --git ").count(), 2);
+    for path in [OTHER, TRACKED] {
+        assert!(text.contains(&format!("diff --git a/{path} b/{path}")), "{text}");
+    }
 }
 
 #[test]

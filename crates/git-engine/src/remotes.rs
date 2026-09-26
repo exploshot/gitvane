@@ -620,10 +620,7 @@ fn fetch_remote_inner(
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &refspecs,
             &effective_request,
-            tag_policy,
-            cancelled,
-            checkpoint,
-            source,
+            ssh_transport::FetchControl { tag_policy, cancelled, checkpoint, source },
         );
     }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;

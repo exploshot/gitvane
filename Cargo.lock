@@ -4243,6 +4243,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "subtle",
+ "syn 2.0.119",
  "tempfile",
  "tokio",
  "tokio-tungstenite",

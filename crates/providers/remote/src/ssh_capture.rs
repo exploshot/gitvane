@@ -1,10 +1,12 @@
 use std::path::{Component, Path};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Child;
 
 pub(crate) const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const POST_EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
 pub(crate) const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 pub(crate) const LOCAL_PATH_LIMIT: usize = 4096;
 pub(crate) const MAX_KNOWN_HOSTS_BYTES: u64 = 1_048_576;
@@ -57,32 +59,90 @@ pub(crate) enum ReapOutcome {
     TimedOut,
 }
 
+pub(crate) struct CapturedOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+pub(crate) enum CaptureFailure {
+    Wait(std::io::Error),
+    Stdout(std::io::Error),
+    Stderr(std::io::Error),
+    Timeout,
+    Incomplete,
+}
+
+pub(crate) async fn capture_child(
+    child: &mut Child,
+    mut stdout: impl AsyncRead + Unpin,
+    mut stderr: impl AsyncRead + Unpin,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    chunk_size: usize,
+    timeout: Duration,
+) -> Result<CapturedOutput, CaptureFailure> {
+    let mut status = None;
+    let mut stdout_bytes = Vec::new();
+    let mut stderr_bytes = Vec::new();
+    let mut stdout_truncated = false;
+    let mut stderr_truncated = false;
+    let mut stdout_open = true;
+    let mut stderr_open = true;
+    let mut stdout_chunk = vec![0; chunk_size];
+    let mut stderr_chunk = vec![0; chunk_size];
+    let mut deadline = tokio::time::Instant::now() + timeout;
+    while status.is_none() || stdout_open || stderr_open {
+        tokio::select! {
+            result = child.wait(), if status.is_none() => {
+                status = Some(result.map_err(CaptureFailure::Wait)?);
+                deadline = deadline.min(tokio::time::Instant::now() + POST_EXIT_DRAIN_LIMIT);
+            }
+            result = stdout.read(&mut stdout_chunk), if stdout_open => {
+                let count = result.map_err(CaptureFailure::Stdout)?;
+                stdout_open = count != 0;
+                retain(&mut stdout_bytes, &mut stdout_truncated, &stdout_chunk[..count], stdout_limit);
+            }
+            result = stderr.read(&mut stderr_chunk), if stderr_open => {
+                let count = result.map_err(CaptureFailure::Stderr)?;
+                stderr_open = count != 0;
+                retain(&mut stderr_bytes, &mut stderr_truncated, &stderr_chunk[..count], stderr_limit);
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                if status.is_none() {
+                    return Err(CaptureFailure::Timeout);
+                }
+                if !stdout_truncated && !stderr_truncated {
+                    return Err(CaptureFailure::Incomplete);
+                }
+                break;
+            }
+        }
+    }
+    let status = status.ok_or(CaptureFailure::Incomplete)?;
+    Ok(CapturedOutput {
+        status,
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+        stdout_truncated,
+        stderr_truncated,
+    })
+}
+
+fn retain(bytes: &mut Vec<u8>, truncated: &mut bool, chunk: &[u8], limit: usize) {
+    let retained = chunk.len().min(limit.saturating_sub(bytes.len()));
+    bytes.extend_from_slice(&chunk[..retained]);
+    *truncated |= bytes.len() >= limit;
+}
+
 pub(crate) async fn reap(child: &mut Child) -> ReapOutcome {
     match tokio::time::timeout(CLEANUP_LIMIT, child.kill()).await {
         Ok(Ok(())) => ReapOutcome::Killed,
         Ok(Err(source)) if source.kind() == std::io::ErrorKind::InvalidInput => ReapOutcome::Killed,
         Ok(Err(source)) => ReapOutcome::KillFailed(source),
         Err(_) => ReapOutcome::TimedOut,
-    }
-}
-
-pub(crate) async fn read_bounded(
-    mut stream: impl AsyncRead + Unpin,
-    limit: usize,
-    chunk_size: usize,
-) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::new();
-    let mut chunk = vec![0; chunk_size];
-    loop {
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Ok((bytes, false));
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-        if bytes.len() >= limit {
-            bytes.truncate(limit);
-            return Ok((bytes, true));
-        }
     }
 }
 

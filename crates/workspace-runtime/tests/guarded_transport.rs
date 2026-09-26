@@ -305,6 +305,14 @@ impl MutationAdmission for ObservedGate {
         }))
     }
 }
+fn is_revoked_scope_refusal(error: &Error, expected: &std::path::Path) -> bool {
+    matches!(error, Error::RepositoryNotInSession { path: Some(path) } if path == expected)
+}
+fn is_revoked_scope_settlement<T>(result: &Result<T, Error>, expected: &std::path::Path) -> bool {
+    matches!(result, Err(Error::LeaseSettlement { primary, cleanup, .. })
+        if is_revoked_scope_refusal(primary, expected)
+            && is_revoked_scope_refusal(cleanup, expected))
+}
 struct HeldPull {
     hold: Arc<Hold>,
     started: tokio::sync::oneshot::Receiver<()>,
@@ -385,9 +393,7 @@ async fn pull_preserves_guard_and_scope_errors_separately_from_requested_cancell
             "guard" => assert!(
                 matches!(result, Err(Error::Validation { reason }) if reason == GUARD_REFUSAL)
             ),
-            "scope" => assert!(
-                matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
-            ),
+            "scope" => assert!(is_revoked_scope_settlement(&result, &fixture.path)),
             "cancel" => assert_eq!(
                 result.unwrap().into_pull_branch().unwrap().status,
                 PullStatus::Cancelled
@@ -585,9 +591,7 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
     release.send(()).unwrap();
     let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert!(
-        matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
-    );
+    assert!(is_revoked_scope_settlement(&result, &fixture.path));
     assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.initial);
     assert!(fixture.scope.validate_repository_admission(&admission).is_err());
     fixture
@@ -653,9 +657,7 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
     release.send(()).unwrap();
     let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert!(
-        matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
-    );
+    assert!(is_revoked_scope_settlement(&result, &fixture.path));
     assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
     assert_ne!(local, fixture.advanced);
     assert!(fixture.scope.validate_repository_admission(&admission).is_err());

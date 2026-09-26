@@ -1942,7 +1942,7 @@ impl GraphPageStore {
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            let repo = open_repository(snapshot.repository_id())?;
+            let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
             let mut lanes = Vec::new();
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
                 let pinned = Oid::from_str(pinned_sha)
@@ -2007,7 +2007,7 @@ impl GraphPageStore {
                 .ok_or_else(|| invalid("graph session disappeared"))?;
             (id, session, position)
         };
-        let repo = open_repository(session.snapshot.repository_id())?;
+        let repo = open_captured_repository(session.snapshot.repository_id(), PAGE_OPERATION)?;
         let starts = session
             .snapshot
             .tips()
@@ -2129,7 +2129,7 @@ impl GraphPageStore {
             filter,
             graph,
         )?;
-        let repo = open_repository(snapshot.repository_id())?;
+        let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
         let cursor_key = streamed_cursor_key(&repo)?;
         let position = if let Some(cursor) = &request.cursor {
             if cursor.snapshot_id != id {
@@ -2448,7 +2448,7 @@ impl GraphPageStore {
             format!("{:016x}{:016x}", token_hash(&secret, sequence), token_hash(&secret, !sequence))
         };
         let portable_key = if self.portable {
-            let repo = open_repository(session.snapshot.repository_id())?;
+            let repo = open_captured_repository(session.snapshot.repository_id(), PAGE_OPERATION)?;
             Some(streamed_cursor_key(&repo)?)
         } else {
             None

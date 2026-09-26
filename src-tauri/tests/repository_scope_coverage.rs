@@ -326,10 +326,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 66] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::grant_registered_worktree",
     ),
-    (
-        "../crates/workspace-runtime/src/repository_scope.rs",
-        "RepositoryScope::grant_repository_identity",
-    ),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_grant"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree"),
     // see NGG-646
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryAdmission::with_binding"),

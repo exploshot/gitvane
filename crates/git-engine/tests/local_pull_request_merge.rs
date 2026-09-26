@@ -1,3 +1,5 @@
+pub mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -334,14 +336,11 @@ fn structurally_resolved_desktop_merge_honors_environment_identity() {
 #[cfg(unix)]
 #[test]
 fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = Fixture::structural(true);
     let hooks = fixture._directory.path().join("hooks");
     fs::create_dir(&hooks).expect("hooks directory");
     let hook = hooks.join(HOOK_FILE);
-    fs::write(&hook, HOOK_SCRIPT).expect("hook script");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("executable hook");
+    common::script_fixture::write_executable(&hook, HOOK_SCRIPT);
     fixture
         .repository
         .config()

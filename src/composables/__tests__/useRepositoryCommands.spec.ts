@@ -57,6 +57,23 @@ describe('repository commands', () => {
     expect(refresh).not.toHaveBeenCalled()
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
+  it('surfaces create and delete branch IPC refusals without refreshing', async () => {
+    const { actions, repository, refresh } = setup()
+    const createError = { code: 'git', message: 'branch already exists' }
+    mocks.createBranch.mockResolvedValueOnce({ status: 'error', error: createError })
+    expect(await actions.createBranch('topic', sha)).toBe(false)
+    expect(mocks.createBranch).toHaveBeenCalledWith('/repo', { branchName: 'topic', startPoint: sha })
+    expect(actions.error.value).toBe(createError.message)
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+    repository.branches.push({ name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch', targetSha: sha, isHead: false, upstream: null, ahead: 0, behind: 0 })
+    const deleteError = { code: 'git', message: 'branch is not fully merged' }
+    mocks.deleteBranch.mockResolvedValueOnce({ status: 'error', error: deleteError })
+    expect(await actions.deleteBranch('topic')).toBe(false)
+    expect(mocks.deleteBranch).toHaveBeenCalledWith('/repo', { branchName: 'topic' })
+    expect(actions.error.value).toBe(deleteError.message)
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+    expect(refresh).not.toHaveBeenCalled()
+  })
   it('preserves successful commit hook output and clears it for the next commit', async () => {
     const { actions } = setup()
     mocks.createCommit.mockResolvedValueOnce({ status: 'ok', data: {
@@ -236,6 +253,20 @@ it('exposes the exact fetch and push outcomes the engine returned', async () => 
   mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
   expect(await actions.push('upstream')).toBe(true)
   expect(actions.pushOutcome.value).toEqual({ remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] })
+})
+
+it('surfaces a push IPC refusal and preserves the remote result state', async () => {
+  const { actions, repository, refresh } = setup()
+  await withRemote(actions)
+  const refusal = { code: 'git', message: 'non-fast-forward' }
+  mocks.pushBranch.mockResolvedValueOnce({ status: 'error', error: refusal })
+  expect(await actions.push('upstream')).toBe(false)
+  expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', branchName: 'main', force: false })
+  expect(actions.error.value).toBe(refusal.message)
+  expect(actions.pushOutcome.value).toBeNull()
+  expect(actions.pushWarnings.value).toEqual([])
+  expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  expect(refresh).not.toHaveBeenCalled()
 })
 
 it('rejects malformed remote outcomes rather than presenting unverified references', async () => {

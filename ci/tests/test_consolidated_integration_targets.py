@@ -1,5 +1,6 @@
 from pathlib import Path
 from unittest.mock import patch
+import ast
 import importlib.util
 import re
 import unittest
@@ -23,6 +24,22 @@ POPULATION_SPEC.loader.exec_module(population)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_ci_mount_contains_every_consolidated_target_input(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        declaration = re.findall(r'^const CI_TEST_SOURCE = (\[[^\]]+\])$', source, re.MULTILINE)
+        self.assertEqual(len(declaration), 1)
+        includes = ast.literal_eval(declaration[0])
+        self.assertIn('tools/benchmarks/indexed_history_scale.js', includes)
+        self.assertIn('Cargo.toml', includes)
+        self.assertIn('Cargo.lock', includes)
+        self.assertIn('tools/tauri-wdio/README.md', includes)
+        self.assertEqual(len(EXPECTED_MODULES), 7)
+        for crate, (directory, _) in EXPECTED_MODULES.items():
+            with self.subTest(crate=crate):
+                self.assertIn(f'{crate}/Cargo.toml', includes)
+                self.assertIn(f'{crate}/tests/*.rs', includes)
+                self.assertIn(f'{crate}/tests/{directory}/main.rs', includes)
+
     def test_every_former_crate_root_is_in_the_single_target(self):
         self.assertEqual(len(EXPECTED_MODULES), 7)
         for crate, (directory, expected) in EXPECTED_MODULES.items():

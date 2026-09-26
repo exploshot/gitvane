@@ -131,7 +131,7 @@ function requestBreakLease(leaseId: string): void {
 
 <template>
   <GcCard>
-    <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
+    <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <GcSectionLabel :label="WORKTREE_COPY.heading" />
         <GcButton :disabled="repoPath === null || busy" @click="refreshWorktrees()">

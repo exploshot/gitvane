@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
-import { splitDiffLines } from '@/composables/useSplitDiff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import type { DiffLine } from '@/types/generated/bindings'
 
@@ -44,7 +43,15 @@ describe('diff viewport indexing', () => {
     const spans = index('split', lines)
     const actual = visibleDiffRows(spans, 0, lines.length + DIFF_VIEWPORT.headerRows).filter(row => row.kind === 'split')
     expect(actual.length).toBeGreaterThan(0)
-    expect(actual.map(row => ({ old: row.old, next: row.next }))).toEqual(splitDiffLines(lines))
+    expect(actual.map(row => [row.old, row.next])).toEqual([
+      [lines[0], lines[0]],
+      [lines[1], lines[2]],
+      [lines[3], lines[3]],
+      [lines[4], lines[6]],
+      [lines[5], null],
+      [lines[7], lines[8]],
+      [null, lines[9]],
+    ])
   })
 
   it('locates the end of a large hunk by span offsets and returns only requested rows', () => {

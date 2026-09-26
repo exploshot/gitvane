@@ -160,6 +160,7 @@ fn failure_error(failure: Failure) -> Error {
     match failure {
         Failure::Local(error) => error,
         Failure::LocalWithWarning { error, .. } => *error,
+        Failure::GitProcess { error, .. } => *error,
         Failure::Remote { code, message, .. } => {
             Error::Repo { operation: code, path: None, detail: message }
         }

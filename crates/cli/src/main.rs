@@ -33,6 +33,9 @@ async fn main() -> Result<ExitCode, Error> {
         }
         Ok(output) => {
             write_output(std::io::stdout().lock(), &output.text)?;
+            if let Some(stderr) = output.stderr() {
+                write_output(std::io::stderr().lock(), stderr)?;
+            }
             if let Some(warning) = output.warning() {
                 write_output(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
             }
@@ -42,7 +45,12 @@ async fn main() -> Result<ExitCode, Error> {
             if json {
                 write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
             } else {
-                write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                if let Some((stdout, stderr)) = failure.git_output() {
+                    write_output(std::io::stdout().lock(), stdout)?;
+                    write_output(std::io::stderr().lock(), stderr)?;
+                } else {
+                    write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                }
                 if let Some(warning) = failure.warning() {
                     write_output(
                         std::io::stderr().lock(),

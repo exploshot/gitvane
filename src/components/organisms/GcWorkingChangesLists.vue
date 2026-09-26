@@ -208,7 +208,7 @@ onScopeDispose(() => { generation += 1 })
     </div>
     <p v-if="workdirFileError" role="alert" class="changes-error">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
-      <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.prevent="expanded[group.comparison] = !expanded[group.comparison]">
+      <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.self.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.self.prevent="expanded[group.comparison] = !expanded[group.comparison]">
         <GcIcon :name="expanded[group.comparison] ? 'chevronDown' : 'chevronRight'" aria-hidden="true" size="utility" />
         <span>{{ group.title }}</span>
         <span class="changes-count">{{ group.total }}</span>

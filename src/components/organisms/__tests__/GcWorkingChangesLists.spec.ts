@@ -110,6 +110,31 @@ describe('working changes groups', () => {
     expect(actionRow.get('.changes-file-action').classes()).toContain('changes-file-action-stage')
   })
 
+  it.each([
+    { comparison: 'workdirToIndex', action: '[data-stage-all]', verb: 'stage' },
+    { comparison: 'indexToHead', action: '[data-unstage-all]', verb: 'unstage' },
+  ] as const)('keeps $comparison expanded when its bulk action is activated by keyboard', async ({ comparison, action, verb }) => {
+    const wrapper = create()
+    await wrapper.setProps({ stagingEnabled: true })
+    await resolve(0, [file('staged.ts')])
+    const group = wrapper.get(groupSelector(comparison))
+    const heading = group.get('.changes-heading')
+    const bulkAction = group.get(action)
+    const path = comparison === 'workdirToIndex' ? 'active.ts' : 'staged.ts'
+
+    for (const key of ['Enter', ' ']) {
+      await bulkAction.trigger('keydown', { key })
+      await bulkAction.trigger('click')
+      expect(wrapper.emitted('mutateFile')?.at(-1)).toEqual([path, verb])
+      expect(heading.attributes('aria-expanded')).toBe('true')
+      expect(group.get<HTMLElement>('.changes-files').element.style.display).not.toBe('none')
+    }
+    expect(wrapper.emitted('mutateFile')).toHaveLength(2)
+
+    await heading.trigger('keydown', { key: 'Enter' })
+    expect(heading.attributes('aria-expanded')).toBe('false')
+  })
+
   it('retains row identity and counts during revision refresh and discards out-of-order results', async () => {
     const wrapper = create()
     await resolve(0, [file('peer.ts')])

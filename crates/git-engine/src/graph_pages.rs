@@ -546,7 +546,7 @@ fn git_log_command(
         }
     }
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
+    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
     command.arg("log").arg("--no-color").args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
@@ -1135,7 +1135,7 @@ fn redundant_commits(
         return Ok(HashSet::new());
     }
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
+    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
     command
         .arg(MERGE_BASE_COMMAND)
         .arg(INDEPENDENT_OPTION)

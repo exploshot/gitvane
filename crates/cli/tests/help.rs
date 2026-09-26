@@ -6,6 +6,8 @@ use gitvane_cli::Cli;
 
 const MINIMUM_HELP_ENTRIES: usize = 70;
 const HELP_SECTIONS: [&str; 3] = ["Arguments:", "Options:", "Commands:"];
+const ENTRY_INDENTS: [usize; 2] = [2, 6];
+const START_ENTRY: &str = "[START]";
 
 fn command_paths(command: &clap::Command, path: Vec<String>, paths: &mut Vec<Vec<String>>) {
     paths.push(path.clone());
@@ -44,7 +46,8 @@ fn every_help_entry_has_a_description() {
                 in_section = false;
                 continue;
             }
-            if !in_section || !line.starts_with("  ") || line.starts_with("    ") {
+            let indent = line.len() - line.trim_start().len();
+            if !in_section || !ENTRY_INDENTS.contains(&indent) {
                 continue;
             }
             population += 1;
@@ -68,8 +71,8 @@ fn worktree_add_start_help_describes_both_branch_modes() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let help = String::from_utf8(output.stdout).unwrap();
     let start_entries: Vec<_> =
-        help.lines().filter(|line| line.trim_start().starts_with("<START>")).collect();
-    assert_eq!(start_entries.len(), 1, "expected one <START> entry in:\n{help}");
+        help.lines().filter(|line| line.trim_start().starts_with(START_ENTRY)).collect();
+    assert_eq!(start_entries.len(), 1, "expected one {START_ENTRY} entry in:\n{help}");
     let description = start_entries[0].trim_start();
     assert!(description.contains("without -b"), "{description}");
     assert!(description.contains("with -b"), "{description}");

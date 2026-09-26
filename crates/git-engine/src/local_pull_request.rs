@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
-    git_environment::scrub_repository_location,
+    git_environment::scrub_repository_location_with_optional_worktree,
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, open_repository},
     validation::canonical_oid,
@@ -69,7 +69,7 @@ fn update_local_pull_request_ref(
     operation: &'static str,
 ) -> Result<RefUpdateOutcome, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    scrub_repository_location(&mut command, repository)?;
+    scrub_repository_location_with_optional_worktree(&mut command, repository)?;
     let old_oid = match expected {
         Some(oid) => oid,
         None => Oid::ZERO_SHA1,

@@ -38,6 +38,17 @@ const REVIEW_MISSING: &str = "local review was not found";
 const REVIEW_PATH_INVALID: &str = "repository path is not UTF-8";
 const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
 const REVIEW_TIME_OPERATION: &str = "local_review_comment_time";
+const ID_HELP: &str = "Identifier of the local review";
+const TITLE_HELP: &str = "Title of the new local review";
+const BASE_HELP: &str = "Base revision the review compares against";
+const HEAD_HELP: &str = "Head revision under review";
+const REVISION_HELP: &str = "Review revision oid the comment expects";
+const THREAD_HELP: &str = "Identifier of the thread to create or reply to";
+const COMMENT_ID_HELP: &str = "Identifier of the new comment";
+const BODY_HELP: &str = "Text of the comment";
+const FILE_HELP: &str = "File to anchor a new thread to; requires --line";
+const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
+const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,39 +167,39 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, E
 pub enum ReviewCommand {
     #[command(about = CREATE_ABOUT)]
     Create {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = ID_HELP, value_parser = crate::parse_text)]
         id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = TITLE_HELP, long, value_parser = crate::parse_text)]
         title: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = BASE_HELP, long, value_parser = crate::parse_text)]
         base: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = HEAD_HELP, long, value_parser = crate::parse_text)]
         head: String,
     },
     #[command(about = LIST_ABOUT)]
     List,
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = ID_HELP, value_parser = crate::parse_text)]
         id: String,
     },
     #[command(about = COMMENT_ABOUT)]
     Comment {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(help = ID_HELP, value_parser = crate::parse_text)]
         id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = REVISION_HELP, long, value_parser = crate::parse_text)]
         revision: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = THREAD_HELP, long, value_parser = crate::parse_text)]
         thread: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = COMMENT_ID_HELP, long, value_parser = crate::parse_text)]
         comment_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(help = BODY_HELP, long, value_parser = crate::parse_text)]
         body: String,
-        #[arg(long, requires = "line", value_parser = crate::parse_text)]
+        #[arg(help = FILE_HELP, long, requires = "line", value_parser = crate::parse_text)]
         file: Option<String>,
-        #[arg(long, requires = "file")]
+        #[arg(help = LINE_HELP, long, requires = "file")]
         line: Option<u32>,
-        #[arg(long, requires = "file")]
+        #[arg(help = OLD_HELP, long, requires = "file")]
         old: bool,
     },
     #[command(about = DRAFT_ABOUT)]

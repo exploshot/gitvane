@@ -24,6 +24,58 @@ const LANE_HIDDEN: &str = "^old";
 const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
+const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
+
+#[test]
+fn default_log_includes_history_beyond_the_first_page() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    for index in 1..DEFAULT_LOG_HISTORY_COMMITS {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+
+    let expected = git_log_shas(&fixture.path, &[]);
+    assert_eq!(expected.len(), DEFAULT_LOG_HISTORY_COMMITS);
+    let (exit, reply) = json_in(&fixture.path, ["log"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let page = &reply["result"]["data"];
+    let nodes = page["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), expected.len());
+    let actual = nodes.iter().map(|node| node["sha"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(actual, expected.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(page["hasMore"], false);
+    assert!(page["nextCursor"].is_null());
+
+    let human = gv_in(&fixture.path, ["log"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("fixture\n"));
+    assert!(!text.contains("next "));
+
+    let oneline = gv_in(&fixture.path, ["log", "--oneline"]);
+    let stock = Command::new("git")
+        .current_dir(&fixture.path)
+        .args(["log", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(oneline.status.success());
+    assert!(stock.status.success());
+    assert_eq!(oneline.stdout, stock.stdout);
+}
 
 #[cfg(unix)]
 #[test]

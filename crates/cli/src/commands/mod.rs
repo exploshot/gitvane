@@ -34,11 +34,11 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
-const LOG_ABOUT: &str = "Show the commit graph as a page";
+const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
-const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
+const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
 const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
 const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
@@ -109,10 +109,9 @@ pub enum Command {
             long,
             value_name = "N",
             help = LOG_LIMIT_HELP,
-            value_parser = log::parse_limit,
-            default_value_t = log::DEFAULT_LIMIT
+            value_parser = log::parse_limit
         )]
-        limit: u32,
+        limit: Option<u32>,
         #[arg(
             long,
             value_name = "SNAPSHOT:POSITION",

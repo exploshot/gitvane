@@ -552,6 +552,49 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
 }
 
 #[test]
+fn streamed_log_layout_continues_rows_and_edges_across_pages() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let tip = fixture.commit(2, &[root], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            &[tip.to_string()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    assert_eq!(first.layout[0].row, 0);
+    assert_eq!(first.layout[0].edges.len(), 1);
+    assert_eq!(first.layout[0].edges[0].parent_sha, root.to_string());
+    assert_eq!(first.layout[0].edges[0].parent_row, 1);
+    let second = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+            &[tip.to_string()],
+            &LogFilter::default(),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(second.nodes.len(), 1);
+    assert_eq!(second.layout[0].row, 1);
+    assert_eq!(second.layout[0].lane, first.layout[0].edges[0].parent_lane);
+    assert_eq!(second.opening_rails[second.layout[0].lane], Some(1));
+}
+
+#[test]
 fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

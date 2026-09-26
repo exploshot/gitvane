@@ -34,7 +34,9 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v4";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v5";
+const STREAMED_CURSOR_FIELDS: usize = 4;
+const SHA1_HEX_LENGTH: usize = 40;
 const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -44,6 +46,16 @@ pub struct LogFilter {
     pub author: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamedLogPosition {
+    index: usize,
+    last: String,
+    frontier: Vec<String>,
+    lanes: Vec<Option<String>>,
+    resume_from_last: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -370,7 +382,7 @@ fn log_commit_order(
     graph: bool,
 ) -> Result<Vec<Oid>, Error> {
     let hidden = seed_filter.map_or(&[][..], |seed| seed.hidden_refs.as_slice());
-    log_commit_order_window(repo, positive_refs, hidden, filter, graph, 0, MAX_NODES + 1)
+    log_commit_order_window(repo, positive_refs, hidden, filter, graph, MAX_NODES + 1)
 }
 
 fn log_commit_order_window(
@@ -379,7 +391,6 @@ fn log_commit_order_window(
     hidden_refs: &[String],
     filter: &LogFilter,
     graph: bool,
-    skip: usize,
     count: usize,
 ) -> Result<Vec<Oid>, Error> {
     for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
@@ -393,9 +404,6 @@ fn log_commit_order_window(
     let mut command = Command::new("git");
     crate::git_environment::scrub_repository_location_for_read(&mut command, repo)?;
     command.arg("log").arg("--format=%H").arg(format!("--max-count={count}"));
-    if skip != 0 {
-        command.arg(format!("--skip={skip}"));
-    }
     if graph {
         command.arg("--topo-order");
     }
@@ -574,25 +582,19 @@ impl GraphPageStore {
             filter,
             graph,
         )?;
-        let start = if let Some(cursor) = &request.cursor {
+        let position = if let Some(cursor) = &request.cursor {
             if cursor.snapshot_id != id {
                 return Err(rejected(cursor, "repository history or log selection changed"));
             }
-            let (position, checksum) = cursor
-                .position
-                .split_once(CURSOR_SEPARATOR)
-                .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
-            if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
-                return Err(rejected(cursor, "malformed graph position"));
-            }
-            let index = usize::from_str_radix(position, 16)
-                .map_err(|_| rejected(cursor, "malformed graph position"))?;
-            if index == 0 || cursor.position != portable_position_token(&id, index) {
-                return Err(rejected(cursor, "graph position is invalid for this snapshot"));
-            }
-            index
+            decode_streamed_position(cursor, &id)?
         } else {
-            0
+            StreamedLogPosition {
+                index: 0,
+                last: String::new(),
+                frontier: snapshot.tips().iter().map(|tip| tip.target_oid().to_owned()).collect(),
+                lanes: Vec::new(),
+                resume_from_last: false,
+            }
         };
         let repo = open_repository(snapshot.repository_id())?;
         let hidden =
@@ -601,8 +603,25 @@ impl GraphPageStore {
             .map_err(|_| invalid("log page limit is not representable"))?
             .checked_add(1)
             .ok_or_else(|| invalid("log page limit overflow"))?;
-        let oids =
-            log_commit_order_window(&repo, positive_refs, hidden, filter, graph, start, count)?;
+        let starts = if position.resume_from_last {
+            std::slice::from_ref(&position.last)
+        } else {
+            &position.frontier
+        };
+        let requested = if position.resume_from_last {
+            count.checked_add(1).ok_or_else(|| invalid("log page limit overflow"))?
+        } else {
+            count
+        };
+        let mut oids = log_commit_order_window(&repo, starts, hidden, filter, graph, requested)?;
+        if position.resume_from_last {
+            let anchor = Oid::from_str(&position.last)
+                .map_err(|_| invalid("log cursor anchor is invalid"))?;
+            if oids.first() != Some(&anchor) {
+                return Err(invalid("log cursor anchor is missing from the revision walk"));
+            }
+            oids.remove(0);
+        }
         checkpoint()?;
         let available = oids.len().min(request.limit as usize);
         let mut nodes = Vec::new();
@@ -646,26 +665,65 @@ impl GraphPageStore {
             resident_bytes += retained_bytes;
             nodes.push(node);
         }
-        let mut layout = crate::layout_commits(&nodes, None);
-        let mut bytes = RESPONSE_ENVELOPE_BYTES;
-        let mut end = 0;
-        for (node, row) in nodes.iter().zip(&layout) {
-            let next = encoded_size(node)? + encoded_size(row)? + 2;
-            if bytes + next > self.limits.max_response_bytes {
-                break;
+        let mut end = nodes.len();
+        let (layout, lanes, opening_rails) = loop {
+            position
+                .index
+                .checked_add(end)
+                .and_then(|row| row.checked_add(1))
+                .ok_or_else(|| invalid("log cursor overflow"))?;
+            let next_sha = oids.get(end).map(Oid::to_string);
+            let (candidate, next_lanes) = crate::graph_layout::layout_streamed(
+                &nodes[..end],
+                next_sha.as_deref(),
+                position.index,
+                &position.lanes,
+            );
+            let rails = streamed_opening_rails(&position.lanes, &nodes[..end], position.index, end);
+            let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&rails)?;
+            let mut fitting = 0;
+            for (node, row) in nodes[..end].iter().zip(&candidate) {
+                let next = encoded_size(node)? + encoded_size(row)? + 2;
+                if bytes + next > self.limits.max_response_bytes {
+                    break;
+                }
+                bytes += next;
+                fitting += 1;
             }
-            bytes += next;
-            end += 1;
-        }
+            if fitting == end {
+                break (candidate, next_lanes, rails);
+            }
+            end = fitting;
+        };
         let truncated = end < available || object_truncated;
         nodes.truncate(end);
-        layout.truncate(end);
         let has_more = end > 0 && end < oids.len();
         let next_cursor = if has_more {
-            let next = start.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
+            let next =
+                position.index.checked_add(end).ok_or_else(|| invalid("log cursor overflow"))?;
+            let mut frontier = position.frontier;
+            for node in &nodes {
+                if frontier.len() == 1 {
+                    frontier.clear();
+                } else {
+                    frontier.retain(|oid| oid != &node.sha);
+                }
+                for parent in &node.parents {
+                    if !frontier.contains(parent) {
+                        frontier.push(parent.clone());
+                    }
+                }
+            }
+            let last =
+                nodes.last().ok_or_else(|| invalid("missing log cursor anchor"))?.sha.clone();
+            let resume_from_last = frontier.len() == 1
+                && nodes.last().is_some_and(|node| node.parents.first() == frontier.first());
             Some(GraphCursor {
                 snapshot_id: id.clone(),
-                position: portable_position_token(&id, next),
+                position: encode_streamed_position(
+                    &id,
+                    &StreamedLogPosition { index: next, last, frontier, lanes, resume_from_last },
+                )?,
             })
         } else {
             None
@@ -674,7 +732,7 @@ impl GraphPageStore {
             snapshot_id: id,
             nodes,
             layout,
-            opening_rails: Vec::new(),
+            opening_rails,
             next_cursor,
             has_more,
             truncation: truncated.then_some(GraphTruncation::ResponseSizeBudgetExhausted),
@@ -1014,6 +1072,92 @@ fn portable_position_token(id: &str, index: usize) -> String {
     let checksum: String =
         digest[..TOKEN_PART_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect();
     format!("{index:016x}-{checksum}")
+}
+
+fn encode_streamed_position(id: &str, state: &StreamedLogPosition) -> Result<String, Error> {
+    let state_bytes = serde_json::to_vec(state)
+        .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
+    let payload: String = state_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let unsigned = format!("{:016x}-{}-{payload}", state.index, state.last);
+    let checksum = streamed_position_checksum(id, &unsigned);
+    Ok(format!("{unsigned}-{checksum}"))
+}
+
+fn streamed_opening_rails(
+    lanes: &[Option<String>],
+    nodes: &[CommitNode],
+    start: usize,
+    count: usize,
+) -> Vec<Option<usize>> {
+    lanes
+        .iter()
+        .map(|occupant| {
+            occupant.as_ref().map(|sha| {
+                let relative = match nodes.iter().position(|node| node.sha.as_str() == sha.as_str())
+                {
+                    Some(row) => row,
+                    None => count,
+                };
+                start + relative
+            })
+        })
+        .collect()
+}
+
+fn decode_streamed_position(cursor: &GraphCursor, id: &str) -> Result<StreamedLogPosition, Error> {
+    if cursor.position.len() > MAX_RESPONSE_BYTES {
+        return Err(rejected(cursor, "graph position exceeds the input bound"));
+    }
+    let fields: Vec<_> = cursor.position.split(CURSOR_SEPARATOR).collect();
+    if fields.len() != STREAMED_CURSOR_FIELDS
+        || fields[0].len() != TOKEN_PART_LENGTH
+        || fields[1].len() != SHA1_HEX_LENGTH
+        || fields[3].len() != TOKEN_PART_LENGTH
+    {
+        return Err(rejected(cursor, "malformed graph position"));
+    }
+    let unsigned = format!("{}-{}-{}", fields[0], fields[1], fields[2]);
+    if fields[3] != streamed_position_checksum(id, &unsigned) {
+        return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+    }
+    let bytes = fields[2].as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Err(rejected(cursor, "malformed graph position"));
+    }
+    let payload = bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair)
+                .map_err(|_| rejected(cursor, "malformed graph position"))?;
+            u8::from_str_radix(digits, 16).map_err(|_| rejected(cursor, "malformed graph position"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let state: StreamedLogPosition = serde_json::from_slice(&payload)
+        .map_err(|_| rejected(cursor, "malformed graph position"))?;
+    let index = usize::from_str_radix(fields[0], 16)
+        .map_err(|_| rejected(cursor, "malformed graph position"))?;
+    if state.index != index
+        || index == 0
+        || state.last != fields[1]
+        || Oid::from_str(&state.last).is_err()
+        || state.frontier.is_empty()
+        || state.frontier.len() > MAX_SEED_TIPS
+        || state.frontier.iter().any(|oid| Oid::from_str(oid).is_err())
+        || state.lanes.len() > MAX_SEED_TIPS
+        || state.lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
+    {
+        return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+    }
+    Ok(state)
+}
+
+fn streamed_position_checksum(id: &str, unsigned: &str) -> String {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, STREAMED_LOG_CURSOR_VERSION);
+    hash_field(&mut hasher, id.as_bytes());
+    hash_field(&mut hasher, unsigned.as_bytes());
+    let digest = hasher.finalize();
+    digest[..TOKEN_PART_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn hash_field(hasher: &mut Sha256, value: &[u8]) {

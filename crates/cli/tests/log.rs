@@ -878,3 +878,49 @@ fn first_log_page_requests_only_its_rows_from_git() {
         .collect();
     assert_eq!(actual, expected);
 }
+
+#[cfg(unix)]
+#[test]
+fn cursor_log_page_starts_from_its_anchor_without_a_depth_skip() {
+    let fixture = common::repository();
+    const HISTORY_LENGTH: usize = 12;
+    for index in 0..HISTORY_LENGTH {
+        append_commit(&fixture.repo, &fixture.path, &index.to_string(), &index.to_string());
+    }
+    let (exit, first) = json_in(&fixture.path, ["log", "--limit", "1"]);
+    assert_eq!(exit, 0);
+    let cursor = &first["result"]["data"]["nextCursor"];
+    let anchor = first["result"]["data"]["nodes"][0]["sha"].as_str().unwrap();
+    assert!(cursor["position"].as_str().unwrap().contains(anchor));
+    let value = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let git_path = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let wrapper = wrapper_dir.path().join("git");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in --skip=*) exit 86;; esac; done\nexec \"$REAL_GIT\" \"$@\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", wrapper_dir.path().display(), std::env::var("PATH").unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["log", "--limit", "1", "--cursor", &value])
+        .env("PATH", path)
+        .env("REAL_GIT", git_path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let second: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(second["result"]["data"]["layout"][0]["row"], 1);
+}

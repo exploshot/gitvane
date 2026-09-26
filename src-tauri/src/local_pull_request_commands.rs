@@ -2,14 +2,12 @@ use std::collections::BTreeSet;
 
 use shared_errors::Error;
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
-    ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestId,
-    LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
-    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestSource,
-    LocalPullRequestState, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
-    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    CreateLocalPullRequestRequest, ListLocalPullRequestsRequest, LocalCommitOid,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestDiff,
+    LocalPullRequestDiffRefusal, LocalPullRequestId, LocalPullRequestListOutcome,
+    LocalPullRequestOpenOutcome, LocalPullRequestProjection, LocalPullRequestReadRefusal,
+    LocalPullRequestRecord, LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 use tauri::Window;
 
@@ -107,33 +105,6 @@ fn read_refusal(value: git_engine::LocalPullRequestReadRefusal) -> LocalPullRequ
     }
 }
 
-fn advance_refusal(
-    value: git_engine::LocalPullRequestAdvanceRefusal,
-) -> LocalPullRequestAdvanceRefusal {
-    match value {
-        git_engine::LocalPullRequestAdvanceRefusal::Changed {
-            expected_revision_oid,
-            observed_revision_oid,
-        } => LocalPullRequestAdvanceRefusal::Changed {
-            expected_revision_oid: shared_types::LocalPullRequestRevisionOid::new(
-                expected_revision_oid,
-            ),
-            observed_revision_oid: observed_revision_oid
-                .map(shared_types::LocalPullRequestRevisionOid::new),
-        },
-        git_engine::LocalPullRequestAdvanceRefusal::Busy => LocalPullRequestAdvanceRefusal::Busy,
-        git_engine::LocalPullRequestAdvanceRefusal::Missing => {
-            LocalPullRequestAdvanceRefusal::Missing
-        }
-        git_engine::LocalPullRequestAdvanceRefusal::Corrupt(cause) => {
-            LocalPullRequestAdvanceRefusal::Corrupt { cause: format!("{cause:?}") }
-        }
-        git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
-            LocalPullRequestAdvanceRefusal::Corrupt { cause: "revision exhausted".to_owned() }
-        }
-    }
-}
-
 fn publish(
     store: &dyn LocalPullRequestProjectionWriter,
     value: LocalPullRequestRecord,
@@ -221,29 +192,6 @@ fn open_local_pull_request_impl(
     }
 }
 
-fn advance_local_pull_request_impl(
-    path: std::path::PathBuf,
-    request: AdvanceLocalPullRequestHeadRequest,
-    writer: &dyn LocalPullRequestProjectionWriter,
-) -> Result<LocalPullRequestAdvanceOutcome, Error> {
-    let (path, identity) = repository_identity(&path)?;
-    let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
-        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        head: source(request.head),
-    };
-    match git_engine::advance_local_pull_request_head(path, &engine)? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
-            let record = local_pull_request_record(identity, value);
-            let projection = publish(writer, record.clone())?;
-            Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
-        }
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(value) => {
-            Ok(LocalPullRequestAdvanceOutcome::Refused { reason: advance_refusal(value) })
-        }
-    }
-}
-
 fn list_local_pull_requests_impl(
     path: std::path::PathBuf,
     writer: &dyn LocalPullRequestProjectionWriter,
@@ -324,21 +272,6 @@ pub async fn create_local_pull_request(
     run_custom_repository_mutation(repo_path, move |path, checkpoint| {
         checkpoint()?;
         create_local_pull_request_impl(path, request, projection_store.as_ref())
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn advance_local_pull_request(
-    request: AdvanceLocalPullRequestHeadRequest,
-    window: Window,
-) -> Result<LocalPullRequestAdvanceOutcome, IpcError> {
-    let projection_store = store(&window)?;
-    let repo_path = request.repository_path.clone();
-    run_custom_repository_mutation(repo_path, move |path, checkpoint| {
-        checkpoint()?;
-        advance_local_pull_request_impl(path, request, projection_store.as_ref())
     })
     .await
 }

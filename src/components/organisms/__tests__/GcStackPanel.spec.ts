@@ -74,12 +74,8 @@ const mockCommands = vi.hoisted(() => ({
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   listStackRestorePoints: vi.fn(),
-  createStack: vi.fn(),
-  updateStack: vi.fn(),
-  deleteStack: vi.fn(),
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
-  reconcileStack: vi.fn(),
   getStackNavigationView: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
@@ -201,11 +197,7 @@ const MUTATING_COMMANDS = [
   mockCommands.abortStackRestack,
   mockCommands.restoreStackBackup,
   mockCommands.refreshStackRestoreCheckouts,
-  mockCommands.createStack,
-  mockCommands.updateStack,
-  mockCommands.deleteStack,
   mockCommands.confirmStackImport,
-  mockCommands.reconcileStack,
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
   mockCommands.pushBranch,
@@ -1429,7 +1421,6 @@ describe('GcStackPanel', () => {
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
       repoPath, stack.id, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
     )
-    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-reparent-upstream-merge-done]').text())
       .toBe(STACK_COPY.upstreamMergeReparented(reparented.childBranch, reparented.parentBranch))
@@ -1447,7 +1438,6 @@ describe('GcStackPanel', () => {
       mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
       mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
       mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
-      mockCommands.updateStack.mockReset()
 
       const { wrapper } = panel(tips)
       await flushPromises()
@@ -1458,7 +1448,6 @@ describe('GcStackPanel', () => {
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
       expect(message).toContain(STACK_REFUSAL_COPY[reason])
       expect(message).not.toContain(RAW_IPC_MESSAGE)
-      expect(mockCommands.updateStack).not.toHaveBeenCalled()
       expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
       rendered.add(message)
       wrapper.unmount()

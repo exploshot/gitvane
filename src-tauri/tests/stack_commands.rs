@@ -22,6 +22,92 @@ use shared_types::{
     StackRestorePointRefusal, StackRestorePointStatus, StackSyntheticAnchorVerdict,
 };
 
+mod stack_test_ops {
+    use std::sync::Arc;
+
+    use gitvane_core::stack_commands::STACK_SERVICES;
+    use ngg::error::IpcError;
+    use ngg::ipc::dispatch::{self, GitOperationKind};
+    use shared_types::{Stack, StackReconciliation};
+
+    pub async fn create_stack_impl(
+        store: Arc<store::SqlStore>,
+        repo_path: String,
+        stack: Stack,
+    ) -> Result<Stack, IpcError> {
+        let target = repo_path.clone();
+        dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+            gitvane_core::stack_commands::create_stack_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                stack,
+                canonical,
+                &context,
+            )
+        })
+        .await
+    }
+
+    pub async fn update_stack_impl(
+        store: Arc<store::SqlStore>,
+        repo_path: String,
+        stack: Stack,
+    ) -> Result<Stack, IpcError> {
+        let target = repo_path.clone();
+        dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+            gitvane_core::stack_commands::update_stack_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                stack,
+                canonical,
+                &context,
+            )
+        })
+        .await
+    }
+
+    pub async fn delete_stack_impl(
+        store: Arc<store::SqlStore>,
+        repo_path: String,
+        stack_id: String,
+    ) -> Result<(), IpcError> {
+        let target = repo_path.clone();
+        dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+            gitvane_core::stack_commands::delete_stack_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                stack_id,
+                canonical,
+                &context,
+            )
+        })
+        .await
+    }
+
+    pub async fn reconcile_stack_impl(
+        repo_path: String,
+        stack: Stack,
+    ) -> Result<Vec<StackReconciliation>, IpcError> {
+        let target = repo_path.clone();
+        dispatch::run_repository_identity_operation(
+            repo_path,
+            GitOperationKind::Read,
+            move |identity_path| {
+                gitvane_core::stack_commands::reconcile_stack_impl(
+                    &STACK_SERVICES,
+                    target,
+                    stack,
+                    identity_path,
+                )
+            },
+        )
+        .await
+    }
+}
+
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
 const TRUNK_BRANCH: &str = "main";
 const TRUNK_FILE: &str = "trunk.txt";
@@ -853,7 +939,7 @@ async fn cancel_job_on_a_running_restack_apply_leaves_a_resumable_journal_that_c
 
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
         .await
         .unwrap();
 
@@ -1062,9 +1148,7 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
     let mut trimmed = stack;
     trimmed.nodes.retain(|node| node.branch_name != BRANCH_B);
     trimmed.edges.retain(|edge| edge.child_branch != BRANCH_B);
-    ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), trimmed)
-        .await
-        .unwrap();
+    stack_test_ops::update_stack_impl(store.clone(), repo_path.clone(), trimmed).await.unwrap();
     let recovered =
         ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
             .await
@@ -1105,7 +1189,7 @@ async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
     let store = sql_store_fixture(store_directory.path()).await;
 
     let created =
-        ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
             .await
             .unwrap();
     assert_eq!(created.id, stack.id);
@@ -1119,8 +1203,7 @@ async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
     .unwrap();
     assert_eq!(fetched.id, stack.id);
 
-    let duplicate =
-        ngg::stack_commands::create_stack_impl(store, repo_path, stack).await.unwrap_err();
+    let duplicate = stack_test_ops::create_stack_impl(store, repo_path, stack).await.unwrap_err();
     assert!(matches!(duplicate.code, IpcErrorCode::Stack));
     assert!(matches!(
         duplicate.refusal,
@@ -1138,7 +1221,7 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
 
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
         .await
         .unwrap();
 
@@ -1151,7 +1234,7 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
     stack.nodes.iter_mut().find(|node| node.branch_name == BRANCH_B).unwrap().tip_oid =
         git(path, &["rev-parse", BRANCH_B]);
     let updated =
-        ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        stack_test_ops::update_stack_impl(store.clone(), repo_path.clone(), stack.clone())
             .await
             .unwrap();
     assert_eq!(updated, stack);
@@ -1172,8 +1255,7 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
 
     let mut unknown = stack;
     unknown.id = StackId::new("ngg-374-unknown-stack".to_string());
-    let missing =
-        ngg::stack_commands::update_stack_impl(store, repo_path, unknown).await.unwrap_err();
+    let missing = stack_test_ops::update_stack_impl(store, repo_path, unknown).await.unwrap_err();
     assert!(matches!(missing.code, IpcErrorCode::NotFound));
 }
 
@@ -1187,11 +1269,11 @@ async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id(
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
 
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
         .await
         .unwrap();
 
-    ngg::stack_commands::delete_stack_impl(
+    stack_test_ops::delete_stack_impl(
         store.clone(),
         repo_path.clone(),
         stack.id.as_str().to_string(),
@@ -1209,7 +1291,7 @@ async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id(
     assert!(matches!(missing.code, IpcErrorCode::NotFound));
 
     let redelete =
-        ngg::stack_commands::delete_stack_impl(store, repo_path, stack.id.as_str().to_string())
+        stack_test_ops::delete_stack_impl(store, repo_path, stack.id.as_str().to_string())
             .await
             .unwrap_err();
     assert!(matches!(redelete.code, IpcErrorCode::NotFound));
@@ -1237,7 +1319,7 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
         existing.edges.retain(|edge| edge.child_branch == BRANCH_A);
         assert_eq!(existing.nodes.len(), 1);
         assert_eq!(existing.edges.len(), 1);
-        ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), existing.clone())
+        stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), existing.clone())
             .await
             .unwrap();
 
@@ -1463,7 +1545,7 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
     let repo_path = path.to_str().unwrap().to_string();
 
     let reconciliations =
-        ngg::stack_commands::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
+        stack_test_ops::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
     assert_eq!(reconciliations.len(), stack.nodes.len());
     assert!(reconciliations
         .iter()
@@ -1471,7 +1553,7 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
 
     let mut mismatched = stack;
     mismatched.repository_identity = TEST_IDENTITY.to_string();
-    let error = ngg::stack_commands::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
+    let error = stack_test_ops::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Stack));
     assert!(matches!(
         error.refusal,
@@ -2017,7 +2099,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
     let mut edited = stack.clone();
     edited.nodes.retain(|node| node.branch_name != BRANCH_A);
     edited.edges.retain(|edge| edge.child_branch != BRANCH_A);
-    let update = ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), edited)
+    let update = stack_test_ops::update_stack_impl(store.clone(), repo_path.clone(), edited)
         .await
         .unwrap_err();
     assert_eq!(update.code, IpcErrorCode::Stack);
@@ -2026,7 +2108,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::IncompleteOperationsBlockWrite })
     ));
     assert!(update.message.contains("incomplete operations"));
-    let deletion = ngg::stack_commands::delete_stack_impl(
+    let deletion = stack_test_ops::delete_stack_impl(
         store.clone(),
         repo_path.clone(),
         stack.id.as_str().to_string(),
@@ -2078,7 +2160,7 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
     let repo_path = path.to_str().unwrap().to_string();
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
         .await
         .unwrap();
     let mut other = stack.clone();
@@ -2241,7 +2323,7 @@ async fn startup_recovery_scan_reports_a_git_probe_failure_and_continues() {
         broken_path.to_str().unwrap(),
     )
     .unwrap();
-    ngg::stack_commands::create_stack_impl(
+    stack_test_ops::create_stack_impl(
         sql_store.clone(),
         broken_path.to_str().unwrap().to_string(),
         broken_stack.clone(),
@@ -2678,9 +2760,7 @@ async fn restore_stack_backup_refuses_a_stack_whose_membership_changed_since_the
     let mut trimmed = stack.clone();
     trimmed.nodes.retain(|node| node.branch_name != BRANCH_B);
     trimmed.edges.retain(|edge| edge.child_branch != BRANCH_B);
-    ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), trimmed)
-        .await
-        .unwrap();
+    stack_test_ops::update_stack_impl(store.clone(), repo_path.clone(), trimmed).await.unwrap();
 
     let refused = ngg::stack_commands::restore_stack_backup_impl(
         None,
@@ -2846,7 +2926,7 @@ async fn continue_recomputes_fork_oid_from_merge_base_when_trunk_advances_while_
 
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
         .await
         .unwrap();
 

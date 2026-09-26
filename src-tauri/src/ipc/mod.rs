@@ -11,16 +11,15 @@ use dispatch::{
     run_repository_transport, GitOperationKind, GrantSource,
 };
 use shared_types::{
-    AccountRegistry, AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest,
-    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome,
-    CheckoutRequest, CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest,
-    ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
-    FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
-    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
-    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRefspecRequest, PushRequest, RebaseExecution, RebasePause, RebasePlan,
-    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
+    AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
+    BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
+    CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
+    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection,
+    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
+    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
+    RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
     RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
     StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
     SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
@@ -237,27 +236,6 @@ pub async fn get_repository_change_token(
     )
     .await?
     .into_change_token()
-    .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_diff(
-    repo_path: String,
-    target: DiffTarget,
-    window: tauri::Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
-) -> Result<Vec<DiffFile>, IpcError> {
-    run_repository_read(
-        route(&window, &remote, &windows),
-        repo_path,
-        ReadOperation::Diff { target },
-        ReadServices::default(),
-        None,
-    )
-    .await?
-    .into_diff()
     .map_err(IpcError::from)
 }
 
@@ -1398,80 +1376,6 @@ pub async fn save_worktree_view_state(
         store::put_worktree_view_state(sql_store.as_ref(), &view)
     })
     .await
-}
-
-#[derive(serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RepositoryConfigurationRead {
-    pub layers: Vec<RepositoryConfiguration>,
-    pub unreadable_count: usize,
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_repository_configuration(
-    repo_path: String,
-    sql_store: State<'_, Arc<store::SqlStore>>,
-) -> Result<RepositoryConfigurationRead, IpcError> {
-    let sql_store = Arc::clone(sql_store.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        read_repository_configuration(&repo_path, sql_store.as_ref())
-    })
-    .await
-}
-
-fn read_repository_configuration(
-    repo_path: &str,
-    sql_store: &store::SqlStore,
-) -> shared_errors::Result<RepositoryConfigurationRead> {
-    let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
-    let load = store::list_repository_configurations(sql_store, &identity)?;
-    Ok(RepositoryConfigurationRead { layers: load.layers, unreadable_count: load.recoveries.len() })
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn put_repository_configuration(
-    repo_path: String,
-    configuration: RepositoryConfiguration,
-    sql_store: State<'_, Arc<store::SqlStore>>,
-) -> Result<(), IpcError> {
-    let sql_store = Arc::clone(sql_store.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        write_repository_configuration(&repo_path, sql_store.as_ref(), &configuration)
-    })
-    .await
-}
-
-fn write_repository_configuration(
-    repo_path: &str,
-    sql_store: &store::SqlStore,
-    configuration: &RepositoryConfiguration,
-) -> shared_errors::Result<()> {
-    let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
-    store::put_repository_configuration(sql_store, &identity, configuration)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_account_registry(
-    sql_store: State<'_, Arc<store::SqlStore>>,
-) -> Result<AccountRegistry, IpcError> {
-    let sql_store = Arc::clone(sql_store.inner());
-    match blocking_ipc(move || store::get_account_registry(sql_store.as_ref())).await? {
-        Some(registry) => Ok(registry),
-        None => Ok(AccountRegistry::empty()),
-    }
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn put_account_registry(
-    registry: AccountRegistry,
-    sql_store: State<'_, Arc<store::SqlStore>>,
-) -> Result<(), IpcError> {
-    let sql_store = Arc::clone(sql_store.inner());
-    blocking_ipc(move || store::put_account_registry(sql_store.as_ref(), &registry)).await
 }
 
 #[tauri::command]

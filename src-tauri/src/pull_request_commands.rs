@@ -3,14 +3,13 @@ use std::sync::Arc;
 use gitvane_core::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
 use gitvane_core::provider_commands::repository_identity;
 use gitvane_core::pull_requests::{
-    get_pull_request_details_impl, list_cached_pull_requests_for_scope,
-    list_cached_pull_requests_impl, validate_page_bounds,
+    list_cached_pull_requests_for_scope, list_cached_pull_requests_impl, validate_page_bounds,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use tauri::State;
 
 use crate::error::IpcError;
@@ -90,16 +89,4 @@ pub async fn list_cached_pull_requests(
     list_cached_pull_requests_for_provider(&provider, &store, repository, state_filter, page, limit)
         .await
         .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_pull_request_details(
-    store: State<'_, Arc<store::SqlStore>>,
-    pr_id: String,
-) -> Result<NormalizedPullRequest, IpcError> {
-    get_pull_request_details_impl(&store, pr_id).await.map_err(|error| match error {
-        Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
-        other => IpcError::from(other),
-    })
 }

@@ -9,7 +9,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFile, DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getDiff: vi.fn(), stageHunk: vi.fn(),
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
   getRepositoryStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -57,7 +57,6 @@ describe('NGG-135 selected-file diff loading', () => {
     expect(cached).toHaveLength(1)
     expect(cached[0]?.newPath).toBe('file-4999.txt')
     expect(commands.getDiffFile).toHaveBeenCalledTimes(2)
-    expect(commands.getDiff).not.toHaveBeenCalled()
   })
 
   it.each(['success', 'error', 'rejection'] as const)('ignores stale selected-file %s without changing the newer selection', async outcome => {

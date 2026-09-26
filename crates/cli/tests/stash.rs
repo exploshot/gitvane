@@ -6,6 +6,12 @@ use std::process::Command;
 const DIRTY_CONTENT: &str = "dirty\n";
 const CLEAN_CONTENT: &str = "one\n";
 const LOCAL_CONTENT: &str = "local\n";
+const UNTRACKED_FILE: &str = "untracked.txt";
+const UNTRACKED_BODY: &str = "untracked\n";
+const UNRELATED_FILE: &str = "unrelated.txt";
+const UNRELATED_LEAF: &str = "content";
+const NESTED_DIR: &str = "nested";
+const NESTED_FILE: &str = "tracked.txt";
 
 fn configured() -> common::Fixture {
     let fixture = common::repository();
@@ -359,23 +365,20 @@ fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
 #[cfg(unix)]
 #[test]
 fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
-    use std::os::unix::fs::PermissionsExt;
-
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
     for operation in ["apply", "pop"] {
         let fixture = configured();
         dirty(&fixture, DIRTY_CONTENT);
         save(&fixture, "wip");
-        let unrelated = fixture.path.join("unrelated.txt");
+        let unrelated = fixture.path.join(UNRELATED_FILE);
         std::fs::write(&unrelated, "private\n").unwrap();
-        std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o000)).unwrap();
-        assert!(std::fs::File::open(&unrelated).is_err());
+        let unreadable = unrelated.join(UNRELATED_LEAF);
+        assert!(
+            std::fs::File::open(&unreadable).is_err(),
+            "a path through a non-directory component must be unreadable regardless of privilege"
+        );
 
         let (exit, reply) = json_in(&fixture.path, ["stash", operation, "0"]);
 
-        std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(exit, 0, "{reply}");
         let result_operation = if operation == "apply" { "applyStash" } else { "popStash" };
         assert_success(&reply, &format!("stash.{operation}"), result_operation);
@@ -383,30 +386,70 @@ fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
         assert_eq!(changed.len(), 1);
         assert_eq!(changed[0]["path"], TRACKED);
         assert_eq!(std::fs::read(&unrelated).unwrap(), b"private\n");
+        assert!(std::fs::File::open(&unreadable).is_err());
     }
 }
 
 #[cfg(unix)]
 #[test]
 fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
-    use std::os::unix::fs::PermissionsExt;
-
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
     let fixture = configured();
-    dirty(&fixture, DIRTY_CONTENT);
+    let nested = fixture.path.join(NESTED_DIR);
+    std::fs::create_dir_all(&nested).unwrap();
+    let nested_file = nested.join(NESTED_FILE);
+    std::fs::write(&nested_file, CLEAN_CONTENT).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(&format!("{NESTED_DIR}/{NESTED_FILE}"))).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add nested file", &tree, &[&parent])
+        .unwrap();
+    drop(parent);
+    drop(tree);
+    drop(index);
+
+    std::fs::write(&nested_file, DIRTY_CONTENT).unwrap();
     save(&fixture, "wip");
-    let tracked = fixture.path.join(TRACKED);
-    std::fs::set_permissions(&tracked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(std::fs::File::open(&tracked).is_err());
+
+    std::fs::remove_dir_all(&nested).unwrap();
+    std::fs::write(&nested, "blocked\n").unwrap();
+    assert!(
+        std::fs::File::open(&nested_file).is_err(),
+        "a path through a non-directory component must be unreadable regardless of privilege"
+    );
 
     let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
 
-    std::fs::set_permissions(&tracked, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_ne!(exit, 0);
     assert_failure(&reply, "git", "internal");
-    assert_eq!(std::fs::read(&tracked).unwrap(), CLEAN_CONTENT.as_bytes());
+    assert_eq!(std::fs::read(&nested).unwrap(), b"blocked\n");
+    assert_eq!(stash_count(&fixture), 1);
+}
+
+#[test]
+fn stash_apply_rejects_an_untracked_collision_before_mutation() {
+    let fixture = configured();
+    let untracked = fixture.path.join(UNTRACKED_FILE);
+    std::fs::write(&untracked, UNTRACKED_BODY).unwrap();
+
+    let (save_exit, save_reply) =
+        json_in(&fixture.path, ["stash", "save", "-m", "wip", "--include-untracked"]);
+    assert_eq!(save_exit, 0, "{save_reply}");
+    assert_success(&save_reply, "stash.save", "saveStash");
+    assert!(!untracked.exists(), "the untracked file must be stashed away");
+
+    std::fs::write(&untracked, "collision\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
+
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "stash_mutation_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains(UNTRACKED_FILE), "{reply}");
+    assert_eq!(std::fs::read(&untracked).unwrap(), b"collision\n");
     assert_eq!(stash_count(&fixture), 1);
 }
 

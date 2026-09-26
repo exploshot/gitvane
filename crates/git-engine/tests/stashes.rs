@@ -19,6 +19,8 @@ const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
 const CONFLICT_MARKER: &str = "<<<<<<<";
+const BLOCKED_COMPONENT: &str = "blocked-component";
+const BLOCKED_LEAF: &str = "leaf.txt";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -162,30 +164,24 @@ fn status_snapshot_hashes_selected_clean_stash_path() {
 #[cfg(unix)]
 #[test]
 fn status_snapshot_only_requires_read_access_to_selected_paths() {
-    use std::os::unix::fs::PermissionsExt;
-
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
     let fixture = Fixture::new();
     fixture.overwrite_readme(WORKTREE_BODY);
-    fixture.add_untracked_file();
-    let unreadable = fixture.directory.path().join(UNTRACKED_FILE);
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(std::fs::File::open(&unreadable).is_err());
+    write_file(fixture.directory.path(), BLOCKED_COMPONENT, UNTRACKED_BODY);
+    let unreadable_relative = format!("{BLOCKED_COMPONENT}/{BLOCKED_LEAF}");
+    let unreadable = fixture.directory.path().join(&unreadable_relative);
+    assert!(
+        std::fs::File::open(&unreadable).is_err(),
+        "a path through a non-directory component must be unreadable regardless of privilege"
+    );
 
     let snapshot =
         git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
             .unwrap();
     assert_eq!(snapshot.identities.len(), 1);
     assert_eq!(snapshot.identities[0].path, README_FILE);
-    assert!(git_engine::get_status_snapshot(
-        &fixture.path_argument(),
-        &[UNTRACKED_FILE.to_owned()]
-    )
-    .is_err());
-
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        git_engine::get_status_snapshot(&fixture.path_argument(), &[unreadable_relative]).is_err()
+    );
 }
 
 #[test]
@@ -356,6 +352,80 @@ fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
 
     let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
     assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+}
+
+#[test]
+fn apply_stash_untracked_collision_reports_conflict_before_mutating() {
+    let fixture = Fixture::new();
+    let head_before = fixture.head_oid();
+    fixture.add_untracked_file();
+
+    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+    assert!(
+        !fixture.untracked_file_exists(),
+        "stashing an untracked file must remove it from the worktree"
+    );
+
+    write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
+
+    let apply_request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &apply_request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(paths, vec![UNTRACKED_FILE.to_owned()]);
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(fixture.directory.path().join(UNTRACKED_FILE)).unwrap(),
+        WORKTREE_BODY,
+        "the colliding untracked file must be untouched when the checkout aborts pre-write"
+    );
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+}
+
+#[test]
+fn pop_stash_untracked_collision_reports_conflict_before_mutating() {
+    let fixture = Fixture::new();
+    let head_before = fixture.head_oid();
+    fixture.add_untracked_file();
+
+    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+
+    write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
+
+    let pop_request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::pop_stash(&fixture.path_argument(), &pop_request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert_eq!(paths, vec![UNTRACKED_FILE.to_owned()]);
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(fixture.directory.path().join(UNTRACKED_FILE)).unwrap(),
+        WORKTREE_BODY,
+        "the colliding untracked file must be untouched when the checkout aborts pre-write"
+    );
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted pop must retain the stash entry");
 }
 
 #[test]

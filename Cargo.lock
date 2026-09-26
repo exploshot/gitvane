@@ -1937,7 +1937,6 @@ dependencies = [
  "git-engine",
  "git2",
  "gitvane-core",
- "libc",
  "providers",
  "providers-remote",
  "serde",

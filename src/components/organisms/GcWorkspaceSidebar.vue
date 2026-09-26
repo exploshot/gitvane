@@ -107,7 +107,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, repositoryName, localBranches, remoteBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, repositoryName, localBranches, remoteBranches, branchLoadError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const comparisonPath = ref<string | null>(null)
 const comparisonTarget = ref('')
 const comparisonFiles = ref<DiffFile[]>([])
@@ -428,28 +428,35 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             @create-worktree="emit('createWorktree', $event)"
           />
         </div>
-        <p v-else class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+        <p v-else-if="branchLoadError === null" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ status?.detached ? REPOSITORY_COPY.detachedHead : REPOSITORY_COPY.noBranches }}
         </p>
       </GcWorkspaceSection>
-      <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(branches.length)">
-        <GcVirtualRefList
-          :branches="branches"
-          :trees-for-branch="treesForBranch"
-          @select="emit('selectRef', $event)"
-          @inspect-worktree="emit('inspectWorktree', $event)"
-          @create-branch="emit('createBranch', $event)"
-          @checkout-branch="emit('checkoutBranch', $event)"
-          @create-worktree="emit('createWorktree', $event)"
-        />
-        <p v-if="branches.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
-          {{ query.trim() ? EXPLORER_COPY.noMatches : localBranches.length === 0 ? REPOSITORY_COPY.noBranches : '' }}
-        </p>
+      <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="branchLoadError === null ? REPOSITORY_COPY.countMeta(branches.length) : undefined">
+        <div v-if="branchLoadError" role="alert" data-ui="explorer-branches-error" class="break-words px-gc-12 py-gc-4 text-gc-11 text-red">
+          <p>{{ REPOSITORY_COPY.branchErrorHeading }}</p>
+          <p>{{ branchLoadError.message }}</p>
+          <button v-if="repoPath !== null" class="mt-gc-4 underline" data-ui="explorer-branches-retry" @click="store.loadRepository(repoPath)">{{ REPOSITORY_COPY.retry }}</button>
+        </div>
+        <template v-else>
+          <GcVirtualRefList
+            :branches="branches"
+            :trees-for-branch="treesForBranch"
+            @select="emit('selectRef', $event)"
+            @inspect-worktree="emit('inspectWorktree', $event)"
+            @create-branch="emit('createBranch', $event)"
+            @checkout-branch="emit('checkoutBranch', $event)"
+            @create-worktree="emit('createWorktree', $event)"
+          />
+          <p v-if="branches.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+            {{ query.trim() ? EXPLORER_COPY.noMatches : localBranches.length === 0 ? REPOSITORY_COPY.noBranches : '' }}
+          </p>
+        </template>
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
-        <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+        <GcVirtualRemoteList v-if="branchLoadError === null" :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <p v-if="branchLoadError === null && remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>
       </GcWorkspaceSection>

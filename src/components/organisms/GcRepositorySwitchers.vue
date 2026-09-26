@@ -130,11 +130,11 @@ onBeforeUnmount(removeListeners)
         <strong>{{ repository.repositoryName ?? copy.noRepository }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.currentBranch?.name ?? copy.detached}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? repository.currentBranch?.name ?? copy.detached}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
-        <GcIcon name="branch" size="branch" /><span>{{ repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
+        <GcIcon name="branch" size="branch" /><span>{{ repository.branchLoadError ? copy.branchesUnavailable : repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
     <span v-if="repository.branchCheckoutPending" role="status">{{ copy.switching }}</span>

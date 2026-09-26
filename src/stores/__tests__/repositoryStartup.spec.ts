@@ -135,7 +135,27 @@ it('renders initial history before slow branch enrichment finishes and retains i
   await load
   expect(store.error).toEqual(error)
   expect(store.loadState).toBe('error')
+  expect(store.branchLoadError).toEqual(error)
+  expect(store.graphLoadError).toBeNull()
   wrapper.unmount()
+})
+
+it('keeps a failed graph distinct from a successful branch list and clears it on retry', async () => {
+  setActivePinia(createPinia())
+  const failure = { code: 'git', message: 'Graph scan failed' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: failure })
+    .mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit]) })
+  const store = useRepositoryStore()
+  await store.loadRepository('/failed-graph')
+  expect(store.graphLoadError).toEqual(failure)
+  expect(store.branchLoadError).toBeNull()
+  expect(store.branches).toHaveLength(1)
+  await store.loadRepository('/failed-graph')
+  expect(store.graphLoadError).toBeNull()
+  expect(store.loadState).toBe('ready')
 })
 
 it('does not publish delayed graph, branches or status into a replacement repository', async () => {
@@ -213,6 +233,8 @@ it('waits for startup branches before fetching the pinned graph and retains bran
   await load
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
   expect(store.error).toEqual(error)
+  expect(store.branchLoadError).toEqual(error)
+  expect(store.graphLoadError).toBeNull()
   expect(store.loadState).toBe('error')
   wrapper.unmount()
 })

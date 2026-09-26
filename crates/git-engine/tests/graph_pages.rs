@@ -34,6 +34,9 @@ const HIDDEN_REF_COMPONENT_BYTES: usize = 210;
 const INCREMENTAL_GRAPH_POPULATION: usize = 1_025;
 const INCREMENTAL_GRAPH_PAGE_LIMIT: u32 = 32;
 const MAX_FIRST_GRAPH_CHECKPOINTS: usize = 96;
+const FULL_WIDE_PAGE: u32 = 512;
+const FULL_WIDE_FRONTIER: usize = 1_024;
+const SINGLE_REACHABILITY_WALK: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -1635,7 +1638,7 @@ fn multi_lane_topo_cursor_resumes_after_the_emitted_tip_is_removed() {
 
 #[test]
 fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
-    const TIP_COUNT: usize = 1025;
+    const TIP_COUNT: usize = 1026;
     const EXPECTED_FRONTIER: usize = TIP_COUNT - 1;
     let fixture = Fixture::new();
     let positive = (0..TIP_COUNT)
@@ -1653,6 +1656,7 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     assert_eq!(page_shas(&first), expected[..1]);
     let cursor = first.next_cursor.unwrap();
     assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
     remove_loose_commit(&fixture, Oid::from_str(&expected[0]).unwrap());
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
@@ -1697,7 +1701,44 @@ fn streamed_topo_cursor_with_near_cap_negative_refs_matches_stock_git() {
 }
 
 #[test]
-fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
+fn full_dated_page_with_a_wide_frontier_uses_one_bounded_reachability_walk() {
+    let source = include_str!("../src/graph_pages.rs");
+    let reachability = source.split("fn frontier_reachable<").nth(1).unwrap();
+    let reachability = reachability.split("fn advance_dated<").next().unwrap();
+    assert_eq!(reachability.matches(".revwalk()").count(), SINGLE_REACHABILITY_WALK);
+    assert!(reachability.contains("checkpoint()?"));
+    assert!(reachability.contains("index >= MAX_NODES"));
+    let resume = source.split("fn resume<F>(self, repo: &Repository").nth(1).unwrap();
+    let resume = resume.split("fn frontier_reachable<").next().unwrap();
+    assert!(!resume.contains("graph_descendant_of"));
+
+    let fixture = Fixture::new();
+    let tip_count = FULL_WIDE_PAGE as usize + FULL_WIDE_FRONTIER;
+    let positive = (0..tip_count)
+        .map(|index| fixture.commit(index as i64, &[], "independent").to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(positive.len(), tip_count);
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), false);
+    assert_eq!(expected.len(), tip_count);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        None,
+        FULL_WIDE_PAGE,
+    );
+    assert_eq!(first.nodes.len(), FULL_WIDE_PAGE as usize);
+    assert_eq!(page_shas(&first), expected[..FULL_WIDE_PAGE as usize]);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor).len(), FULL_WIDE_FRONTIER);
+    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+}
+
+#[test]
+fn topo_frontier_over_the_old_budget_resumes_to_completion() {
     const TIP_COUNT: usize = 1_026;
     let fixture = Fixture::new();
     let positive = (0..TIP_COUNT)
@@ -1715,7 +1756,7 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
     let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert!(cursor_state(cursor)["walk"].get("topo").is_some());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -2429,7 +2470,53 @@ fn future_dated_parent_beyond_the_retained_window_pages_to_completion() {
 }
 
 #[test]
-fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
+fn skewed_frontier_keeps_an_older_emitted_ancestor() {
+    const COMMITS: usize = 4;
+    const FIRST_PAGE: u32 = 3;
+    const FOLLOWING_PAGE: u32 = 1;
+    let fixture = Fixture::new();
+    let ancestor = fixture.commit(1, &[], "ancestor");
+    let frontier = fixture.commit(5, &[ancestor], "frontier");
+    let newer_parent = fixture.commit(10, &[], "newer parent");
+    let merge = fixture.commit(0, &[newer_parent, frontier], "merge");
+    fixture.tip("refs/heads/main", merge);
+    fixture.tip("refs/heads/ancestor", ancestor);
+    let case = LogCase::tips(&[ancestor, merge], &[], None, COMMITS);
+    let expected: Vec<String> =
+        git_log_output(&fixture, &["--format=%H"], &case).lines().map(str::to_owned).collect();
+    assert_eq!(
+        expected,
+        vec![
+            ancestor.to_string(),
+            merge.to_string(),
+            newer_parent.to_string(),
+            frontier.to_string(),
+        ]
+    );
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
+    assert_eq!(page_shas(&first), expected[..FIRST_PAGE as usize]);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(cursor_state(cursor)["walk"]["dated"]["seen"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry[0] == ancestor.to_string()));
+    let mut actual = page_shas(&first);
+    actual.extend(collect_filtered_from_cursor(
+        &store,
+        &fixture,
+        &case,
+        false,
+        first.next_cursor,
+        FOLLOWING_PAGE,
+    ));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     const CHAIN_LENGTH: usize = 2_052;
     const FIRST_PAGE: u32 = 2_048;
     const FOLLOWING_PAGE: u32 = 1;
@@ -2450,7 +2537,8 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
     assert!(first.next_cursor.is_some());
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(cursor_state(cursor)["walk"]["dated"]["seen"].as_array().unwrap().is_empty());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,

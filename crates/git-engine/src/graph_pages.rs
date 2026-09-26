@@ -48,7 +48,7 @@ const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
 const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v10";
-const MAX_FRONTIER_COMMITS: usize = 1_024;
+const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
@@ -1296,7 +1296,7 @@ struct DatedScan<'a> {
     known: HashSet<Oid>,
     last: Oid,
     has_more: bool,
-    popped: Vec<(Oid, i64)>,
+    popped: Vec<(Oid, i64, Vec<Oid>)>,
     boundary: Option<Vec<String>>,
 }
 
@@ -1334,12 +1334,12 @@ impl<'a> DatedScan<'a> {
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
         }
-        self.popped.push((oid, time));
-        for parent in parents {
-            if self.known.insert(parent) {
-                self.queue.push(parent);
+        for parent in &parents {
+            if self.known.insert(*parent) {
+                self.queue.push(*parent);
             }
         }
+        self.popped.push((oid, time, parents));
         if oid != self.last {
             return Ok(Scan::Continue);
         }
@@ -1347,13 +1347,52 @@ impl<'a> DatedScan<'a> {
         Ok(Scan::Stop)
     }
 
-    fn resume(self) -> Result<Option<ResumeWalk>, Error> {
+    fn resume<F>(self, repo: &Repository, checkpoint: &mut F) -> Result<Option<ResumeWalk>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         let queue = self.boundary.ok_or_else(|| unresumable(self.snapshot_id, WALK_INCOMPLETE))?;
         if !self.has_more {
             return Ok(None);
         }
-        let seen = self.seen.into_iter().chain(self.popped).collect::<Vec<_>>();
-        if queue.len() > MAX_FRONTIER_COMMITS || seen.len() > MAX_DATED_SEEN_COMMITS {
+        if queue.len() > MAX_FRONTIER_COMMITS {
+            return Ok(Some(ResumeWalk::Replay));
+        }
+        let frontier = queue
+            .iter()
+            .map(|oid| crate::validation::validated_oid(oid))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut children: HashMap<Oid, Vec<Oid>> = HashMap::new();
+        for (oid, _, parents) in &self.popped {
+            for parent in parents {
+                children.entry(*parent).or_default().push(*oid);
+            }
+        }
+        let mut descendants = HashSet::new();
+        let mut pending = frontier.clone();
+        while let Some(parent) = pending.pop() {
+            if let Some(children) = children.get(&parent) {
+                for child in children {
+                    if descendants.insert(*child) {
+                        pending.push(*child);
+                    }
+                }
+            }
+        }
+        let candidates = self
+            .seen
+            .into_iter()
+            .chain(self.popped.into_iter().map(|(oid, time, _)| (oid, time)))
+            .filter(|(oid, _)| !descendants.contains(oid))
+            .collect::<Vec<_>>();
+        let wanted = candidates.iter().map(|(oid, _)| *oid).collect::<HashSet<_>>();
+        let reachable = match frontier_reachable(repo, &frontier, wanted, checkpoint)? {
+            Some(reachable) => reachable,
+            None => return Ok(Some(ResumeWalk::Replay)),
+        };
+        let seen =
+            candidates.into_iter().filter(|(oid, _)| reachable.contains(oid)).collect::<Vec<_>>();
+        if seen.len() > MAX_DATED_SEEN_COMMITS {
             return Ok(Some(ResumeWalk::Replay));
         }
         Ok(Some(ResumeWalk::Dated(DatedWalk {
@@ -1361,6 +1400,41 @@ impl<'a> DatedScan<'a> {
             seen: seen.into_iter().map(|(oid, time)| (oid.to_string(), time)).collect(),
         })))
     }
+}
+
+fn frontier_reachable<F>(
+    repo: &Repository,
+    frontier: &[Oid],
+    mut wanted: HashSet<Oid>,
+    checkpoint: &mut F,
+) -> Result<Option<HashSet<Oid>>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    let mut reachable = HashSet::new();
+    if wanted.is_empty() {
+        return Ok(Some(reachable));
+    }
+    let mut revwalk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for tip in frontier {
+        revwalk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    for (index, oid) in revwalk.enumerate() {
+        if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+            checkpoint()?;
+        }
+        if index >= MAX_NODES {
+            return Ok(None);
+        }
+        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if wanted.remove(&oid) {
+            reachable.insert(oid);
+            if wanted.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(Some(reachable))
 }
 
 fn advance_dated<F>(
@@ -1382,23 +1456,24 @@ where
         &since_filter(walk.filter),
     )?;
     scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
-    scan.resume()
+    scan.resume(walk.repo, checkpoint)
 }
 
 fn advance_dated_records(
-    snapshot_id: &str,
+    walk: &LogWalk<'_>,
     state: &DatedWalk,
     records: &[(Oid, i64, Vec<Oid>)],
     last: Oid,
     has_more: bool,
+    checkpoint: &mut impl FnMut() -> Result<(), Error>,
 ) -> Result<Option<ResumeWalk>, Error> {
-    let mut scan = DatedScan::new(snapshot_id, state, last, has_more)?;
+    let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
     for (oid, time, parents) in records {
         if let Scan::Stop = scan.visit(*oid, *time, parents.clone())? {
             break;
         }
     }
-    scan.resume()
+    scan.resume(walk.repo, checkpoint)
 }
 
 fn phase_records<F>(
@@ -2290,11 +2365,12 @@ impl GraphPageStore {
             (Some((_, last)), PagePlan::Dated(dated)) if has_more || resumed => {
                 if walk.filter == &LogFilter::default() {
                     advance_dated_records(
-                        walk.snapshot_id,
+                        walk,
                         dated,
                         &dated_records[..end],
                         last,
                         has_more,
+                        checkpoint,
                     )?
                 } else {
                     advance_dated(walk, dated, last, has_more, checkpoint)?

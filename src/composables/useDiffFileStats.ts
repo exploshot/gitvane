@@ -1,4 +1,4 @@
-import { getCurrentScope, onScopeDispose, shallowRef } from 'vue'
+import { getCurrentScope, onScopeDispose, shallowRef, triggerRef } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { sameDiffTarget } from '@/composables/useDiffTarget'
@@ -62,7 +62,8 @@ export function useDiffFileStats() {
     }
   }
   function merge(records: PathDiffFileStats[]): void {
-    stats.value = Object.fromEntries([...Object.entries(stats.value), ...records.map(record => [record.path, record] as const)])
+    for (const record of records) stats.value[record.path] = record
+    if (records.length > 0) triggerRef(stats)
     const completed = new Set(records.map(record => record.path))
     updating.value = new Set([...updating.value].filter(path => !completed.has(path)))
   }

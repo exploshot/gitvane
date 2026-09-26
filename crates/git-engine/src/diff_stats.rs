@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use git2::{
     AttrCheckFlags, AttrValue, Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Odb, Patch,
@@ -13,14 +13,15 @@ use rustix::io::Errno;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
-use crate::diff::{
-    live_diff, live_diff_with_untracked, selected_delta_index, tree_diff, workdir_diff,
-};
+use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
 use crate::repository::{git_err, open_repository};
 use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
 use crate::validation::validated_path;
 
 pub const MAX_STATS_PATHS: usize = 32;
+const MISSING_SELECTED_FILE: &str = "The selected changed file is no longer available";
+const AMBIGUOUS_SELECTED_FILE: &str =
+    "The selected changed file is no longer available. Refresh the file list.";
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
@@ -88,6 +89,27 @@ struct DeltaStatsOptions<'a> {
     workdir_new: bool,
     core_symlinks: bool,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
+}
+
+#[derive(Clone, Copy)]
+enum SelectedDelta {
+    Missing,
+    One(usize),
+    Ambiguous,
+}
+
+fn select_delta(selection: &mut SelectedDelta, index: usize) {
+    *selection = match selection {
+        SelectedDelta::Missing => SelectedDelta::One(index),
+        SelectedDelta::One(_) | SelectedDelta::Ambiguous => SelectedDelta::Ambiguous,
+    };
+}
+
+fn unavailable_stats(paths: &[String], reason: String) -> Vec<DiffFileStats> {
+    paths
+        .iter()
+        .map(|path| DiffFileStats::Unavailable { path: path.clone(), reason: reason.clone() })
+        .collect()
 }
 
 fn workdir_entry_parent(
@@ -303,11 +325,59 @@ pub fn get_diff_file_stats_with_checkpoint(
         }
         return Ok(stats);
     }
+    let diff = match target {
+        DiffTarget::WorkdirToIndex => live_diff(&repo, false, false),
+        DiffTarget::IndexToHead => live_diff(&repo, true, false),
+        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(&repo, Some(old_sha), new_sha),
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha),
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha),
+    };
+    let diff = match diff {
+        Ok(diff) => diff,
+        Err(error) => return Ok(unavailable_stats(paths, error.to_string())),
+    };
+    let odb = match repo.odb() {
+        Ok(odb) => odb,
+        Err(error) => {
+            return Ok(unavailable_stats(paths, git_err(OP_DIFF_OBJECT_SIZE, error).to_string()));
+        }
+    };
+    let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
+    let mut selected: HashMap<PathBuf, SelectedDelta> =
+        paths.iter().map(|path| (PathBuf::from(path.as_str()), SelectedDelta::Missing)).collect();
+    for (index, delta) in diff.deltas().enumerate() {
+        if (index + 1) % MAX_STATS_PATHS == 0 {
+            checkpoint()?;
+        }
+        let old_path = delta.old_file().path();
+        let new_path = delta.new_file().path();
+        if let Some(path) = old_path {
+            if let Some(selection) = selected.get_mut(path) {
+                select_delta(selection, index);
+            }
+        }
+        if let Some(path) = new_path.filter(|path| Some(*path) != old_path) {
+            if let Some(selection) = selected.get_mut(path) {
+                select_delta(selection, index);
+            }
+        }
+    }
     paths
         .iter()
         .map(|path| {
             checkpoint()?;
-            let stats = match file_stats(&repo, target, path, core_symlinks, checkpoint) {
+            let result = match selected.get(Path::new(path.as_str())) {
+                Some(SelectedDelta::One(index)) => {
+                    stat_for_delta(&repo, &odb, &diff, *index, path.clone(), &options)
+                }
+                Some(SelectedDelta::Ambiguous) => {
+                    Err(Error::Diff { detail: AMBIGUOUS_SELECTED_FILE.to_string() })
+                }
+                Some(SelectedDelta::Missing) | None => {
+                    Err(Error::Diff { detail: MISSING_SELECTED_FILE.to_string() })
+                }
+            };
+            let stats = match result {
                 Ok(stats) => stats,
                 Err(error) => {
                     DiffFileStats::Unavailable { path: path.clone(), reason: error.to_string() }
@@ -364,30 +434,6 @@ fn truncated_stats(shown: usize, total: usize) -> Result<DiffFileStats, Error> {
         total: u32::try_from(total)
             .map_err(|_| Error::Diff { detail: STATS_COUNT_OVERFLOW.to_string() })?,
     })
-}
-
-fn file_stats(
-    repo: &Repository,
-    target: &DiffTarget,
-    path: &str,
-    core_symlinks: bool,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<DiffFileStats, Error> {
-    let diff = match target {
-        DiffTarget::WorkdirToIndex => live_diff(repo, false, false)?,
-        DiffTarget::IndexToHead => live_diff(repo, true, false)?,
-        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
-        DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
-    };
-    let index = selected_delta_index(&diff, Some(path))?.ok_or_else(|| Error::Diff {
-        detail: "The selected changed file is no longer available".to_string(),
-    })?;
-    let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
-    let workdir_new =
-        matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
-    let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
-    stat_for_delta(repo, &odb, &diff, index, path.to_string(), &options)
 }
 
 fn stat_for_delta(

@@ -88,6 +88,22 @@ describe('progressive diff counts', () => {
     expect(observed).toEqual([0, DIFF_FILE_STATS.batchSize, DIFF_FILE_STATS.batchSize + 1])
   })
 
+  it('keeps stats for a file named __proto__ through refresh', async () => {
+    const counts = scan()
+    const file: DiffFileSummary = { oldPath: null, newPath: '__proto__', status: 'added' }
+    counts.start('/repo', { kind: 'workdirToIndex' }, [file])
+    await vi.advanceTimersByTimeAsync(0)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Object.keys(counts.stats.value)).toEqual(['__proto__'])
+    expect(Object.hasOwn(counts.stats.value, '__proto__')).toBe(true)
+    const previous = counts.stats.value['__proto__']
+    counts.invalidate()
+    counts.start('/repo', { kind: 'workdirToIndex' }, [file], () => true, true)
+    expect(Object.keys(counts.stats.value)).toEqual(['__proto__'])
+    expect(counts.stats.value['__proto__']).toBe(previous)
+  })
+
   it('limits all scans together and rejects old generations before scheduling replacement work', async () => {
     const first = scan()
     const second = scan()

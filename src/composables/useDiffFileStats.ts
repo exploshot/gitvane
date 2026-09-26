@@ -62,7 +62,14 @@ export function useDiffFileStats() {
     }
   }
   function merge(records: PathDiffFileStats[]): void {
-    for (const record of records) stats.value[record.path] = record
+    for (const record of records) {
+      Object.defineProperty(stats.value, record.path, {
+        value: record,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    }
     if (records.length > 0) triggerRef(stats)
     const completed = new Set(records.map(record => record.path))
     updating.value = new Set([...updating.value].filter(path => !completed.has(path)))

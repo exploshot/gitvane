@@ -63,14 +63,14 @@ fn write_commit(
         Some(head) => head.tree_id() == tree_oid,
         None => tree.is_empty(),
     };
-    if unchanged {
+    if unchanged && !amend {
         return Err(commit_error(EMPTY_INDEX));
     }
     let oid = match (amend, head) {
         (true, Some(head)) => head
             .amend(
                 Some(HEAD_REF),
-                Some(&signature),
+                None,
                 Some(&signature),
                 None,
                 Some(&request.message),

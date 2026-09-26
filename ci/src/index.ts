@@ -75,7 +75,9 @@ const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} --`
 const RUST_TEST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
 const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']
-const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST]
+const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
+const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']
+const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
@@ -90,7 +92,7 @@ const HOOK_TESTS = '.claude/hooks/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'docs/remote-host-transport.md', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/tests/sql_permissions.rs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'docs/remote-host-transport.md', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -542,7 +544,8 @@ export class Ci {
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS]))
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       .stdout()
   }
@@ -814,6 +817,7 @@ export class Ci {
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
+        .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
         .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       mcpRust = rust

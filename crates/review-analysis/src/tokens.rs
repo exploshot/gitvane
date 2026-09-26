@@ -344,15 +344,16 @@ pub(crate) fn tokenize_hunk(path: &str, hunk: &DiffHunk) -> HunkTokens {
         let content = line.content.as_str();
         match line.origin {
             DiffLineOrigin::Addition => tokens.additions = tokens.additions.saturating_add(1),
-            DiffLineOrigin::Deletion => tokens.deletions = tokens.deletions.saturating_add(1),
+            DiffLineOrigin::Deletion => {
+                tokens.deletions = tokens.deletions.saturating_add(1);
+                continue;
+            }
             DiffLineOrigin::Context => continue,
         }
-        if line.origin == DiffLineOrigin::Addition {
-            if let Some(specifier) = import_specifier(family, content) {
-                tokens.import_specifiers.insert(specifier);
-            }
-            tokens.public_surface = tokens.public_surface || public_surface_line(content);
+        if let Some(specifier) = import_specifier(family, content) {
+            tokens.import_specifiers.insert(specifier);
         }
+        tokens.public_surface = tokens.public_surface || public_surface_line(content);
         let line_tokens = identifiers(content);
         let defined =
             keyword_definition(family, &line_tokens).or_else(|| arrow_definition(family, content));

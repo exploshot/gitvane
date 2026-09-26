@@ -261,7 +261,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.get('[role="alert"]').text()).toBe('Locked')
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
 
-    store.$patch({ status: null, stagingError: { code: 'status', message: 'Status scan failed' } })
+    store.$patch({ status: null, stagingError: { code: 'git', message: 'Status scan failed' } })
     await nextTick()
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
     expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)

@@ -104,7 +104,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
-            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
             verify,
         )
         self.assertIn('mcpRust = rust', verify)

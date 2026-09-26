@@ -17,7 +17,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function largeHunk(): DiffHunk {
-  return { ...mixedHunk, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
+  return { ...mixedHunk, oldStart: 1, oldLines: 20_000, newStart: 1, newLines: 20_000, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
 }
 
 function withoutVueScope(element: Element): string {
@@ -237,6 +237,7 @@ describe('GcVirtualDiff', () => {
       return Reflect.get(target, property, receiver)
     } })
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [{ ...hunk, lines }] } })
+    reads = 0
     await wrapper.setProps({ selectedAnchor: {
       filePath: 'after.ts', side: 'new', lineStart: 30, lineEnd: 30,
       baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
@@ -244,6 +245,7 @@ describe('GcVirtualDiff', () => {
     } })
     await nextTick()
     expect(wrapper.get('.diff-viewport').element.scrollTop).toBe((30 - 1 + DIFF_VIEWPORT.headerRows) * DIFF_VIEWPORT.rowHeight)
+    expect(reads).toBeGreaterThan(0)
     expect(reads).toBeLessThan(lines.length / 2)
   })
 

@@ -34,7 +34,7 @@ class CargoCacheKeyTests(unittest.TestCase):
             self.assertNotRegex(mount, r'runId|Date\.now|Math\.random|sourceDigest|LANE_CACHE_BUST')
         self.assertIn('.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs))', source)
-        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME), runId)', source)
+        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME)), runId)', source)
         self.assertIn('CARGO_GENERATED_TYPES_VOLUME)', source)
         self.assertIn('DAEMON_LINT_CACHE = \'rust-1.98-clippy\'', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`', source)

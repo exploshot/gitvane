@@ -219,13 +219,16 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(workspace.explorerScrollFor(parent)).toBe(671)
   })
 
-  it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', () => {
+  it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', async () => {
     const { wrapper } = mountSidebar()
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRepositoryOpen)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noBranches)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noWorktrees)
-    expect(wrapper.get(ui('explorer-stashes.empty')).text()).toBe(STASH_COPY.empty)
+    expect(wrapper.get(ui('explorer-stashes.toggle')).attributes('aria-expanded')).toBe('false')
+    await wrapper.get(ui('explorer-stashes.toggle')).trigger('click')
+    expect(wrapper.find(ui('explorer-stashes.empty')).exists()).toBe(false)
+    expect(wrapper.find(ui('explorer-stashes.list')).exists()).toBe(true)
     expect(wrapper.get(ui('explorer-changes')).attributes('disabled')).toBeDefined()
     expect(wrapper.findAll(ui('explorer-ref'))).toHaveLength(0)
     expect(commands.listWorktrees).not.toHaveBeenCalled()
@@ -396,7 +399,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
     expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
-    expect(wrapper.get(ui('explorer-ref')).exists()).toBe(true)
+    expect(wrapper.find(ui('explorer-ref')).exists()).toBe(true)
     await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
     expect(retry).toHaveBeenCalledOnce()
   })

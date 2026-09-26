@@ -124,7 +124,7 @@ describe('GcRepositoryView', () => {
   it('clears a refused history index toast when a successful grant remounts the graph', async () => {
     const path = '/ungranted'
     const key = `history-index:${path}`
-    const refusal = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    const refusal = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
     commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
       .mockReturnValue(new Promise(() => {}))
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })

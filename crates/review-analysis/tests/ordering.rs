@@ -485,6 +485,38 @@ fn rust_inline_module_comments_and_strings_do_not_close_the_scope() {
 }
 
 #[test]
+fn rust_inline_module_char_literal_does_not_close_the_scope() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod nested {\n    const CLOSE: char = '}';\n    use self::engine::new_nested;\n}\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_inline_module_does_not_import_external_file() {
+    let files = [
+        ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "mod nested { pub fn local() {} }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(import_sources(&analysis, "src/lib.rs").is_empty());
+}
+
+#[test]
 fn rust_inline_module_visibility_keeps_import_in_the_module() {
     for visibility in ["pub", "pub(crate)", "pub(super)", "pub(in crate::outer)"] {
         for same_line in [false, true] {

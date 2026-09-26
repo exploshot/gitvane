@@ -314,7 +314,14 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
                 RUST_IMPORT_PREFIXES.iter().find(|prefix| trimmed.starts_with(**prefix))?;
             let remainder = trimmed.get(prefix.len()..)?;
             let path = remainder.split([';', '{', ' ']).next()?.trim_end_matches(':');
-            (!path.is_empty()).then(|| (path.to_string(), *prefix == RUST_MODULE_PREFIX))
+            if path.is_empty() {
+                return None;
+            }
+            if *prefix == RUST_MODULE_PREFIX {
+                let declaration = remainder.get(path.len()..)?.trim_start();
+                return declaration.starts_with(';').then(|| (path.to_string(), true));
+            }
+            Some((path.to_string(), false))
         }
         LanguageFamily::Script => {
             if !trimmed.contains(SCRIPT_IMPORT_MARKER) && !trimmed.contains(SCRIPT_REQUIRE_MARKER) {
@@ -341,6 +348,74 @@ enum RustLexState {
     BlockComment(usize),
     String(bool),
     RawString(usize),
+}
+
+#[derive(Clone, Copy)]
+enum RustCodeToken<'a> {
+    Word(&'a str),
+    OpenBrace,
+    CloseBrace,
+    Other,
+}
+
+fn rust_code_tokens(code: &str) -> Vec<RustCodeToken<'_>> {
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    let bytes = code.as_bytes();
+    while index < bytes.len() {
+        if bytes[index].is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            tokens.push(RustCodeToken::Word(&code[start..index]));
+            continue;
+        }
+        tokens.push(match bytes[index] {
+            b'{' => RustCodeToken::OpenBrace,
+            b'}' => RustCodeToken::CloseBrace,
+            _ => RustCodeToken::Other,
+        });
+        index += 1;
+    }
+    tokens
+}
+
+fn rust_char_end(line: &str, index: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut next = index.checked_add(1)?;
+    match bytes.get(next)? {
+        b'\\' => {
+            next += 1;
+            match bytes.get(next)? {
+                b'u' if bytes.get(next + 1) == Some(&b'{') => {
+                    next += 2;
+                    while bytes
+                        .get(next)
+                        .is_some_and(|byte| byte.is_ascii_hexdigit() || *byte == b'_')
+                    {
+                        next += 1;
+                    }
+                    if bytes.get(next) != Some(&b'}') {
+                        return None;
+                    }
+                    next += 1;
+                }
+                b'x' => next += 3,
+                _ => next += 1,
+            }
+        }
+        b'\'' | b'\n' => return None,
+        _ => next += line.get(next..)?.chars().next()?.len_utf8(),
+    }
+    (bytes.get(next) == Some(&b'\'')).then_some(next + 1)
 }
 
 fn rust_raw_string_start(bytes: &[u8], index: usize) -> Option<(usize, usize)> {
@@ -412,6 +487,13 @@ fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
                 } else if bytes[index] == b'"' {
                     *state = RustLexState::String(false);
                     index += 1;
+                } else if bytes[index] == b'\'' {
+                    if let Some(end) = rust_char_end(line, index) {
+                        index = end;
+                    } else {
+                        code[index] = bytes[index];
+                        index += 1;
+                    }
                 } else {
                     code[index] = bytes[index];
                     index += 1;
@@ -464,26 +546,40 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
     let mut state = RustLexState::Code;
+    let mut awaiting_name = false;
+    let mut pending_module = None;
     for line in source.lines() {
         scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
         let code = rust_code_line(line, &mut state);
-        let mut declaration =
-            rust_inline_module_declaration(&code).map(|(name, _)| name.to_string());
-        for character in code.chars() {
-            match character {
-                '{' => {
+        for token in rust_code_tokens(&code) {
+            match token {
+                RustCodeToken::Word(name) if awaiting_name => {
+                    pending_module = Some(name.to_string());
+                    awaiting_name = false;
+                }
+                RustCodeToken::Word("mod") => {
+                    pending_module = None;
+                    awaiting_name = true;
+                }
+                RustCodeToken::OpenBrace => {
                     depth += 1;
-                    if let Some(name) = declaration.take() {
+                    if let Some(name) = pending_module.take() {
                         modules.push((depth, name));
                     }
+                    awaiting_name = false;
                 }
-                '}' => {
+                RustCodeToken::CloseBrace => {
                     if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
                         modules.pop();
                     }
                     depth = depth.saturating_sub(1);
+                    pending_module = None;
+                    awaiting_name = false;
                 }
-                _ => {}
+                _ => {
+                    pending_module = None;
+                    awaiting_name = false;
+                }
             }
         }
     }

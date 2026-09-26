@@ -690,6 +690,8 @@ pub struct BranchCreateRequest {
 #[serde(deny_unknown_fields)]
 pub struct BranchDeleteRequest {
     pub branch_name: String,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type)]

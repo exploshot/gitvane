@@ -154,6 +154,66 @@ fn branch_delete_of_an_unknown_branch_is_a_generic_git_error_not_a_typed_not_fou
     assert_failure(&reply, "git", "internal");
 }
 
+fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    let mut builder = fixture.repo.treebuilder(Some(&head_commit.tree().unwrap())).unwrap();
+    let blob = fixture.repo.blob(b"unmerged\n").unwrap();
+    builder.insert("unmerged.txt", blob, 0o100_644).unwrap();
+    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tip = fixture
+        .repo
+        .commit(None, &signature, &signature, "diverged", &tree, &[&head_commit])
+        .unwrap();
+    let tip_commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(name, &tip_commit, false).unwrap();
+}
+
+// NGG-597
+#[test]
+fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        create_unmerged_branch(fixture, "doomed");
+    }
+
+    let stock_plain = Command::new("git")
+        .args(["branch", "-d", "doomed"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_plain_exit, gv_plain_reply) = json_in(&gv.path, ["branch", "delete", "doomed"]);
+    assert_eq!(gv_plain_exit, stock_plain.status.code().unwrap());
+    assert_failure(&gv_plain_reply, "git", "internal");
+    assert!(git2::Repository::open(&stock.path)
+        .unwrap()
+        .find_branch("doomed", BranchType::Local)
+        .is_ok());
+    assert!(git2::Repository::open(&gv.path)
+        .unwrap()
+        .find_branch("doomed", BranchType::Local)
+        .is_ok());
+
+    let stock_forced = Command::new("git")
+        .args(["branch", "-D", "doomed"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_forced_exit, gv_forced_reply) =
+        json_in(&gv.path, ["branch", "delete", "doomed", "--force"]);
+    assert_eq!(gv_forced_exit, stock_forced.status.code().unwrap());
+    assert_success(&gv_forced_reply, "branch.delete", "deleteBranch");
+    assert!(git2::Repository::open(&stock.path)
+        .unwrap()
+        .find_branch("doomed", BranchType::Local)
+        .is_err());
+    assert!(git2::Repository::open(&gv.path)
+        .unwrap()
+        .find_branch("doomed", BranchType::Local)
+        .is_err());
+}
+
 #[test]
 fn branch_rename_updates_the_reference_name_and_keeps_the_target() {
     let fixture = common::repository();

@@ -105,9 +105,12 @@ async fn desktop_commands_stage_commit_amend_and_manage_a_branch() {
     .await
     .unwrap();
     assert_eq!(git(path, &["rev-parse", "refs/heads/topic"]), amended.commit_oid);
-    delete_branch(repo_path.clone(), BranchDeleteRequest { branch_name: "topic".into() })
-        .await
-        .unwrap();
+    delete_branch(
+        repo_path.clone(),
+        BranchDeleteRequest { branch_name: "topic".into(), force: false },
+    )
+    .await
+    .unwrap();
     assert_eq!(git(path, &["branch", "--list", "topic"]), "");
     git(path, &["remote", "add", "origin", "https://example.test/team/repo.git"]);
     let remotes = list_remotes(repo_path).await.unwrap();
@@ -129,7 +132,7 @@ async fn invalid_repository_and_unsafe_branch_input_return_typed_errors() {
     enroll(directory.path());
     let error = delete_branch(
         directory.path().to_str().unwrap().into(),
-        BranchDeleteRequest { branch_name: "../HEAD".into() },
+        BranchDeleteRequest { branch_name: "../HEAD".into(), force: false },
     )
     .await
     .unwrap_err();

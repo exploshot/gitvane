@@ -651,7 +651,7 @@ fn dispatch_mutation(
             git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)
         }
         MutationOperation::DeleteBranch { request } => {
-            git_engine::delete_branch(path, &request, false).map(MutationResult::DeleteBranch)
+            git_engine::delete_branch(path, &request).map(MutationResult::DeleteBranch)
         }
         MutationOperation::SetBranchUpstream { request } => {
             git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)

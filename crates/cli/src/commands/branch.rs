@@ -48,6 +48,8 @@ pub enum BranchCommand {
     Delete {
         #[arg(value_parser = crate::parse_text)]
         name: String,
+        #[arg(short = 'D', long)]
+        force: bool,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
@@ -79,7 +81,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
-        BranchCommand::Delete { name } => delete(target, name).await,
+        BranchCommand::Delete { name, force } => delete(target, name, force).await,
         BranchCommand::Rename { old_name, new_name } => rename(target, old_name, new_name).await,
         BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
     }
@@ -115,8 +117,8 @@ async fn create(
     Output::new(CREATE_COMMAND, &result, views::branch_created(&name, checkout))
 }
 
-async fn delete(target: &Target, name: String) -> Result<Output, Failure> {
-    let request = BranchDeleteRequest { branch_name: name.clone() };
+async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {
+    let request = BranchDeleteRequest { branch_name: name.clone(), force };
     let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
     let MutationResult::DeleteBranch(()) = &result else {
         return Err(result_mismatch(DELETE_COMMAND));

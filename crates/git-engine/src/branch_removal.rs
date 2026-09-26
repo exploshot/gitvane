@@ -152,17 +152,15 @@ pub fn remove_branch_and_worktree(
         None => None,
     };
 
-    let delete_request = BranchDeleteRequest { branch_name: branch_name.to_string() };
-    delete_branch(repo_path, &delete_request, true).map_err(
-        |err| match &removed_worktree_path {
-            Some(worktree_path) => Error::WorktreeRemovalPartiallySucceeded {
-                worktree_path: worktree_path.clone(),
-                branch_name: branch_name.to_string(),
-                detail: err.to_string(),
-            },
-            None => err,
+    let delete_request = BranchDeleteRequest { branch_name: branch_name.to_string(), force: true };
+    delete_branch(repo_path, &delete_request).map_err(|err| match &removed_worktree_path {
+        Some(worktree_path) => Error::WorktreeRemovalPartiallySucceeded {
+            worktree_path: worktree_path.clone(),
+            branch_name: branch_name.to_string(),
+            detail: err.to_string(),
         },
-    )?;
+        None => err,
+    })?;
 
     Ok(BranchRemovalOutcome {
         branch_name: branch_name.to_string(),

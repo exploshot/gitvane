@@ -82,12 +82,17 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
 const REMOTE_SHOW_OPERATION: &str = "remote_show";
+const REMOTE_MUTATION_OPERATION: &str = "remote_mutation";
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const REMOTE_COMMAND: &str = "remote";
 const SHOW_COMMAND: &str = "show";
+const ADD_COMMAND: &str = "add";
+const REMOVE_COMMAND: &str = "remove";
+const RENAME_COMMAND: &str = "rename";
 const END_OF_OPTIONS: &str = "--";
 const PROCESS_EXIT_UNAVAILABLE: &str = "git remote show terminated without an exit code";
+const MUTATION_EXIT_UNAVAILABLE: &str = "git remote mutation terminated without an exit code";
 const FETCH_URL_LABEL: &str = "Fetch URL";
 const PUSH_URL_LABEL: &str = "Push  URL";
 const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
@@ -117,6 +122,65 @@ pub struct RemoteShowOutcome {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteMutationOutcome {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: u8,
+}
+
+pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutationOutcome, Error> {
+    validated_remote_name(name)?;
+    mutate_remote(repo_path, &[ADD_COMMAND, name, url])
+}
+
+pub fn remove_remote(repo_path: &str, name: &str) -> Result<RemoteMutationOutcome, Error> {
+    validated_remote_name(name)?;
+    mutate_remote(repo_path, &[REMOVE_COMMAND, name])
+}
+
+pub fn rename_remote(
+    repo_path: &str,
+    old_name: &str,
+    new_name: &str,
+) -> Result<RemoteMutationOutcome, Error> {
+    validated_remote_name(old_name)?;
+    validated_remote_name(new_name)?;
+    mutate_remote(repo_path, &[RENAME_COMMAND, old_name, new_name])
+}
+
+fn mutate_remote(repo_path: &str, arguments: &[&str]) -> Result<RemoteMutationOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
+    crate::git_environment::scrub_repository_location(&mut command, &repo)?;
+    let output =
+        command.arg(REMOTE_COMMAND).args(arguments).stdin(Stdio::null()).output().map_err(
+            |error| Error::Git { operation: REMOTE_MUTATION_OPERATION, detail: error.to_string() },
+        )?;
+    let status = output.status.code().ok_or_else(|| Error::Git {
+        operation: REMOTE_MUTATION_OPERATION,
+        detail: MUTATION_EXIT_UNAVAILABLE.to_owned(),
+    })?;
+    let exit_code = u8::try_from(status).map_err(|error| Error::Git {
+        operation: REMOTE_MUTATION_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let stdout = String::from_utf8(output.stdout).map_err(|error| Error::Git {
+        operation: REMOTE_MUTATION_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let stderr = String::from_utf8(output.stderr).map_err(|error| Error::Git {
+        operation: REMOTE_MUTATION_OPERATION,
+        detail: error.to_string(),
+    })?;
+    Ok(RemoteMutationOutcome {
+        stdout: scrub_userinfo(&stdout),
+        stderr: scrub_userinfo(&stderr),
+        exit_code,
+    })
 }
 
 pub fn show_remote(repo_path: &str, name: &str) -> Result<RemoteShowOutcome, Error> {

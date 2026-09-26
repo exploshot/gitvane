@@ -171,6 +171,17 @@ pub enum MutationOperation {
     SetBranchUpstream {
         request: BranchUpstreamRequest,
     },
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    RemoveRemote {
+        name: String,
+    },
+    RenameRemote {
+        old_name: String,
+        new_name: String,
+    },
 
     InitSubmodule {
         submodule_path: String,
@@ -258,6 +269,9 @@ pub enum MutationResult {
     DeleteBranch(()),
     RenameBranch(()),
     SetBranchUpstream(()),
+    AddRemote(git_engine::RemoteMutationOutcome),
+    RemoveRemote(git_engine::RemoteMutationOutcome),
+    RenameRemote(git_engine::RemoteMutationOutcome),
 
     InitSubmodule(()),
     SyncSubmoduleUrl(()),
@@ -324,6 +338,9 @@ impl MutationOperation {
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
             Self::SetBranchUpstream { .. } => "set_branch_upstream",
+            Self::AddRemote { .. } => "add_remote",
+            Self::RemoveRemote { .. } => "remove_remote",
+            Self::RenameRemote { .. } => "rename_remote",
             Self::InitSubmodule { .. } => "init_submodule",
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
@@ -378,6 +395,9 @@ impl MutationResult {
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
         into_rename_branch => RenameBranch: (),
+        into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
+        into_remove_remote => RemoveRemote: git_engine::RemoteMutationOutcome,
+        into_rename_remote => RenameRemote: git_engine::RemoteMutationOutcome,
         into_init_submodule => InitSubmodule: (),
         into_sync_submodule_url => SyncSubmoduleUrl: (),
         into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
@@ -440,6 +460,9 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
+                | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
+                | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
+                | (Self::RenameRemote(_), MutationOperation::RenameRemote { .. })
                 | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
                 | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
                 | (
@@ -708,6 +731,15 @@ fn dispatch_mutation(
         }
         MutationOperation::RenameBranch { request } => {
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
+        }
+        MutationOperation::AddRemote { name, url } => {
+            git_engine::add_remote(path, &name, &url).map(MutationResult::AddRemote)
+        }
+        MutationOperation::RemoveRemote { name } => {
+            git_engine::remove_remote(path, &name).map(MutationResult::RemoveRemote)
+        }
+        MutationOperation::RenameRemote { old_name, new_name } => {
+            git_engine::rename_remote(path, &old_name, &new_name).map(MutationResult::RenameRemote)
         }
         MutationOperation::InitSubmodule { submodule_path } => {
             git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)

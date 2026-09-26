@@ -66,7 +66,7 @@ class RemoteProtocolVersionTests(unittest.TestCase):
 
     def test_version_reader_accepts_wrapped_sentence_and_rejects_missing_pin(self):
         self.assertEqual(single_version(DOCUMENTED_VERSION, 'The daemon and desktop must both use\nprotocol 7.'), 7)
-        for source in ['', 'The daemon and desktop must both use protocol 7.\nThe daemon and desktop must both use protocol 9.']:
+        for source in ['', 'The daemon and desktop must both use protocol 7.\nThe daemon and desktop must both use protocol 10.']:
             with self.subTest(source=source), self.assertRaises(ValueError):
                 single_version(DOCUMENTED_VERSION, source)
 

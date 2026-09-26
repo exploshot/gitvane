@@ -328,12 +328,7 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     let fixture = common::repository();
     let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty-with-branch"]);
     let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
-    std::fs::write(
-        Path::new(&path).join("untracked.txt"),
-        "dirty
-",
-    )
-    .unwrap();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
 
     let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
     assert_eq!(exit, 1, "{refused}");
@@ -342,7 +337,7 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     let (exit, reply) =
         json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch", "--force"]);
     assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert_success(&reply, "worktree.remove", "removeWorktreeWithBranch");
     assert!(!Path::new(&path).exists());
 }
 
@@ -383,11 +378,10 @@ fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_th
 #[test]
 fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_directory() {
     let fixture = common::repository();
-    let bogus = fixture.temp.path().canonicalize().unwrap().join("does-not-exist");
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", "../does-not-exist"]);
     assert_eq!(exit, 1);
     assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
-    assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
+    assert_eq!(reply["message"], "'../does-not-exist' is not a working tree");
 
     let stock = Command::new("git")
         .arg("-C")
@@ -397,7 +391,7 @@ fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_dire
         .unwrap();
     assert!(!stock.status.success());
     let stock_message = String::from_utf8(stock.stderr).unwrap();
-    assert!(stock_message.contains("is not a working tree"), "{stock_message}");
+    assert!(stock_message.contains("'../does-not-exist' is not a working tree"), "{stock_message}");
 }
 
 #[test]

@@ -176,8 +176,10 @@ async fn remove(
 ) -> Result<Output, Failure> {
     let worktree_path = target.worktree_path_argument(&path)?;
     if !with_branch {
-        let result =
-            target.mutate(MutationOperation::RemoveWorktree { worktree_path, force }).await?;
+        let result = target
+            .mutate(MutationOperation::RemoveWorktree { worktree_path, force })
+            .await
+            .map_err(|err| echo_worktree_argument(err, &path))?;
         let MutationResult::RemoveWorktree(state) = &result else {
             return Err(result_mismatch(REMOVE_COMMAND));
         };
@@ -186,12 +188,23 @@ async fn remove(
 
     let branch_name = branch_name_at(target, &worktree_path).await?;
     let request = WorktreeRemoveWithBranchRequest { worktree_path, branch_name };
-    let result =
-        target.mutate(MutationOperation::RemoveWorktreeWithBranch { request, force }).await?;
+    let result = target
+        .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
+        .await
+        .map_err(|err| echo_worktree_argument(err, &path))?;
     let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
         return Err(result_mismatch(REMOVE_COMMAND));
     };
     Output::new(REMOVE_COMMAND, &result, views::worktree_state(state))
+}
+
+fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
+    match failure {
+        Failure::Local(Error::WorktreeNotAWorkingTree { .. }) => {
+            Failure::Local(Error::WorktreeNotAWorkingTree { worktree_path: argument.to_owned() })
+        }
+        other => other,
+    }
 }
 
 async fn prune(target: &Target) -> Result<Output, Failure> {

@@ -44,7 +44,6 @@ const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
 const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
 const CURRENT_WORKTREE_NOT_REMOVABLE: &str = "the repository's current worktree cannot be removed";
-const LOCKED_WORKTREE_NOT_REMOVABLE: &str = "locked worktrees cannot be removed";
 const FORCE_OVERRIDE_DIRTY: u8 = 1;
 const FORCE_OVERRIDE_LOCKED: u8 = 2;
 const MAX_LOCK_REASON_LENGTH: usize = 512;

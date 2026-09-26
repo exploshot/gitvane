@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 1 ] || { echo 'usage: remote-tailscale-latency <live_remote test binary>' >&2; exit 2; }
+: "${GITVANE_LIVE_SSH_HOST:?set GITVANE_LIVE_SSH_HOST to the Tailscale peer}"
+command -v tailscale >/dev/null 2>&1 || { echo 'tailscale CLI unavailable' >&2; exit 2; }
+tailscale ping "$GITVANE_LIVE_SSH_HOST" >/dev/null
+GITVANE_LIVE_TAILSCALE_BENCHMARK=1 "$1" --ignored --exact production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth --nocapture

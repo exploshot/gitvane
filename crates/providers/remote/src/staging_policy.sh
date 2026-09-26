@@ -2,6 +2,7 @@ set -eu
 PATH=/run/current-system/sw/bin:/usr/bin:/bin
 export PATH
 umask 077
+mode_mask=4095
 fail() { exit 125; }
 safe_path() {
     case "$1" in /?*) ;; *) fail ;; esac
@@ -9,13 +10,16 @@ safe_path() {
 }
 metadata() {
     [ ! -L "$1" ] || fail
-    value=$(stat -c '%u %a %d %i %h' -- "$1") || fail
+    case "$os" in
+        linux) value=$(stat -c '%u %a %d %i %h' -- "$1") || fail ;;
+        macos) value=$(stat -f '%u %p %d %i %l' "$1") || fail ;;
+    esac
     set -- $value
     [ "$#" = 5 ] || fail
     for number in "$@"; do case "$number" in ''|*[!0-9]*) fail ;; esac; done
     owner=$1
-    case "$2" in *[!0-7]*|?????*) fail ;; esac
-    mode=$((0$2))
+    case "$2" in *[!0-7]*|???????*) fail ;; esac
+    mode=$((0$2 & mode_mask))
     identity="$3:$4"
     links=$5
 }
@@ -40,7 +44,7 @@ inspect_home() {
         if [ "$sticky" = 1 ]; then
             private_directory "$current"
             sticky=0
-        elif [ "$current" = /tmp ]; then
+        elif [ "$current" = "$temporary" ]; then
             [ "$owner" = 0 ] && [ "$mode" -eq 1023 ] || fail
             sticky=1
         else
@@ -53,22 +57,33 @@ inspect_home() {
     [ "$owner" = "$uid" ] && [ "$((mode & 18))" -eq 0 ] || fail
 }
 inspect_host() {
-    for tool in stat sha256sum wc cat chmod mkdir rmdir rm id uname; do
+    case "$(uname -s)" in
+        Linux) os=linux; checksum_tool=sha256sum; temporary=/tmp ;;
+        Darwin) os=macos; checksum_tool=shasum; temporary=/private/tmp ;;
+        *) fail ;;
+    esac
+    for tool in stat "$checksum_tool" wc cat chmod mkdir rmdir rm id uname; do
         command -v "$tool" >/dev/null 2>&1 || fail
     done
-    [ "$(uname -s)" = Linux ] || fail
     arch=$(uname -m)
-    case "$arch" in x86_64|aarch64) ;; *) fail ;; esac
+    case "$os:$arch" in
+        linux:x86_64|linux:aarch64) ;;
+        macos:arm64) arch=aarch64 ;;
+        *) fail ;;
+    esac
     uid=$(id -u)
     case "$uid" in ''|*[!0-9]*) fail ;; esac
     home=${HOME:?}
     inspect_home
-    [ -d /tmp ] || fail
-    metadata /tmp
+    [ -d "$temporary" ] || fail
+    metadata "$temporary"
     [ "$owner" = 0 ] && [ "$mode" -eq 1023 ] || fail
-    runtime="/tmp/gv-$uid"
+    runtime="$temporary/gv-$uid"
     if [ -e "$runtime" ] || [ -L "$runtime" ]; then private_directory "$runtime"; fi
-    checksum=$(printf abc | sha256sum)
+    case "$os" in
+        linux) checksum=$(printf abc | sha256sum) ;;
+        macos) checksum=$(printf abc | shasum -a 256) ;;
+    esac
     [ "$checksum" = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -' ] || fail
 }
 inspect_host

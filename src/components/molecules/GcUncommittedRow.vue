@@ -11,8 +11,9 @@ import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 const props = withDefaults(defineProps<{
   lane?: number
   counts?: GraphChangeCounts; dimmed?: boolean; highlighted?: boolean; pending?: boolean
-  changeCount: number; selected: boolean; path?: string; branchName?: string | null; current?: boolean; widths?: GraphColumnWidths
-}>(), { lane: 0, path: '', branchName: null, current: false, widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
+  changeCount: number; selected: boolean; path?: string; current?: boolean; widths?: GraphColumnWidths
+}>(), { lane: 0, path: '', current: false, widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
+const worktreeName = computed(() => props.path.split('/').filter(Boolean).at(-1) ?? '')
 const laneColor = computed(() => {
   const color = COMMIT_GRAPH_LANE_COLORS[props.lane % COMMIT_GRAPH_LANE_COLORS.length]
   if (color === undefined) throw new RangeError(COMMIT_GRAPH_INVALID_LANE)
@@ -26,7 +27,7 @@ const emit = defineEmits<{ select: []; open: []; hover: [active: boolean] }>()
     :aria-label="GRAPH_WORKSPACE_COPY.inspect(path)" tabindex="0" role="group" @keydown.enter.self.stop.prevent="emit('select')" @keydown.space.self.stop.prevent="emit('select')" :data-hover-dimmed="dimmed" class="graph-hover-row group grid w-full items-center border-b border-bd2 text-left text-gc-12 focus-visible:outline focus-visible:outline-ac"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px`, '--wip-lane-color': laneColor, backgroundColor: highlighted ? GRAPH_WIP_HOVER_TINT : undefined }" @mouseenter="emit('hover', true)" @mouseleave="emit('hover', false)" @click="emit('select')">
     <span :title="path" class="flex min-w-0 items-center gap-gc-5 overflow-hidden whitespace-nowrap px-gc-8 text-teal">
-      <GcIcon name="worktree" size="tiny" /><span class="min-w-0 truncate text-gc-11">{{ branchName ?? GRAPH_WORKSPACE_COPY.workingTree }}</span>
+      <GcIcon name="worktree" size="tiny" />
     </span>
     <span aria-hidden="true" />
     <span class="flex min-w-0 items-center gap-gc-8 overflow-hidden whitespace-nowrap px-gc-8">
@@ -41,7 +42,7 @@ const emit = defineEmits<{ select: []; open: []; hover: [active: boolean] }>()
       <button v-if="!current" type="button" data-open-worktree :disabled="pending" class="invisible shrink-0 rounded-gc-3 px-gc-4 text-gc-10 text-ac2 group-hover:visible group-focus-within:visible inline-flex items-center gap-gc-3" @click.stop="emit('open')" @keydown.stop><span>{{ GRAPH_WORKSPACE_COPY.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button>
       <span v-if="current" class="truncate text-gc-10 text-tx3">{{ GRAPH_WORKSPACE_COPY.current }}</span>
     </span>
-    <span :title="path" class="min-w-0 truncate px-gc-8 text-gc-10_5 text-tx3">{{ path }}</span>
+    <span :title="worktreeName" class="min-w-0 truncate px-gc-8 text-gc-10_5 text-tx3">{{ worktreeName }}</span>
     <span /><span />
   </div>
 </template>

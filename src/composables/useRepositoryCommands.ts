@@ -74,7 +74,7 @@ export function useRepositoryCommands() {
         if (epoch === requestEpoch) error.value = copy.invalid
         return false
       }
-      onValid?.(result.data)
+      if (epoch === requestEpoch) onValid?.(result.data)
       const refreshed = await repository.refreshRepository(scope)
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed) { error.value = copy.refreshFailed; return true }

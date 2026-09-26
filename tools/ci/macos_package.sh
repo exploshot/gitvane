@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { echo "usage: $0 <bundle-directory> <output-directory> <target>" >&2; exit 2; }
-[ "$#" -eq 3 ] || usage
+usage() { echo "usage: $0 <bundle-directory> <output-directory> <target> <daemon-bundle>" >&2; exit 2; }
+[ "$#" -eq 4 ] || usage
 bundle=$1
 output=$2
 target=$3
+daemon_bundle=$4
 root=$(cd "$(dirname "$0")/../.." && pwd)
 config="$root/src-tauri/tauri.conf.json"
 entitlements="$root/src-tauri/entitlements.plist"
@@ -18,6 +19,19 @@ sidecar="$app/Contents/MacOS/gitvane-structural-helper"
 name=$(basename "$app" .app)
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+
+python3 "$root/tools/ci/daemon_bundle.py" --verify-macos "$daemon_bundle" "$root/Cargo.toml"
+daemon_resources="$app/Contents/Resources/daemon-bundles/aarch64-apple-darwin"
+mkdir -p "$daemon_resources"
+cp "$daemon_bundle/gitvane-daemon" "$daemon_bundle/manifest.json" "$daemon_resources/"
+if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+	codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$daemon_resources/gitvane-daemon"
+else
+	codesign --force --sign - "$daemon_resources/gitvane-daemon"
+fi
+codesign --verify --strict "$daemon_resources/gitvane-daemon"
+python3 "$root/tools/ci/daemon_bundle.py" --refresh-signed-macos "$daemon_resources" "$root/Cargo.toml"
+python3 "$root/tools/ci/daemon_bundle.py" --verify-macos "$daemon_resources" "$root/Cargo.toml"
 
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
 	codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$sidecar"

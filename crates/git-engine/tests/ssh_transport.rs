@@ -1333,9 +1333,10 @@ fn agent_policy_preserves_required_host_configuration() {
     let socket = temp.path().join("agent.sock");
     std::env::set_var("SSH_AUTH_SOCK", &socket);
     let used = temp.path().join("host-config-used");
+    let resolved = temp.path().join("host-config-resolved");
     script(
         &temp.path().join("ssh"),
-        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n[ -f '{}' ] || exit 1\n[ -f '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", config.display(), key.display(), used.display(), fixture.remote.path().display()),
+        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n", resolved.display(), resolved.display(), key.display(), resolved.display(), resolved.display(), used.display(), fixture.remote.path().display()),
     );
     let result = fetch_remote(fixture_path(&fixture), &request(), &AgentCredential);
     assert!(result.is_ok(), "{result:?}");

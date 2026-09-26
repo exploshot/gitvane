@@ -12,6 +12,7 @@ const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
 const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
 const EXPECTED_EARLY_FORK_BRANCHES: usize = 3;
+const EXPECTED_INDEPENDENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
 const MANY_RECENT_BRANCHES: usize = 24;
@@ -294,7 +295,7 @@ fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
     let root_name = root.id().to_string();
     let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
     let object_path = fixture.repo.path().join("objects").join(object_prefix).join(object_suffix);
-    std::fs::remove_file(object_path).expect("deep ancestor must be removable");
+    std::fs::write(object_path, b"invalid git object").expect("deep ancestor must be corruptible");
 
     let branches = list_branches(path).expect("earlier fork must remain bounded");
     let tracked: Vec<_> = branches
@@ -307,6 +308,78 @@ fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
         let branch = tracked.iter().find(|branch| branch.name == name).expect("tracked branch");
         assert_eq!((branch.ahead, branch.behind), counts, "{name}");
     }
+}
+
+#[test]
+fn independent_pairs_stop_at_their_own_shared_history() {
+    let fixture = Fixture::new();
+    let first_root = fixture.commit("first-root", &[]);
+    let first_base = fixture.commit("first-base", &[&first_root]);
+    let first_local = fixture.commit("first-local", &[&first_base]);
+    let first_remote = fixture.commit("first-remote", &[&first_base]);
+    let second_root = fixture.commit("second-root", &[]);
+    let second_base = fixture.commit("second-base", &[&second_root]);
+    let second_local = fixture.commit("second-local", &[&second_base]);
+    let second_remote = fixture.commit("second-remote", &[&second_base]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    for (name, target) in [("main", &first_remote), ("other", &second_remote)] {
+        fixture
+            .repo
+            .reference(&format!("refs/remotes/origin/{name}"), target.id(), false, "test upstream")
+            .expect("remote branch must be created");
+    }
+    fixture.tracked_branch("first", &first_local);
+    let mut second = fixture.repo.branch("second", &second_local, false).expect("branch must exist");
+    second.set_upstream(Some("origin/other")).expect("upstream must be set");
+
+    let root_name = first_root.id().to_string();
+    let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    std::fs::write(fixture.repo.path().join("objects").join(prefix).join(suffix), b"invalid git object")
+        .expect("deep ancestor must be corruptible");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("independent pairs must stop at their own bases");
+    assert_eq!(branches.len(), EXPECTED_INDEPENDENT_BRANCHES);
+    for name in ["first", "second"] {
+        let branch = branches.iter().find(|branch| branch.name == name).expect("tracked branch");
+        assert_eq!((branch.ahead, branch.behind), (1, 1), "{name}");
+    }
+}
+
+#[test]
+fn unequal_paths_do_not_fail_on_a_corrupt_deep_ancestor() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let base = fixture.commit("base", &[&root]);
+    let upstream = fixture.commit("upstream", &[&base]);
+    let first = fixture.commit("first", &[&base]);
+    let second = fixture.commit("second", &[&first]);
+    let local = fixture.commit("local", &[&second]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let root_name = root.id().to_string();
+    let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    std::fs::write(fixture.repo.path().join("objects").join(prefix).join(suffix), b"invalid git object")
+        .expect("deep ancestor must be corruptible");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("shared history must hide corrupt deep ancestry");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("tracked branch");
+    assert_eq!((branch.ahead, branch.behind), (3, 1));
 }
 
 #[test]
@@ -348,6 +421,31 @@ fn listing_does_not_count_a_shared_ancestor_reached_by_another_merge_parent() {
     let base = fixture.commit("base", &[&old]);
     let upstream = fixture.commit("upstream", &[&base]);
     let local = fixture.commit("local", &[&base, &old]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (1, 1));
+}
+
+#[test]
+fn shared_merge_parent_propagates_upstream_reachability_to_direct_parent() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let direct = fixture.commit("direct", &[&root]);
+    let shared = fixture.commit("shared", &[&direct]);
+    let upstream = fixture.commit("upstream", &[&shared]);
+    let local = fixture.commit("local", &[&direct, &shared]);
 
     fixture
         .repo
@@ -443,7 +541,7 @@ fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     let file = syn::parse_file(source).expect("branch source must parse");
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
-    assert_eq!(calls.octopus_bases, 1);
+    assert_eq!(calls.octopus_bases, 0);
     assert_eq!(calls.pair_bases, 0);
     assert_eq!(calls.batched_bases, 0);
     assert_eq!(calls.pair_walks, 0);
@@ -472,25 +570,6 @@ fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
     let mut traversal_calls = CountCalls::default();
     traversal_calls.visit_block(&traversals[0].block);
     assert_eq!(traversal_calls.pair_references, 0);
-}
-
-#[test]
-fn reachability_finishes_each_commit_after_all_children() {
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let reachability: Vec<_> = file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Struct(item) if item.ident == "Reachability" => Some(item),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(reachability.len(), 1);
-    assert!(reachability[0]
-        .fields
-        .iter()
-        .any(|field| field.ident.as_ref().is_some_and(|ident| ident == "pending_children")));
 }
 
 #[test]

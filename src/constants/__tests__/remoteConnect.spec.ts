@@ -182,6 +182,15 @@ describe('isRemotePort', () => {
 // see NGG-62: marc hit an unmapped RemoteConnectFailureCode rendering an
 // empty status - a lookup that misses must degrade, never fall silent.
 describe('remoteConnectFailureMessage', () => {
+  it('covers invalid host capabilities and a missing artifact for a supported platform', () => {
+    const message = remoteConnectFailureMessage('unsupportedHost')
+    expect(message).toContain('could not verify this host\'s platform details')
+    expect(message).toContain('matching remote daemon in this build')
+    expect(message).toContain('64-bit Linux (x86_64 or arm64)')
+    expect(message).toContain('arm64 macOS')
+    expect(message).not.toContain('only to 64-bit Linux')
+  })
+
   it('returns the mapped copy for every known code', () => {
     const knownCodes = Object.keys(REMOTE_CONNECT_FAILURE_COPY)
     expect(knownCodes.length).toBeGreaterThan(0)

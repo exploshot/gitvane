@@ -528,7 +528,7 @@ impl GitScheduler {
                 }
             }
         }
-        while state.records.len() >= self.inner.limits.records {
+        let removable = if state.records.len() >= self.inner.limits.records {
             let mut removable = None;
             for (index, id) in state.order.iter().enumerate() {
                 let old =
@@ -538,10 +538,21 @@ impl GitScheduler {
                     break;
                 }
             }
-            let index = removable.ok_or_else(|| Error::SchedulerSaturated {
+            Some(removable.ok_or_else(|| Error::SchedulerSaturated {
                 queued: state.records.len() as u32,
                 capacity: self.inner.limits.records as u32,
-            })?;
+            })?)
+        } else {
+            None
+        };
+        if explicit {
+            state
+                .sequence_ledger
+                .as_mut()
+                .ok_or_else(|| invalid("job sequence ledger is missing"))?
+                .put(&job.query_key, job.sequence)?;
+        }
+        if let Some(index) = removable {
             let id = state
                 .order
                 .remove(index)
@@ -553,13 +564,6 @@ impl GitScheduler {
             && state.sequence_order.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
         {
             evict_sequence_mark(&mut state)?;
-        }
-        if explicit {
-            state
-                .sequence_ledger
-                .as_mut()
-                .ok_or_else(|| invalid("job sequence ledger is missing"))?
-                .put(&job.query_key, job.sequence)?;
         }
         let record = Arc::new(Record {
             kind,

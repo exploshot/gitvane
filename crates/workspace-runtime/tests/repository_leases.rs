@@ -315,6 +315,20 @@ fn repository_backends_contend_and_successor_fence_advances() {
 }
 
 #[test]
+fn abandoned_permit_unlocks_with_retained_descriptor() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope, &path);
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let fence = permit.grant().record().fence().get();
+    let retained = permit.in_process_handoff().unwrap();
+    drop(permit);
+    let successor = backend.try_acquire(request(&path)).unwrap();
+    assert!(successor.grant().record().fence().get() > fence);
+    successor.release().unwrap();
+    drop(retained);
+}
+
+#[test]
 fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         child_hold(std::path::Path::new(&path));

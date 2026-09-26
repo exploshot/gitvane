@@ -25,7 +25,7 @@ use shared_types::{
     SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, Worktree, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -501,6 +501,7 @@ pub type MutationPublicationOperation<'operation> = dyn for<'checkpoint> FnMut(
 
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
+    fn release(self: Box<Self>) -> Result<(), Error>;
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut MutationPublicationOperation<'_>,
@@ -511,7 +512,26 @@ pub trait MutationAdmission: Send + Sync {
         -> Result<Box<dyn MutationGuard>, Error>;
 }
 
-// Backend entry requiring the same lease authority used to own worker processes.
+pub fn guarded_mutation_path<'a>(
+    path: &'a Path,
+    guard: Box<dyn MutationGuard>,
+) -> Result<(&'a str, Box<dyn MutationGuard>), Error> {
+    match path.to_str() {
+        Some(path) => Ok((path, guard)),
+        None => {
+            let primary = Error::Validation { reason: PATH_NOT_UTF8.to_string() };
+            match guard.release() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(Error::LeaseSettlement {
+                    operation: "repository_mutation",
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup),
+                }),
+            }
+        }
+    }
+}
+
 pub async fn execute_guarded_mutation(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -552,10 +572,7 @@ where
             context.checkpoint()?;
             external_checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
+            let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {

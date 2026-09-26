@@ -4,13 +4,14 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    execute_guarded_mutation, MutationAdmission, MutationOperation,
+    execute_guarded_mutation, guarded_mutation_path, MutationAdmission, MutationOperation,
 };
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
@@ -21,6 +22,7 @@ const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const INCUMBENT_OWNER: &str = "incumbent";
 const INCUMBENT_TASK: &str = "incumbent-task";
 const REQUESTER_OWNER: &str = "runtime";
+const INVALID_UTF8_BYTE: u8 = 0xff;
 
 fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {
     let common = scope.admit(path).unwrap().common().to_path_buf();
@@ -69,6 +71,37 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
         Error::WorktreeOccupiedByAgent { owner, task_id, .. }
             if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
     ));
+}
+
+#[test]
+fn non_utf8_mutation_path_settles_acquired_guard() {
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), leases);
+    let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let invalid = PathBuf::from(std::ffi::OsString::from_vec(vec![INVALID_UTF8_BYTE]));
+    let error = match guarded_mutation_path(&invalid, guard) {
+        Ok(_) => panic!("non-UTF-8 mutation path accepted"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, Error::Validation { .. }));
+    let common = common_repository_path(&scope, &path);
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    assert_eq!(backend.inspect(&common).unwrap().status(), RepositoryLeaseStatus::Released);
+    let next = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    next.execute_with_publication(&mut |_| Ok(())).unwrap();
 }
 
 #[cfg(feature = "lease-test-support")]

@@ -243,6 +243,14 @@ pub struct RepositoryLocalLeasePermit {
     lock_id: Id,
     inherited: bool,
 }
+impl Drop for RepositoryLocalLeasePermit {
+    fn drop(&mut self) {
+        let _ = flock(&self.control, FlockOperation::Unlock);
+        if !self.inherited {
+            let _ = flock(&self.lock, FlockOperation::Unlock);
+        }
+    }
+}
 impl RepositoryLocalLeasePermit {
     pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
         let handoff = self.in_process_handoff()?;

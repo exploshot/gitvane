@@ -241,6 +241,55 @@ async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_a
         Some(published)
     );
 }
+#[tokio::test]
+async fn gv_remote_stage_normalises_dot_and_dot_slash_pathspecs_like_local() {
+    let root = setup();
+    let repository_path = root.path().join("repository");
+    std::fs::write(repository_path.join("new.txt"), "new\n").unwrap();
+    let nested = repository_path.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("child.txt"), "child\n").unwrap();
+
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+
+    let dotted = gv_remote(root.path(), &["stage", "./new.txt"]).await;
+    assert_eq!(dotted["status"], "success", "{dotted}");
+    let staged: Vec<&str> = dotted["result"]["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert_eq!(staged, ["new.txt"]);
+
+    let whole = gv_remote(root.path(), &["stage", "."]).await;
+    assert_eq!(whole["status"], "success", "{whole}");
+    let staged: Vec<&str> = whole["result"]["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(staged.contains(&"nested/child.txt"), "{staged:?}");
+
+    let repository = git2::Repository::open(&repository_path).unwrap();
+    let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
+    let indexed: Vec<String> =
+        index.iter().map(|entry| String::from_utf8(entry.path).unwrap()).collect();
+    assert!(indexed.iter().any(|path| path == "new.txt"), "{indexed:?}");
+    assert!(indexed.iter().any(|path| path == "nested/child.txt"), "{indexed:?}");
+}
 fn hello() -> ClientHello {
     ClientHello {
         protocol_version: REMOTE_PROTOCOL_VERSION,

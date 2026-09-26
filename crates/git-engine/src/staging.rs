@@ -43,6 +43,7 @@ const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directo
 const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_ESCAPE: char = '\\';
+const PATHSPEC_TRAILING_SPACE: char = ' ';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -148,32 +149,50 @@ pub fn unstage_file_with_retry(
 
 pub fn stage_pathspec_with_retry(
     repo_path: &str,
-    pathspec: &str,
+    pathspecs: &[String],
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let spec = validated_pathspec(pathspec)?;
-    let compiled = escaped_libgit2_pathspec(&spec);
+    let specs =
+        pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
+    let compiled: Vec<String> = specs.iter().map(|spec| escaped_libgit2_pathspec(spec)).collect();
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let mut touched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        {
-            let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-                touched.insert(path.to_string_lossy().into_owned());
-                0
-            };
-            index
-                .add_all([compiled.as_str()], IndexAddOption::DEFAULT, Some(&mut record_touched))
-                .map_err(|err| staging_err("index_add_all", err))?;
-        }
-        if touched.is_empty() && !spec.is_empty() && !pathspec_matches(&repo, &index, &compiled)? {
-            return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {pathspec}") });
+        let mut touched: Vec<String> = Vec::new();
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for ((raw, spec), compiled) in pathspecs.iter().zip(specs.iter()).zip(compiled.iter()) {
+            let mut spec_touched: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            {
+                let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
+                    spec_touched.insert(path.to_string_lossy().into_owned());
+                    0
+                };
+                index
+                    .add_all(
+                        [compiled.as_str()],
+                        IndexAddOption::DEFAULT,
+                        Some(&mut record_touched),
+                    )
+                    .map_err(|err| staging_err("index_add_all", err))?;
+            }
+            if spec_touched.is_empty()
+                && !spec.is_empty()
+                && !pathspec_matches(&repo, &index, compiled)?
+            {
+                return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
+            }
+            for path in spec_touched {
+                if seen.insert(path.clone()) {
+                    touched.push(path);
+                }
+            }
         }
         checkpoint()?;
         match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(touched.into_iter().collect())),
+            Ok(()) => Ok(IndexAttempt::Complete(touched)),
             Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
             Err(error) => Err(staging_err("index_write", error)),
         }
@@ -181,11 +200,27 @@ pub fn stage_pathspec_with_retry(
 }
 
 fn escaped_libgit2_pathspec(spec: &str) -> String {
-    if spec.starts_with(PATHSPEC_COMMENT_MARKER) {
+    let commented = if spec.starts_with(PATHSPEC_COMMENT_MARKER) {
         format!("{PATHSPEC_ESCAPE}{spec}")
     } else {
         spec.to_owned()
+    };
+    escape_trailing_pathspec_spaces(commented)
+}
+
+fn escape_trailing_pathspec_spaces(spec: String) -> String {
+    let trimmed_len = spec.trim_end_matches(PATHSPEC_TRAILING_SPACE).len();
+    let trailing = spec.len() - trimmed_len;
+    if trailing == 0 {
+        return spec;
     }
+    let mut escaped = String::with_capacity(spec.len() + trailing);
+    escaped.push_str(&spec[..trimmed_len]);
+    for _ in 0..trailing {
+        escaped.push(PATHSPEC_ESCAPE);
+        escaped.push(PATHSPEC_TRAILING_SPACE);
+    }
+    escaped
 }
 
 fn pathspec_matches(repo: &Repository, index: &Index, compiled: &str) -> Result<bool, Error> {

@@ -128,7 +128,7 @@ pub enum MutationOperation {
         path: String,
     },
     StagePathspec {
-        path: String,
+        paths: Vec<String>,
     },
     StageHunk {
         selection: HunkSelection,
@@ -639,10 +639,10 @@ fn dispatch_mutation(
             checkpoint,
         )
         .map(MutationResult::UnstageFile),
-        MutationOperation::StagePathspec { path: pathspec } => {
+        MutationOperation::StagePathspec { paths: pathspecs } => {
             git_engine::stage_pathspec_with_retry(
                 path,
-                &pathspec,
+                &pathspecs,
                 &mut git_engine::SystemIndexLockWait,
                 checkpoint,
             )

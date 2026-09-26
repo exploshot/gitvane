@@ -39,15 +39,11 @@ pub async fn stage(args: PathsArgs, target: &Target) -> Result<Output, Failure> 
 }
 
 async fn stage_pathspecs(pathspecs: Vec<String>, target: &Target) -> Result<Vec<String>, Failure> {
-    let mut applied = Vec::new();
-    for pathspec in pathspecs {
-        let result = target.mutate(MutationOperation::StagePathspec { path: pathspec }).await?;
-        let MutationResult::StagePathspec(touched) = result else {
-            return Err(crate::reply::result_mismatch(STAGE_COMMAND));
-        };
-        applied.extend(touched);
-    }
-    Ok(applied)
+    let result = target.mutate(MutationOperation::StagePathspec { paths: pathspecs }).await?;
+    let MutationResult::StagePathspec(touched) = result else {
+        return Err(crate::reply::result_mismatch(STAGE_COMMAND));
+    };
+    Ok(touched)
 }
 
 pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {

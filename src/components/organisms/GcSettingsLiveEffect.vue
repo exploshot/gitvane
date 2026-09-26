@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SHORTCUTS, SETTINGS_COPY } from '@/constants/settings'
+import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
+import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
 import type { SettingsSection } from '@/constants/settings'
 import { useProvidersStore } from '@/stores/providers'
@@ -52,7 +53,7 @@ const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_EN
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>
-        <p class="gc-settings-effect-value">{{ SETTINGS_SHORTCUTS.length }}</p>
+        <p class="gc-settings-effect-value">{{ KEYBOARD_SHORTCUTS.length }}</p>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.keyboardEffect }}</p>
       </section>
       <template v-else-if="section.id === 'storage'">

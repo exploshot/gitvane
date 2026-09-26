@@ -54,10 +54,6 @@ export const SETTINGS_ICON: IconName = 'settings'
 
 export const SETTINGS_SHORTCUT_KEY = ','
 
-export const SETTINGS_SHORTCUTS = [
-  { id: 'openSettings', label: 'Open settings', keys: '⌘, / Ctrl+,' },
-] as const satisfies readonly { id: string; label: string; keys: string }[]
-
 export const FIRST_PERSIST_GENERATION = 0
 
 export const SETTINGS_COPY = {

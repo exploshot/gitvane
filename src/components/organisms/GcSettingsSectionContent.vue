@@ -2,17 +2,21 @@
 import { storeToRefs } from 'pinia'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
+import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
-import { DENSITY_OPTIONS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_SHORTCUTS, SETTINGS_STORE_FIELDS } from '@/constants/settings'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
+import { DENSITY_OPTIONS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ section: SettingsSection }>()
 const settings = useSettingsStore()
 const { store, application, busy, loaded, density, restoreSessionOnLaunch } = storeToRefs(settings)
+const isMac = reservesMacOsChromeInset()
 </script>
 
 <template>
@@ -36,9 +40,11 @@ const { store, application, busy, loaded, density, restoreSessionOnLaunch } = st
   </GcSettingsGroup>
   <template v-else-if="section.id === 'keyboard'">
     <GcSettingsGroup :title="SETTINGS_DETAIL_COPY.shortcutsGroup">
-      <div v-for="shortcut in SETTINGS_SHORTCUTS" :key="shortcut.id" class="gc-settings-row">
+      <div v-for="shortcut in KEYBOARD_SHORTCUTS" :key="shortcut.id" class="gc-settings-row">
         <span class="gc-settings-label">{{ shortcut.label }}</span>
-        <kbd class="gc-settings-key">{{ shortcut.keys }}</kbd>
+        <span class="flex items-center gap-gc-4">
+          <GcKeyCap v-for="(token, index) in keyboardShortcutChord(shortcut, isMac)" :key="index" :token="token" />
+        </span>
       </div>
     </GcSettingsGroup>
     <p class="gc-settings-description">{{ SETTINGS_COPY.keyboardHint }}</p>

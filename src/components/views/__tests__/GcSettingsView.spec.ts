@@ -2,6 +2,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -58,6 +60,19 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
+  it('shows every dialog shortcut and its chord on the Keyboard page', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="keyboard"]').trigger('click')
+    const rows = wrapper.findAll('.gc-settings-detail .gc-settings-group .gc-settings-row')
+    expect(KEYBOARD_SHORTCUTS.length).toBeGreaterThanOrEqual(9)
+    expect(rows).toHaveLength(KEYBOARD_SHORTCUTS.length)
+    for (const [index, shortcut] of KEYBOARD_SHORTCUTS.entries()) {
+      expect(rows[index]!.get('.gc-settings-label').text()).toBe(shortcut.label)
+      expect(rows[index]!.findAll('kbd').map(key => key.text())).toEqual(keyboardShortcutChord(shortcut, reservesMacOsChromeInset()))
+    }
+    expect(wrapper.get('[data-settings-live-effect] .gc-settings-effect-value').text()).toBe(String(KEYBOARD_SHORTCUTS.length))
+  })
+
   it('persists branch drop defaults and the choice-menu preference', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="engine"]').trigger('click')

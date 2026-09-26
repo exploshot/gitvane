@@ -78,7 +78,7 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
-  it('shows dependency insights in a loaded revision comparison', async () => {
+  it('analyzes the exact loaded revisions when comparison controls have changed', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = REPO
     repository.diffTarget = { kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'd'.repeat(40) }
@@ -90,7 +90,7 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledWith(
       { repoPath: REPO, review: null },
-      expect.objectContaining({ headRevision: 'd'.repeat(40), baseRevision: 'c'.repeat(40) }),
+      expect.objectContaining({ headRevision: HEAD, baseRevision: BASE }),
     )
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(1)
     expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)

@@ -816,6 +816,33 @@ fn mcp_pull_refusal_and_lease_take_report_incomplete_outcomes() {
     assert_eq!(leases[0]["state"], "released");
 }
 
+#[test]
+fn mcp_lease_take_reports_a_nested_partial_push_failure() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = fixture.temp.path().join("nested-push.git");
+    git2::Repository::init_bare(&bare_path).unwrap();
+    fixture.repo.remote("origin", bare_path.to_str().unwrap()).unwrap();
+    std::fs::write(fixture.repo.path().join("config.lock"), "locked").unwrap();
+
+    let mut server = Server::start(&fixture.path);
+    let wrapped = take(&mut server, 77, &["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(wrapped["result"]["isError"], true, "{wrapped}");
+    let reply = &wrapped["result"]["structuredContent"];
+    assert_eq!(reply["status"], "failure", "{wrapped}");
+    assert_eq!(reply["command"], "lease.release", "{wrapped}");
+    let nested = &reply["result"]["data"]["commandReply"];
+    assert_eq!(nested["status"], "failure", "{wrapped}");
+    assert_eq!(nested["command"], "push", "{wrapped}");
+    assert_eq!(reply["code"], nested["code"], "{wrapped}");
+    assert_eq!(reply["result"]["data"]["state"], "released", "{wrapped}");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
+        Some(fixture.head)
+    );
+}
+
 // NGG-598
 #[test]
 fn mcp_lease_take_refuses_a_non_gv_first_word() {

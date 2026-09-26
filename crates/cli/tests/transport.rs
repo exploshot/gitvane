@@ -359,6 +359,29 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
 }
 
 #[test]
+fn push_reports_completed_remote_update_when_upstream_config_fails() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "upstream-config-fails.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    std::fs::write(fixture.repo.path().join("config.lock"), "locked").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["command"], "push", "{reply}");
+    assert_eq!(reply["result"]["data"]["branchName"], branch);
+    assert!(reply["code"].as_str().is_some(), "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("upstream"), "{reply}");
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
+        Some(fixture.head)
+    );
+}
+
+#[test]
 fn fetch_updates_remote_tracking_refs() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

@@ -181,7 +181,7 @@ pub enum Command {
     Stage {
         #[command(flatten)]
         args: stage::PathsArgs,
-        #[arg(short = 'f', long, help = stage::FORCE_HELP)]
+        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with = "hunk")]
         force: bool,
     },
     #[command(about = UNSTAGE_ABOUT)]

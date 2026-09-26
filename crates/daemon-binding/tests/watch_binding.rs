@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use daemon_binding::{
     watch_binding::DaemonWatchHub, DaemonReadBinding, RepositoryOperation, RepositoryResult,
@@ -16,6 +16,8 @@ use workspace_runtime::repository_scope::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(10);
+const MAX_COMMIT_DELIVERY: Duration = Duration::from_millis(150);
+const COMMIT_SAMPLES: usize = 7;
 
 #[tokio::test]
 async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() -> TestResult {
@@ -76,52 +78,46 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<std::io::Result<_>>()?;
     assert!(!repo.path().join("logs").exists());
-    std::fs::write(root.path().join("source.txt"), "change\n")?;
-    let mut index = repo.index()?;
-    index.add_path(std::path::Path::new("source.txt"))?;
-    let tree = repo.find_tree(index.write_tree()?)?;
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
-    let oid = repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &[])?;
-    let changed = tokio::time::timeout(WAIT, async {
-        loop {
-            let event = events.next().await?;
-            if event.head_oid == Some(oid.to_string()) {
-                return Ok::<_, shared_errors::Error>(event);
+    let mut index = repo.index()?;
+    let mut parent = None;
+    let mut sequence = first.sequence;
+    let mut latencies = Vec::with_capacity(COMMIT_SAMPLES);
+    for sample in 0..COMMIT_SAMPLES {
+        std::fs::write(root.path().join("source.txt"), format!("change {sample}\n"))?;
+        index.add_path(std::path::Path::new("source.txt"))?;
+        index.write()?;
+        let tree = repo.find_tree(index.write_tree()?)?;
+        let parent_commit = parent.map(|oid| repo.find_commit(oid)).transpose()?;
+        let parents: Vec<_> = parent_commit.iter().collect();
+        let committed_at = Instant::now();
+        let oid =
+            repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &parents)?;
+        let changed = tokio::time::timeout(WAIT, async {
+            loop {
+                let event = events.next().await?;
+                if event.head_oid == Some(oid.to_string()) {
+                    return Ok::<_, shared_errors::Error>(event);
+                }
             }
-        }
-    })
-    .await??;
-    assert!(changed.sequence > first.sequence);
-    assert_eq!(changed.epoch, first.epoch);
-    assert_eq!(changed.dirty_worktrees, vec![grant.clone()]);
-    assert!(changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")));
+        })
+        .await??;
+        latencies.push(committed_at.elapsed());
+        assert!(changed.sequence > sequence);
+        assert_eq!(changed.epoch, first.epoch);
+        assert_eq!(changed.dirty_worktrees, vec![grant.clone()]);
+        assert!(changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")));
+        sequence = changed.sequence;
+        parent = Some(oid);
+    }
+    assert!(!latencies.is_empty());
+    latencies.sort_unstable();
+    let median = latencies[latencies.len() / 2];
+    assert!(median < MAX_COMMIT_DELIVERY, "median commit to client invalidation took {median:?}");
     assert!(repo.path().join("logs").is_dir());
     assert!(std::fs::read_dir(&objects)?.any(|entry| {
         entry.is_ok_and(|entry| !object_directories_before.contains(&entry.file_name()))
     }));
-    std::fs::write(root.path().join("source.txt"), "second change\n")?;
-    index.add_path(std::path::Path::new("source.txt"))?;
-    let second_tree = repo.find_tree(index.write_tree()?)?;
-    let parent = repo.find_commit(oid)?;
-    let second_oid = repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "second agent commit",
-        &second_tree,
-        &[&parent],
-    )?;
-    let subsequent = tokio::time::timeout(WAIT, async {
-        loop {
-            let event = events.next().await?;
-            if event.head_oid == Some(second_oid.to_string()) {
-                return Ok::<_, shared_errors::Error>(event);
-            }
-        }
-    })
-    .await??;
-    assert!(subsequent.sequence > changed.sequence);
-    assert_eq!(subsequent.epoch, first.epoch);
     assert!(binding.revoke_grant(&owner.session, &grant)?);
     tokio::time::timeout(WAIT, lease.stop()).await??;
     client.close().await?;

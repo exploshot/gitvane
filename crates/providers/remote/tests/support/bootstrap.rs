@@ -14,7 +14,6 @@ use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
@@ -22,9 +21,6 @@ const POLL: Duration = Duration::from_millis(10);
 const SLOW_FRAME_INTERVAL: Duration = Duration::from_secs(4);
 const SLOW_FRAME_STEPS: usize = 8;
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
-const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
-const PIPE_LIBRARY: &str = "minimum-pipe.so";
-const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
 pub const MINIMUM_PIPE_CAPACITY_BYTES: i32 = 4096;
 const EARLY_REPOSITORY_PATH_BYTES: usize = 3900;
 const EARLY_PATH_SEGMENT_BYTES: usize = 200;
@@ -66,9 +62,7 @@ impl Fixture {
         }
         let mut repo = root.path().join("repository");
         if mode == "early" {
-            while repo.as_os_str().len() + EARLY_PATH_SEGMENT_BYTES + 1
-                <= EARLY_REPOSITORY_PATH_BYTES
-            {
+            while repo.as_os_str().len() + EARLY_PATH_SEGMENT_BYTES < EARLY_REPOSITORY_PATH_BYTES {
                 repo.push("r".repeat(EARLY_PATH_SEGMENT_BYTES));
             }
         }
@@ -152,42 +146,6 @@ impl Fixture {
         PathBuf::from(fs::read_to_string(self.root.path().join("runtime-path")).unwrap())
     }
 }
-pub fn default_pipe_capacity() -> i32 {
-    let mut child =
-        Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-    let input = child.stdin.take().unwrap();
-    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
-    assert!(capacity > 0);
-    drop(input);
-    assert!(child.wait().unwrap().success());
-    capacity
-}
-pub fn with_minimum_pipe(test_name: &str) -> bool {
-    if std::env::var_os(PIPE_TEST_CHILD).is_some() {
-        return false;
-    }
-    let root = tempfile::tempdir().unwrap();
-    let library = root.path().join(PIPE_LIBRARY);
-    let compiled = Command::new("cc")
-        .args(["-shared", "-fPIC", PIPE_SOURCE, "-o"])
-        .arg(&library)
-        .status()
-        .unwrap();
-    assert!(compiled.success());
-    let mut preload = library.into_os_string();
-    if let Some(existing) = std::env::var_os("LD_PRELOAD") {
-        preload.push(":");
-        preload.push(existing);
-    }
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test_name, "--nocapture"])
-        .env(PIPE_TEST_CHILD, "1")
-        .env("LD_PRELOAD", preload)
-        .status()
-        .unwrap();
-    assert!(result.success());
-    true
-}
 fn early_receipt(root: &Path) {
     let mut input = unsafe { fs::File::from_raw_fd(0) };
     let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
@@ -211,7 +169,7 @@ fn early_receipt(root: &Path) {
     assert!(frame_length - consumed > capacity as usize);
     let mut unread = 0;
     assert_eq!(unsafe { ioctl(input.as_raw_fd(), FIONREAD, &mut unread) }, 0);
-    assert!(consumed + unread as usize < frame_length);
+    assert!(consumed + (unread as usize) < frame_length);
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bundle/manifest.json")).unwrap()).unwrap();
     let hash = manifest["sha256"].as_str().unwrap();

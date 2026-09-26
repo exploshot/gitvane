@@ -5,7 +5,7 @@ use std::time::Duration;
 use git2::{ObjectType, Oid, Repository};
 use git_engine::{
     pin_requires_reserved_lane, render_stock_log, GraphPageLimits, GraphPageSession,
-    GraphPageStore, LogFilter, LogPageSelection, StockLogOptions,
+    GraphPageStore, LogFilter, LogPageSelection, PinLaneWindow, StockLogOptions,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
@@ -377,9 +377,11 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
         &[*commits.last().unwrap()],
         *commits.last().unwrap(),
         commits[1],
-        INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
-        PIN_WALK_WINDOW,
-        &page_oids,
+        PinLaneWindow {
+            page_limit: INCREMENTAL_GRAPH_PAGE_LIMIT as usize,
+            node_limit: PIN_WALK_WINDOW,
+            page_oids: &page_oids,
+        },
         |_| {
             visited += 1;
             Ok(())
@@ -405,7 +407,7 @@ fn pinned_lookup_loads_only_the_first_page_with_a_deep_separate_branch() {
     for index in 0..=PIN_WALK_WINDOW {
         main.push(fixture.commit(
             MAIN_TIME_OFFSET + index as i64 + 1,
-            main.last().as_slice(),
+            std::slice::from_ref(main.last().unwrap()),
             "main",
         ));
     }
@@ -417,9 +419,11 @@ fn pinned_lookup_loads_only_the_first_page_with_a_deep_separate_branch() {
         &[main_tip, separate],
         main_tip,
         pin,
-        PIN_WALK_WINDOW,
-        GraphPageLimits::default().max_nodes,
-        &page_oids,
+        PinLaneWindow {
+            page_limit: PIN_WALK_WINDOW,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &page_oids,
+        },
         |_| {
             loaded += 1;
             Ok(())
@@ -446,9 +450,11 @@ fn pinned_lookup_loads_only_page_tips_when_refs_are_wide() {
         &tips,
         first,
         tips[0],
-        1,
-        GraphPageLimits::default().max_nodes,
-        &[first, lookahead],
+        PinLaneWindow {
+            page_limit: 1,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &[first, lookahead],
+        },
         |_| {
             loaded += 1;
             Ok(())
@@ -474,9 +480,11 @@ fn pinned_lookup_loads_only_page_parents_when_merge_is_wide() {
         &[merge],
         merge,
         lookahead,
-        1,
-        GraphPageLimits::default().max_nodes,
-        &[merge, lookahead],
+        PinLaneWindow {
+            page_limit: 1,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &[merge, lookahead],
+        },
         |_| {
             loaded += 1;
             Ok(())
@@ -502,9 +510,11 @@ fn pinned_ancestor_with_newer_date_stays_on_first_parent_lane() {
         &[descendant, ancestor, side],
         descendant,
         ancestor,
-        2,
-        GraphPageLimits::default().max_nodes,
-        &[descendant, ancestor, side],
+        PinLaneWindow {
+            page_limit: 2,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &[descendant, ancestor, side],
+        },
         |_| {
             loaded += 1;
             Ok(())
@@ -533,9 +543,11 @@ fn pinned_lookup_finds_visible_branch_without_ref_tips_in_page() {
         &[main_tip, pin_tip, other_tip],
         main,
         pin,
-        2,
-        GraphPageLimits::default().max_nodes,
-        &[main, pin, other],
+        PinLaneWindow {
+            page_limit: 2,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &[main, pin, other],
+        },
         |_| {
             loaded += 1;
             Ok(())
@@ -567,9 +579,11 @@ fn pinned_branch_on_first_page_lookahead_counts_loaded_commits() {
         &[tip, pinned],
         tip,
         pinned,
-        PIN_WALK_WINDOW,
-        GraphPageLimits::default().max_nodes,
-        &page_oids,
+        PinLaneWindow {
+            page_limit: PIN_WALK_WINDOW,
+            node_limit: GraphPageLimits::default().max_nodes,
+            page_oids: &page_oids,
+        },
         |_| {
             visited += 1;
             Ok(())
@@ -611,9 +625,7 @@ fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
         &[third, pinned],
         third,
         pinned,
-        1,
-        5,
-        &[third, second],
+        PinLaneWindow { page_limit: 1, node_limit: 5, page_oids: &[third, second] },
         |_| {
             visited += 1;
             Ok(())
@@ -627,9 +639,7 @@ fn deep_branch_pin_beyond_lookahead_does_not_reserve_lane() {
         &[third, pinned],
         third,
         pinned,
-        1,
-        3,
-        &[third, second],
+        PinLaneWindow { page_limit: 1, node_limit: 3, page_oids: &[third, second] },
         |_| Ok(()),
     )
     .unwrap();
@@ -661,9 +671,7 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
         &tips,
         first,
         pinned,
-        PAGE_WINDOW,
-        NODE_WINDOW,
-        &[first],
+        PinLaneWindow { page_limit: PAGE_WINDOW, node_limit: NODE_WINDOW, page_oids: &[first] },
         |_| {
             visited += 1;
             Ok(())
@@ -2452,7 +2460,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
             .unwrap();
         assert_eq!(page.nodes.len(), ROOT_BOUND_PAGE as usize);
         assert!(page.has_more);
-        cursor = page.next_cursor;
+        cursor = page.next_cursor.clone();
         let next = cursor.as_ref().unwrap();
         assert!(next.position.len() < CURSOR_INPUT_BOUND);
         assert!(cursor_state(next)["walk"].get("dated").is_some());

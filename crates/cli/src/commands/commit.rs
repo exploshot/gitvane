@@ -74,10 +74,11 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) => outcome,
         _ => return Err(result_mismatch(COMMAND)),
     };
-    let mut text = views::commit(amend, outcome);
+    let mut text = String::new();
     if let Some(stdout) = &outcome.stdout {
         text.push_str(stdout);
     }
+    text.push_str(&views::commit(amend, outcome));
     let mut output = Output::new(COMMAND, &result, text)?;
     if let Some(stderr) = &outcome.stderr {
         output = output.with_stderr(stderr.clone());

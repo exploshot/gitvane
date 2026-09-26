@@ -157,19 +157,24 @@ struct LogWalk<'a> {
     graph: bool,
 }
 
+pub struct PinLaneWindow<'a> {
+    pub page_limit: usize,
+    pub node_limit: usize,
+    pub page_oids: &'a [Oid],
+}
+
 pub fn pin_requires_reserved_lane<F>(
     repo: &Repository,
     tips: &[Oid],
     first: Oid,
     pin: Oid,
-    page_limit: usize,
-    node_limit: usize,
-    page_oids: &[Oid],
+    window: PinLaneWindow<'_>,
     mut visit: F,
 ) -> Result<bool, Error>
 where
     F: FnMut(usize) -> Result<(), Error>,
 {
+    let PinLaneWindow { page_limit, node_limit, page_oids } = window;
     let page_boundary = page_limit
         .checked_add(PAGE_LOOKAHEAD_NODES)
         .ok_or_else(|| invalid("graph page limit overflow"))?;
@@ -1917,7 +1922,7 @@ fn commit_roots<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    let mut pending = vec![(tip, None)];
+    let mut pending: Vec<(Oid, Option<Vec<Oid>>)> = vec![(tip, None)];
     while let Some((oid, parents)) = pending.pop() {
         if cache.contains_key(&oid) {
             continue;
@@ -2852,9 +2857,11 @@ impl GraphPageStore {
                         &tips,
                         first,
                         pinned_oid,
-                        limit as usize,
-                        self.limits.max_nodes,
-                        &oids,
+                        PinLaneWindow {
+                            page_limit: limit as usize,
+                            node_limit: self.limits.max_nodes,
+                            page_oids: &oids,
+                        },
                         |index| {
                             if index.is_multiple_of(CHECKPOINT_INTERVAL) {
                                 checkpoint()?;

@@ -11,7 +11,7 @@ use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use shared_types::{BranchRef, RefKind};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::mutations::MutationOperation;

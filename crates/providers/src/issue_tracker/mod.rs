@@ -242,7 +242,7 @@ impl TrackerClient {
         }
     }
 
-    async fn verify_account(&self) -> Result<()> {
+    pub async fn verify_account(&self) -> Result<()> {
         let _permit = REQUEST_LIMIT
             .acquire()
             .await

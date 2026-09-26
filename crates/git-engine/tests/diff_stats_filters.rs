@@ -31,7 +31,7 @@ fn tracked_repo(original: &[u8], attributes: Option<&[u8]>) -> (tempfile::TempDi
 
 fn assert_workdir_matches_libgit2(repo: &Repository, expected: (usize, usize)) {
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let patch = Patch::from_diff(&diff, 0).expect("libgit2 patch").expect("text patch");
     let (_, additions, deletions) = patch.line_stats().expect("libgit2 line counts");
@@ -57,7 +57,7 @@ fn changed_binary_workdir_file_is_binary() {
     let (directory, repo) = tracked_repo(ORIGINAL_BINARY, None);
     std::fs::write(directory.path().join(FILE_PATH), WORKDIR_BINARY).expect("changed binary");
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     for paths in [Vec::new(), vec![FILE_PATH.to_string()]] {
@@ -101,7 +101,7 @@ fn assert_attribute_patch_matches_libgit2(
     }
     std::fs::write(directory.path().join(FILE_PATH), b"same\nafter\n").expect("changed text");
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
-    assert!(diff.deltas().len() >= 1);
+    assert!(diff.deltas().next().is_some());
     assert_eq!(diff.deltas().len(), 1);
     let patch = Patch::from_diff(&diff, 0).expect("libgit2 patch").expect("patch");
     let (_, additions, deletions) = patch.line_stats().expect("libgit2 line counts");
@@ -202,7 +202,7 @@ fn assert_conflicting_attributes_match_libgit2(
                 .expect("tree to workdir diff"),
             _ => unreachable!(),
         };
-        assert!(diff.deltas().len() >= 1);
+        assert!(diff.deltas().next().is_some());
         assert_eq!(diff.deltas().len(), 1);
         let patch = Patch::from_diff(&diff, 0).expect("libgit2 patch").expect("patch");
         let (_, additions, deletions) = patch.line_stats().expect("libgit2 line counts");

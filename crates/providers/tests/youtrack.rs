@@ -123,7 +123,7 @@ async fn search_results_stop_at_the_requested_limit() {
         .build()
         .expect("local client");
     let token = ApiToken::new(TOKEN).expect("token");
-    let client = IssueClient::with_client(token, client);
+    let client = IssueClient::with_client(token, client).expect("YouTrack client");
     let results = client.search_issues("project: NGG", REQUESTED_LIMIT).await.expect("search");
     server.join().expect("server thread");
     assert_eq!(results.len(), REQUESTED_LIMIT as usize);

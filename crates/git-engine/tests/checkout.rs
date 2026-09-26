@@ -247,6 +247,50 @@ fn delete_merged_branch_without_opt_in() {
 }
 
 #[test]
+fn delete_config_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-config-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    fixture.local.config().unwrap().set_str("branch.topic.remote", ORIGIN).unwrap();
+    let lock = fixture.local.path().join("config.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_ref_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-ref-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let lock = fixture.local.path().join("refs/heads/topic.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_branch_in_linked_worktree_is_refused() {
+    let fixture = BareRemoteFixture::new("branch-delete-linked-worktree");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let linked =
+        git_engine::add_worktree(repo_path(&fixture), "occupied", "occupied", TOPIC).unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, .. } if branch_name == TOPIC
+    ));
+    assert!(Path::new(&linked.worktree.path).is_dir());
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
 fn checkout_preserves_unrelated_untracked_file() {
     let fixture = BareRemoteFixture::new("checkout-untracked");
     remote_topic(&fixture);

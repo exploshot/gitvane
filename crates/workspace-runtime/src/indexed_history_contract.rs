@@ -56,6 +56,7 @@ impl ReadOperation {
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::Remotes { .. }
+            | Self::RemoteShow { .. }
             | Self::BuildRebase { .. }
             | Self::ParseRebase { .. }
             | Self::MergeConflicts { .. }
@@ -153,6 +154,7 @@ impl ReadResult {
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (
                 Self::Remotes(_)
+                | Self::RemoteShow(_)
                 | Self::BuildRebase(_)
                 | Self::ParseRebase(_)
                 | Self::MergeConflicts(_)

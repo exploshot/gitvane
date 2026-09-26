@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
+    process::{Command, Stdio},
 };
 
 use git2::{
@@ -80,6 +81,13 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
+const REMOTE_SHOW_OPERATION: &str = "remote_show";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const REMOTE_COMMAND: &str = "remote";
+const SHOW_COMMAND: &str = "show";
+const END_OF_OPTIONS: &str = "--";
+const PROCESS_EXIT_UNAVAILABLE: &str = "git remote show terminated without an exit code";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -99,6 +107,45 @@ struct PushTarget<'a> {
 pub struct RemotePushUrl {
     pub name: String,
     pub sanitized_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteShowOutcome {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: u8,
+}
+
+pub fn show_remote(repo_path: &str, name: &str) -> Result<RemoteShowOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
+    crate::git_environment::scrub_repository_location(&mut command, &repo)?;
+    let output = command
+        .args([REMOTE_COMMAND, SHOW_COMMAND, END_OF_OPTIONS, name])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })?;
+    let status = output.status.code().ok_or_else(|| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: PROCESS_EXIT_UNAVAILABLE.to_owned(),
+    })?;
+    let exit_code = u8::try_from(status).map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let stdout = String::from_utf8(output.stdout).map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let stderr = String::from_utf8(output.stderr).map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    Ok(RemoteShowOutcome { stdout, stderr, exit_code })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

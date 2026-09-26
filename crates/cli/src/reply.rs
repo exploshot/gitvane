@@ -40,6 +40,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
 pub enum Failure {
     Local(Error),
     LocalWithWarning { error: Box<Error>, warning: String },
+    GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
 }
 
@@ -85,6 +86,7 @@ impl Failure {
         match self {
             Self::Local(error) => error.code(),
             Self::LocalWithWarning { error, .. } => error.code(),
+            Self::GitProcess { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
         }
     }
@@ -93,6 +95,7 @@ impl Failure {
         match self {
             Self::Local(error) => error.class(),
             Self::LocalWithWarning { error, .. } => error.class(),
+            Self::GitProcess { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
         }
     }
@@ -101,6 +104,7 @@ impl Failure {
         match self {
             Self::Local(error) => error.to_string(),
             Self::LocalWithWarning { error, .. } => error.to_string(),
+            Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
         }
     }
@@ -113,6 +117,7 @@ impl Failure {
             {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
+            Self::GitProcess { exit_code, .. } => *exit_code,
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -126,7 +131,15 @@ impl Failure {
     pub fn warning(&self) -> Option<&str> {
         match self {
             Self::LocalWithWarning { warning, .. } => Some(warning),
+            Self::GitProcess { .. } => None,
             Self::Local(_) | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn git_output(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::GitProcess { stdout, stderr, .. } => Some((stdout, stderr)),
+            _ => None,
         }
     }
 
@@ -182,6 +195,7 @@ pub struct Output {
     pub result: serde_json::Value,
     pub text: String,
     warning: Option<String>,
+    stderr: Option<String>,
     exit_class: Option<ErrorClass>,
 }
 
@@ -191,7 +205,14 @@ impl Output {
         result: &T,
         text: String,
     ) -> Result<Self, Failure> {
-        Ok(Self { command, result: to_value(result)?, text, warning: None, exit_class: None })
+        Ok(Self {
+            command,
+            result: to_value(result)?,
+            text,
+            warning: None,
+            stderr: None,
+            exit_class: None,
+        })
     }
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
@@ -222,6 +243,15 @@ impl Output {
 
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
+    }
+
+    pub fn with_stderr(mut self, stderr: String) -> Self {
+        self.stderr = Some(stderr);
+        self
+    }
+
+    pub fn stderr(&self) -> Option<&str> {
+        self.stderr.as_deref()
     }
 }
 

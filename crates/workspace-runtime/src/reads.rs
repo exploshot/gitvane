@@ -54,6 +54,9 @@ pub enum ReadOperation {
         sha: String,
     },
     Remotes {},
+    RemoteShow {
+        name: String,
+    },
     BuildRebase {
         upstream_oid: String,
         head_oid: String,
@@ -147,6 +150,7 @@ pub enum ReadResult {
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
     Remotes(Vec<RemoteEntry>),
+    RemoteShow(git_engine::RemoteShowOutcome),
     BuildRebase(RebasePlan),
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
@@ -195,6 +199,7 @@ impl ReadOperation {
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
             Self::Remotes { .. } => "list_remotes",
+            Self::RemoteShow { .. } => "show_remote",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
@@ -236,6 +241,7 @@ impl ReadOperation {
                 GitOperationKind::IndexedRead
             }
             Self::Remotes { .. } => GitOperationKind::Read,
+            Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
@@ -278,6 +284,7 @@ impl ReadResult {
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
@@ -316,6 +323,7 @@ impl ReadResult {
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
@@ -542,6 +550,9 @@ fn dispatch_read(
             validated(ReadResult::CommitPosition(position), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::RemoteShow { name } => {
+            git_engine::show_remote(path, &name).map(ReadResult::RemoteShow)
+        }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
                 .map(ReadResult::BuildRebase)

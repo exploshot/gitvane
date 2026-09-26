@@ -1,6 +1,7 @@
 mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
+use std::process::Command;
 
 #[test]
 fn no_remotes_reports_an_empty_list() {
@@ -47,4 +48,50 @@ fn an_unknown_remote_subcommand_is_rejected_as_invalid_input() {
     let (exit, reply) = json_in(&fixture.path, ["remote", "add"]);
     assert_eq!(exit, 2);
     assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn remote_show_matches_git_for_tracking_and_push_configuration() {
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.reference("refs/heads/main", fixture.head, false, "fixture").unwrap();
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("remote.origin.pushurl", remote_path.to_str().unwrap()).unwrap();
+    config.set_str("branch.main.remote", "origin").unwrap();
+    config.set_str("branch.main.merge", "refs/heads/main").unwrap();
+    assert_eq!(fixture.repo.remotes().unwrap().len(), 1);
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["remote", "show", "origin"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert!(!stock.stdout.is_empty());
+    let actual = gv_in(&fixture.path, ["remote", "show", "origin"]);
+    assert_eq!(actual.status.code(), stock.status.code());
+    assert_eq!(actual.stdout, stock.stdout);
+    assert_eq!(actual.stderr, stock.stderr);
+}
+
+#[test]
+fn remote_show_missing_remote_matches_git_exit_and_error() {
+    let fixture = common::repository();
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["remote", "show", "missing"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    assert!(!stock.stderr.is_empty());
+    let actual = gv_in(&fixture.path, ["remote", "show", "missing"]);
+    assert_eq!(actual.status.code(), stock.status.code());
+    assert_eq!(actual.stdout, stock.stdout);
+    assert_eq!(actual.stderr, stock.stderr);
 }

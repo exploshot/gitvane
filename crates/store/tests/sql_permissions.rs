@@ -66,9 +66,7 @@ async fn an_app_data_directory_owned_by_another_user_is_refused() {
     use rustix::fs::fchown;
     use rustix::process::{geteuid, Uid};
 
-    if !geteuid().is_root() {
-        return;
-    }
+    assert!(geteuid().is_root(), "requires a root test runner");
     let scratch_directory = scratch();
     let app_data_dir = scratch_directory.path().join(APP_DATA_CHILD);
     std::fs::create_dir(&app_data_dir).expect("app data directory");

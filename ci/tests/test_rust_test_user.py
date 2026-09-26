@@ -1,0 +1,97 @@
+import ast
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+CI_SOURCE = ROOT / 'ci/src/index.ts'
+PERMISSION_TESTS = (
+    ROOT / 'crates/cli/tests/stash.rs',
+    ROOT / 'crates/git-engine/tests/stashes.rs',
+)
+ROOT_OWNERSHIP_TEST = ROOT / 'crates/store/tests/sql_permissions.rs'
+EXPECTED_NON_ROOT_ASSERTIONS = 3
+CI_PERMISSION_SOURCE = (
+    'crates/cli/tests/stash.rs',
+    'crates/git-engine/tests/stashes.rs',
+    'crates/git-engine/tests/ssh_transport.rs',
+    'crates/store/tests/sql_permissions.rs',
+)
+
+
+class RustTestUserTests(unittest.TestCase):
+    def test_ci_lane_mounts_permission_test_sources(self):
+        source = CI_SOURCE.read_text()
+        matches = re.findall(r'const CI_TEST_SOURCE = (\[[^\]]*\])', source)
+        self.assertEqual(len(matches), 1)
+        included = ast.literal_eval(matches[0])
+        self.assertGreater(len(included), 0)
+        for path in CI_PERMISSION_SOURCE:
+            with self.subTest(path=path):
+                self.assertIn(path, included)
+
+    def test_rust_test_lanes_use_an_unprivileged_runner(self):
+        source = CI_SOURCE.read_text()
+        runner = re.search(
+            r'private rustTestContainer\(container: Container\): Container \{(.*?)\n  \}',
+            source,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(runner)
+        self.assertIn("withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])", runner.group(1))
+        self.assertIn('withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)', runner.group(1))
+        self.assertIn('runuser -u ${RUST_TEST_USER} --', source)
+        self.assertIn('X86_64_UNKNOWN_LINUX_GNU', source)
+        self.assertIn('AARCH64_UNKNOWN_LINUX_GNU', source)
+
+        test_lane = source.split('async test(@argument(', 1)[1].split('  @func()', 1)[0]
+        verify_lane = source.split('async verify(@argument(', 1)[1].split('  @func()', 1)[0]
+        self.assertIn('this.rustTestContainer(this.rustToolchainContainer(', test_lane)
+        self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', test_lane)
+        self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', test_lane)
+        self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', test_lane)
+        self.assertLess(test_lane.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), test_lane.index('...UNPRIVILEGED_WORKSPACE_TEST_ARGS'))
+        self.assertIn('this.rustTestContainer(rust)', verify_lane)
+        self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
+        self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
+        self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', verify_lane)
+        self.assertLess(verify_lane.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), verify_lane.index('this.rustTestContainer(rust)'))
+        self.assertIn("const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']", source)
+        self.assertIn("const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'", source)
+        self.assertIn("const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']", source)
+        self.assertIn("const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]", source)
+        self.assertIn('...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS', source)
+        self.assertEqual(source.count('...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS'), 2)
+
+    def test_permission_tests_fail_as_root(self):
+        contents = '\n'.join(path.read_text() for path in PERMISSION_TESTS)
+        assertions = re.findall(
+            r'assert_ne!\(unsafe \{ libc::geteuid\(\) \}, 0, "requires a non-root test runner"\);',
+            contents,
+        )
+        self.assertEqual(len(assertions), EXPECTED_NON_ROOT_ASSERTIONS)
+        self.assertNotRegex(contents, r'if unsafe \{ libc::geteuid\(\) \} == 0')
+
+    def test_foreign_ownership_test_fails_without_root(self):
+        contents = ROOT_OWNERSHIP_TEST.read_text()
+        self.assertIn('assert!(geteuid().is_root(), "requires a root test runner");', contents)
+        self.assertNotIn('if !geteuid().is_root()', contents)
+
+    def test_foreign_hook_gate_checks_run_as_root(self):
+        contents = (ROOT / 'crates/git-engine/tests/ssh_transport.rs').read_text()
+        matches = re.findall(
+            r'fn stale_hook_gates_are_swept_before_the_next_push\(\) \{(.*?)\n\}',
+            contents,
+            re.DOTALL,
+        )
+        self.assertEqual(len(matches), 1)
+        body = matches[0]
+        self.assertIn('assert_eq!(unsafe { libc::geteuid() }, 0, "requires a root test runner");', body)
+        self.assertIn('assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);', body)
+        self.assertIn('assert!(foreign.exists());', body)
+        self.assertNotIn('if unsafe { libc::geteuid() } == 0', body)
+
+
+if __name__ == '__main__':
+    unittest.main()

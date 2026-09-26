@@ -441,9 +441,7 @@ fn stash_apply_and_pop_refuse_local_changes_the_stash_would_overwrite() {
 fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
     use std::os::unix::fs::PermissionsExt;
 
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    assert_ne!(unsafe { libc::geteuid() }, 0, "requires a non-root test runner");
     for operation in ["apply", "pop"] {
         let fixture = configured();
         dirty(&fixture, DIRTY_CONTENT);
@@ -471,9 +469,7 @@ fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
 fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
     use std::os::unix::fs::PermissionsExt;
 
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    assert_ne!(unsafe { libc::geteuid() }, 0, "requires a non-root test runner");
     let fixture = configured();
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");

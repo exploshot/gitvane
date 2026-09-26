@@ -1689,6 +1689,7 @@ fn ssh_fetch_waits_for_a_bounded_staging_lock() {
 
 #[test]
 fn stale_hook_gates_are_swept_before_the_next_push() {
+    assert_eq!(unsafe { libc::geteuid() }, 0, "requires a root test runner");
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-stale-hook-gate");
@@ -1699,12 +1700,10 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
     let foreign = fixture.local.commondir().join("gitvane-hook-2147483647-foreign");
     std::fs::create_dir(&stale).unwrap();
     std::fs::create_dir(&live).unwrap();
-    if unsafe { libc::geteuid() } == 0 {
-        std::fs::create_dir(&foreign).unwrap();
-        std::fs::write(foreign.join("owner.lock"), "").unwrap();
-        let path = std::ffi::CString::new(foreign.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);
-    }
+    std::fs::create_dir(&foreign).unwrap();
+    std::fs::write(foreign.join("owner.lock"), "").unwrap();
+    let path = std::ffi::CString::new(foreign.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);
     std::fs::write(stale.join("owner.lock"), "").unwrap();
     let live_lock = std::fs::OpenOptions::new()
         .create_new(true)
@@ -1730,9 +1729,7 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
     assert!(!stale.exists());
     assert!(live.exists());
-    if unsafe { libc::geteuid() } == 0 {
-        assert!(foreign.exists());
-    }
+    assert!(foreign.exists());
 }
 
 const SSH_TAG_NAME: &str = "ssh-transport-tag";

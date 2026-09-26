@@ -1297,7 +1297,7 @@ fn multi_lane_topo_cursor_resumes_after_the_emitted_tip_is_removed() {
 
 #[test]
 fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
-    const TIP_COUNT: usize = 1025;
+    const TIP_COUNT: usize = 1026;
     const EXPECTED_FRONTIER: usize = TIP_COUNT - 1;
     let fixture = Fixture::new();
     let positive = (0..TIP_COUNT)
@@ -1315,6 +1315,7 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     assert_eq!(page_shas(&first), expected[..1]);
     let cursor = first.next_cursor.unwrap();
     assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
     remove_loose_commit(&fixture, Oid::from_str(&expected[0]).unwrap());
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
@@ -1322,7 +1323,7 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
 }
 
 #[test]
-fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
+fn topo_frontier_over_the_old_budget_resumes_to_completion() {
     const TIP_COUNT: usize = 1_026;
     let fixture = Fixture::new();
     let positive = (0..TIP_COUNT)
@@ -1340,7 +1341,7 @@ fn topo_frontier_over_the_cursor_budget_replays_to_completion() {
     let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert!(cursor_state(cursor)["walk"].get("topo").is_some());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -2054,7 +2055,7 @@ fn future_dated_parent_beyond_the_retained_window_pages_to_completion() {
 }
 
 #[test]
-fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
+fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     const CHAIN_LENGTH: usize = 2_052;
     const FIRST_PAGE: u32 = 2_048;
     const FOLLOWING_PAGE: u32 = 1;
@@ -2075,7 +2076,8 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_pages_to_completion() {
     assert!(first.next_cursor.is_some());
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(cursor_state(cursor)["walk"]["dated"]["seen"].as_array().unwrap().is_empty());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,

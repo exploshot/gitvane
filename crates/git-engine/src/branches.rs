@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository, Sort};
+use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -46,7 +46,7 @@ fn collect_local_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result
 
     let pairs: Vec<_> =
         upstream_pairs.iter().map(|(_, local, upstream)| (*local, *upstream)).collect();
-    let counts = batch_ahead_behind(repo, &pairs)?;
+    let counts = cached_ahead_behind(repo, &pairs)?;
     for ((index, _, _), (ahead, behind)) in upstream_pairs.into_iter().zip(counts) {
         let branch = out.get_mut(index).ok_or_else(|| Error::Git {
             operation: "branches_assign_counts",
@@ -146,95 +146,20 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-fn batch_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
-    if pairs.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut tip_indices = HashMap::new();
-    let mut tips = Vec::new();
-    for (local, upstream) in pairs {
-        for tip in [*local, *upstream] {
-            if !tip_indices.contains_key(&tip) {
-                tip_indices.insert(tip, tips.len());
-                tips.push(tip);
-            }
-        }
-    }
-
-    let pair_indices: Vec<_> = pairs
+fn cached_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
+    let mut cache = HashMap::new();
+    pairs
         .iter()
-        .map(|(local, upstream)| {
-            let local_index = tip_indices.get(local).ok_or_else(|| Error::Git {
-                operation: "branches_reachability",
-                detail: format!("missing local tip {local}"),
-            })?;
-            let upstream_index = tip_indices.get(upstream).ok_or_else(|| Error::Git {
-                operation: "branches_reachability",
-                detail: format!("missing upstream tip {upstream}"),
-            })?;
-            Ok((*local_index, *upstream_index))
-        })
-        .collect::<Result<_, Error>>()?;
-
-    let word_bits = u64::BITS as usize;
-    let word_count = tips.len().div_ceil(word_bits);
-    let mut full_reachability = vec![u64::MAX; word_count];
-    let last_word = full_reachability.last_mut().ok_or_else(|| Error::Git {
-        operation: "branches_reachability",
-        detail: "branch tip set is empty".to_string(),
-    })?;
-    let last_word_bits = tips.len() % word_bits;
-    if last_word_bits != 0 {
-        *last_word = (1_u64 << last_word_bits) - 1;
-    }
-    let mut pending = HashMap::new();
-    let mut walk = repo.revwalk().map_err(|err| git_err("branches_revwalk", err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err("branches_revwalk_sort", err))?;
-    for (index, tip) in tips.iter().enumerate() {
-        let mut reachability = vec![0_u64; word_count];
-        reachability[index / word_bits] |= 1_u64 << (index % word_bits);
-        pending.insert(*tip, reachability);
-        walk.push(*tip).map_err(|err| git_err("branches_revwalk_push", err))?;
-    }
-
-    let mut counts = vec![(0_usize, 0_usize); pairs.len()];
-    for entry in walk {
-        let oid = entry.map_err(|err| git_err("branches_revwalk_next", err))?;
-        let reachability = pending.remove(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing reachability for commit {oid}"),
-        })?;
-
-        if reachability != full_reachability {
-            for (index, (local_index, upstream_index)) in pair_indices.iter().enumerate() {
-                let local_reaches = reachability[local_index / word_bits]
-                    & (1_u64 << (local_index % word_bits))
-                    != 0;
-                let upstream_reaches = reachability[upstream_index / word_bits]
-                    & (1_u64 << (upstream_index % word_bits))
-                    != 0;
-                if local_reaches && !upstream_reaches {
-                    counts[index].0 += 1;
-                } else if upstream_reaches && !local_reaches {
-                    counts[index].1 += 1;
-                }
+        .map(|&(local, upstream)| {
+            if local == upstream {
+                return Ok((0, 0));
             }
-        }
-
-        let commit = repo.find_commit(oid).map_err(|err| git_err("branches_find_commit", err))?;
-        for parent in commit.parent_ids() {
-            let parent_reachability =
-                pending.entry(parent).or_insert_with(|| vec![0_u64; word_count]);
-            for (parent_word, current_word) in parent_reachability.iter_mut().zip(&reachability) {
-                *parent_word |= current_word;
+            if let Some(&counts) = cache.get(&(local, upstream)) {
+                return Ok(counts);
             }
-        }
-    }
-
-    counts
-        .into_iter()
-        .map(|(ahead, behind)| {
+            let (ahead, behind) = repo
+                .graph_ahead_behind(local, upstream)
+                .map_err(|err| git_err("branches_ahead_behind", err))?;
             let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
                 operation: "branches_ahead_count",
                 detail: err.to_string(),
@@ -243,7 +168,9 @@ fn batch_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u3
                 operation: "branches_behind_count",
                 detail: err.to_string(),
             })?;
-            Ok((ahead, behind))
+            let counts = (ahead, behind);
+            cache.insert((local, upstream), counts);
+            Ok(counts)
         })
         .collect()
 }

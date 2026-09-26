@@ -4,12 +4,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{Commit, Repository};
 use git_engine::list_branches;
-use syn::visit::Visit;
-
-const EXPECTED_GRAPH_WALKS: usize = 1;
+use git2::{Commit, Repository};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
+const EXPECTED_BOUNDED_BRANCHES: usize = 3;
+const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
 struct Fixture {
@@ -106,30 +105,35 @@ fn listing_matches_git_for_shared_and_divergent_upstreams() {
     }
 }
 
-#[derive(Default)]
-struct WalkCalls {
-    revwalk: usize,
-    graph_ahead_behind: usize,
-}
-
-impl<'ast> Visit<'ast> for WalkCalls {
-    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-        match node.method.to_string().as_str() {
-            "revwalk" => self.revwalk += 1,
-            "graph_ahead_behind" => self.graph_ahead_behind += 1,
-            _ => {}
-        }
-        syn::visit::visit_expr_method_call(self, node);
-    }
-}
-
 #[test]
-fn branch_listing_uses_one_shared_graph_walk() {
-    let source = syn::parse_file(include_str!("../src/branches.rs"))
-        .expect("branch implementation must parse");
-    let mut calls = WalkCalls::default();
-    calls.visit_file(&source);
+fn listing_stops_at_shared_history_with_missing_deep_ancestor() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    let ahead = fixture.commit("ahead", &[&base]);
 
-    assert_eq!(calls.revwalk, EXPECTED_GRAPH_WALKS);
-    assert_eq!(calls.graph_ahead_behind, 0);
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", base.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("equal", &base);
+    fixture.tracked_branch("ahead", &ahead);
+
+    let root_name = root.id().to_string();
+    let (object_prefix, object_suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
+    let object_path = fixture.repo.path().join("objects").join(object_prefix).join(object_suffix);
+    std::fs::remove_file(object_path).expect("deep ancestor must be removable");
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("shared deep history must not be walked");
+    assert_eq!(branches.len(), EXPECTED_BOUNDED_BRANCHES);
+    let equal = branches.iter().find(|branch| branch.name == "equal").expect("equal branch");
+    let ahead = branches.iter().find(|branch| branch.name == "ahead").expect("ahead branch");
+    assert_eq!((equal.ahead, equal.behind), (0, 0));
+    assert_eq!((ahead.ahead, ahead.behind), (1, 0));
 }

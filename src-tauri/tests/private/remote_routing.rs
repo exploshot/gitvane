@@ -435,7 +435,7 @@ fn fetch() -> TransportOperation {
     }
 }
 fn pull(policy: PullPolicy) -> TransportOperation {
-    TransportOperation::Pull { request: PullRequest { policy } }
+    TransportOperation::PullAbortingConflicts { request: PullRequest { policy } }
 }
 fn rotated(operation: TransportOperation) -> TransportOperation {
     match operation {

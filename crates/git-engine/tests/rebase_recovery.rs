@@ -9,6 +9,10 @@ use std::{
 use git2::{Oid, Repository, Signature};
 use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
 
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const COMMITTER_NAME: &str = "Recovery test";
+const COMMITTER_EMAIL: &str = "recovery@example.test";
 const FILE: &str = "file.txt";
 const SESSION: &str = ".git/ngg-rebase-session.json";
 const JOURNAL: &str = "ngg-rebase-recoveries";
@@ -31,6 +35,7 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
+        configure_committer(&repository);
         let base = commit(&repository, b"base\n");
         commit(&repository, b"one\n");
         let head = commit(&repository, b"two\n");
@@ -1035,4 +1040,10 @@ fn non_utf8_registration_names_keep_lossless_display_identity_and_valid_actions(
     for path in &paths {
         assert_eq!(fs::read(path).unwrap(), b"broken");
     }
+}
+
+fn configure_committer(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
+    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

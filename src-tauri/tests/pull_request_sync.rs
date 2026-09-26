@@ -57,6 +57,8 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 const EXPECTED_ERROR_VARIANT_COUNT: usize = 103;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
+const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
+const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
 const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
 const EXPECTED_STORE_FAILURE_CODE: &str = "store";
@@ -177,10 +179,12 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
 
 #[test]
 fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
-    let error_variant_count =
-        shared_error_variant_count(include_str!("../../crates/shared-errors/src/lib.rs"));
+    let source = include_str!("../../crates/shared-errors/src/lib.rs");
+    let error_variant_count = shared_error_variant_count(source);
     assert_eq!(error_variant_count, EXPECTED_ERROR_VARIANT_COUNT);
-    assert_eq!(ERROR_CODES.len(), error_variant_count);
+    let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
+    assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
+    assert_eq!(ERROR_CODES.len(), error_variant_count - 1 + transport_cause_count);
     assert!(!ERROR_CODES.is_empty());
     let mut seen = HashSet::new();
     for code in ERROR_CODES {
@@ -196,20 +200,27 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     }
 }
 
-fn shared_error_variant_count(source: &str) -> usize {
+fn enum_variants(source: &str, name: &str) -> Vec<String> {
     let parsed = syn::parse_file(source).expect("valid shared-errors source");
-    let error = parsed
+    let item = parsed
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == "Error" => Some(item),
+            syn::Item::Enum(item) if item.ident == name => Some(item),
             _ => None,
         })
-        .expect("shared-errors Error enum exists");
+        .unwrap_or_else(|| panic!("shared-errors {name} enum exists"));
+    item.variants.iter().map(|variant| variant.ident.to_string()).collect()
+}
+
+fn shared_error_variant_count(source: &str) -> usize {
+    let variants = enum_variants(source, "Error");
     let transparent =
-        error.variants.iter().filter(|variant| variant.ident == TRANSPARENT_ERROR_VARIANT).count();
+        variants.iter().filter(|variant| *variant == TRANSPARENT_ERROR_VARIANT).count();
     assert_eq!(transparent, 1, "{TRANSPARENT_ERROR_VARIANT} variant exists once");
-    let count = error.variants.len() - transparent;
+    let split = variants.iter().filter(|variant| *variant == CAUSE_SPLIT_ERROR_VARIANT).count();
+    assert_eq!(split, 1, "{CAUSE_SPLIT_ERROR_VARIANT} variant exists once");
+    let count = variants.len() - transparent;
     assert!(count > 0, "empty shared-errors Error enum");
     count
 }

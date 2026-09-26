@@ -207,10 +207,9 @@ fn gv_merge_uses_git_dir_selection_for_the_subprocess() {
         .args(["merge", "start", THEIRS, "--json"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(5));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_success(&reply, "merge.start", "startMerge");
-    assert_eq!(reply["result"]["data"]["status"], "conflicted");
+    assert_failure(&reply, "merge_conflict", "conflict");
     assert_eq!(selected.repo.state(), RepositoryState::Merge);
     assert!(std::fs::read_to_string(foreign.path.join(TRACKED)).unwrap().contains("<<<<<<<"));
     assert_eq!(std::fs::read_to_string(selected.path.join(TRACKED)).unwrap(), OURS_CONTENT);
@@ -230,10 +229,9 @@ fn gv_merge_uses_alternate_index_for_the_subprocess() {
         .args(["merge", "start", THEIRS, "--json"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(5));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_success(&reply, "merge.start", "startMerge");
-    assert_eq!(reply["result"]["data"]["status"], "conflicted");
+    assert_failure(&reply, "merge_conflict", "conflict");
     let mut alternate_index = git2::Index::open(&alternate).unwrap();
     alternate_index.read(true).unwrap();
     assert!(!alternate_index.is_empty());

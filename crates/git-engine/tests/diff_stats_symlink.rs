@@ -3,7 +3,6 @@
 pub mod common;
 
 use std::cell::Cell;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
@@ -92,10 +91,8 @@ fn whole_range_stats_do_not_follow_final_symlink_swapped_after_diff() {
     let (directory, repo) = modified_nested_repo();
     let outside = tempfile::tempdir().expect("outside directory");
     let target = outside.path().join(OUTSIDE_FILE_PATH);
-    let link_bytes = target.as_os_str().as_bytes().len();
-    let expected_bytes = u64::try_from(link_bytes).expect("link length");
-    let outside_body = "x".repeat(link_bytes + 1);
-    write_file(outside.path(), OUTSIDE_FILE_PATH, &outside_body);
+    let outside_body = "symlink target content must never be read or counted\n";
+    write_file(outside.path(), OUTSIDE_FILE_PATH, outside_body);
     let diff = repo.diff_index_to_workdir(None, None).expect("workdir diff");
     assert_eq!(diff.deltas().len(), 1);
     let checkpoints = Cell::new(0usize);
@@ -115,13 +112,13 @@ fn whole_range_stats_do_not_follow_final_symlink_swapped_after_diff() {
             }
             Ok(())
         },
-    )
-    .expect("whole range stats");
-    assert_eq!(checkpoints.get(), 3);
-    assert_eq!(result.len(), 1);
-    assert!(matches!(
-        result.as_slice(),
-        [DiffFileStats::Ready { path, new_bytes, .. }]
-            if path.as_str() == FILE_PATH && *new_bytes == expected_bytes
-    ));
+    );
+    assert_eq!(checkpoints.get(), 2);
+    match result {
+        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, FILE_PATH),
+        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
+    }
+    let relinked = std::fs::read_link(directory.path().join(FILE_PATH))
+        .expect("symlink still in place, never resolved");
+    assert_eq!(relinked, target);
 }

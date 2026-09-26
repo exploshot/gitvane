@@ -139,13 +139,13 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
     }
     let files = ready.len();
     output.push_str(&format!(" {files} file{} changed", if files == 1 { "" } else { "s" }));
-    if insertions > 0 {
+    if insertions > 0 || deletions == 0 {
         output.push_str(&format!(
             ", {insertions} insertion{}(+)",
             if insertions == 1 { "" } else { "s" }
         ));
     }
-    if deletions > 0 {
+    if deletions > 0 || insertions == 0 {
         output.push_str(&format!(
             ", {deletions} deletion{}(-)",
             if deletions == 1 { "" } else { "s" }

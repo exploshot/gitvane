@@ -5,6 +5,8 @@ use shared_errors::Error;
 use shared_types::{CommitMoveDirection, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
 use tempfile::TempDir;
 
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
 const LINEAR_MESSAGES: [&str; 5] = ["base", "one", "two", "three", "four"];
 const MIN_LINEAR_COMMITS: usize = 5;
 const MIN_MERGE_COMMITS: usize = 5;
@@ -39,6 +41,7 @@ impl Fixture {
     fn linear() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
+        configure_committer(&repository);
         for message in LINEAR_MESSAGES {
             commit(&repository, message);
         }
@@ -48,6 +51,7 @@ impl Fixture {
     fn merged() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
+        configure_committer(&repository);
         let base = commit(&repository, LINEAR_MESSAGES[0]);
         let first = commit(&repository, LINEAR_MESSAGES[1]);
         let trunk = repository.head().unwrap().name().unwrap().to_string();
@@ -450,4 +454,10 @@ fn drop_preview_blocks_a_merge_commit_inside_the_rewrite_range() {
             if commit_oid == &merge_oid.to_string()
     ));
     assert!(!consequence.truncated);
+}
+
+fn configure_committer(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str(USER_NAME_KEY, SIGNATURE_NAME).unwrap();
+    config.set_str(USER_EMAIL_KEY, SIGNATURE_EMAIL).unwrap();
 }

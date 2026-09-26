@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Component;
 
 use git2::{Delta, Diff, DiffFile, FileMode, Odb, Patch, Repository};
-use rustix::fs::{open, openat, statat, AtFlags, Mode, OFlags};
+use rustix::fs::{open, openat, statat, AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
@@ -176,6 +176,12 @@ fn file_bytes(
                     detail: error.to_string(),
                 }
             })?;
+        let entry_is_symlink = FileType::from_raw_mode(metadata.st_mode).is_symlink();
+        if entry_is_symlink != (file.mode() == FileMode::Link) {
+            return Err(Error::WorkdirFileReplaced {
+                path: relative.to_string_lossy().into_owned(),
+            });
+        }
         return u64::try_from(metadata.st_size)
             .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
     }
@@ -221,8 +227,6 @@ fn stat_for_delta(
     path: String,
     workdir_new: bool,
 ) -> Result<DiffFileStats, Error> {
-    let patch =
-        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
@@ -230,6 +234,8 @@ fn stat_for_delta(
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false)?;
     let new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_new && delta.status() != Delta::Deleted)?;
+    let patch =
+        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
     let (additions, deletions) = match patch {
         Some(patch) => {
             let (_, additions, deletions) =

@@ -13,6 +13,12 @@ const THIRD_CONTENT: &str = "three\n";
 const RESOLVED_CONTENT: &str = "resolved\n";
 const THIRD_MESSAGE: &str = "third";
 
+fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index.conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+}
+
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
     commit_tracked(fixture, SECOND_CONTENT, SECOND_MESSAGE, fixture.head)
 }
@@ -220,10 +226,8 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     common::assert_failure(&reply, "revert_conflict", "conflict");
     assert_eq!(fixture.repo.state(), stock.repo.state());
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Revert);
-    let gv_conflicts =
-        fixture.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-    let stock_conflicts =
-        stock.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    let gv_conflicts = on_disk_conflicts(&fixture.repo);
+    let stock_conflicts = on_disk_conflicts(&stock.repo);
     assert!(!stock_conflicts.is_empty());
     assert_eq!(gv_conflicts.len(), stock_conflicts.len());
     assert_eq!(gv_conflicts.len(), 1);

@@ -366,7 +366,13 @@ async fn retired_history_panic_is_returned_once() {
         assert_eq!(entries.len(), 1);
         let entry = entries.values_mut().next().expect("entry");
         entry.cancel.store(true, Ordering::Release);
-        entry.worker = Some(std::thread::spawn(|| panic!("retired worker panic")));
+        let worker = std::thread::spawn(|| panic!("retired worker panic"));
+        let deadline = Instant::now() + RETIREMENT_WAIT;
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline, "retired worker never finished");
+            std::thread::sleep(JOIN_PENDING_PROBE);
+        }
+        entry.worker = Some(worker);
     }
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("replacement snapshot");

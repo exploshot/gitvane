@@ -5,6 +5,10 @@ use shared_errors::Error;
 use shared_types::ConsequenceBlocker;
 use tempfile::TempDir;
 
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const COMMITTER_NAME: &str = "Rebase fixture";
+const COMMITTER_EMAIL: &str = "rebase@example.test";
 const TRACKED_PATH: &str = "file.txt";
 const IGNORED_PATH: &str = "__pycache__/x.pyc";
 const COLLISION_PATH: &str = "collision.txt";
@@ -29,6 +33,7 @@ impl Fixture {
     fn new(upstream_path: Option<&str>, exclude_content: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
+        configure_committer(&repository);
         fs::write(repository.path().join(EXCLUDE_PATH), exclude_content).unwrap();
         let base = commit_tracked(&repository, "base", BASE_CONTENT);
         let topic = commit_tracked(&repository, "topic", TOPIC_CONTENT);
@@ -168,4 +173,10 @@ fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains(COLLISION_PATH)));
     assert_eq!(fixture.repository.head().unwrap().target(), previous_head);
     assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
+}
+
+fn configure_committer(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
+    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

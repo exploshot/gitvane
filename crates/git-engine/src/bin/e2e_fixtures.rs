@@ -223,7 +223,7 @@ fn medium(path: &Path) -> Result<()> {
         if step == next_branch_step && side_branches + FIRST_COMMIT < MEDIUM_BRANCHES {
             side_branches += FIRST_COMMIT;
             next_branch_step += interval;
-            let branch_name = format!("refs/heads/fixture-{side_branches:02}");
+            let branch_name = format!("fixture-{side_branches:02}");
             let side = commit_file(
                 &repository,
                 head,
@@ -232,10 +232,8 @@ fn medium(path: &Path) -> Result<()> {
                 &format!("side {side_branches:02}"),
                 step + side_branches - FIRST_COMMIT,
             )?;
-            git(
-                "write fixture side branch",
-                repository.reference(&branch_name, side, false, REFERENCE_MESSAGE),
-            )?;
+            let side_commit = git("find fixture side commit", repository.find_commit(side))?;
+            git("write fixture side branch", repository.branch(&branch_name, &side_commit, false))?;
         }
         head = commit_file(
             &repository,

@@ -164,6 +164,9 @@ fn status_snapshot_hashes_selected_clean_stash_path() {
 fn status_snapshot_only_requires_read_access_to_selected_paths() {
     use std::os::unix::fs::PermissionsExt;
 
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = Fixture::new();
     fixture.overwrite_readme(WORKTREE_BODY);
     fixture.add_untracked_file();

@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 
 use git_engine::{fetch_remote, CredentialRequest, CredentialSource, GitCredential, SshTransport};
-use shared_errors::Error;
+use shared_errors::{Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
 pub mod common;
@@ -736,7 +736,7 @@ fn user_hook_stdout_cannot_report_an_authentication_failure() {
         &|_| Ok(()),
     );
     assert!(ran.exists());
-    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 
@@ -1750,9 +1750,7 @@ fn ssh_progress_resets_the_idle_timeout() {
     let started = std::time::Instant::now();
     let error = fetch(&repo).unwrap_err();
     assert!(started.elapsed().as_millis() >= 300);
-    assert!(
-        matches!(error, Error::RemoteTransport { reason } if reason != "SSH transport command timed out")
-    );
+    assert!(matches!(error, Error::Transport { cause: TransportCause::Protocol, .. }));
 }
 
 #[test]
@@ -1781,9 +1779,7 @@ fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
     );
     assert!(prompted.exists());
     assert!(started.elapsed().as_millis() >= 400);
-    assert!(
-        matches!(result, Err(Error::RemoteTransport { reason }) if reason != "SSH transport command timed out")
-    );
+    assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
 }
 
 #[test]
@@ -1797,10 +1793,7 @@ fn remote_stderr_cannot_choose_the_local_error_type() {
     );
     std::env::set_var("GIT_SSH_COMMAND", ssh);
     std::env::set_var("GIT_SSH_VARIANT", "ssh");
-    assert!(matches!(
-        fetch(&repo),
-        Err(Error::Transport { cause: shared_errors::TransportCause::HostKey, .. })
-    ));
+    assert!(matches!(fetch(&repo), Err(Error::Transport { cause: TransportCause::HostKey, .. })));
 }
 
 fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
@@ -1866,9 +1859,7 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
         );
         assert!(prompted.exists());
         assert!(started.elapsed().as_millis() >= 400);
-        assert!(
-            matches!(result, Err(Error::RemoteTransport { reason }) if reason != "SSH transport command timed out")
-        );
+        assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
         return;
     }
     let temp = tempfile::tempdir().unwrap();

@@ -7,6 +7,7 @@ use std::path::Path;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
+const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
 
 fn assert_stage_success(reply: &Value, command: &str, expected_paths: &[&str]) {
@@ -334,7 +335,7 @@ fn git_index_file_receives_staged_changes_instead_of_the_default_index() {
 fn stage_stops_after_first_failure_but_keeps_earlier_mutations() {
     let fixture = repository();
     fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["stage", NEW_FILE, OUTSIDE_REPO_PATH]);
+    let (exit, reply) = json_in(&fixture.path, ["stage", NEW_FILE, UNMATCHED_FILE]);
     assert_ne!(exit, 0);
     common::assert_failure(&reply, "validation", "invalid_input");
     let staged = indexed_paths(&fixture.repo);

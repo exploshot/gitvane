@@ -132,10 +132,21 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 4] =
-    ["StartMerge", "ContinueMerge", "AbortMerge", "AddWorktreeFromStart"];
-const IPC_TRANSPORT_VARIANTS: [&str; 4] = ["Fetch", "Pull", "Push", "DeleteRemoteBranch"];
-const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["PushRefspec"];
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 10] = [
+    "StartMerge",
+    "ContinueMerge",
+    "AbortMerge",
+    "AddWorktreeFromStart",
+    "RunNativeRebase",
+    "ContinueNativeRebase",
+    "AbortNativeRebase",
+    "RevertCommitRecoverable",
+    "ContinueRevert",
+    "AbortRevert",
+];
+const IPC_TRANSPORT_VARIANTS: [&str; 4] =
+    ["Fetch", "PullAbortingConflicts", "Push", "DeleteRemoteBranch"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "PushRefspec"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";

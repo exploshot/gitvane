@@ -169,7 +169,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         path,
         ReadOperation::DiffStats {
             target: DiffTarget::WorkdirToIndex,
-            paths: vec![],
+            paths: vec!["sample.txt".into(), "sample.txt".into()],
             tracked_only: false,
         },
         None,

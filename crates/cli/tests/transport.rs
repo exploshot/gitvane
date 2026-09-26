@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use workspace_runtime::transport::TransportResult;
 
+const UNBORN_REMOTE_HEAD: &str = "refs/heads/remote-default";
+
 #[cfg(unix)]
 static CREDENTIAL_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -439,7 +441,7 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     assert_success(&pull_reply, "pull", "pull");
     assert_eq!(pull_reply["result"]["data"]["status"], "paused");
     let paused_repo = git2::Repository::open(&fixture.path).unwrap();
-    assert_eq!(paused_repo.state(), git2::RepositoryState::RebaseMerge);
+    assert_eq!(paused_repo.state(), git2::RepositoryState::RebaseInteractive);
     let conflicts =
         paused_repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
     assert!(!conflicts.is_empty());
@@ -469,6 +471,7 @@ fn push_delete_removes_the_remote_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let bare_path = init_bare_remote(fixture.temp.path(), "delete-remote.git");
+    git2::Repository::open_bare(&bare_path).unwrap().set_head(UNBORN_REMOTE_HEAD).unwrap();
     add_remote(&fixture.repo, "origin", &bare_path);
     let seed = json_in(&fixture.path, ["push", "origin", &branch]);
     assert_eq!(seed.0, 0, "{}", seed.1);

@@ -280,8 +280,8 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
     );
     assert!(matches!(native, Err(shared_errors::Error::Validation { .. })), "{native:?}");
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
-    assert_eq!(run_exit, 2, "{run_reply}");
-    common::assert_failure(&run_reply, "validation", "invalid_input");
+    assert_eq!(run_exit, 4, "{run_reply}");
+    common::assert_failure(&run_reply, "rebase_in_progress", "refused");
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
     let (exit, reply) = json_in(&fixture.path, ["rebase", "abort"]);
@@ -376,7 +376,7 @@ fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
     assert_eq!(run_exit, 5);
     common::assert_failure(&run_reply, "rebase_conflict", "conflict");
     assert_eq!(fixture.repo.state(), stock.repo.state());
-    assert_eq!(fixture.repo.state(), git2::RepositoryState::RebaseMerge);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::RebaseInteractive);
     let gv_conflicts =
         fixture.repo.index().unwrap().conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
     let stock_conflicts =

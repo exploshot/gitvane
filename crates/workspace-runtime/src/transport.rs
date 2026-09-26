@@ -42,7 +42,8 @@ impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
-            Self::Pull { .. } | Self::PullAbortingConflicts { .. } => "pull_branch",
+            Self::Pull { .. } => "pull_pausing_conflicts",
+            Self::PullAbortingConflicts { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",

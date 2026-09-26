@@ -10,6 +10,10 @@ use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePause, RebasePlan};
 
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const COMMITTER_NAME: &str = "Test Author";
+const COMMITTER_EMAIL: &str = "author@example.test";
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
 const EXPECTED_CONFLICT_PATH_COUNT: usize = 1;
@@ -86,6 +90,7 @@ fn linear_fixture(name: &str) -> Fixture {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("fixture directory must be creatable");
     let repository = Repository::init(&path).expect("fixture repository must initialize");
+    configure_committer(&repository);
 
     write_file(&path, "file.txt", "base\n");
     let base = commit(&repository, "base", None);
@@ -680,4 +685,10 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. }
         if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
+}
+
+fn configure_committer(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
+    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

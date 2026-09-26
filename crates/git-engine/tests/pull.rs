@@ -12,6 +12,11 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const COMMITTER_NAME: &str = "Pull fixture";
+const COMMITTER_EMAIL: &str = "pull@example.test";
+
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl CredentialSource for Credentials {
@@ -19,6 +24,11 @@ impl CredentialSource for Credentials {
         self.0.fetch_add(1, Ordering::SeqCst);
         Err(Error::MissingCredential { host: request.remote().host().into(), username: None })
     }
+}
+fn configure_committer(repository: &git2::Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
+    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }
 fn path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
@@ -66,7 +76,7 @@ fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery(
     assert_eq!(paused.status, PullStatus::Paused);
     assert!(paused.rebase.unwrap().pause.is_none());
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
-    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseMerge);
+    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseInteractive);
     let conflicts = git_engine::get_merge_conflicts(path(&fixture)).unwrap();
     assert!(!conflicts.is_empty(), "actual conflict population");
     git_engine::abort_native_rebase(path(&fixture)).unwrap();
@@ -79,7 +89,7 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
     let paused = pull(&fixture, PullPolicy::Rebase);
     assert_eq!(paused.status, PullStatus::Paused);
     let repo = &fixture.local;
-    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseInteractive);
     write_file(repo.workdir().unwrap(), TRACKED_FILE, "resolved conflict\n");
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(TRACKED_FILE)).unwrap();
@@ -95,7 +105,7 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
         git_engine::run_native_rebase(path(&fixture), &upstream.to_string(), &head.to_string());
 
     assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
-    assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
+    assert_eq!(repo.state(), git2::RepositoryState::RebaseInteractive);
     assert!(git_engine::native_rebase_in_progress(path(&fixture)).unwrap());
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), head);
     assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
@@ -136,6 +146,7 @@ fn gui_pull_conflict_restores_original_checkout() {
 #[test]
 fn explicit_rebase_integrates_disjoint_local_work() {
     let fixture = BareRemoteFixture::new("pull-rebase");
+    configure_committer(&fixture.local);
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
     write_file(fixture.local.workdir().unwrap(), "local.txt", "local\n");
     let mut index = fixture.local.index().unwrap();

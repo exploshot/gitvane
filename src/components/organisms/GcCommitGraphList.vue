@@ -26,9 +26,9 @@ const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; layout: readonly GraphLayoutRow[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
   suppressRevealNotice?: boolean; revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
-  pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean
+  pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean; searchComplete?: boolean
   reorderableShas?: ReadonlySet<string>; reorderReason?: string | null
-}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, reorderableShas: () => new Set<string>(), reorderReason: null })
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
@@ -143,7 +143,9 @@ watch([displayRows, viewportHeight], () => {
   scrollTop.value = Math.min(scrollTop.value, Math.max(0, totalHeightPx.value - viewportHeight.value))
   if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value
 })
+let requestedLength = -1
 watch(() => props.query, () => {
+  requestedLength = -1
   scrollTop.value = 0
   if (containerRef.value !== null) containerRef.value.scrollTop = 0
 })
@@ -153,19 +155,21 @@ watch(() => props.revealTarget, target => {
   revealSelection()
 }, { flush: 'post', immediate: true })
 watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
-let requestedLength = -1
+watch(() => props.contextKey, () => { requestedLength = -1 })
 function checkScrollThreshold(): void {
-  if (!props.canLoadMore || props.loadingMore || viewportHeight.value <= 0 || props.query.trim()) return
-  if (totalHeightPx.value - scrollTop.value - viewportHeight.value > viewportHeight.value * 3) return
+  if (!props.canLoadMore || props.loadingMore) return
+  if (!props.query.trim() && (viewportHeight.value <= 0 || totalHeightPx.value - scrollTop.value - viewportHeight.value > viewportHeight.value * 3)) return
   if (requestedLength === props.commits.length) return
   requestedLength = props.commits.length
   emit('loadMore')
 }
+watch([() => props.commits.length, () => props.loadingMore, () => props.canLoadMore, () => props.query, () => props.contextKey], () => {
+  if (props.query.trim()) checkScrollThreshold()
+}, { immediate: true })
 function onScroll(event: Event): void {
   scrollTop.value = (event.target as HTMLDivElement).scrollTop
   checkScrollThreshold()
 }
-watch(() => props.contextKey, () => { requestedLength = -1 })
 const activeRefSha = ref<string | null>(null)
 const focusedKey = ref<string | null>(null)
 const focusedIndex = computed(() => {
@@ -239,7 +243,8 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
     @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
     <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
     <p v-if="revealUnavailable && !suppressRevealNotice" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
-    <p v-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
+    <p v-if="query.trim() && !searchComplete" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.searchIncomplete }}</p>
+    <p v-else-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
     <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
       <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.index + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
       <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"

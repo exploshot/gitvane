@@ -1,10 +1,11 @@
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use shared_errors::SshTunnelError;
 use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::Command;
@@ -338,10 +339,7 @@ fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
 }
 fn safe_path(path: &Path, field: &'static str) -> Result<(), SshTunnelError> {
     let text = path.to_str().ok_or_else(|| invalid(field))?;
-    if !path.is_absolute()
-        || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-        || text.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || b"/._-".contains(&byte)))
-    {
+    if !is_valid_ssh_absolute_path(text) {
         return Err(invalid(field));
     }
     Ok(())

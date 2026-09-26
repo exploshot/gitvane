@@ -3,6 +3,7 @@ use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
 use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_path::is_valid_ssh_absolute_path;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,7 +18,6 @@ const REAP_LIMIT: Duration = Duration::from_secs(5);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
-const PATH_LIMIT: usize = 4096;
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct SshLauncherConfig {
@@ -312,12 +312,7 @@ fn validate(config: &SshLauncherConfig) -> Result<()> {
 }
 fn safe_path(path: &Path, field: &'static str) -> Result<()> {
     let value = path.to_str().ok_or_else(|| invalid(field))?;
-    if !value.starts_with('/')
-        || value.len() <= 1
-        || value.len() > PATH_LIMIT
-        || value.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || b"/._-".contains(&byte)))
-        || value[1..].split('/').any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    if !is_valid_ssh_absolute_path(value) {
         return Err(invalid(field));
     }
     Ok(())

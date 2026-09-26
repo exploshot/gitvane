@@ -240,6 +240,18 @@ async fn malformed_configuration_is_rejected_before_spawn() {
 }
 
 #[tokio::test]
+async fn repeated_remote_socket_separators_are_rejected_before_spawn() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.remote_socket = "/run//user/1000/gitvane/daemon.sock".into();
+    assert!(matches!(
+        SshTunnel::open(config).await,
+        Err(SshTunnelError::InvalidConfig { field: "remote_socket" })
+    ));
+    assert!(!fixture.root.path().join("argv").exists());
+}
+
+#[tokio::test]
 async fn cancelling_startup_keeps_cleanup_owned_until_child_completion() {
     let fixture = Fixture::new("stall");
     let config = fixture.config();

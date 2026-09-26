@@ -393,6 +393,7 @@ async fn inherited_pipes_are_bounded_after_the_direct_child_exits() {
 async fn unsafe_configuration_and_invalid_expectations_refuse_before_spawn() {
     let fixture = Fixture::new("ready");
     let paths = [
+        "/tmp//daemon",
         "/tmp/bad name",
         "/tmp/bad'quote",
         "/tmp/bad;command",

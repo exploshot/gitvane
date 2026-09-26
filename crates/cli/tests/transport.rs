@@ -176,7 +176,7 @@ fn helper_store_warning_is_in_success_result() {
     let output = Output::new("fetch", &result, String::new())
         .unwrap()
         .with_warning(Some("helper store failed".to_owned()));
-    let reply = Reply::success(&output);
+    let reply = Reply::from_output(&output);
     let json = serde_json::to_value(reply).unwrap();
     assert_eq!(json["status"], "success");
     assert_eq!(json["warning"], "helper store failed");
@@ -189,7 +189,7 @@ fn warning_survives_a_non_object_success_result() {
     let output = Output::new("fixture", &42, String::new())
         .unwrap()
         .with_warning(Some("helper store failed".to_owned()));
-    let json = serde_json::to_value(Reply::success(&output)).unwrap();
+    let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
     assert_eq!(json["result"], 42);
     assert_eq!(json["warning"], "helper store failed");
 }
@@ -477,7 +477,11 @@ fn pull_without_upstream_refuses_with_nonzero_exit() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
     assert_eq!(exit, i32::from(EXIT_REFUSED), "{reply}");
-    assert_success(&reply, "pull", "pull");
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["code"], "incomplete_outcome", "{reply}");
+    assert_eq!(reply["class"], "refused", "{reply}");
+    assert_eq!(reply["command"], "pull", "{reply}");
+    assert_eq!(reply["result"]["operation"], "pull", "{reply}");
     assert_eq!(reply["result"]["data"]["status"], "refused");
     assert_eq!(reply["result"]["data"]["refusalReason"], "missingUpstream");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
@@ -520,7 +524,11 @@ fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
 
     let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
     assert_eq!(exit, i32::from(EXIT_REFUSED), "{reply}");
-    assert_success(&reply, "pull", "pull");
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["code"], "incomplete_outcome", "{reply}");
+    assert_eq!(reply["class"], "refused", "{reply}");
+    assert_eq!(reply["command"], "pull", "{reply}");
+    assert_eq!(reply["result"]["operation"], "pull", "{reply}");
     let outcome = &reply["result"]["data"];
     assert_eq!(outcome["status"], "refused");
     assert_eq!(outcome["refusalReason"], "diverged");
@@ -597,7 +605,11 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
 
     let (pull_exit, pull_reply) = json_in(&fixture.path, ["pull", "--policy", "rebase"]);
     assert_eq!(pull_exit, i32::from(EXIT_CONFLICT), "{pull_reply}");
-    assert_success(&pull_reply, "pull", "pull");
+    assert_eq!(pull_reply["status"], "failure", "{pull_reply}");
+    assert_eq!(pull_reply["code"], "incomplete_outcome", "{pull_reply}");
+    assert_eq!(pull_reply["class"], "conflict", "{pull_reply}");
+    assert_eq!(pull_reply["command"], "pull", "{pull_reply}");
+    assert_eq!(pull_reply["result"]["operation"], "pull", "{pull_reply}");
     assert_eq!(pull_reply["result"]["data"]["status"], "paused");
     let paused_repo = git2::Repository::open(&fixture.path).unwrap();
     assert_eq!(paused_repo.state(), git2::RepositoryState::RebaseInteractive);

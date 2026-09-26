@@ -270,6 +270,31 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     );
 }
 
+#[test]
+fn mcp_pull_refusal_and_lease_take_report_incomplete_outcomes() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let direct = server.send(&json!({
+        "jsonrpc": "2.0", "id": 40, "method": "tools/call",
+        "params": {"name": "pull", "arguments": {"argv": ["--policy", "fast-forward-only"]}}
+    }));
+    assert_eq!(direct["result"]["isError"], true, "{direct}");
+    let direct_reply = &direct["result"]["structuredContent"];
+    assert_eq!(direct_reply["status"], "failure", "{direct}");
+    assert_eq!(direct_reply["class"], "refused", "{direct}");
+    assert_eq!(direct_reply["result"]["data"]["status"], "refused", "{direct}");
+
+    let wrapped = take(&mut server, 41, &["pull", "--policy", "fast-forward-only"]);
+    assert_eq!(wrapped["result"]["isError"], true, "{wrapped}");
+    let reply = &wrapped["result"]["structuredContent"];
+    assert_eq!(reply["status"], "failure", "{wrapped}");
+    assert_eq!(reply["class"], "refused", "{wrapped}");
+    assert_eq!(reply["command"], "lease.release", "{wrapped}");
+    assert_eq!(reply["result"]["data"]["state"], "released", "{wrapped}");
+    assert_eq!(reply["result"]["data"]["commandReply"], *direct_reply, "{wrapped}");
+    assert_no_lease(&fixture.path);
+}
+
 // NGG-598
 #[test]
 fn mcp_lease_take_refuses_a_non_gv_first_word() {

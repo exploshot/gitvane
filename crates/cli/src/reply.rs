@@ -18,6 +18,8 @@ const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
+pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
+const INCOMPLETE_MESSAGE: &str = "command did not complete";
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -160,7 +162,7 @@ pub struct Output {
     pub result: serde_json::Value,
     pub text: String,
     warning: Option<String>,
-    exit_code: u8,
+    exit_class: Option<ErrorClass>,
 }
 
 impl Output {
@@ -169,22 +171,28 @@ impl Output {
         result: &T,
         text: String,
     ) -> Result<Self, Failure> {
-        Ok(Self {
-            command,
-            result: to_value(result)?,
-            text,
-            warning: None,
-            exit_code: EXIT_SUCCESS,
-        })
+        Ok(Self { command, result: to_value(result)?, text, warning: None, exit_class: None })
     }
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
-        self.exit_code = exit_code(class);
+        self.exit_class = Some(class);
+        self
+    }
+
+    pub fn inherit_exit_class(mut self, output: &Self) -> Self {
+        self.exit_class = output.exit_class;
         self
     }
 
     pub fn exit_code(&self) -> u8 {
-        self.exit_code
+        match self.exit_class {
+            Some(class) => exit_code(class),
+            None => EXIT_SUCCESS,
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.exit_class.is_some()
     }
 
     pub fn with_warning(mut self, warning: Option<String>) -> Self {
@@ -215,6 +223,17 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
+    #[serde(rename = "failure")]
+    Incomplete {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: &'static str,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
     Failure {
         schema_version: u32,
         code: &'static str,
@@ -226,12 +245,23 @@ pub enum Reply {
 }
 
 impl Reply {
-    pub fn success(output: &Output) -> Self {
-        Self::Success {
-            schema_version: SCHEMA_VERSION,
-            command: output.command,
-            result: output.result.clone(),
-            warning: output.warning.clone(),
+    pub fn from_output(output: &Output) -> Self {
+        match output.exit_class {
+            Some(class) => Self::Incomplete {
+                schema_version: SCHEMA_VERSION,
+                code: INCOMPLETE_CODE,
+                class: class.as_str(),
+                message: INCOMPLETE_MESSAGE,
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            },
+            None => Self::Success {
+                schema_version: SCHEMA_VERSION,
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            },
         }
     }
 

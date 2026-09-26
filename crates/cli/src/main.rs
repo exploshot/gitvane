@@ -28,7 +28,7 @@ async fn main() -> Result<ExitCode, Error> {
     let json = cli.global.json;
     match commands::run(cli.command, &cli.global).await {
         Ok(output) if json => {
-            write_output(std::io::stdout().lock(), &json_line(&Reply::success(&output))?)?;
+            write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
             Ok(ExitCode::from(output.exit_code()))
         }
         Ok(output) => {

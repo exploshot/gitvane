@@ -138,7 +138,8 @@ where
         Err(error) => Err(error.into()),
     };
     let output = settle(outcome, hold.release())?;
-    released(view, Some(to_value(&Reply::success(&output))?))
+    let reply = to_value(&Reply::from_output(&output))?;
+    Ok(released(view, Some(reply))?.inherit_exit_class(&output))
 }
 
 fn settle<T>(outcome: Result<T, Failure>, released: Result<(), Error>) -> Result<T, Failure> {
@@ -215,7 +216,7 @@ fn run_child(command: Vec<OsString>, handoff: &RepositoryLeaseHandoff) -> Result
 fn write_early(output: &Output, json: bool) -> Result<(), Error> {
     let mut stdout = std::io::stdout();
     let write_result = if json {
-        let line = format!("{}\n", Reply::success(output).to_json()?);
+        let line = format!("{}\n", Reply::from_output(output).to_json()?);
         stdout.write_all(line.as_bytes())
     } else {
         stdout.write_all(output.text.as_bytes())

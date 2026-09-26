@@ -481,7 +481,7 @@ watch(() => repository.commitGraph, commits => {
   if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
 }, { flush: 'sync' })
 const reloadedRevision = new Map<TabId, number>()
-// NGG-150: a tab switch alone must not re-trigger a reload.
+// NGG-150
 watch(
   () => [repository.activeTabId, repository.refreshRevision] as const,
   ([tabId, revision]) => {
@@ -525,8 +525,7 @@ function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
   rightCollapsed.value = view?.inspectorCollapsed ?? false
   focused.value = view?.focused ?? false
 }
-// NGG-151: a repo reload within the same tab resets this view; a genuine
-// tab switch parks it under the outgoing tab and restores the incoming one.
+// NGG-151
 watch(
   () => [repository.activeTabId, repoPath.value] as const,
   (current, previous) => {
@@ -597,18 +596,16 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   workingRowKey.value = null
   if (state.inspection !== null) {
     repository.selectUncommitted(scopedTab)
-    const candidate = repository.worktreeRows.find(row => row.worktree.path === state.inspection?.path && row.error === null)
-    if (candidate === undefined) missing = true
-    else {
-      await inspection.inspect(state.inspection.path, state.inspection)
-      if (!current()) return null
-      if (inspectionError.value !== null) {
-        inspection.close()
-        missing = true
-      } else {
-        if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
-        else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
-      }
+    await inspection.inspect(state.inspection.path, state.inspection)
+    if (!current()) return null
+    if (inspectionError.value?.code === 'repository_path_unavailable') {
+      inspection.close()
+      missing = true
+    } else if (inspectionError.value !== null) {
+      inspectionSelectedPath.value = state.inspection.selectedPath
+    } else {
+      if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
+      else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
     }
   } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
     await repository.selectCommit(state.selectedSha, scopedTab)

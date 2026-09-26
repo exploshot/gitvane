@@ -66,6 +66,30 @@ fn granted_linked_checkout_can_admit_the_registered_main_checkout() {
 }
 
 #[test]
+fn linked_grant_refuses_a_gitdir_rewritten_to_an_unrelated_repository() {
+    let (root, main, linked) = fixture();
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let admitted = scope.admit(&linked).expect("linked admission");
+    let original_identity =
+        repository_identity_from_directory(&linked).expect("directory identity");
+    std::fs::write(linked.join(".git"), format!("gitdir: {}\n", unrelated.join(".git").display()))
+        .expect("rewrite gitdir");
+    assert_eq!(
+        repository_identity_from_directory(&linked).expect("same directory"),
+        original_identity
+    );
+    assert!(matches!(scope.admit(&linked), Err(Error::RepositoryNotInSession { .. })));
+    assert!(matches!(
+        scope.validate_repository_admission(&admitted),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(scope.admit(&main).is_ok());
+}
+
+#[test]
 fn a_gitdir_file_pointing_to_separate_metadata_is_a_valid_main_checkout() {
     let root = tempfile::tempdir().expect("temporary root");
     let checkout = root.path().join("checkout");

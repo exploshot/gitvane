@@ -8,7 +8,7 @@ use git_engine::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
+use shared_types::{GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
 
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
@@ -105,9 +105,14 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
     }
     let tip = parent.unwrap();
     fixture.tip("refs/heads/main", tip);
+    let commits = git_log_output(&fixture, &["--format=%H"], &LogCase::new(tip, &[], None, 0))
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(commits.len(), OVERSIZED_LOG_COMMITS);
     let result = render_stock_log(
         fixture.path(),
-        StockLogOptions { graph: true, oneline: false, limit: OVERSIZED_LOG_COMMITS, skip: 0 },
+        StockLogOptions { graph: true, oneline: false, skip: 0, commits: &commits },
         &[tip.to_string()],
         &[],
         &LogFilter::default(),
@@ -121,21 +126,11 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
 fn stock_log_caps_stdout_before_the_child_finishes() {
     let source = include_str!("../src/graph_pages.rs");
     let rendering = source.split("pub fn render_stock_log(").nth(1).unwrap();
-    let rendering = rendering.split("fn validate_log_hidden_refs").next().unwrap();
+    let rendering = rendering.split("fn stop_git_log(").next().unwrap();
     assert!(!rendering.contains(".output()"));
     assert!(rendering.contains(".take((MAX_RENDERED_LOG_BYTES + 1) as u64)"));
-    assert!(rendering.contains("stop_git_log(&mut child)?;"));
-}
-
-#[test]
-fn deep_log_pages_do_not_replay_the_walk_or_graph_renderer() {
-    let source = include_str!("../src/graph_pages.rs");
-    let streamed = source.split("pub fn streamed_log_page<").nth(1).unwrap();
-    let streamed = streamed.split("pub fn insert(").next().unwrap();
-    assert!(!streamed.contains("position.index, count"));
-    let rendered = source.split("pub fn render_stock_log(").nth(1).unwrap();
-    let rendered = rendered.split("fn render_log_slice(").next().unwrap();
-    assert!(!rendered.contains("filter, graph, 0, window"));
+    assert!(rendering.contains("stop_git_log(&mut self.child)"));
+    assert!(rendering.contains("stream.stop()?;"));
 }
 
 #[test]
@@ -685,8 +680,12 @@ struct LogCase {
 
 impl LogCase {
     fn new(positive: Oid, hidden: &[Oid], author: Option<&str>, commits: usize) -> Self {
+        Self::tips(&[positive], hidden, author, commits)
+    }
+
+    fn tips(positive: &[Oid], hidden: &[Oid], author: Option<&str>, commits: usize) -> Self {
         Self {
-            positive: vec![positive.to_string()],
+            positive: positive.iter().map(Oid::to_string).collect(),
             hidden: hidden.iter().map(Oid::to_string).collect(),
             filter: LogFilter { author: author.map(str::to_owned), ..LogFilter::default() },
             commits,
@@ -774,6 +773,7 @@ fn page_log(
         assert!(page.nodes.len() <= limit as usize);
         assert_eq!(page.has_more, page.next_cursor.is_some());
         if graph || oneline {
+            let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
             let anchored = case.positive.len() == 1
                 && case.hidden.is_empty()
                 && case.filter == LogFilter::default()
@@ -789,8 +789,8 @@ fn page_log(
                     StockLogOptions {
                         graph,
                         oneline,
-                        limit: page.nodes.len(),
                         skip: if anchored { 0 } else { page.layout[0].row },
+                        commits: &commits,
                     },
                     render_refs,
                     &case.hidden,
@@ -904,9 +904,11 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
     let tip = fixture.commit(3, &[next], &format!("tip\n\n* commit {next}\nbody"));
     fixture.tip("refs/heads/main", tip);
     let positive = vec![tip.to_string()];
+    let head = [tip.to_string()];
+    let tail = [next.to_string(), root.to_string()];
     let first = render_stock_log(
         fixture.path(),
-        StockLogOptions { graph: true, oneline: false, limit: 1, skip: 0 },
+        StockLogOptions { graph: true, oneline: false, skip: 0, commits: &head },
         &positive,
         &[],
         &LogFilter::default(),
@@ -914,7 +916,7 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
     .unwrap();
     let rest = render_stock_log(
         fixture.path(),
-        StockLogOptions { graph: true, oneline: false, limit: 2, skip: 1 },
+        StockLogOptions { graph: true, oneline: false, skip: 1, commits: &tail },
         &positive,
         &[],
         &LogFilter::default(),
@@ -996,7 +998,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let payload = payload.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let unsigned = format!("{:016x}-{payload}", 2);
     let mut hasher = Sha256::new();
-    for value in [b"gv-log-v7".as_slice(), cursor.snapshot_id.as_bytes(), unsigned.as_bytes()] {
+    for value in [b"gv-log-v8".as_slice(), cursor.snapshot_id.as_bytes(), unsigned.as_bytes()] {
         hasher.update((value.len() as u64).to_be_bytes());
         hasher.update(value);
     }
@@ -1014,47 +1016,246 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
 }
 
-#[test]
-fn streamed_linear_cursor_carries_the_next_commit_anchor() {
-    let fixture = Fixture::new();
-    let commits = fixture.chain(4);
-    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let positive = vec![commits[3].to_string()];
-    let first = store
-        .streamed_log_page(
-            fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &positive,
-            &LogFilter::default(),
-            false,
-            || Ok(()),
-        )
-        .unwrap();
-    let cursor = first.next_cursor.unwrap();
+fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     let payload = cursor.position.split('-').nth(1).unwrap();
     let bytes = payload
         .as_bytes()
         .chunks_exact(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
-    let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(state["next_oid"].as_str(), Some(commits[2].to_string().as_str()));
-    let second = store
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn frontier_queue(cursor: &GraphCursor) -> Vec<String> {
+    let state = cursor_state(cursor);
+    assert!(state.get("next_oid").is_none());
+    state["frontier"]["queue"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|oid| oid.as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn remove_loose_commit(fixture: &Fixture, oid: Oid) {
+    let hex = oid.to_string();
+    let path = fixture.repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!path.exists());
+}
+
+fn streamed_page(
+    store: &GraphPageStore,
+    fixture: &Fixture,
+    positive: &[String],
+    filter: &LogFilter,
+    graph: bool,
+    cursor: Option<GraphCursor>,
+    limit: u32,
+) -> GraphPage {
+    store
         .streamed_log_page(
             fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                seed_filter: None,
-                cursor: Some(cursor),
-                limit: 1,
-            },
-            &positive,
-            &LogFilter::default(),
-            false,
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
+            positive,
+            filter,
+            graph,
             || Ok(()),
         )
-        .unwrap();
-    assert_eq!(second.nodes[0].sha, commits[2].to_string());
+        .unwrap()
+}
+
+fn page_shas(page: &GraphPage) -> Vec<String> {
+    page.nodes.iter().map(|node| node.sha.clone()).collect()
+}
+
+fn expected_log(
+    fixture: &Fixture,
+    positive: &[String],
+    filter: &LogFilter,
+    graph: bool,
+) -> Vec<String> {
+    let mut flags = vec!["--format=%H"];
+    if graph {
+        flags.push("--topo-order");
+    }
+    let case = LogCase {
+        positive: positive.to_vec(),
+        hidden: Vec::new(),
+        filter: filter.clone(),
+        commits: 0,
+    };
+    git_log_output(fixture, &flags, &case).lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn streamed_linear_cursor_carries_the_walk_frontier_instead_of_an_anchor() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(4);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let positive = vec![commits[3].to_string()];
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(frontier_queue(&cursor), vec![commits[2].to_string()]);
+    let second =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
+    assert_eq!(page_shas(&second), vec![commits[2].to_string()]);
+}
+
+#[test]
+fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
+    const CHAIN_LENGTH: usize = 12;
+    const PAGE_LENGTH: u32 = 3;
+    const ALICE: &str = "Alice";
+    let mut resumed = 0;
+    for (graph, author) in [(false, None), (false, Some(ALICE)), (true, None), (true, Some(ALICE))]
+    {
+        let fixture = Fixture::new();
+        let mut commits: Vec<Oid> = Vec::with_capacity(CHAIN_LENGTH);
+        for index in 0..CHAIN_LENGTH {
+            let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+            let name = if index % 2 == 1 { ALICE } else { "Bob" };
+            commits.push(fixture.commit_as(index as i64, &parents, "commit", name));
+        }
+        let tip = *commits.last().unwrap();
+        fixture.tip("refs/heads/main", tip);
+        let filter = LogFilter { author: author.map(str::to_owned), ..LogFilter::default() };
+        let positive = vec![tip.to_string()];
+        let expected = expected_log(&fixture, &positive, &filter, graph);
+        assert!(expected.len() >= 2 * PAGE_LENGTH as usize);
+        let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+        let first = streamed_page(&store, &fixture, &positive, &filter, graph, None, PAGE_LENGTH);
+        assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
+        let cursor = first.next_cursor.unwrap();
+        let last = commits
+            .iter()
+            .position(|oid| oid.to_string() == first.nodes.last().unwrap().sha)
+            .unwrap();
+        assert_eq!(frontier_queue(&cursor), vec![commits[last - 1].to_string()]);
+        for &walked in &commits[last..CHAIN_LENGTH - 1] {
+            remove_loose_commit(&fixture, walked);
+        }
+        let mut shas = page_shas(&first);
+        let mut cursor = Some(cursor);
+        while let Some(next) = cursor {
+            let page =
+                streamed_page(&store, &fixture, &positive, &filter, graph, Some(next), PAGE_LENGTH);
+            assert!(!page.nodes.is_empty());
+            if let Some(following) = &page.next_cursor {
+                let head = commits
+                    .iter()
+                    .position(|oid| oid.to_string() == page.nodes.last().unwrap().sha)
+                    .unwrap();
+                assert_eq!(frontier_queue(following), vec![commits[head - 1].to_string()]);
+            }
+            shas.extend(page_shas(&page));
+            cursor = page.next_cursor;
+            resumed += 1;
+        }
+        assert_eq!(shas, expected, "graph={graph} author={author:?}");
+    }
+    assert!(resumed >= 4);
+}
+
+#[test]
+fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
+    const BASE_LENGTH: usize = 4;
+    const LANE_LENGTH: usize = 5;
+    const PAGE_LENGTH: u32 = 3;
+    let fixture = Fixture::new();
+    let base = fixture.chain(BASE_LENGTH);
+    let mut left = vec![*base.last().unwrap()];
+    let mut right = vec![*base.last().unwrap()];
+    for index in 0..LANE_LENGTH {
+        let time = 10 + 2 * index as i64;
+        left.push(fixture.commit(time, &[*left.last().unwrap()], "left"));
+        right.push(fixture.commit(time + 1, &[*right.last().unwrap()], "right"));
+    }
+    let left_tip = *left.last().unwrap();
+    let right_tip = *right.last().unwrap();
+    fixture.tip("refs/heads/left", left_tip);
+    fixture.tip("refs/heads/right", right_tip);
+    let positive = vec![left_tip.to_string(), right_tip.to_string()];
+    let filter = LogFilter::default();
+    let expected = expected_log(&fixture, &positive, &filter, false);
+    assert_eq!(expected.len(), BASE_LENGTH + 2 * LANE_LENGTH);
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &filter, false, None, PAGE_LENGTH);
+    assert_eq!(
+        page_shas(&first),
+        [right_tip, left_tip, right[LANE_LENGTH - 1]].map(|oid| oid.to_string())
+    );
+    let cursor = first.next_cursor.unwrap();
+    let mut queue = frontier_queue(&cursor);
+    queue.sort();
+    let mut expected_queue =
+        vec![left[LANE_LENGTH - 1].to_string(), right[LANE_LENGTH - 2].to_string()];
+    expected_queue.sort();
+    assert_eq!(queue, expected_queue);
+    remove_loose_commit(&fixture, right[LANE_LENGTH - 1]);
+    let second =
+        streamed_page(&store, &fixture, &positive, &filter, false, Some(cursor), PAGE_LENGTH);
+    assert_eq!(page_shas(&second), expected[PAGE_LENGTH as usize..2 * PAGE_LENGTH as usize]);
+    let rest = collect_streamed(&store, &fixture, &positive, second.next_cursor, PAGE_LENGTH);
+    let mut shas = page_shas(&first);
+    shas.extend(page_shas(&second));
+    shas.extend(rest);
+    assert_eq!(shas, expected);
+}
+
+fn collect_streamed(
+    store: &GraphPageStore,
+    fixture: &Fixture,
+    positive: &[String],
+    mut cursor: Option<GraphCursor>,
+    limit: u32,
+) -> Vec<String> {
+    let mut shas = Vec::new();
+    while let Some(next) = cursor {
+        let page = streamed_page(
+            store,
+            fixture,
+            positive,
+            &LogFilter::default(),
+            false,
+            Some(next),
+            limit,
+        );
+        assert!(!page.nodes.is_empty());
+        shas.extend(page_shas(&page));
+        cursor = page.next_cursor;
+    }
+    shas
+}
+
+#[test]
+fn paged_multi_tip_log_with_ties_skew_and_a_right_lane_row_equals_the_unpaged_log() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(1, &[], "base", "Bob");
+    let skewed = fixture.commit_as(0, &[base], "x", "Alice");
+    let a1 = fixture.commit_as(2, &[base], "a1", "Alice");
+    let b1 = fixture.commit_as(3, &[skewed], "b1", "Bob");
+    let b2 = fixture.commit_as(4, &[b1], "b2", "Alice");
+    let merge = fixture.commit_as(6, &[a1, b2], "m", "Bob");
+    let tied = fixture.commit_as(6, &[base], "t1", "Alice");
+    fixture.tip("refs/heads/main", merge);
+    fixture.tip("refs/heads/tied", tied);
+    let graph = git_log_output(
+        &fixture,
+        &["--graph", "--oneline", "--no-decorate"],
+        &LogCase::tips(&[merge, tied], &[], None, 7),
+    );
+    assert!(graph.lines().any(|line| line.starts_with("* | ")));
+    assert_paged_log_matches_unpaged(&fixture, &LogCase::tips(&[merge, tied], &[], None, 7));
+    assert_paged_log_matches_unpaged(
+        &fixture,
+        &LogCase::tips(&[merge, tied], &[], Some("Alice"), 4),
+    );
+    assert_paged_log_matches_unpaged(&fixture, &LogCase::tips(&[merge, tied], &[skewed], None, 5));
+    assert_paged_log_matches_unpaged(
+        &fixture,
+        &LogCase::tips(&[merge, tied], &[skewed], Some("Alice"), 3),
+    );
 }
 
 #[test]

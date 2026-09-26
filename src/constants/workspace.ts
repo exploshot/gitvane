@@ -52,7 +52,7 @@ export const WORKSPACE_TAB_SURFACE_CLASSES = {
 } as const
 export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'
 
-export const WORKSPACE_TAB_MIN_WIDTH_CLASS = 'min-w-gc-96'
+export const WORKSPACE_TAB_MIN_WIDTH_CLASS = 'min-w-gc-150'
 export const WORKSPACE_TAB_MAX_WIDTH_CLASS = 'max-w-gc-238'
 export const WORKSPACE_TAB_DRAG_TRANSITION_CLASS = 'transition-transform duration-150'
 export const WORKSPACE_TAB_DRAGGING_CLASSES = 'z-10 cursor-grabbing shadow-lg'

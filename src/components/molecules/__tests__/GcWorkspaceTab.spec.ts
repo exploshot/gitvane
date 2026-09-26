@@ -12,6 +12,7 @@ import {
   TAB_MOVE_LEFT_DELTA,
   TAB_MOVE_RIGHT_DELTA,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_MIN_WIDTH_CLASS,
 } from '@/constants/workspace'
 import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -100,6 +101,14 @@ describe('GcWorkspaceTab host and health presentation', () => {
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get('[data-ui="workspace-tab-member"]').findAll('svg')).toHaveLength(1)
+  })
+
+  it('reserves enough width for the title alongside the fixed-width status pill and close button', () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    expect(wrapper.get(ROOT_SELECTOR).classes()).toContain(WORKSPACE_TAB_MIN_WIDTH_CLASS)
+    expect(WORKSPACE_TAB_MIN_WIDTH_CLASS).not.toBe('min-w-gc-96')
+    expect(wrapper.get(MEMBER_SELECTOR).classes()).toContain('min-w-0')
+    expect(wrapper.get('[data-ui="workspace-tab-status"]').classes()).toContain('shrink-0')
   })
 })
 

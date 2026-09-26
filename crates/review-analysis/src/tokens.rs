@@ -6,6 +6,8 @@ use shared_types::{DiffHunk, DiffLineOrigin};
 pub(crate) const MIN_SYMBOL_BYTES: usize = 3;
 const MAX_SYMBOL_BYTES: usize = 128;
 const MAX_LINE_TOKENS: usize = 96;
+const RUST_MACRO_INVOCATION_GROUP_OFFSET: usize = 2;
+const RUST_MACRO_DEFINITION_GROUP_OFFSET: usize = 3;
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
@@ -119,8 +121,7 @@ const RESERVED_TOKENS: [&str; 74] = [
 const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"];
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
-const RUST_MODULE_PREFIX: &str = "mod ";
-const RUST_IMPORT_PREFIXES: [&str; 3] = ["use ", "pub use ", RUST_MODULE_PREFIX];
+const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "pub use "];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 
@@ -143,6 +144,12 @@ pub(crate) struct HunkTokens {
     pub function_context: Option<String>,
     pub additions: u64,
     pub deletions: u64,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RustLineScope {
+    external_modules: Vec<(String, Vec<String>)>,
+    imports: Vec<(String, Vec<String>)>,
 }
 
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
@@ -314,7 +321,10 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
                 RUST_IMPORT_PREFIXES.iter().find(|prefix| trimmed.starts_with(**prefix))?;
             let remainder = trimmed.get(prefix.len()..)?;
             let path = remainder.split([';', '{', ' ']).next()?.trim_end_matches(':');
-            (!path.is_empty()).then(|| (path.to_string(), *prefix == RUST_MODULE_PREFIX))
+            if path.is_empty() {
+                return None;
+            }
+            Some((path.to_string(), false))
         }
         LanguageFamily::Script => {
             if !trimmed.contains(SCRIPT_IMPORT_MARKER) && !trimmed.contains(SCRIPT_REQUIRE_MARKER) {
@@ -326,21 +336,124 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     }
 }
 
-fn inline_module_import(line: &str) -> Option<(String, String)> {
-    let mut state = RustLexState::Code;
-    let code = rust_code_line(line, &mut state);
-    let (name, body) = rust_inline_module_declaration(&code)?;
-    let (specifier, module_declaration) =
-        import_specifier(LanguageFamily::Rust, body.trim_start())?;
-    (!module_declaration).then(|| (specifier, name.to_string()))
-}
-
 #[derive(Clone, Copy)]
 enum RustLexState {
     Code,
     BlockComment(usize),
     String(bool),
     RawString(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RustCodeToken<'a> {
+    Word(&'a str),
+    OpenBrace,
+    CloseBrace,
+    OpenParen,
+    CloseParen,
+    OpenBracket,
+    CloseBracket,
+    Bang,
+    Semicolon,
+    Other,
+}
+
+#[derive(Clone, Copy)]
+struct RustLocatedToken<'a> {
+    kind: RustCodeToken<'a>,
+    start: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RustGroupDelimiter {
+    Brace,
+    Paren,
+    Bracket,
+}
+
+fn rust_group_close(token: RustCodeToken<'_>) -> Option<RustGroupDelimiter> {
+    match token {
+        RustCodeToken::OpenBrace => Some(RustGroupDelimiter::Brace),
+        RustCodeToken::OpenParen => Some(RustGroupDelimiter::Paren),
+        RustCodeToken::OpenBracket => Some(RustGroupDelimiter::Bracket),
+        _ => None,
+    }
+}
+
+fn rust_group_closes(token: RustCodeToken<'_>, delimiter: RustGroupDelimiter) -> bool {
+    matches!(
+        (token, delimiter),
+        (RustCodeToken::CloseBrace, RustGroupDelimiter::Brace)
+            | (RustCodeToken::CloseParen, RustGroupDelimiter::Paren)
+            | (RustCodeToken::CloseBracket, RustGroupDelimiter::Bracket)
+    )
+}
+
+fn rust_code_tokens(code: &str) -> Vec<RustLocatedToken<'_>> {
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    let bytes = code.as_bytes();
+    while index < bytes.len() {
+        if bytes[index].is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            tokens.push(RustLocatedToken { kind: RustCodeToken::Word(&code[start..index]), start });
+            continue;
+        }
+        let kind = match bytes[index] {
+            b'{' => RustCodeToken::OpenBrace,
+            b'}' => RustCodeToken::CloseBrace,
+            b'(' => RustCodeToken::OpenParen,
+            b')' => RustCodeToken::CloseParen,
+            b'[' => RustCodeToken::OpenBracket,
+            b']' => RustCodeToken::CloseBracket,
+            b'!' => RustCodeToken::Bang,
+            b';' => RustCodeToken::Semicolon,
+            _ => RustCodeToken::Other,
+        };
+        tokens.push(RustLocatedToken { kind, start: index });
+        index += 1;
+    }
+    tokens
+}
+
+fn rust_char_end(line: &str, index: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut next = index.checked_add(1)?;
+    match bytes.get(next)? {
+        b'\\' => {
+            next += 1;
+            match bytes.get(next)? {
+                b'u' if bytes.get(next + 1) == Some(&b'{') => {
+                    next += 2;
+                    while bytes
+                        .get(next)
+                        .is_some_and(|byte| byte.is_ascii_hexdigit() || *byte == b'_')
+                    {
+                        next += 1;
+                    }
+                    if bytes.get(next) != Some(&b'}') {
+                        return None;
+                    }
+                    next += 1;
+                }
+                b'x' => next += 3,
+                _ => next += 1,
+            }
+        }
+        b'\'' | b'\n' => return None,
+        _ => next += line.get(next..)?.chars().next()?.len_utf8(),
+    }
+    (bytes.get(next) == Some(&b'\'')).then_some(next + 1)
 }
 
 fn rust_raw_string_start(bytes: &[u8], index: usize) -> Option<(usize, usize)> {
@@ -412,6 +525,13 @@ fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
                 } else if bytes[index] == b'"' {
                     *state = RustLexState::String(false);
                     index += 1;
+                } else if bytes[index] == b'\'' {
+                    if let Some(end) = rust_char_end(line, index) {
+                        index = end;
+                    } else {
+                        code[index] = bytes[index];
+                        index += 1;
+                    }
                 } else {
                     code[index] = bytes[index];
                     index += 1;
@@ -422,28 +542,6 @@ fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
     line.char_indices()
         .map(|(index, character)| if code[index] == b' ' { ' ' } else { character })
         .collect()
-}
-
-fn rust_inline_module_declaration(line: &str) -> Option<(&str, &str)> {
-    let mut remainder = line.trim_start();
-    if let Some(public) = remainder.strip_prefix("pub") {
-        remainder = if let Some(restricted) = public.strip_prefix('(') {
-            restricted.split_once(')')?.1.trim_start()
-        } else if public.chars().next().is_some_and(char::is_whitespace) {
-            public.trim_start()
-        } else {
-            return None;
-        };
-    }
-    let remainder = remainder.strip_prefix(RUST_MODULE_PREFIX)?;
-    let name = remainder
-        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .next()?;
-    if name.is_empty() {
-        return None;
-    }
-    let body = remainder.get(name.len()..)?.trim_start().strip_prefix('{')?;
-    Some((name, body))
 }
 
 pub(crate) fn function_context(header: &str) -> Option<String> {
@@ -459,32 +557,134 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
+pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
     let mut scopes = Vec::new();
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
     let mut state = RustLexState::Code;
+    let mut awaiting_name = false;
+    let mut pending_module = None;
+    let mut macro_delimiters = Vec::new();
+    let mut awaiting_macro_group = false;
     for line in source.lines() {
-        scopes.push(modules.iter().map(|(_, name)| name.clone()).collect());
+        scopes.push(RustLineScope { external_modules: Vec::new(), imports: Vec::new() });
+        let line_index = scopes.len() - 1;
         let code = rust_code_line(line, &mut state);
-        let mut declaration =
-            rust_inline_module_declaration(&code).map(|(name, _)| name.to_string());
-        for character in code.chars() {
-            match character {
-                '{' => {
+        let code_tokens = rust_code_tokens(&code);
+        let mut index = 0;
+        while let Some(located) = code_tokens.get(index).copied() {
+            let token = located.kind;
+            if !macro_delimiters.is_empty() {
+                if let Some(close) = rust_group_close(token) {
+                    macro_delimiters.push(close);
+                } else if macro_delimiters
+                    .last()
+                    .is_some_and(|delimiter| rust_group_closes(token, *delimiter))
+                {
+                    macro_delimiters.pop();
+                }
+                index += 1;
+                continue;
+            }
+            if awaiting_macro_group {
+                awaiting_macro_group = false;
+                if let Some(close) = rust_group_close(token) {
+                    macro_delimiters.push(close);
+                    index += 1;
+                    continue;
+                }
+            }
+            let macro_name = token == RustCodeToken::Word("macro_rules")
+                && code_tokens.get(index + 1).map(|next| next.kind) == Some(RustCodeToken::Bang)
+                && matches!(
+                    code_tokens.get(index + 2).map(|next| next.kind),
+                    Some(RustCodeToken::Word(_))
+                );
+            let group_offset = if macro_name {
+                RUST_MACRO_DEFINITION_GROUP_OFFSET
+            } else {
+                RUST_MACRO_INVOCATION_GROUP_OFFSET
+            };
+            let group_index = index + group_offset;
+            if matches!(token, RustCodeToken::Word(_))
+                && code_tokens.get(index + 1).map(|next| next.kind) == Some(RustCodeToken::Bang)
+            {
+                if let Some(close) =
+                    code_tokens.get(group_index).and_then(|next| rust_group_close(next.kind))
+                {
+                    macro_delimiters.push(close);
+                    pending_module = None;
+                    awaiting_name = false;
+                    index = group_index + 1;
+                    continue;
+                }
+                if macro_name && code_tokens.get(group_index).is_none() {
+                    awaiting_macro_group = true;
+                    pending_module = None;
+                    awaiting_name = false;
+                    index = group_index;
+                    continue;
+                }
+            }
+            match token {
+                RustCodeToken::Word(name) if awaiting_name => {
+                    pending_module = Some((
+                        line_index,
+                        name.to_string(),
+                        modules.iter().map(|(_, module)| module.clone()).collect::<Vec<_>>(),
+                    ));
+                    awaiting_name = false;
+                }
+                RustCodeToken::Word("mod") => {
+                    pending_module = None;
+                    awaiting_name = true;
+                }
+                RustCodeToken::Word("use") => {
+                    if let Some(end) = code_tokens
+                        .iter()
+                        .skip(index + 1)
+                        .find(|next| next.kind == RustCodeToken::Semicolon)
+                        .map(|next| next.start)
+                    {
+                        if let Some(source) = code.get(located.start..end) {
+                            if let Some((specifier, _)) =
+                                import_specifier(LanguageFamily::Rust, source)
+                            {
+                                let scope = modules.iter().map(|(_, name)| name.clone()).collect();
+                                scopes[line_index].imports.push((specifier, scope));
+                            }
+                        }
+                    }
+                    pending_module = None;
+                    awaiting_name = false;
+                }
+                RustCodeToken::OpenBrace => {
                     depth += 1;
-                    if let Some(name) = declaration.take() {
+                    if let Some((_, name, _)) = pending_module.take() {
                         modules.push((depth, name));
                     }
+                    awaiting_name = false;
                 }
-                '}' => {
+                RustCodeToken::Semicolon => {
+                    if let Some((start_line, name, scope)) = pending_module.take() {
+                        scopes[start_line].external_modules.push((name, scope));
+                    }
+                    awaiting_name = false;
+                }
+                RustCodeToken::CloseBrace => {
                     if modules.last().is_some_and(|(module_depth, _)| *module_depth == depth) {
                         modules.pop();
                     }
                     depth = depth.saturating_sub(1);
+                    pending_module = None;
+                    awaiting_name = false;
                 }
-                _ => {}
+                _ => {
+                    pending_module = None;
+                    awaiting_name = false;
+                }
             }
+            index += 1;
         }
     }
     scopes
@@ -493,7 +693,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<Vec<String>> {
 pub(crate) fn tokenize_hunk(
     path: &str,
     hunk: &DiffHunk,
-    module_scopes: &[Vec<String>],
+    module_scopes: &[RustLineScope],
 ) -> Result<HunkTokens> {
     let family = language_family(path);
     let mut tokens =
@@ -508,34 +708,22 @@ pub(crate) fn tokenize_hunk(
             }
             DiffLineOrigin::Context => continue,
         }
-        let inline_import =
-            (family == LanguageFamily::Rust).then(|| inline_module_import(content)).flatten();
-        if let Some((specifier, module_declaration)) = inline_import
-            .as_ref()
-            .map(|(specifier, _)| (specifier.clone(), false))
-            .or_else(|| import_specifier(family, content))
-        {
-            let mut scope = if family == LanguageFamily::Rust {
-                let index = line
-                    .new_lineno
-                    .and_then(|number| number.checked_sub(1))
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or_else(|| Error::Validation {
-                        reason: "review Rust import line has no valid source position".to_string(),
-                    })?;
-                module_scopes.get(index).cloned().ok_or_else(|| Error::Validation {
-                    reason: "review Rust import module scope is unavailable".to_string(),
-                })?
-            } else {
-                Vec::new()
-            };
-            if let Some((_, module)) = inline_import {
-                scope.push(module);
-            }
+        let line_scope = line
+            .new_lineno
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| module_scopes.get(index));
+        if family == LanguageFamily::Rust {
+            let line_scope = line_scope.ok_or_else(|| Error::Validation {
+                reason: "review Rust import module scope is unavailable".to_string(),
+            })?;
+            tokens.import_specifiers.extend(line_scope.imports.iter().cloned());
+            tokens.module_specifiers.extend(line_scope.external_modules.iter().cloned());
+        } else if let Some((specifier, module_declaration)) = import_specifier(family, content) {
             if module_declaration {
-                tokens.module_specifiers.insert((specifier, scope));
+                tokens.module_specifiers.insert((specifier, Vec::new()));
             } else {
-                tokens.import_specifiers.insert((specifier, scope));
+                tokens.import_specifiers.insert((specifier, Vec::new()));
             }
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(content);

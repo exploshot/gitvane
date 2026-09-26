@@ -610,6 +610,161 @@ fn rust_inline_module_comments_and_strings_do_not_close_the_scope() {
 }
 
 #[test]
+fn rust_inline_module_char_literal_does_not_close_the_scope() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/engine.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod nested {\n    const CLOSE: char = '}';\n    use self::engine::new_nested;\n}\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_inline_module_does_not_import_external_file() {
+    let files = [
+        ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "mod nested { pub fn local() {} }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(import_sources(&analysis, "src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_external_module_declaration_skips_comments_before_semicolon() {
+    for declaration in ["mod nested /* comment */;\n", "mod nested // c\n;\n"] {
+        let files = [
+            ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", declaration),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert_eq!(
+            import_sources(&analysis, "src/lib.rs"),
+            BTreeSet::from(["src/nested.rs".to_string()]),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn rust_external_module_on_inline_module_line_uses_inner_scope() {
+    let files = [
+        ("src/child.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/nested/child.rs", "pub fn old_child() {}\n", "pub fn new_child() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "mod nested { mod child; }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/nested/child.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_macro_invocation_does_not_declare_external_module() {
+    let files = [
+        ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "stringify!(mod nested);\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(import_sources(&analysis, "src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_macro_definition_does_not_declare_external_module() {
+    let files = [
+        ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "macro_rules! define { () => { mod nested; } }\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(import_sources(&analysis, "src/lib.rs").is_empty());
+}
+
+#[test]
+fn rust_macro_definition_with_later_opening_delimiter_does_not_declare_external_module() {
+    let definitions = [
+        "macro_rules! define\n{ () => { mod nested; } }\n",
+        "macro_rules! define // body follows\n\n{ () => { mod nested; } }\n",
+        "macro_rules! define /* body\ncontinues */\n{ () => { mod nested; } }\n",
+    ];
+    for definition in definitions {
+        let files = [
+            ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", definition),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert!(import_sources(&analysis, "src/lib.rs").is_empty(), "{definition}");
+        let nested = file_node(&analysis, "src/nested.rs");
+        let root = file_node(&analysis, "src/lib.rs");
+        assert!(
+            analysis.relations.iter().all(|relation| {
+                !((relation.from_node_id == nested && relation.to_node_id == root)
+                    || (relation.from_node_id == root && relation.to_node_id == nested))
+            }),
+            "{definition}"
+        );
+    }
+}
+
+#[test]
+fn rust_same_line_nested_inline_module_import_uses_full_scope() {
+    let files = [
+        ("src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),
+        ("src/outer/engine.rs", "pub fn old_outer() {}\n", "pub fn new_outer() {}\n"),
+        ("src/outer/inner/engine.rs", "pub fn old_inner() {}\n", "pub fn new_inner() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "mod outer { mod inner { use self::engine::new_inner; } }\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/outer/inner/engine.rs".to_string()])
+    );
+}
+
+#[test]
+fn rust_external_modules_on_one_line_are_all_recorded() {
+    let files = [
+        ("src/a.rs", "pub fn old_a() {}\n", "pub fn new_a() {}\n"),
+        ("src/b.rs", "pub fn old_b() {}\n", "pub fn new_b() {}\n"),
+        ("src/lib.rs", "pub fn old_lib() {}\n", "mod a; mod b;\n"),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), files.len());
+    assert_eq!(
+        import_sources(&analysis, "src/lib.rs"),
+        BTreeSet::from(["src/a.rs".to_string(), "src/b.rs".to_string()])
+    );
+}
+
+#[test]
 fn rust_inline_module_visibility_keeps_import_in_the_module() {
     for visibility in ["pub", "pub(crate)", "pub(super)", "pub(in crate::outer)"] {
         for same_line in [false, true] {

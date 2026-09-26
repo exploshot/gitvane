@@ -13,18 +13,30 @@ const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count bu
 const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
 const OID_HEX_LENGTH: usize = 40;
 
-pub(crate) fn read_at(
-    repo_path: &Path,
-    scope: &DependencyAnalysisScope,
-) -> shared_errors::Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let path = repo_path.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
-    let source = git_engine::RevisionBlobSource::open(path)?;
-    let parse = |revision: &str| -> shared_errors::Result<Vec<DependencyInsight>> {
+pub(crate) fn validate_revisions(scope: &DependencyAnalysisScope) -> shared_errors::Result<()> {
+    let validate = |revision: &str| {
         if revision.len() != OID_HEX_LENGTH
             || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(shared_errors::Error::RevisionInvalid { revision: revision.to_owned() });
         }
+        Ok(())
+    };
+    validate(&scope.head_revision)?;
+    if let Some(revision) = &scope.base_revision {
+        validate(revision)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_at(
+    repo_path: &Path,
+    scope: &DependencyAnalysisScope,
+) -> shared_errors::Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    validate_revisions(scope)?;
+    let path = repo_path.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
+    let source = git_engine::RevisionBlobSource::open(path)?;
+    let parse = |revision: &str| -> shared_errors::Result<Vec<DependencyInsight>> {
         let reader = source.revision(revision)?;
         let names: BTreeSet<_> = revision::MANIFEST_NAMES
             .iter()

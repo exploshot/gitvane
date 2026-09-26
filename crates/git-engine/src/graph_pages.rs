@@ -1,6 +1,6 @@
 use std::collections::{
     hash_map::{self, RandomState},
-    BTreeMap, HashMap, HashSet, VecDeque,
+    BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque,
 };
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Oid, Repository, Sort};
+use git2::{Commit, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -174,36 +174,63 @@ where
         .checked_add(PAGE_LOOKAHEAD_NODES)
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
-    let page_oids = &page_oids[..page_oids.len().min(node_limit)];
-    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-    walk.set_sorting(Sort::TIME).map_err(|error| git_err(PAGE_OPERATION, error))?;
-    for tip in tips {
-        walk.push(*tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
-    }
+    let page_oids = &page_oids[..page_oids.len().min(walk_limit)];
+    let page_set: HashSet<_> = page_oids.iter().copied().collect();
     let boundary = page_oids.get(page_limit).copied();
-    if let Some(boundary_oid) = boundary {
-        walk.hide(boundary_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    let mut queue = BinaryHeap::new();
+    let mut known = HashSet::new();
+    let mut loaded = 0;
+    for oid in tips.iter().copied().chain([first, pin]) {
+        if page_set.contains(&oid) && known.insert(oid) {
+            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            let parents = pin_commit_parents(&commit)?;
+            visit(loaded)?;
+            loaded += 1;
+            queue.push((commit.time().seconds(), oid, parents));
+        }
     }
     let mut first_parent = Some(first);
-    let steps = std::cell::Cell::new(0);
-    let counted = walk.inspect(|_| {
-        steps.set(steps.get() + 1);
-    });
-    for oid in counted.take(walk_limit) {
-        visit(steps.get() - 1)?;
-        let oid = oid.map_err(|error| git_err(PAGE_OPERATION, error))?;
-        if oid == pin && page_oids.contains(&pin) {
-            return Ok(first_parent != Some(pin));
+    let mut pin_seen = false;
+    let mut yielded = 0;
+    while yielded < walk_limit {
+        let Some((_, oid, parents)) = queue.pop() else { break };
+        if boundary == Some(oid) {
+            continue;
+        }
+        yielded += 1;
+        if oid == pin {
+            pin_seen = true;
+            if first_parent == Some(pin) {
+                return Ok(false);
+            }
         }
         if first_parent == Some(oid) {
-            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            first_parent = commit.parent_ids().next();
+            first_parent = parents.first().copied();
+        }
+        if yielded == walk_limit {
+            break;
+        }
+        for parent in parents {
+            if page_set.contains(&parent) && known.insert(parent) {
+                let parent_commit =
+                    repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                let parent_parents = pin_commit_parents(&parent_commit)?;
+                visit(loaded)?;
+                loaded += 1;
+                queue.push((parent_commit.time().seconds(), parent, parent_parents));
+            }
         }
     }
-    if boundary == Some(pin) {
+    if pin_seen || boundary == Some(pin) {
         return Ok(first_parent != Some(pin));
     }
     Ok(false)
+}
+
+fn pin_commit_parents(commit: &Commit<'_>) -> Result<Vec<Oid>, Error> {
+    (0..commit.parent_count())
+        .map(|index| commit.parent_id(index).map_err(|error| git_err(PAGE_OPERATION, error)))
+        .collect()
 }
 
 struct StreamedPageBody {

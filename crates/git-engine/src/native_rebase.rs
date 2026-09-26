@@ -39,7 +39,6 @@ const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased 
 struct StagedChanges {
     head: Oid,
     tree: Oid,
-    paths: Vec<PathBuf>,
 }
 
 pub fn run_native_rebase(
@@ -133,20 +132,11 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
     let diff = repo
         .diff_tree_to_index(Some(&tree), Some(&index), None)
         .map_err(|error| rebase_error(error.to_string()))?;
-    let mut paths = Vec::new();
-    for delta in diff.deltas() {
-        for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
-            if paths.iter().any(|item: &PathBuf| item == path) {
-                continue;
-            }
-            paths.push(path.to_path_buf());
-        }
-    }
-    if paths.is_empty() {
+    if diff.deltas().is_empty() {
         return Ok(None);
     }
     let staged_tree = index.write_tree().map_err(|error| rebase_error(error.to_string()))?;
-    Ok(Some(StagedChanges { head, tree: staged_tree, paths }))
+    Ok(Some(StagedChanges { head, tree: staged_tree }))
 }
 
 fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
@@ -170,9 +160,24 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
     if merged.has_conflicts() {
         return Err(rebase_error(STAGED_CHANGES_CONFLICT.to_owned()));
     }
+    let merged_tree_oid =
+        merged.write_tree_to(repo).map_err(|error| rebase_error(error.to_string()))?;
+    let merged_tree =
+        repo.find_tree(merged_tree_oid).map_err(|error| rebase_error(error.to_string()))?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&rebased_tree), Some(&merged_tree), None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let mut paths = Vec::new();
+    for delta in diff.deltas() {
+        for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
+            if !paths.iter().any(|item: &PathBuf| item == path) {
+                paths.push(path.to_path_buf());
+            }
+        }
+    }
     let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
     index.read(true).map_err(|error| rebase_error(error.to_string()))?;
-    for path in staged.paths {
+    for path in paths {
         match merged.get_path(&path, 0) {
             Some(entry) => index.add(&entry).map_err(|error| rebase_error(error.to_string()))?,
             None if index.get_path(&path, 0).is_some() => {

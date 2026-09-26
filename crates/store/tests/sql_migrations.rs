@@ -92,6 +92,7 @@ fn applying_the_migrations_creates_every_target_table() {
 
     let catalogued = user_table_names(&mut connection);
     assert!(!catalogued.is_empty());
+    assert!(!SQL_TABLE_NAMES.is_empty(), "target table coverage is empty");
     let absent: Vec<&str> = SQL_TABLE_NAMES
         .iter()
         .filter(|name| !catalogued.iter().any(|found| found == *name))

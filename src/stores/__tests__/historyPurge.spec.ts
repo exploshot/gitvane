@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobId } from '@/types/generated/bindings'
+import { HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
@@ -16,6 +17,24 @@ const PREVIEW = {
   purgeId: 'preview', commitsScanned: 5, commitsRewritten: 2, commitsDropped: 1,
   blobsRemoved: 1, blobsRedacted: 0, refsUpdated: [], signaturesDropped: 0,
   remotesContaining: [],
+}
+const IPC_ERROR = { code: 'validation', message: 'IPC refused the operation' }
+
+async function confirmedPurge() {
+  commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
+  const store = useHistoryPurgeStore()
+  store.open(REPO, ['.env'])
+  expect(await store.preview()).toBe(true)
+  store.continueToConfirmation()
+  store.confirmationName = 'example'
+  return store
+}
+
+async function completedPurge() {
+  const store = await confirmedPurge()
+  commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
+  expect(await store.purge()).toBe(true)
+  return store
 }
 
 beforeEach(() => {
@@ -131,5 +150,91 @@ describe('history purge wizard state', () => {
     finish?.({ status: 'error', error: { code: 'cancelled', message: 'Cancelled' } })
     expect(await running).toBe(false)
     expect(store.report).toBeNull()
+  })
+
+  it('keeps the path step when preview IPC returns an error', async () => {
+    commands.purgeHistory.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const store = useHistoryPurgeStore()
+    store.open(REPO, ['.env'])
+    expect(await store.preview()).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.previewReport).toBeNull()
+    expect(store.step).toBe('paths')
+  })
+
+  it('keeps confirmation and the original report when rewrite IPC returns an error', async () => {
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
+    expect(await store.purge()).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.step).toBe('confirm')
+    expect(store.report).toBeNull()
+    expect(store.busy).toBe(false)
+    expect(store.purgeJob).toBeNull()
+  })
+
+  it('retains the rewritten report when undo IPC returns an error', async () => {
+    const store = await completedPurge()
+    commands.undoHistoryPurge.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    expect(await store.undo()).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.report).toEqual(PREVIEW)
+    expect(store.repoPath).toBe(REPO)
+    expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the rewritten report when finalize IPC returns an error', async () => {
+    const store = await completedPurge()
+    store.finalizeConfirmed = true
+    commands.finalizeHistoryPurge.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    expect(await store.finalize()).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.report).toEqual(PREVIEW)
+    expect(store.repoPath).toBe(REPO)
+  })
+
+  it('does not replace saved manifests when list IPC returns an error', async () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    commands.listHistoryPurges.mockResolvedValueOnce({ status: 'ok', data: [{
+      purgeId: 'saved', refs: [], request: store.request(false), timestampUnixSeconds: 1, signedCommitCount: 0,
+    }] }).mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
+    expect(await store.list(REPO)).toBe(true)
+    expect(await store.list(REPO)).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.purges.map(purge => purge.purgeId)).toEqual(['saved'])
+  })
+
+  it('keeps the purge cancellable when cancel IPC returns an error', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.cancelJob.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const running = store.purge()
+    expect(store.purgeJob).not.toBeNull()
+    expect(await store.cancelPurge()).toBe(false)
+    expect(store.error).toEqual(IPC_ERROR)
+    expect(store.cancelling).toBe(false)
+    finish?.({ status: 'error', error: IPC_ERROR })
+    expect(await running).toBe(false)
+  })
+
+  it('reports progress IPC errors without dropping the running purge', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.getJobProgress.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    vi.useFakeTimers()
+    try {
+      const running = store.purge()
+      await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
+      expect(commands.getJobProgress).toHaveBeenCalledTimes(1)
+      expect(store.error).toEqual(IPC_ERROR)
+      expect(store.purgeJob).not.toBeNull()
+      finish?.({ status: 'error', error: IPC_ERROR })
+      expect(await running).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

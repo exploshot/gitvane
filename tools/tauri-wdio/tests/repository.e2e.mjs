@@ -1,16 +1,75 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
 if (!repo) throw new Error('GITVANE_E2E_REPOSITORY_PATH is required')
 const MIN_INITIAL_COMMITS = 1
 const MIN_DISTINCT_HUNKS = 2
+const PURGE_BACKUP_ROOT = 'refs/gitvane/purge'
+const RESOLVED_REBASE = 'resolved replay\n'
+const RESOLVED_MERGE = 'resolved merge\n'
 
 async function git(...args) {
   const { stdout } = await exec('git', ['-C', repo, ...args])
   return stdout
+}
+
+async function commitFile(path, content, message) {
+  await writeFile(join(repo, path), content)
+  await git('add', '--', path)
+  await git('commit', '-m', message)
+  return (await git('rev-parse', 'HEAD')).trim()
+}
+
+async function cleanIndexAndWorktree() {
+  assert.equal((await git('status', '--porcelain')).trim(), '')
+  assert.equal((await git('diff', '--cached', '--name-only')).trim(), '')
+}
+
+async function openSurface(name) {
+  await browser.$(`[data-repository-surface="${name}"]`).click()
+}
+
+async function resolveBuffer(content) {
+  const editor = await browser.$('[data-merged-editor] [data-merged-text]')
+  await editor.waitForDisplayed()
+  await editor.setValue(content)
+  await browser.$('[data-merged-editor] [data-choose="merged"]').click()
+  const submit = await browser.$('[data-submit]')
+  await submit.waitForEnabled()
+  await submit.click()
+  await browser.$('[data-conflict-empty]').waitForDisplayed()
+}
+
+async function prepareConflictingRebase() {
+  const base = await commitFile('rebase.txt', 'base\n', 'Rebase base')
+  await commitFile('rebase.txt', 'one\n', 'First replay')
+  const original = await commitFile('rebase.txt', 'two\n', 'Second replay')
+  await browser.$('[data-ui="repo.refresh"]').click()
+  await openSurface('rebase')
+  const panel = await browser.$('section[aria-label="Interactive rebase"]')
+  const inputs = await panel.$$('fieldset input')
+  assert.equal(inputs.length, 2)
+  await inputs[0].setValue(base)
+  await inputs[1].setValue(original)
+  await panel.$('button=Prepare plan').click()
+  const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
+  await first.waitForDisplayed()
+  await first.$('select').selectByAttribute('value', 'drop')
+  await panel.$('button=Validate and execute rebase').click()
+  const recovery = await panel.$('[data-rebase-recovery="conflict"]')
+  await recovery.waitForDisplayed()
+  const sequencer = (await recovery.$('p.font-mono').getText()).trim()
+  await recovery.$('button=Inspect retained rebase').click()
+  await browser.$('[data-rebase-abort]').waitForDisplayed()
+  assert.ok(sequencer.length > 0)
+  assert.equal((await git('rev-parse', 'HEAD')).trim(), original)
+  assert.ok((await git('-C', sequencer, 'ls-files', '-u')).includes('rebase.txt'))
+  return { base, original, sequencer }
 }
 
 describe('real binary repository workflow', () => {
@@ -46,5 +105,118 @@ describe('real binary repository workflow', () => {
     assert.ok(committed.includes('first hunk'))
     assert.ok(!committed.includes('second hunk'))
     assert.ok((await git('diff', '--', 'story.txt')).includes('second hunk'))
+  })
+
+  it('rewrites history, undoes the rewrite, then rewrites and finalizes it', async () => {
+    await git('reset', '--hard', 'HEAD')
+    const original = await commitFile('private.txt', 'secret fixture\n', 'Add private file')
+    const branch = (await git('symbolic-ref', 'HEAD')).trim()
+    await browser.$('[data-ui="repo.refresh"]').click()
+    await openSurface('graph')
+    await browser.$('[data-ui="repo.history.purge"]').click()
+    const wizard = await browser.$('[data-ui="history-purge.wizard"]')
+    await wizard.$('[data-ui="history-purge.paths"]').setValue('private.txt')
+    await wizard.$('[data-ui="history-purge.preview"]').click()
+    await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()
+    assert.equal((await git('rev-parse', branch)).trim(), original)
+    await wizard.$('[data-ui="history-purge.continue"]').click()
+    await wizard.$('[data-ui="history-purge.confirm-name"]').setValue('repo')
+    await wizard.$('[data-ui="history-purge.run"]').click()
+    await browser.$('[data-ui="history-purge.wizard"][data-step="result"]').waitForDisplayed()
+    const rewritten = (await git('rev-parse', branch)).trim()
+    const firstPurgeId = (await wizard.$('[data-ui="history-purge.id"] span').getText()).trim()
+    assert.notEqual(rewritten, original)
+    assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${firstPurgeId}`)).trim(), `${PURGE_BACKUP_ROOT}/${firstPurgeId}/${branch}`)
+    assert.equal((await git('ls-files', '--', 'private.txt')).trim(), '')
+    assert.equal((await git('status', '--porcelain')).trim(), '?? private.txt')
+    await wizard.$('[data-ui="history-purge.undo"]').click()
+    await wizard.waitForExist({ reverse: true })
+    assert.equal((await git('rev-parse', branch)).trim(), original)
+    assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${firstPurgeId}`)).trim(), '')
+    assert.equal((await git('show', 'HEAD:private.txt')).trim(), 'secret fixture')
+    await cleanIndexAndWorktree()
+
+    await browser.$('[data-ui="repo.history.purge"]').click()
+    const again = await browser.$('[data-ui="history-purge.wizard"]')
+    await again.$('[data-ui="history-purge.paths"]').setValue('private.txt')
+    await again.$('[data-ui="history-purge.preview"]').click()
+    await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()
+    await again.$('[data-ui="history-purge.continue"]').click()
+    await again.$('[data-ui="history-purge.confirm-name"]').setValue('repo')
+    await again.$('[data-ui="history-purge.run"]').click()
+    await browser.$('[data-ui="history-purge.wizard"][data-step="result"]').waitForDisplayed()
+    const finalHead = (await git('rev-parse', branch)).trim()
+    const finalPurgeId = (await again.$('[data-ui="history-purge.id"] span').getText()).trim()
+    assert.notEqual(finalHead, original)
+    assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${finalPurgeId}`)).trim(), `${PURGE_BACKUP_ROOT}/${finalPurgeId}/${branch}`)
+    assert.equal((await git('ls-files', '--', 'private.txt')).trim(), '')
+    await again.$('[data-ui="history-purge.finalize-confirm"]').click()
+    await again.$('[data-ui="history-purge.finalize"]').click()
+    await again.waitForExist({ reverse: true })
+    assert.equal((await git('rev-parse', branch)).trim(), finalHead)
+    assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${finalPurgeId}`)).trim(), '')
+    assert.equal((await git('status', '--porcelain')).trim(), '?? private.txt')
+    await git('clean', '-f', '--', 'private.txt')
+    await cleanIndexAndWorktree()
+  })
+
+  it('pauses a conflicting rebase, aborts it, then resolves and continues a new plan', async () => {
+    const first = await prepareConflictingRebase()
+    await browser.$('[data-rebase-abort]').click()
+    await browser.$('[data-rebase-abort-confirm]').click()
+    await browser.$('[data-rebase-recovery="aborted"]').waitForDisplayed()
+    assert.equal((await git('rev-parse', 'HEAD')).trim(), first.original)
+    assert.equal((await git('show', 'HEAD:rebase.txt')).trim(), 'two')
+    await cleanIndexAndWorktree()
+    assert.ok((await git('-C', first.sequencer, 'rev-parse', '--is-inside-work-tree')).trim() === 'true')
+    await browser.$('button=Prepare another rebase').click()
+
+    const panel = await browser.$('section[aria-label="Interactive rebase"]')
+    await panel.$('button=Prepare plan').click()
+    const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
+    await panel.$(`[data-rebase-commit="${firstCommit}"]`).waitForDisplayed()
+    await panel.$(`[data-rebase-commit="${firstCommit}"] select`).selectByAttribute('value', 'drop')
+    await panel.$('button=Validate and execute rebase').click()
+    const recovery = await panel.$('[data-rebase-recovery="conflict"]')
+    await recovery.waitForDisplayed()
+    const sequencer = (await recovery.$('p.font-mono').getText()).trim()
+    await recovery.$('button=Inspect retained rebase').click()
+    await browser.$('[data-merged-editor] [data-merged-text]').waitForDisplayed()
+    assert.ok((await git('-C', sequencer, 'ls-files', '-u')).includes('rebase.txt'))
+    await resolveBuffer(RESOLVED_REBASE)
+    assert.equal((await git('-C', sequencer, 'ls-files', '-u')).trim(), '')
+    assert.equal(await readFile(join(sequencer, 'rebase.txt'), 'utf8'), RESOLVED_REBASE)
+    await panel.$('button=Continue rebase').waitForEnabled()
+    await panel.$('button=Continue rebase').click()
+    await browser.waitUntil(async () => (await git('rev-parse', 'HEAD')).trim() !== first.original)
+    assert.equal((await git('show', 'HEAD:rebase.txt')).trim(), RESOLVED_REBASE.trim())
+    assert.equal((await git('rev-list', '--count', `${first.base}..HEAD`)).trim(), '1')
+    assert.equal((await git('show', '-s', '--format=%s', 'HEAD')).trim(), 'Second replay')
+    await cleanIndexAndWorktree()
+  })
+
+  it('resolves a merge buffer through the UI and completes the merge', async () => {
+    const base = await commitFile('merge.txt', 'base\n', 'Merge base')
+    const branch = (await git('symbolic-ref', '--short', 'HEAD')).trim()
+    await git('branch', 'merge-side', base)
+    const ours = await commitFile('merge.txt', 'ours\n', 'Merge ours')
+    await git('checkout', 'merge-side')
+    const theirs = await commitFile('merge.txt', 'theirs\n', 'Merge theirs')
+    await git('checkout', branch)
+    await assert.rejects(git('merge', '--no-ff', 'merge-side'))
+    assert.equal((await git('rev-parse', 'HEAD')).trim(), ours)
+    assert.ok((await git('ls-files', '-u')).includes('merge.txt'))
+    await browser.$('[data-ui="repo.refresh"]').click()
+    await openSurface('conflicts')
+    await resolveBuffer(RESOLVED_MERGE)
+    assert.equal((await git('ls-files', '-u')).trim(), '')
+    assert.equal((await git('show', ':merge.txt')).trim(), RESOLVED_MERGE.trim())
+    assert.equal(await readFile(join(repo, 'merge.txt'), 'utf8'), RESOLVED_MERGE)
+    await git('-c', 'core.editor=true', 'merge', '--continue')
+    assert.equal((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ').length, 3)
+    assert.equal((await git('rev-parse', 'HEAD^1')).trim(), ours)
+    assert.equal((await git('rev-parse', 'HEAD^2')).trim(), theirs)
+    assert.equal((await git('show', 'HEAD:merge.txt')).trim(), RESOLVED_MERGE.trim())
+    await cleanIndexAndWorktree()
   })
 })

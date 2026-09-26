@@ -67,6 +67,8 @@ fn assert_checkout_rollback(publication_only: bool) {
         applied_step_count: INITIAL_APPLIED_STEP_COUNT,
         edit_commit_oid: original.to_string(),
         aborted: false,
+        rewritten: Vec::new(),
+        post_rewrite_ran: false,
     };
     write_rebase_session(&sequencer, &session).unwrap();
     preflight_rebase_checkout(&source, &sequencer, &session, result).unwrap();

@@ -3,9 +3,12 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
 };
 
-use git2::{Commit, Oid, Repository, Sort};
+use git2::{Commit, ErrorCode, Oid, Repository, Sort};
+#[cfg(unix)]
+use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
     RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
@@ -16,6 +19,7 @@ use tempfile::TempDir;
 
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
+    git_environment::scrub_repository_location,
     native_rebase::native_rebase_state,
     repository::open_repository,
     validation::validated_oid,
@@ -100,6 +104,13 @@ const NO_APPLIED_COMMITS: usize = 0;
 pub(crate) const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
 const INITIAL_APPLIED_STEP_COUNT: u32 = 0;
+const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
+const DEFAULT_HOOKS_DIRECTORY: &str = "hooks";
+const PRE_REBASE_HOOK: &str = "pre-rebase";
+const POST_REWRITE_HOOK: &str = "post-rewrite";
+const POST_REWRITE_ACTION: &str = "rebase";
+const PRE_REBASE_REFUSED_DETAIL: &str = "configured pre-rebase hook refused or could not run";
+const POST_REWRITE_FAILED_DETAIL: &str = "configured post-rewrite hook could not run";
 
 struct RangeCommit {
     oid: Oid,
@@ -168,6 +179,10 @@ struct RebaseSession {
     applied_step_count: u32,
     edit_commit_oid: String,
     aborted: bool,
+    #[serde(default)]
+    rewritten: Vec<(String, String)>,
+    #[serde(default)]
+    post_rewrite_ran: bool,
 }
 
 fn default_reflog_message() -> String {
@@ -291,6 +306,11 @@ fn execute_plan_registered(
     }
     validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
     require_clean_source(source)?;
+    if !publication_only {
+        run_pre_rebase_hook(source, &plan.upstream_oid)?;
+        validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
+        require_clean_source(source)?;
+    }
     let mut session = RebaseSession {
         version: SESSION_VERSION,
         publication_only,
@@ -307,6 +327,8 @@ fn execute_plan_registered(
         plan,
         next_step_index: 0,
         applied_step_count: INITIAL_APPLIED_STEP_COUNT,
+        rewritten: Vec::new(),
+        post_rewrite_ran: false,
     };
     let encoded = encode_rebase_session(&session)?;
     if encoded.len() as u64 > MAX_SESSION_BYTES - SESSION_PROGRESS_RESERVE_BYTES {
@@ -372,7 +394,19 @@ fn continue_registered(source: &Repository, pause: RebasePause) -> Result<Rebase
     register_recovery(source, &path)?;
     match session.phase {
         SessionPhase::Edit => {
-            amend_edit_commit(&repository)?;
+            let previous = repository
+                .head()
+                .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
+                .peel_to_commit()
+                .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
+                .id()
+                .to_string();
+            let amended = amend_edit_commit(&repository)?.to_string();
+            for (_, rewritten) in &mut session.rewritten {
+                if *rewritten == previous {
+                    *rewritten = amended.clone();
+                }
+            }
             session.phase = SessionPhase::Replay;
             write_rebase_session(&repository, &session)?;
         }
@@ -476,6 +510,13 @@ fn run_session(
                 session,
                 parse_oid(&execution.sequencer_head_oid)?,
             )?;
+            if !session.publication_only && !session.post_rewrite_ran {
+                if let Err(error) = run_post_rewrite_hook(source, &session.rewritten) {
+                    eprintln!("{error}");
+                }
+                session.post_rewrite_ran = true;
+                write_rebase_session(repository, session)?;
+            }
             Ok(execution)
         }
         ReplayResult::Paused => paused_execution(repository, path, session).map_err(Into::into),
@@ -1694,6 +1735,20 @@ fn finish_commit(
         .steps
         .get(session.next_step_index)
         .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+    if matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup) {
+        let previous = session
+            .rewritten
+            .last()
+            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?
+            .1
+            .clone();
+        for (_, rewritten) in &mut session.rewritten {
+            if *rewritten == previous {
+                *rewritten = head.to_string();
+            }
+        }
+    }
+    session.rewritten.push((step.commit_oid.clone(), head.to_string()));
     repository.set_head_detached(head).map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     repository.cleanup_state().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     session.phase =
@@ -1704,7 +1759,7 @@ fn finish_commit(
     write_rebase_session(repository, session)
 }
 
-fn amend_edit_commit(repository: &Repository) -> Result<(), Error> {
+fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
     let mut index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let tree_oid = index.write_tree().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let tree =
@@ -1715,8 +1770,7 @@ fn amend_edit_commit(repository: &Repository) -> Result<(), Error> {
         .peel_to_commit()
         .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    Ok(())
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
 }
 
 fn encode_rebase_session(session: &RebaseSession) -> Result<Vec<u8>, Error> {
@@ -1922,6 +1976,101 @@ fn source_branch(repository: &Repository) -> Result<String, Error> {
         return Err(rebase_error(REBASE_CAS_STEP, DETACHED_HEAD_DETAIL));
     }
     head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
+}
+
+fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<PathBuf>, Error> {
+    let config =
+        repository.config().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let directory = match config.get_path(HOOKS_PATH_CONFIG) {
+        Ok(path) if path.is_absolute() => path,
+        Ok(path) => repository
+            .workdir()
+            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?
+            .join(path),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            repository.commondir().join(DEFAULT_HOOKS_DIRECTORY)
+        }
+        Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
+    };
+    let hook = directory.join(name);
+    #[cfg(unix)]
+    match rustix::fs::access(&hook, Access::EXEC_OK) {
+        Ok(()) => Ok(Some(hook)),
+        Err(Errno::NOENT | Errno::ACCESS) => Ok(None),
+        Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
+    }
+    #[cfg(not(unix))]
+    match fs::metadata(&hook) {
+        Ok(metadata) if metadata.is_file() => Ok(Some(hook)),
+        Ok(_) => {
+            Err(rebase_error(REBASE_EXECUTE_STEP, format!("{} is not a file", hook.display())))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
+    }
+}
+
+fn rebase_hook_command(repository: &Repository, hook: PathBuf) -> Result<Command, Error> {
+    let workdir = repository
+        .workdir()
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?;
+    let mut command = Command::new(hook);
+    command.current_dir(workdir);
+    scrub_repository_location(&mut command, repository)?;
+    Ok(command)
+}
+
+fn run_pre_rebase_hook(repository: &Repository, upstream: &str) -> Result<(), Error> {
+    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK)? else {
+        return Ok(());
+    };
+    let status = rebase_hook_command(repository, hook)?
+        .arg(upstream)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, PRE_REBASE_REFUSED_DETAIL))?;
+    if !status.success() {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, PRE_REBASE_REFUSED_DETAIL));
+    }
+    Ok(())
+}
+
+fn run_post_rewrite_hook(
+    repository: &Repository,
+    rewritten: &[(String, String)],
+) -> Result<(), Error> {
+    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK)? else {
+        return Ok(());
+    };
+    let mut command = rebase_hook_command(repository, hook)?;
+    let mut child = command
+        .arg(POST_REWRITE_ACTION)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
+    let input = child
+        .stdin
+        .take()
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
+    let mut input = input;
+    let mut write_error = None;
+    for (old, new) in rewritten {
+        match writeln!(input, "{old} {new}") {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => break,
+            Err(error) => {
+                write_error = Some(error);
+                break;
+            }
+        }
+    }
+    drop(input);
+    let _status =
+        child.wait().map_err(|_| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
+    if let Some(error) = write_error {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string()));
+    }
+    Ok(())
 }
 
 fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> Result<(), Error> {

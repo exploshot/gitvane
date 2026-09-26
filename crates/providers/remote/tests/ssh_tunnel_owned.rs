@@ -101,7 +101,8 @@ time.sleep({HELPER_LIMIT_SECONDS})
     )
     .unwrap();
     fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
-    let binary = PathBuf::from(SSH_SHIM);
+    let binary = root.path().join("ssh-shim.sh");
+    std::os::unix::fs::symlink(SSH_SHIM, &binary).unwrap();
     let result = tokio::time::timeout(
         WAIT,
         SshTunnel::open_owned(SshTunnelConfig {

@@ -87,7 +87,8 @@ impl Fixture {
         let artifact = Arc::new(
             verify_daemon_artifact_bundle(&bundle, target, env!("CARGO_PKG_VERSION")).unwrap(),
         );
-        let ssh_binary = PathBuf::from(SSH_SHIM);
+        let ssh_binary = root.path().join("ssh-shim.sh");
+        std::os::unix::fs::symlink(SSH_SHIM, &ssh_binary).unwrap();
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();

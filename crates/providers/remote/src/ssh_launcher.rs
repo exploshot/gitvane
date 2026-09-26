@@ -1,4 +1,4 @@
-use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
+use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
@@ -258,14 +258,9 @@ fn append(failure: &mut Option<Error>, next: Error) {
     });
 }
 fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Result<Command> {
-    let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let mut command = Command::new(&config.ssh_binary);
-    command
-        .args(HARDENED_SSH_ARGUMENTS)
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile={known_hosts}"))
-        .arg("-p")
-        .arg(config.port.to_string());
+    command.args(HARDENED_SSH_ARGUMENTS);
+    add_port(&mut command, config.port);
     if let Some(user) = &config.user {
         command.arg("-l").arg(user);
     }
@@ -290,16 +285,10 @@ fn validate(config: &SshLauncherConfig) -> Result<()> {
     if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
-    if config.port == 0 {
-        return Err(invalid("port"));
-    }
     if config.graceful_timeout.is_zero() || config.graceful_timeout > GRACE_LIMIT {
         return Err(invalid("graceful_timeout"));
     }
-    safe_path(&config.known_hosts, "known_hosts")?;
-    if !config.known_hosts.is_file() {
-        return Err(invalid("known_hosts"));
-    }
+    crate::ssh_capture::trusted_anchor(&config.known_hosts).map_err(|_| invalid("known_hosts"))?;
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
         return Err(invalid("ssh_binary"));
     }

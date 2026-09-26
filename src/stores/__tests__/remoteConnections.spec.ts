@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent } from '@/types/generated/bindings'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
@@ -27,6 +28,17 @@ beforeEach(() => {
 })
 
 describe('useRemoteConnectionsStore connect', () => {
+  it('keeps an alias port inherited from SSH config through connect and reconnect', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect({ ...DRAFT, port: SSH_CONFIG_PORT })
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({ port: SSH_CONFIG_PORT }))
+    expect(store.recordFor(ENDPOINT)?.port).toBe(SSH_CONFIG_PORT)
+    await store.connectAgain(ENDPOINT)
+    expect(commands.connect).toHaveBeenLastCalledWith(expect.objectContaining({ port: SSH_CONFIG_PORT }))
+  })
+
   it('rejects an invalid draft locally without dispatching any IPC call', async () => {
     const store = useRemoteConnectionsStore()
     const result = await store.connect({ ...DRAFT, host: '-bad-host' })

@@ -257,6 +257,8 @@ where
     .unwrap();
     let hosts = root.path().join("known_hosts");
     std::fs::write(&hosts, "populated fixture trust\n").unwrap();
+    let ssh_binary = root.path().join("ssh-shim.sh");
+    std::os::unix::fs::symlink(SSH_SHIM, &ssh_binary).unwrap();
     let helper = root.path().join("tunnel.py");
     let handoff = stderr_holder.map(|path| format!(
         "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
@@ -268,7 +270,7 @@ where
         std::fs::write(root.path().join("shim-launcher-hold"), "armed").unwrap();
     }
     let (tunnel, stream) = SshTunnel::open(SshTunnelConfig {
-        ssh_binary: PathBuf::from(SSH_SHIM),
+        ssh_binary: ssh_binary.clone(),
         known_hosts: hosts.clone(),
         host: "fixture.example.test".into(),
         user: None,
@@ -291,7 +293,7 @@ where
         DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
     let launcher = SshDaemonLauncher::start(
         SshLauncherConfig {
-            ssh_binary: PathBuf::from(SSH_SHIM),
+            ssh_binary,
             known_hosts: hosts,
             host: "fixture.example.test".into(),
             user: None,

@@ -3,25 +3,20 @@ missing_root_exit=90
 gate_poll_seconds=0.01
 gate_attempts=1500
 short_upload_payload=partial
-known_hosts_prefix='UserKnownHostsFile='
 forwarding_flag='-L'
 cleanup_command_pattern='rmdir -- '
 
 previous=
 remote=
-root=
+root=${0%/*}
 forward=
 for argument do
 	if [ "$previous" = "$forwarding_flag" ]; then
 		forward=$argument
 	fi
-	case "$argument" in
-	"$known_hosts_prefix"*) root=${argument#"$known_hosts_prefix"} ;;
-	esac
 	previous=$argument
 	remote=$argument
 done
-root=${root%/*}
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
 fi

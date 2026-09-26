@@ -14,6 +14,7 @@ export const REMOTE_CONNECT_LIMITS = {
   payloadBytes: 8192,
 } as const
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
+export const SSH_CONFIG_PORT = 0
 // see NGG-272: below this host count the list stays scannable without a filter.
 export const SSH_HOST_FILTER_MIN_COUNT = 6
 export const REMOTE_DIRECTORY_HOME = '~'
@@ -161,6 +162,7 @@ export const REMOTE_CONNECT_COPY = {
   user: 'User',
   userPlaceholder: 'optional',
   port: 'Port',
+  portPlaceholder: 'From SSH config (default 22)',
   path: 'Repository path',
   pathPlaceholder: '/home/user/project',
   label: 'Label',

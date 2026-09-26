@@ -11,6 +11,7 @@ use shared_errors::SshProbeError;
 use shared_types::daemon_probe::{
     DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
 };
+use shared_types::remote_connect::SSH_CONFIG_PORT;
 
 const ROOT_ENV: &str = "GITVANE_FIXTURE_ROOT";
 const MODE_ENV: &str = "GITVANE_FIXTURE_MODE";
@@ -58,7 +59,8 @@ impl Drop for Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let binary = PathBuf::from(SSH_SHIM);
+        let binary = root.path().join("ssh-shim.sh");
+        std::os::unix::fs::symlink(SSH_SHIM, &binary).unwrap();
         let known_hosts = root.path().join("known_hosts");
         let remote_binary = root.path().join("daemon");
         std::fs::write(&known_hosts, "fixture key\n").unwrap();
@@ -189,7 +191,8 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
     let result = probe_daemon(fixture.config(), identity()).await.unwrap();
     assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
     let args = fixture.arguments();
-    assert_eq!(&args[..3], ["-F", "/dev/null", "-T"]);
+    assert_eq!(args[0], "-T");
+    assert!(!args.iter().any(|argument| argument == "-F"));
     for option in [
         "StrictHostKeyChecking=yes",
         "BatchMode=yes",
@@ -218,6 +221,80 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
         quote(Path::new(FIXTURES_DIRECTORY))
     )));
     assert!(!fixture.root.path().join("gitvane.sock").exists());
+}
+
+#[tokio::test]
+async fn configured_port_and_known_hosts_remain_available_to_ssh() {
+    let mut fixture = Fixture::new("shell");
+    let json = serde_json::to_string(&identity()).unwrap();
+    fixture.daemon_output(&format!("{json}\n"));
+    let mut config = fixture.config();
+    config.port = SSH_CONFIG_PORT;
+    config.known_hosts = fixture.root.path().join("absent_default_known_hosts");
+    let result = probe_daemon(config, identity()).await.unwrap();
+    assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
+    let arguments = fixture.arguments();
+    assert!(!arguments.iter().any(|argument| argument == "-p"));
+    assert!(!arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")));
+    assert!(!arguments.iter().any(|argument| argument == "-F"));
+    assert!(arguments.iter().any(|argument| argument == "StrictHostKeyChecking=yes"));
+}
+
+#[tokio::test]
+async fn explicit_port_does_not_override_configured_known_hosts_file() {
+    let mut fixture = Fixture::new("shell");
+    let json = serde_json::to_string(&identity()).unwrap();
+    fixture.daemon_output(&format!("{json}\n"));
+    probe_daemon(fixture.config(), identity()).await.unwrap();
+    let arguments = fixture.arguments();
+    assert!(arguments.windows(2).any(|pair| pair == ["-p", "2222"]));
+    assert!(!arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")));
+    assert!(arguments.iter().any(|argument| argument == "StrictHostKeyChecking=yes"));
+}
+
+#[tokio::test]
+async fn configured_identity_and_proxy_jump_remain_available_to_ssh() {
+    let fixture = Fixture::new("ready");
+    let mut probe_config = fixture.config();
+    probe_config.host = "configured-box".into();
+    probe_config.port = SSH_CONFIG_PORT;
+    let result = probe_daemon(probe_config, identity()).await.unwrap();
+    assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
+    let args = fixture.arguments();
+    assert!(!args.iter().any(|argument| argument == "-F"));
+    let host_index = args.iter().position(|argument| argument == "--").unwrap();
+    assert_eq!(args[host_index + 1], "configured-box");
+
+    let config = fixture.root.path().join("ssh_config");
+    let identity_file = fixture.root.path().join("required_identity");
+    let configured_known_hosts = fixture.root.path().join("configured_known_hosts");
+    std::fs::write(
+        &config,
+        format!(
+            "Host *\n  Port 2244\nHost configured-box\n  HostName fixture.example.test\n  IdentityFile {}\n  ProxyJump jump.example.test\n  UserKnownHostsFile {}\n",
+            identity_file.display(), configured_known_hosts.display()
+        ),
+    )
+    .unwrap();
+    let output = std::process::Command::new("ssh")
+        .arg("-G")
+        .arg("-F")
+        .arg(&config)
+        .args(&args[..host_index])
+        .arg(&args[host_index + 1])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let effective = String::from_utf8(output.stdout).unwrap();
+    assert!(effective.lines().any(|line| line == "hostname fixture.example.test"));
+    assert!(effective
+        .lines()
+        .any(|line| line == format!("identityfile {}", identity_file.display())));
+    assert!(effective.lines().any(|line| line == "proxyjump jump.example.test"));
+    assert!(effective.lines().any(|line| line == "port 2244"));
+    assert!(effective
+        .lines()
+        .any(|line| line == format!("userknownhostsfile {}", configured_known_hosts.display())));
 }
 
 #[tokio::test]
@@ -411,13 +488,13 @@ async fn unsafe_configuration_and_invalid_expectations_refuse_before_spawn() {
             Err(SshProbeError::InvalidConfig { field: "remote_binary" })
         ));
     }
-    for field in ["host", "user", "port", "timeout", "expected_identity"] {
+    for field in ["host", "user", "known_hosts", "timeout", "expected_identity"] {
         let mut config = fixture.config();
         let mut expected = identity();
         match field {
             "host" => config.host = "-oProxyCommand=bad".into(),
             "user" => config.user = Some("bad user".into()),
-            "port" => config.port = 0,
+            "known_hosts" => config.known_hosts = PathBuf::from("relative/known_hosts"),
             "timeout" => config.timeout = Duration::ZERO,
             "expected_identity" => expected.product = "bad".into(),
             _ => unreachable!(),

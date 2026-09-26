@@ -1,17 +1,12 @@
 #!/bin/sh
 missing_root_exit=90
-known_hosts_prefix='UserKnownHostsFile='
 stall_seconds=30
 overflow_bytes=4000000
-root=
+root=${0%/*}
 remote=
 for argument do
-	case "$argument" in
-	"$known_hosts_prefix"*) root=${argument#"$known_hosts_prefix"} ;;
-	esac
 	remote=$argument
 done
-root=${root%/*}
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
 fi

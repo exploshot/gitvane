@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use providers_remote::{SshTunnel, SshTunnelConfig};
 use shared_errors::SshTunnelError;
+use shared_types::remote_connect::SSH_CONFIG_PORT;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -24,7 +25,8 @@ struct Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let binary = PathBuf::from(SSH_SHIM);
+        let binary = root.path().join("ssh-shim.sh");
+        std::os::unix::fs::symlink(SSH_SHIM, &binary).unwrap();
         let known_hosts = root.path().join("known_hosts");
         std::fs::write(&known_hosts, "fixture-host-key\n").unwrap();
         std::fs::write(
@@ -123,7 +125,8 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
     assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
     assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
     let args = fixture.arguments();
-    assert_eq!(&args[..4], ["-F", "/dev/null", "-N", "-T"]);
+    assert_eq!(&args[..2], ["-N", "-T"]);
+    assert!(!args.iter().any(|argument| argument == "-F"));
     for option in [
         "StrictHostKeyChecking=yes",
         "BatchMode=yes",
@@ -147,6 +150,21 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
     let _exit = tunnel.shutdown().await.unwrap();
     assert!(!directory.exists());
     assert_eq!(tokio::time::timeout(DEADLINE, stream.read(&mut reply)).await.unwrap().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn tunnel_keeps_configured_port_and_known_hosts_available() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.port = SSH_CONFIG_PORT;
+    config.known_hosts = fixture.root.path().join("absent_default_known_hosts");
+    let (tunnel, _stream) = SshTunnel::open(config).await.unwrap();
+    let arguments = fixture.arguments();
+    assert!(!arguments.iter().any(|argument| argument == "-p"));
+    assert!(!arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")));
+    assert!(!arguments.iter().any(|argument| argument == "-F"));
+    assert!(arguments.iter().any(|argument| argument == "StrictHostKeyChecking=yes"));
+    tunnel.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -221,14 +239,13 @@ async fn drop_requests_cleanup_and_unexpected_exit_is_observable() {
 #[tokio::test]
 async fn malformed_configuration_is_rejected_before_spawn() {
     let fixture = Fixture::new("ready");
-    for field in ["host", "user", "port", "remote_socket", "known_hosts", "startup_timeout"] {
+    for field in ["host", "user", "remote_socket", "known_hosts", "startup_timeout"] {
         let mut config = fixture.config();
         match field {
             "host" => config.host = "-oProxyCommand=bad".into(),
             "user" => config.user = Some("user name".into()),
-            "port" => config.port = 0,
             "remote_socket" => config.remote_socket = "/tmp/../daemon.sock".into(),
-            "known_hosts" => config.known_hosts = fixture.root.path().join("absent"),
+            "known_hosts" => config.known_hosts = PathBuf::from("relative/known_hosts"),
             "startup_timeout" => config.startup_timeout = Duration::ZERO,
             _ => unreachable!(),
         }

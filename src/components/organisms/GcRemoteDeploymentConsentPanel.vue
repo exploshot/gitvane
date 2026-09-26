@@ -6,6 +6,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { formatGrantedAt } from '@/constants/repositoryGrants'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY as copy, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 
 const {
@@ -56,7 +57,7 @@ async function confirmRevoke(): Promise<void> {
         class="flex min-w-0 items-center gap-gc-12 rounded-gc-8 border border-bd p-gc-10"
       >
         <div class="min-w-0 flex-1">
-          <p data-ui="remote-consent-grants.row.host" class="truncate font-mono text-gc-13">{{ grant.user ? `${grant.user}@` : '' }}{{ grant.host }}:{{ grant.port }}</p>
+          <p data-ui="remote-consent-grants.row.host" class="truncate font-mono text-gc-13">{{ grant.user ? `${grant.user}@` : '' }}{{ grant.host }}:{{ grant.port === SSH_CONFIG_PORT ? copy.configuredPort : grant.port }}</p>
           <p data-ui="remote-consent-grants.row.granted" class="text-gc-11_5 text-tx2">{{ copy.granted }}: {{ formatGrantedAt(grant.grantedAtUnixSeconds) }}</p>
           <p data-ui="remote-consent-grants.row.build" class="text-gc-11_5 text-tx2">{{ copy.build }}: {{ grant.artifacts.map(artifact => artifact.binaryVersion).join(', ') }}</p>
         </div>

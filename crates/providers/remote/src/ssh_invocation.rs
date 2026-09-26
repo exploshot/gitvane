@@ -1,6 +1,7 @@
-pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 23] = [
-    "-F",
-    "/dev/null",
+use shared_types::remote_connect::SSH_CONFIG_PORT;
+use tokio::process::Command;
+
+pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-T",
     "-o",
     "StrictHostKeyChecking=yes",
@@ -26,4 +27,10 @@ pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 23] = [
 
 pub(crate) fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub(crate) fn add_port(command: &mut Command, port: u16) {
+    if port != SSH_CONFIG_PORT {
+        command.arg("-p").arg(port.to_string());
+    }
 }

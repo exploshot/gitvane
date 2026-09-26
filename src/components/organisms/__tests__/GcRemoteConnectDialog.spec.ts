@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -61,6 +61,21 @@ async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: P
 }
 
 describe('GcRemoteConnectDialog manual entry', () => {
+  it('lets a manually entered alias inherit its configured SSH port', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'fixture' } })
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('configured-box')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'configured-box', user: null, port: SSH_CONFIG_PORT,
+    }))
+  })
+
   it('stays reachable as a secondary route once the host list has loaded', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
@@ -179,6 +194,24 @@ describe('GcRemoteConnectDialog manual entry', () => {
 })
 
 describe('GcRemoteConnectDialog host list states', () => {
+  it('lets SSH resolve earlier wildcard user and port directives for a selected alias', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'configured-box', hostname: 'box.example.test', user: 'stanza-user', port: 2222 }] },
+    })
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'fixture' } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'configured-box', user: null, port: SSH_CONFIG_PORT,
+    }))
+  })
+
   it('shows a distinct loading state while the ssh config is being read', async () => {
     let resolveHosts: (value: unknown) => void = () => {}
     commands.listSshConfigHosts.mockReturnValue(new Promise((resolve) => { resolveHosts = resolve }))
@@ -246,7 +279,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     expect(document.activeElement).toBe(elements[0])
   })
 
-  it('prefills host/user/port from the selected host and asks only for path and label', async () => {
+  it('connects through the selected SSH alias with SSH resolving its user and port', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'ok',
@@ -271,14 +304,11 @@ describe('GcRemoteConnectDialog host list states', () => {
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'box.example.com', user: 'ada', port: 2222, repository: { label: 'gitvane', path: '/srv/project' },
+      host: 'box', user: null, port: SSH_CONFIG_PORT, repository: { label: 'gitvane', path: '/srv/project' },
     }))
   })
 
-  // see NGG-62: a config host with no explicit Port line arrives with
-  // port: null, but the wire DTO's port is non-optional - this must
-  // default, never validation-reject, a host that never declared one.
-  it('defaults a selected host with no configured port instead of rejecting it', async () => {
+  it('lets SSH resolve a selected alias port from wildcard or Match settings', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'ok',
@@ -300,13 +330,13 @@ describe('GcRemoteConnectDialog host list states', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
     expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'internal-host.example', port: REMOTE_CONNECT_PORT.default,
+      host: 'build-host', port: SSH_CONFIG_PORT,
     }))
   })
 
-  it('rejects an over-cap value carried in by a prefilled host and never dispatches connect', async () => {
+  it('rejects an over-cap alias carried in by a prefilled host and never dispatches connect', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
-      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'oversized', hostname: 'a'.repeat(300), user: null, port: null }] },
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'a'.repeat(300), hostname: 'host.example.com', user: null, port: null }] },
     })
     const wrapper = mountDialog()
     await openDialog(wrapper)
@@ -400,7 +430,7 @@ describe('GcRemoteConnectDialog directory picker wiring', () => {
     })
     await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box.example.com', user: 'ada', port: 2222, path: '~' }))
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box', user: null, port: SSH_CONFIG_PORT, path: '~' }))
   })
 
   it('opens the picker inside the real modal chrome without any overflow-hidden ancestor clipping it', async () => {

@@ -7,6 +7,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
@@ -68,7 +69,7 @@ async function onApprove(): Promise<void> {
           <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
             <dt class="text-tx3">{{ copy.host }}</dt><dd data-ui="remote-consent.host" class="text-tx">{{ request.host }}</dd>
             <dt class="text-tx3">{{ copy.user }}</dt><dd data-ui="remote-consent.user" class="text-tx">{{ request.user ?? copy.defaultUser }}</dd>
-            <dt class="text-tx3">{{ copy.port }}</dt><dd data-ui="remote-consent.port" class="text-tx">{{ request.port }}</dd>
+            <dt class="text-tx3">{{ copy.port }}</dt><dd data-ui="remote-consent.port" class="text-tx">{{ request.port === SSH_CONFIG_PORT ? copy.configuredPort : request.port }}</dd>
           </dl>
         </section>
 

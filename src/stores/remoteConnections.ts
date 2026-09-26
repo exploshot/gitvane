@@ -4,7 +4,7 @@ import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
-  REMOTE_HOST_SPECS_SCHEMA_VERSION,
+  REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { commands } from '@/types/generated/bindings'
@@ -66,7 +66,7 @@ function validateDraft(draft: RemoteConnectDraft): RemoteConnectValidationFailur
   if (draft.user.length > 0 && !isRemoteSshLabel(draft.user, REMOTE_CONNECT_LIMITS.userBytes)) {
     return { field: 'user', message: REMOTE_CONNECT_COPY.userInvalid }
   }
-  if (!isRemotePort(draft.port)) return { field: 'port', message: REMOTE_CONNECT_COPY.portInvalid }
+  if (draft.port !== SSH_CONFIG_PORT && !isRemotePort(draft.port)) return { field: 'port', message: REMOTE_CONNECT_COPY.portInvalid }
   if (!isRemoteRepositoryPath(draft.path)) return { field: 'path', message: REMOTE_CONNECT_COPY.pathInvalid }
   if (!isRemoteProtocolText(draft.label)) return { field: 'label', message: REMOTE_CONNECT_COPY.labelInvalid }
   return null

@@ -32,6 +32,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("fixture root");
+        std::os::unix::fs::symlink(SHIM, root.path().join("ssh-host-specs-shim.sh"))
+            .expect("fixture ssh shim");
         let known_hosts = root.path().join(KNOWN_HOSTS);
         std::fs::write(&known_hosts, b"fixture key\n").expect("fixture known hosts");
         Self { root, known_hosts }
@@ -48,7 +50,7 @@ impl Fixture {
 
     fn config(&self) -> SshHostSpecsConfig {
         SshHostSpecsConfig {
-            ssh_binary: PathBuf::from(SHIM),
+            ssh_binary: self.root.path().join("ssh-host-specs-shim.sh"),
             known_hosts: self.known_hosts.clone(),
             timeout: DEADLINE,
         }
@@ -109,6 +111,26 @@ async fn the_probe_parses_a_fixture_string_into_the_expected_specs() {
     assert_eq!(specs.total_memory_bytes, FIXTURE_MEM_TOTAL_KIB * 1024, "total memory bytes");
     assert_eq!(specs.os_kernel, FIXTURE_KERNEL, "os kernel string");
     assert!(fixture.spawned_with_hardened_argv(), "ssh was not invoked with hardened arguments");
+}
+
+#[tokio::test]
+async fn configured_port_and_known_hosts_are_resolved_by_ssh() {
+    let fixture = Fixture::new();
+    fixture.stdout(&format!(
+        "GITVANE_SPECS_V1\n{FIXTURE_CPU_COUNT}\n{FIXTURE_MEM_TOTAL_KIB}\n{FIXTURE_KERNEL}\n"
+    ));
+    let request = RemoteHostSpecsRequest::new(
+        HOST.to_owned(),
+        Some(USER.to_owned()),
+        shared_types::remote_connect::SSH_CONFIG_PORT,
+    )
+    .expect("configured port request");
+    probe_host_specs(fixture.config(), &request).await.expect("host specs");
+    let bytes = std::fs::read(fixture.root.path().join("argv")).expect("ssh arguments");
+    let arguments: Vec<_> =
+        bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty()).collect();
+    assert!(!arguments.iter().any(|argument| *argument == &b"-p"[..]));
+    assert!(!arguments.iter().any(|argument| argument.starts_with(b"UserKnownHostsFile=")));
 }
 
 #[tokio::test]
@@ -248,11 +270,10 @@ async fn typed_failures_stay_distinguishable_across_transport_and_remote_causes(
 
 #[test]
 fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
-    let refusals: [(&str, &str, Option<&str>, u16); 4] = [
+    let refusals: [(&str, &str, Option<&str>, u16); 3] = [
         ("host", "host with spaces", Some(USER), PORT),
         ("host", "", Some(USER), PORT),
         ("user", HOST, Some("bad user"), PORT),
-        ("port", HOST, Some(USER), 0),
     ];
     let mut exercised = 0usize;
     for (field, host, user, port) in refusals {

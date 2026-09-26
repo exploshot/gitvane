@@ -11,7 +11,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
-  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
+  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
@@ -33,7 +33,7 @@ const selectedHost = ref<SshConfigHost | null>(null)
 
 const manualHost = ref('')
 const manualUser = ref('')
-const manualPort = ref(REMOTE_CONNECT_PORT.default)
+const manualPort = ref<number | string>('')
 const path = ref('')
 const label = ref('')
 const labelTouched = ref(false)
@@ -59,30 +59,31 @@ const filteredHosts = computed<SshConfigHost[]>(() => {
   return sshHosts.hosts.value.filter(host => host.alias.toLocaleLowerCase().includes(needle)
     || (host.hostname ?? '').toLocaleLowerCase().includes(needle))
 })
+const manualConnectionPort = computed(() => manualPort.value === '' ? SSH_CONFIG_PORT : Number(manualPort.value))
 
 const draft = computed<RemoteConnectDraft>(() => {
   if (step.value === 'details' && selectedHost.value !== null) {
     return {
-      host: resolvedSshConfigHost(selectedHost.value),
-      user: selectedHost.value.user ?? '',
-      port: selectedHost.value.port ?? REMOTE_CONNECT_PORT.default,
+      host: selectedHost.value.alias,
+      user: '',
+      port: SSH_CONFIG_PORT,
       path: path.value,
       label: label.value,
     }
   }
-  return { host: manualHost.value, user: manualUser.value, port: manualPort.value, path: path.value, label: label.value }
+  return { host: manualHost.value, user: manualUser.value, port: manualConnectionPort.value, path: path.value, label: label.value }
 })
 
 const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
   if (step.value === 'details' && selectedHost.value !== null) {
     return {
-      host: resolvedSshConfigHost(selectedHost.value),
-      user: selectedHost.value.user,
-      port: selectedHost.value.port ?? REMOTE_CONNECT_PORT.default,
+      host: selectedHost.value.alias,
+      user: null,
+      port: SSH_CONFIG_PORT,
     }
   }
   if (step.value === 'manual') {
-    return { host: manualHost.value, user: manualUser.value.length > 0 ? manualUser.value : null, port: manualPort.value }
+    return { host: manualHost.value, user: manualUser.value.length > 0 ? manualUser.value : null, port: manualConnectionPort.value }
   }
   return null
 })
@@ -167,7 +168,7 @@ function resetForm(): void {
   selectedHost.value = null
   manualHost.value = ''
   manualUser.value = ''
-  manualPort.value = REMOTE_CONNECT_PORT.default
+  manualPort.value = ''
   path.value = ''
   label.value = ''
   labelTouched.value = false
@@ -355,7 +356,7 @@ defineExpose({ show, close })
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.port }}
             <input
-              v-model.number="manualPort" type="number" required :min="REMOTE_CONNECT_PORT.min" :max="REMOTE_CONNECT_PORT.max" :disabled="connections.connecting"
+              v-model.number="manualPort" type="number" :min="REMOTE_CONNECT_PORT.min" :max="REMOTE_CONNECT_PORT.max" :placeholder="copy.portPlaceholder" :disabled="connections.connecting"
               data-ui="remote-connect.port" :aria-invalid="invalid('port')" :aria-describedby="describedBy('port')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >

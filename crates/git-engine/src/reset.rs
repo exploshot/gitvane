@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
+use std::process::{Command, Output, Stdio};
 
-use git2::{BranchType, Commit, Diff, Oid, Repository, ResetType, Sort};
+use git2::{BranchType, Commit, Diff, Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
@@ -10,6 +11,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
+    git_environment::scrub_repository_location,
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -24,6 +26,14 @@ const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
+const GIT_PROGRAM: &str = "git";
+const GIT_RESET: &str = "reset";
+const GIT_SOFT: &str = "--soft";
+const GIT_MIXED: &str = "--mixed";
+const GIT_HARD: &str = "--hard";
+const RESET_TARGET_CHANGED: &str = "reset target no longer resolves to the requested commit";
+const GIT_RESET_FAILED: &str = "git reset failed without diagnostic output";
+const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
@@ -31,9 +41,54 @@ pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOut
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, repo_path, &request.branch_name, &request.target_oid)?;
     let target = resolve_commit(&repo, &request.target_oid, RESET)?;
-    repo.reset(target.as_object(), reset_type(request.mode), None)
-        .map_err(|err| git_err(RESET, err))?;
+    let expression = match request.target_expression.as_deref() {
+        Some(expression) => {
+            if expression.is_empty() || expression.starts_with('-') || expression.contains('\0') {
+                return Err(refused(
+                    &request.branch_name,
+                    &request.target_oid,
+                    RESET_TARGET_CHANGED.to_string(),
+                ));
+            }
+            let resolved = repo
+                .revparse_single(expression)
+                .map_err(|err| git_err(RESET, err))?
+                .peel_to_commit()
+                .map_err(|err| git_err(RESET, err))?;
+            if resolved.id() != target.id() {
+                return Err(refused(
+                    &request.branch_name,
+                    &request.target_oid,
+                    RESET_TARGET_CHANGED.to_string(),
+                ));
+            }
+            expression
+        }
+        None => &request.target_oid,
+    };
+    let mut command = Command::new(GIT_PROGRAM);
+    scrub_repository_location(&mut command, &repo)?;
+    let output = command
+        .arg(GIT_RESET)
+        .arg(reset_flag(request.mode))
+        .arg(expression)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| Error::Git { operation: RESET, detail: err.to_string() })?;
+    require_reset_success(&output)?;
     Ok(CommitOutcome { commit_oid: target.id().to_string() })
+}
+
+fn require_reset_success(output: &Output) -> Result<(), Error> {
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail: String =
+        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+    Err(Error::Git {
+        operation: RESET,
+        detail: if detail.is_empty() { GIT_RESET_FAILED.to_string() } else { detail },
+    })
 }
 
 pub fn reset_hard_consequence(
@@ -97,11 +152,11 @@ pub(crate) fn resolve_commit<'repo>(
     repo.find_commit(oid).map_err(|err| git_err(operation, err))
 }
 
-const fn reset_type(mode: ResetMode) -> ResetType {
+const fn reset_flag(mode: ResetMode) -> &'static str {
     match mode {
-        ResetMode::Soft => ResetType::Soft,
-        ResetMode::Mixed => ResetType::Mixed,
-        ResetMode::Hard => ResetType::Hard,
+        ResetMode::Soft => GIT_SOFT,
+        ResetMode::Mixed => GIT_MIXED,
+        ResetMode::Hard => GIT_HARD,
     }
 }
 

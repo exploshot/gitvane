@@ -995,6 +995,7 @@ pub enum ResetMode {
 pub struct ResetRequest {
     pub branch_name: String,
     pub target_oid: String,
+    pub target_expression: Option<String>,
     pub mode: ResetMode,
 }
 

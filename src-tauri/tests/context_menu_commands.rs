@@ -248,6 +248,7 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
                 ResetRequest {
                     branch_name: String::new(),
                     target_oid: String::new(),
+                    target_expression: None,
                     mode: ResetMode::Hard,
                 },
             )

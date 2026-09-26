@@ -329,7 +329,7 @@ describe('GcExplorerRefRow', () => {
     expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
     expect(commands.resetBranch).toHaveBeenCalledTimes(1)
     expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, {
-      branchName: headBranch.name, targetOid: localBranch.targetSha, mode: 'soft',
+      branchName: headBranch.name, targetOid: localBranch.targetSha, targetExpression: null, mode: 'soft',
     })
   })
 
@@ -344,7 +344,7 @@ describe('GcExplorerRefRow', () => {
     await flushPromises()
     expect(commands.resetBranch).toHaveBeenCalledTimes(1)
     expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, {
-      branchName: headBranch.name, targetOid: localBranch.targetSha, mode: 'hard',
+      branchName: headBranch.name, targetOid: localBranch.targetSha, targetExpression: null, mode: 'hard',
     })
   })
 

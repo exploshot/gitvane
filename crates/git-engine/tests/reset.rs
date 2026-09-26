@@ -25,6 +25,8 @@ const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const GIT_DIRECTORY: &str = ".git";
 const MINIMUM_DISCARDED_COMMITS: usize = 2;
+const PREVIOUS_COMMIT: &str = "HEAD~1";
+const CURRENT_COMMIT: &str = "HEAD";
 
 fn repo_path(fixture: &BareRemoteFixture) -> String {
     fixture.local.workdir().unwrap().to_str().unwrap().to_string()
@@ -44,7 +46,12 @@ fn advance(repo: &Repository, path: &str, content: &str, message: &str) -> Oid {
 }
 
 fn request(target: Oid, mode: ResetMode) -> ResetRequest {
-    ResetRequest { branch_name: MAIN_BRANCH.to_string(), target_oid: target.to_string(), mode }
+    ResetRequest {
+        branch_name: MAIN_BRANCH.to_string(),
+        target_oid: target.to_string(),
+        target_expression: None,
+        mode,
+    }
 }
 
 fn snapshot(workdir: &Path) -> BTreeMap<String, String> {
@@ -99,6 +106,33 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
 }
 
 #[test]
+fn reset_refuses_expression_that_resolves_to_a_different_commit() {
+    let fixture = BareRemoteFixture::new("reset-expression-mismatch");
+    let (base, _, tip) = three_commit_history(&fixture);
+    let mut request = request(base, ResetMode::Soft);
+    request.target_expression = Some(CURRENT_COMMIT.to_string());
+
+    let result = reset_branch(&repo_path(&fixture), &request);
+
+    assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
+    assert_eq!(reopen(&fixture).head().unwrap().target(), Some(tip));
+}
+
+#[test]
+fn reset_uses_expression_in_head_reflog() {
+    let fixture = BareRemoteFixture::new("reset-expression-reflog");
+    let (_, middle, _) = three_commit_history(&fixture);
+    let mut request = request(middle, ResetMode::Soft);
+    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
+
+    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+
+    assert_eq!(outcome.commit_oid, middle.to_string());
+    let reflog = reopen(&fixture).reflog("HEAD").unwrap();
+    assert_eq!(reflog.get(0).unwrap().message().unwrap(), Some("reset: moving to HEAD~1"));
+}
+
+#[test]
 fn mixed_reset_moves_the_branch_and_index_and_leaves_the_worktree() {
     let fixture = BareRemoteFixture::new("reset-mixed");
     let (base, _, _) = three_commit_history(&fixture);
@@ -144,6 +178,7 @@ fn reset_refuses_a_branch_that_is_not_checked_out() {
         &ResetRequest {
             branch_name: TOPIC.to_string(),
             target_oid: base.to_string(),
+            target_expression: None,
             mode: ResetMode::Hard,
         },
     );

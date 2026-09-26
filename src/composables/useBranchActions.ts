@@ -157,7 +157,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     switch (operation.kind) {
       case 'resetHard':
         return runConfirmed(
-          path => commands.resetBranch(path, { branchName: operation.branchName, targetOid: operation.targetOid, mode: CONFIRMED_RESET_MODE }),
+          path => commands.resetBranch(path, { branchName: operation.branchName, targetOid: operation.targetOid, targetExpression: null, mode: CONFIRMED_RESET_MODE }),
           () => history.outcomes.reset,
         )
       case 'dropCommit':
@@ -202,7 +202,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     const branchName = currentBranchName.value
     if (branchName === null) { error.value = history.refusals.detachedHead; return }
     void run(
-      path => commands.resetBranch(path, { branchName, targetOid: branch.value.targetSha, mode }),
+      path => commands.resetBranch(path, { branchName, targetOid: branch.value.targetSha, targetExpression: null, mode }),
       () => history.outcomes.reset,
     )
   }

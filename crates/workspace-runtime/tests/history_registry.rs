@@ -217,6 +217,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
             request: ResetRequest {
                 branch_name: "not-current".into(),
                 target_oid: initial.clone(),
+                target_expression: None,
                 mode: ResetMode::Hard,
             },
         },
@@ -233,6 +234,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
             request: ResetRequest {
                 branch_name: "main".into(),
                 target_oid: initial.clone(),
+                target_expression: None,
                 mode: ResetMode::Hard,
             },
         },

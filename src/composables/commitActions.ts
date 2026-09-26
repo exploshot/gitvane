@@ -50,7 +50,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   }
 
   async function resetBranchTo(branchName: string, targetOid: string, mode: ResetMode): Promise<boolean> {
-    return run(repo => commands.resetBranch(repo, { branchName, targetOid, mode }), () => HISTORY_ACTION_COPY.outcomes.reset)
+    return run(repo => commands.resetBranch(repo, { branchName, targetOid, targetExpression: null, mode }), () => HISTORY_ACTION_COPY.outcomes.reset)
   }
 
   async function revertCommit(commitOid: string, mainlineParentIndex: number): Promise<boolean> {

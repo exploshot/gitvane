@@ -14,6 +14,13 @@ const EXPECTED_ADDITIONS: usize = 1;
 const OTHER_PATH: &str = "z_other.txt";
 const OTHER_ORIGINAL: &str = "before\n";
 const OTHER_EDITED: &str = "after\n";
+const SCOPED_PATH: &str = "selected.txt";
+const CORRUPT_OLD_PATH: &str = "rename-source.txt";
+const CORRUPT_NEW_PATH: &str = "rename-destination.txt";
+const CORRUPT_BODY: &str = "rename candidate body\nwith another line\n";
+const CORRUPT_EDITED_BODY: &str = "rename candidate body\nwith another line\nand an edit\n";
+const OBJECT_DIRECTORY: &str = "objects";
+const OBJECT_PREFIX_HEX_LEN: usize = 2;
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -105,6 +112,45 @@ fn selected_rename_matches_both_paths_after_similarity_detection() {
         path,
         &DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() },
     );
+}
+
+#[test]
+fn selected_modified_file_does_not_read_unrelated_rename_candidate() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(SCOPED_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(CORRUPT_OLD_PATH), CORRUPT_BODY).unwrap();
+    stage(&repo, SCOPED_PATH);
+    stage(&repo, CORRUPT_OLD_PATH);
+    let old = commit(&repo, None);
+    std::fs::write(temp.path().join(SCOPED_PATH), EDITED).unwrap();
+    std::fs::rename(temp.path().join(CORRUPT_OLD_PATH), temp.path().join(CORRUPT_NEW_PATH))
+        .unwrap();
+    std::fs::write(temp.path().join(CORRUPT_NEW_PATH), CORRUPT_EDITED_BODY).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(CORRUPT_OLD_PATH)).unwrap();
+    index.add_path(Path::new(CORRUPT_NEW_PATH)).unwrap();
+    index.add_path(Path::new(SCOPED_PATH)).unwrap();
+    let missing_oid = index.get_path(Path::new(CORRUPT_NEW_PATH), 0).unwrap().id;
+    index.write().unwrap();
+    let new = commit(&repo, Some(old));
+    let object_id = missing_oid.to_string();
+    let object_path = repo
+        .path()
+        .join(OBJECT_DIRECTORY)
+        .join(&object_id[..OBJECT_PREFIX_HEX_LEN])
+        .join(&object_id[OBJECT_PREFIX_HEX_LEN..]);
+    std::fs::remove_file(object_path).unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let repo_path = temp.path().to_str().unwrap();
+    assert!(git_engine::get_diff(repo_path, &target).is_err());
+    let selected =
+        git_engine::get_diff_path_with_checkpoint(repo_path, &target, SCOPED_PATH, &|| Ok(()))
+            .unwrap();
+    assert_eq!(selected.len(), EXPECTED_RENAME_FILES);
+    assert_eq!(selected[0].new_path.as_deref(), Some(SCOPED_PATH));
+    let file = git_engine::get_diff_file(repo_path, &target, SCOPED_PATH).unwrap();
+    assert_eq!(file.new_path.as_deref(), Some(SCOPED_PATH));
 }
 
 #[test]

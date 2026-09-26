@@ -55,7 +55,11 @@ fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Er
                 Err(error) if error.code() == ErrorCode::NotFound => None,
                 Err(error) => return Err(git_err(OP_DIFF_CONFIG, error)),
             };
-            let configured = entry.as_ref().and_then(|entry| entry.value());
+            let configured = entry
+                .as_ref()
+                .map(|entry| entry.value())
+                .transpose()
+                .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
             match configured.and_then(|value| git2::Config::parse_bool(value).ok()) {
                 Some(true) => {
                     options.force_binary(true);
@@ -173,12 +177,13 @@ fn workdir_entry_content(
             return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
         }
         let mut buffer = vec![0; size.saturating_add(1)];
-        let content =
+        let length =
             readlinkat_raw(&directory, file_name, buffer.as_mut_slice()).map_err(|_| replaced())?;
-        if content.len() > size {
+        if length > size {
             return Err(replaced());
         }
-        return Ok(content.to_vec());
+        buffer.truncate(length);
+        return Ok(buffer);
     }
     let descriptor = openat(
         &directory,

@@ -230,7 +230,11 @@ fn read_refs(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     let mut ref_count = 0_usize;
     for reference in refs {
         let reference = reference.map_err(|err| git_err(OPERATION, err))?;
-        let Some(name) = reference.name().and_then(|name| name.strip_prefix(REF_PREFIX)) else {
+        if !reference.name_bytes().starts_with(REF_PREFIX.as_bytes()) {
+            continue;
+        }
+        let full_name = reference.name().map_err(|err| git_err(OPERATION, err))?;
+        let Some(name) = full_name.strip_prefix(REF_PREFIX) else {
             continue;
         };
         ref_count += 1;

@@ -72,7 +72,8 @@ defineExpose({ show, close })
             v-for="result in section.results" :key="result.id" type="button" data-ui="global-search.result"
             :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id"
             class="flex w-full flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev"
-            @click="activate(result.id)" @mouseenter="activeIndex = flatResults.findIndex((entry) => entry.id === result.id)"
+            @click="activate(result.id)" @keydown.enter.stop.prevent="activate(result.id)"
+            @mouseenter="activeIndex = flatResults.findIndex((entry) => entry.id === result.id)"
           >
             <span class="text-gc-13 text-tx">{{ result.label }}</span>
             <small class="text-gc-11 text-tx3">{{ result.detail }}</small>

@@ -1,23 +1,22 @@
-use shared_errors::Error;
 use store::JobSequenceLedger;
 
-const CAPACITY: usize = 2;
+const PREVIOUS_MARK_CAPACITY: usize = 65_536;
 const FIRST_KEY: &str = "first";
-const SECOND_KEY: &str = "second";
-const THIRD_KEY: &str = "third";
+const DISTINCT_KEY_PREFIX: &str = "key-";
 
 #[test]
-fn sequence_marks_survive_capacity_pressure_without_unbounded_growth() {
-    let mut ledger = JobSequenceLedger::with_capacity(CAPACITY).unwrap();
+fn fresh_keys_remain_available_after_previous_mark_capacity() {
+    let mut ledger = JobSequenceLedger::new().unwrap();
     ledger.put(FIRST_KEY, 1).unwrap();
-    ledger.put(SECOND_KEY, 1).unwrap();
+    for index in 0..PREVIOUS_MARK_CAPACITY {
+        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
+    }
 
     assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
-    assert!(matches!(ledger.put(THIRD_KEY, 1), Err(Error::Store { .. })));
-    assert_eq!(ledger.get(THIRD_KEY).unwrap(), None);
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
-
+    assert_eq!(
+        ledger.get(&format!("{DISTINCT_KEY_PREFIX}{}", PREVIOUS_MARK_CAPACITY - 1)).unwrap(),
+        Some(1)
+    );
     ledger.put(FIRST_KEY, 2).unwrap();
     assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(2));
-    assert_eq!(ledger.get(SECOND_KEY).unwrap(), Some(1));
 }

@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
@@ -27,6 +28,10 @@ const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
 const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
+const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
+const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
+const GITLINK_MODE: u32 = 0o160000;
+const INDEX_MODE_MASK: u32 = 0o170000;
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const STASH_BASE_PARENT: usize = 0;
@@ -43,6 +48,7 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
     let mut repository = open_repository(repo_path)?;
+    mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
     let signature = repository
         .signature()
@@ -60,6 +66,40 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         .map_err(|err| git_err(SAVE_OPERATION, err))?;
 
     newest_entry(SAVE_OPERATION, repo_path)
+}
+
+fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> Result<(), Error> {
+    let mut index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let index_path = index.path().ok_or_else(|| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: STASH_INDEX_PATH_MISSING.to_owned(),
+    })?;
+    let index_modified = std::fs::metadata(index_path)
+        .and_then(|metadata| metadata.modified())
+        .map_err(|err| Error::Git { operation: SAVE_OPERATION, detail: err.to_string() })?;
+    let index_second = index_modified
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Git {
+            operation: SAVE_OPERATION,
+            detail: STASH_INDEX_TIMESTAMP_INVALID.to_owned(),
+        })?
+        .as_secs();
+    let mut changed = false;
+    let entries: Vec<_> = index.iter().collect();
+    for mut entry in entries {
+        if (entry.mode & INDEX_MODE_MASK) != GITLINK_MODE
+            && entry.file_size != 0
+            && u64::try_from(entry.mtime.seconds()) == Ok(index_second)
+        {
+            entry.file_size = 0;
+            index.add(&entry).map_err(|err| git_err(SAVE_OPERATION, err))?;
+            changed = true;
+        }
+    }
+    if changed {
+        index.write().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    }
+    Ok(())
 }
 
 pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {

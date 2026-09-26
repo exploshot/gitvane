@@ -118,6 +118,13 @@ fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8
 }
 
 fn decode_record<T: DeserializeOwned>(table: &'static str, bytes: &[u8]) -> Result<T, Error> {
+    if bytes.len() > DURABLE_RECORD_BUDGET_BYTES {
+        return Err(Error::Store {
+            operation: OVERSIZED_OPERATION,
+            table: table.to_string(),
+            detail: format!("{} bytes exceeds budget {DURABLE_RECORD_BUDGET_BYTES}", bytes.len()),
+        });
+    }
     let (version, body) = bytes.split_first().ok_or_else(|| Error::Store {
         operation: DECODE_OPERATION,
         table: table.to_string(),

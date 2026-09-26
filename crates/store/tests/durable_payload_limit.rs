@@ -1,0 +1,134 @@
+use diesel_migrations::MigrationHarness;
+use rusqlite::params;
+use shared_types::{WorkspaceSession, WorkspaceTab};
+use store::{
+    get_workspace_session, list_provider_profiles, load_authorized_repositories,
+    open_app_sql_store, open_migrated, sql_database_path, DurableGrantee,
+    DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, MIGRATIONS,
+    WORKSPACE_SESSION_CURRENT_SLOT,
+};
+
+const DURABLE_TABLES: [(&str, bool); 10] = [
+    ("durable_app_settings", false),
+    ("durable_workspace_session", false),
+    ("durable_worktree_view_state", false),
+    ("durable_provider_profiles", false),
+    ("durable_authorized_repositories", true),
+    ("durable_remote_deployment_consent", true),
+    ("durable_repository_configuration", false),
+    ("durable_account_registry", false),
+    ("durable_tracker_connections", false),
+    ("durable_tracker_bindings", false),
+];
+
+#[test]
+fn restored_oversized_records_are_refused_on_single_and_list_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = sql_database_path(root.path());
+    let mut connection = open_migrated(&path).unwrap();
+    connection.revert_last_migration(MIGRATIONS).unwrap();
+    drop(connection);
+
+    let session = WorkspaceSession {
+        tabs: vec![WorkspaceTab {
+            id: "repo".into(),
+            title: "x".repeat(DURABLE_RECORD_BUDGET_BYTES),
+            repository_path: Some("/repo".into()),
+            review: None,
+            surface: "history".into(),
+        }],
+        active_tab_id: Some("repo".into()),
+    };
+    let mut payload = vec![DURABLE_RECORD_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(&session).unwrap());
+    assert!(payload.len() > DURABLE_RECORD_BUDGET_BYTES);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_workspace_session (record_key, payload) VALUES (?1, ?2)",
+            params![WORKSPACE_SESSION_CURRENT_SLOT, &payload],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2)",
+            params!["profile", &payload],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES ('gui', ?1, ?2)",
+            params!["repository", &payload],
+        )
+        .unwrap();
+    drop(connection);
+
+    let store = open_app_sql_store(root.path()).unwrap();
+    assert!(matches!(
+        get_workspace_session(&store),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_workspace_session"
+    ));
+    assert!(matches!(
+        list_provider_profiles(&store),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_provider_profiles"
+    ));
+    assert!(matches!(
+        load_authorized_repositories(&store, DurableGrantee::Gui),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_authorized_repositories"
+    ));
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let preserved: Vec<u8> = connection
+        .query_row(
+            "SELECT payload FROM durable_workspace_session WHERE record_key = ?1",
+            [WORKSPACE_SESSION_CURRENT_SLOT],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(preserved, payload);
+}
+
+#[test]
+fn every_durable_table_rejects_oversized_inserts_and_updates() {
+    let root = tempfile::tempdir().unwrap();
+    let path = sql_database_path(root.path());
+    let connection = open_migrated(&path).unwrap();
+    drop(connection);
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let within_budget = vec![0; DURABLE_RECORD_BUDGET_BYTES];
+    let oversized = vec![0; DURABLE_RECORD_BUDGET_BYTES + 1];
+    for (table, secured) in DURABLE_TABLES {
+        if secured {
+            let insert = format!(
+                "INSERT INTO {table} (grantee, record_key, payload) VALUES ('gui', ?1, ?2)"
+            );
+            assert!(connection.execute(&insert, params!["too-large", &oversized]).is_err());
+            connection.execute(&insert, params!["key", &within_budget]).unwrap();
+        } else {
+            let insert = format!("INSERT INTO {table} (record_key, payload) VALUES (?1, ?2)");
+            assert!(connection.execute(&insert, params!["too-large", &oversized]).is_err());
+            connection.execute(&insert, params!["key", &within_budget]).unwrap();
+        }
+        let update = format!("UPDATE {table} SET payload = ?1 WHERE record_key = 'key'");
+        assert!(connection.execute(&update, params![&oversized]).is_err());
+        let preserved: Vec<u8> = connection
+            .query_row(
+                &format!("SELECT payload FROM {table} WHERE record_key = 'key'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(preserved, within_budget, "{table}");
+    }
+}

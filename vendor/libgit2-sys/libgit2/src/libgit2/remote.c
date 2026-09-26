@@ -1852,7 +1852,8 @@ static int update_one_tip(
 	if ((error = git_reference_name_is_valid(&valid, head->name)) < 0)
 		goto done;
 
-	if (!valid)
+	if (!valid || git_refspec_is_negative(spec) ||
+	    excluded_by_negative_refspec(remote, head->name))
 		goto done;
 
 	/* If we have a tag, see if the auto-follow rules say to update it */
@@ -1867,9 +1868,7 @@ static int update_one_tip(
 	}
 
 	/* If we didn't want to auto-follow the tag, check if the refspec matches */
-	if (!autotag && !git_refspec_is_negative(spec) &&
-	    git_refspec_src_matches(spec, head->name) &&
-	    !excluded_by_negative_refspec(remote, head->name)) {
+	if (!autotag && git_refspec_src_matches(spec, head->name)) {
 		if (spec->dst) {
 			if ((error = git_refspec__transform(&refname, spec, head->name)) < 0)
 				goto done;

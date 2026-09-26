@@ -691,7 +691,7 @@ fn fetch_remote_inner(
         repo.reference(&name, oid, false, OP_FETCH).map_err(|error| git_err(OP_FETCH, error))?;
         recorded.push(RefUpdate {
             ref_name: name,
-            old_oid: Oid::zero().to_string(),
+            old_oid: Oid::ZERO_SHA1.to_string(),
             new_oid: oid.to_string(),
         });
     }
@@ -709,14 +709,19 @@ fn followed_tags(
         advertised.push((advertised_head_name(head)?, head.oid()));
     }
     let mut fetched = Vec::new();
-    for (_, oid) in advertised.iter().filter(|(name, _)| fetched_by_refspecs(refspecs, name)) {
+    for (_, oid) in advertised.iter().filter(|(name, _)| {
+        git2::Reference::is_valid_name(name) && fetched_by_refspecs(refspecs, name)
+    }) {
         if let Some(commit) = peeled_commit(repo, *oid)? {
             fetched.push(commit);
         }
     }
     let mut followed = Vec::new();
     for (name, oid) in advertised {
-        if !name.starts_with(LOCAL_TAG_REF_PREFIX) || !git2::Reference::is_valid_name(name) {
+        if !name.starts_with(LOCAL_TAG_REF_PREFIX)
+            || !git2::Reference::is_valid_name(name)
+            || excluded_by_refspecs(refspecs, name)
+        {
             continue;
         }
         match repo.find_reference(name) {
@@ -741,10 +746,12 @@ fn advertised_head_name<'head>(head: &'head RemoteHead<'_>) -> Result<&'head str
 }
 
 fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
+    if excluded_by_refspecs(refspecs, name) {
+        return false;
+    }
     let mut matched = false;
     for refspec in refspecs {
         match refspec.strip_prefix(REFSPEC_NEGATIVE_PREFIX) {
-            Some(excluded) if refspec_source_matches(excluded, name) => return false,
             Some(_) => {}
             None => {
                 let body = refspec.trim_start_matches(REFSPEC_FORCE_PREFIX);
@@ -757,6 +764,13 @@ fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
         }
     }
     matched
+}
+
+fn excluded_by_refspecs(refspecs: &[String], name: &str) -> bool {
+    refspecs
+        .iter()
+        .filter_map(|spec| spec.strip_prefix(REFSPEC_NEGATIVE_PREFIX))
+        .any(|source| refspec_source_matches(source, name))
 }
 
 fn refspec_source_matches(source: &str, name: &str) -> bool {
@@ -1078,7 +1092,7 @@ fn push_named_branch_with_checkpoint(
     if let Err(err) = push_result {
         if !target.force && err.code() == ErrorCode::NotFastForward {
             let heads = remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-            let remote_oid = advertised_ref_oid(heads, &destination_ref);
+            let remote_oid = advertised_ref_oid(heads, &destination_ref)?;
             if let Some(remote_oid) = remote_oid {
                 return Err(Error::PushNonFastForward {
                     remote_name,
@@ -1290,11 +1304,19 @@ fn advertised_branch_oid(
         .connect_auth_with_redirects(Direction::Push, callbacks, RemoteRedirect::None)
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-    Ok(advertised_ref_oid(heads, branch_ref))
+    advertised_ref_oid(heads, branch_ref)
 }
 
-fn advertised_ref_oid(heads: &[RemoteHead<'_>], ref_name: &str) -> Option<Oid> {
-    heads.iter().find(|head| head.name() == ref_name).map(|head| head.oid())
+pub(crate) fn advertised_ref_oid(
+    heads: &[RemoteHead<'_>],
+    ref_name: &str,
+) -> Result<Option<Oid>, Error> {
+    for head in heads {
+        if advertised_head_name(head)? == ref_name {
+            return Ok(Some(head.oid()));
+        }
+    }
+    Ok(None)
 }
 
 fn record_push_status(
@@ -1364,7 +1386,7 @@ pub(crate) fn force_push_ref_under_lease(
         let heads = connection.list().map_err(|err| {
             session.error(OP_LIST_REMOTE_HEADS, err).with_dispatch_phase(DispatchPhase::PreSend)
         })?;
-        let observed_oid = advertised_ref_oid(heads, branch_ref);
+        let observed_oid = advertised_ref_oid(heads, branch_ref)?;
         match decide(observed_oid)
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
         {

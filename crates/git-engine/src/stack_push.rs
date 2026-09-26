@@ -8,8 +8,9 @@ use crate::{
     credentials::{CredentialSource, RemoteIntent},
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
-        filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
-        validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision, RemoteSession,
+        advertised_ref_oid, filesystem_push_path, find_remote, force_push_ref_under_lease,
+        local_branch_oid, push_url, validated_branch_name, validated_remote_name, AdvertisedPush,
+        PushDecision, RemoteSession,
     },
     repository::{git_err, open_repository},
     stack_graph::{rejected, STACK_MAX_NODES},
@@ -73,16 +74,16 @@ pub fn observe_remote_branch_tips(
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
     source.authenticated();
-    Ok(branch_names
+    branch_names
         .iter()
         .zip(&branch_refs)
-        .map(|(branch_name, branch_ref)| StackSubmissionObservedTip {
-            branch_name: branch_name.clone(),
-            tip: remote_tip(
-                heads.iter().find(|head| head.name() == branch_ref).map(|head| head.oid()),
-            ),
+        .map(|(branch_name, branch_ref)| {
+            Ok(StackSubmissionObservedTip {
+                branch_name: branch_name.clone(),
+                tip: remote_tip(advertised_ref_oid(heads, branch_ref)?),
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub fn lease_push_submission_layer(

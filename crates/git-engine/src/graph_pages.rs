@@ -1,6 +1,6 @@
 use std::collections::{
     hash_map::{self, RandomState},
-    BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque,
+    BTreeMap, HashMap, HashSet, VecDeque,
 };
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -171,7 +171,7 @@ pub struct PinLaneWindow<'a> {
 
 pub fn pin_requires_reserved_lane<F>(
     repo: &Repository,
-    tips: &[Oid],
+    _tips: &[Oid],
     first: Oid,
     pin: Oid,
     window: PinLaneWindow<'_>,
@@ -186,56 +186,21 @@ where
         .ok_or_else(|| invalid("graph page limit overflow"))?;
     let walk_limit = page_boundary.min(node_limit);
     let page_oids = &page_oids[..page_oids.len().min(walk_limit)];
-    let page_set: HashSet<_> = page_oids.iter().copied().collect();
-    let boundary = page_oids.get(page_limit).copied();
-    let mut queue = BinaryHeap::new();
-    let mut known = HashSet::new();
-    let mut loaded = 0;
-    for oid in tips.iter().copied().chain([first, pin]) {
-        if page_set.contains(&oid) && known.insert(oid) {
-            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            let parents = pin_commit_parents(&commit)?;
-            visit(loaded)?;
-            loaded += 1;
-            queue.push((commit.time().seconds(), oid, parents));
-        }
-    }
     let mut first_parent = Some(first);
-    let mut pin_seen = false;
-    let mut yielded = 0;
-    while yielded < walk_limit {
-        let Some((_, oid, parents)) = queue.pop() else { break };
-        if boundary == Some(oid) {
-            continue;
-        }
-        yielded += 1;
-        if oid == pin {
-            pin_seen = true;
-            if first_parent == Some(pin) {
-                return Ok(false);
-            }
+    let mut reserved = false;
+    for (index, oid) in page_oids.iter().copied().enumerate() {
+        visit(index)?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let parents = pin_commit_parents(&commit)?;
+        if oid == pin && first_parent != Some(pin) {
+            reserved = true;
+            break;
         }
         if first_parent == Some(oid) {
             first_parent = parents.first().copied();
         }
-        if yielded == walk_limit {
-            break;
-        }
-        for parent in parents {
-            if page_set.contains(&parent) && known.insert(parent) {
-                let parent_commit =
-                    repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
-                let parent_parents = pin_commit_parents(&parent_commit)?;
-                visit(loaded)?;
-                loaded += 1;
-                queue.push((parent_commit.time().seconds(), parent, parent_parents));
-            }
-        }
     }
-    if pin_seen || boundary == Some(pin) {
-        return Ok(first_parent != Some(pin));
-    }
-    Ok(false)
+    Ok(reserved)
 }
 
 fn pin_commit_parents(commit: &Commit<'_>) -> Result<Vec<Oid>, Error> {
@@ -2191,6 +2156,7 @@ impl<'a> DatedScan<'a> {
             .iter()
             .map(|oid| crate::validation::validated_oid(oid))
             .collect::<Result<Vec<_>, _>>()?;
+        let frontier_members = frontier.iter().copied().collect::<HashSet<_>>();
         let mut children: HashMap<Oid, Vec<Oid>> = HashMap::new();
         for (oid, _, parents) in &self.popped {
             for parent in parents {
@@ -2212,7 +2178,7 @@ impl<'a> DatedScan<'a> {
             .seen
             .into_iter()
             .chain(self.popped.iter().map(|(oid, time, _)| (*oid, *time)))
-            .filter(|(oid, _)| !descendants.contains(oid))
+            .filter(|(oid, _)| frontier_members.contains(oid) || !descendants.contains(oid))
             .collect::<Vec<_>>();
         let mut roots = self.roots;
         let mut root_cache = roots

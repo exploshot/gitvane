@@ -13,9 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
-use terminal_resume::{
-    handoff_process_group, resume_process_group, resume_terminal_stops, terminal_stops, ChildResume,
-};
+use terminal_resume::{handoff_process_group, resume_terminal_stops, terminal_stops, ChildResume};
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
@@ -55,7 +53,12 @@ fn wait_for_file(path: &Path) {
 
 fn ssh_grandchild(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     let mut terminal = File::open("/dev/tty").unwrap();
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
@@ -66,7 +69,12 @@ fn ssh_grandchild(root: &Path) {
 
 fn terminal_access_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     let mut grandchild = child_command("stopped-member", root).spawn().unwrap();
     wait_for_file(&root.join("member-ready"));
     let deadline = Instant::now() + TIMEOUT;
@@ -96,7 +104,12 @@ fn terminal_access_child(root: &Path) {
 
 fn stopped_member(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
-    unsafe { libc::signal(libc::SIGCONT, count_continue as libc::sighandler_t) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     std::fs::write(root.join("member-ready"), "ready").unwrap();
     assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) }, 0);
     assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 1);
@@ -435,7 +448,7 @@ fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
     }
     assert!(holder.try_wait().unwrap().is_none());
     let group = Pid::from_raw(holder.id() as i32).unwrap();
-    resume_process_group(group, ChildResume::AfterTerminalAccessStop).unwrap();
+    handoff_process_group(group, ChildResume::AfterTerminalAccessStop, || Ok(())).unwrap();
     std::thread::sleep(POLL_INTERVAL);
     #[cfg(target_os = "macos")]
     {
@@ -491,7 +504,7 @@ fn explicitly_stopped_direct_child_stays_stopped() {
         assert!(Instant::now() < deadline, "child did not stop on SIGSTOP");
         std::thread::sleep(POLL_INTERVAL);
     }
-    resume_process_group(pid, ChildResume::AfterTerminalAccessStop).unwrap();
+    handoff_process_group(pid, ChildResume::AfterTerminalAccessStop, || Ok(())).unwrap();
     let status = waitid(WaitId::Pid(pid), options).unwrap().unwrap();
     assert_eq!(status.stopping_signal(), Some(libc::SIGSTOP));
     assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
@@ -520,10 +533,10 @@ fn explicit_job_control_stop_waits_for_shell_resume() {
         assert!(Instant::now() < deadline, "child did not stop on SIGTSTP");
         std::thread::sleep(POLL_INTERVAL);
     }
-    resume_process_group(pid, ChildResume::AfterTerminalAccessStop).unwrap();
+    handoff_process_group(pid, ChildResume::AfterTerminalAccessStop, || Ok(())).unwrap();
     let status = waitid(WaitId::Pid(pid), options).unwrap().unwrap();
     assert_eq!(status.stopping_signal(), Some(libc::SIGTSTP));
-    resume_process_group(pid, ChildResume::Always).unwrap();
+    handoff_process_group(pid, ChildResume::Always, || Ok(())).unwrap();
     assert_eq!(unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) }, 0);
     child.wait().unwrap();
 }

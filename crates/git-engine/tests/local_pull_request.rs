@@ -23,6 +23,10 @@ use shared_errors::{Error, Result};
 use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+#[path = "common/script_fixture.rs"]
+mod script_fixture;
+
 const BASE_REF: &str = "refs/heads/base";
 const HEAD_REF: &str = "refs/heads/head";
 const MAIN_REF: &str = "refs/heads/main";
@@ -1172,7 +1176,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("pre-push");
     #[cfg(unix)]
-    common::script_fixture::write_executable(&hook, "#!/bin/sh\nexit 0\n");
+    script_fixture::write_executable(&hook, "#!/bin/sh\nexit 0\n");
     #[cfg(not(unix))]
     std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
     local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();

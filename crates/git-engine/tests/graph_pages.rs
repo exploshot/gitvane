@@ -1337,7 +1337,9 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     assert_eq!(fields.len(), 3);
     let payload = fields[1]
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     let mut state: serde_json::Value = serde_json::from_slice(&payload).unwrap();
@@ -1368,7 +1370,9 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     let payload = cursor.position.split('-').nth(1).unwrap();
     let bytes = payload
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     serde_json::from_slice(&bytes).unwrap()
@@ -1516,7 +1520,7 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
         let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
         let first = streamed_page(&store, &fixture, &positive, &filter, graph, None, PAGE_LENGTH);
         assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
-        let cursor = first.next_cursor.unwrap();
+        let cursor = first.next_cursor.clone().unwrap();
         let last = commits
             .iter()
             .position(|oid| oid.to_string() == first.nodes.last().unwrap().sha)
@@ -1575,7 +1579,7 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
         page_shas(&first),
         [right_tip, left_tip, right[LANE_LENGTH - 1]].map(|oid| oid.to_string())
     );
-    let cursor = first.next_cursor.unwrap();
+    let cursor = first.next_cursor.clone().unwrap();
     let mut queue = frontier_queue(&cursor);
     queue.sort();
     let mut expected_queue =
@@ -1586,7 +1590,8 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
     let second =
         streamed_page(&store, &fixture, &positive, &filter, false, Some(cursor), PAGE_LENGTH);
     assert_eq!(page_shas(&second), expected[PAGE_LENGTH as usize..2 * PAGE_LENGTH as usize]);
-    let rest = collect_streamed(&store, &fixture, &positive, second.next_cursor, PAGE_LENGTH);
+    let rest =
+        collect_streamed(&store, &fixture, &positive, second.next_cursor.clone(), PAGE_LENGTH);
     let mut shas = page_shas(&first);
     shas.extend(page_shas(&second));
     shas.extend(rest);

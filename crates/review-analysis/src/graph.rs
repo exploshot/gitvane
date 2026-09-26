@@ -76,6 +76,7 @@ pub(crate) struct Edge {
 pub(crate) struct RelationGraph {
     pub nodes: Vec<NodeFacts>,
     pub relations: Vec<ReviewRelation>,
+    pub relations_truncated: bool,
     pub out_edges: Vec<BTreeSet<Edge>>,
     pub in_edges: Vec<BTreeSet<Edge>>,
     pub roles: Vec<ReviewRole>,
@@ -130,11 +131,13 @@ type EvidenceKey = (ReviewNodeId, ReviewNodeId, ReviewRelationKind);
 
 struct RelationBuilder {
     entries: BTreeMap<EvidenceKey, (String, ReviewRelationEvidence)>,
+    candidates_generated: usize,
+    truncated: bool,
 }
 
 impl RelationBuilder {
     fn new() -> Self {
-        Self { entries: BTreeMap::new() }
+        Self { entries: BTreeMap::new(), candidates_generated: 0, truncated: false }
     }
 
     fn insert(
@@ -145,6 +148,11 @@ impl RelationBuilder {
         discriminator: String,
         evidence: ReviewRelationEvidence,
     ) {
+        if self.candidates_generated >= MAX_REVIEW_RELATIONS {
+            self.truncated = true;
+            return;
+        }
+        self.candidates_generated += 1;
         if from == to {
             return;
         }
@@ -430,6 +438,9 @@ fn symbol_relations(
         }
         for definer in definers {
             for referrer in referrers {
+                if builder.truncated {
+                    return Ok(());
+                }
                 if definer == referrer {
                     continue;
                 }
@@ -473,6 +484,9 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                     section.tokens.module_specifiers.iter().map(|specifier| (specifier, true)),
                 )
             {
+                if builder.truncated {
+                    return;
+                }
                 let mut target = None;
                 for candidate in
                     rust_import_candidates(&file.path, specifier, module_declaration, module_scope)
@@ -519,6 +533,9 @@ fn test_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Relati
         }
     }
     for (test_index, file) in files.iter().enumerate() {
+        if builder.truncated {
+            return;
+        }
         if !test_kind(file.change_kind) {
             continue;
         }
@@ -572,6 +589,9 @@ fn derivation_relations(
         let mut emitted = 0usize;
         for source in &sources {
             for target in &derived {
+                if builder.truncated {
+                    return;
+                }
                 if emitted >= MAX_DERIVATION_PAIRS {
                     break;
                 }
@@ -600,6 +620,9 @@ fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rel
     }
     let mut pending = Vec::new();
     for (index, file) in files.iter().enumerate() {
+        if builder.truncated {
+            return;
+        }
         if incident.contains(&nodes[index].node_id) {
             continue;
         }
@@ -617,6 +640,9 @@ fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rel
         pending.push((from, to, directory.to_owned()));
     }
     for (from, to, directory) in pending {
+        if builder.truncated {
+            return;
+        }
         builder.insert(
             &nodes[from].node_id,
             &nodes[to].node_id,
@@ -672,10 +698,8 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     let mut evidence_by_edge = BTreeMap::new();
     let mut test_targets = BTreeSet::new();
     let mut incident = BTreeSet::new();
+    let relations_truncated = builder.truncated;
     for ((from_node_id, to_node_id, kind), (_, evidence)) in builder.entries {
-        if relations.len() >= MAX_REVIEW_RELATIONS {
-            break;
-        }
         let weight = relation_weight(table, kind)?;
         let from = *index_of
             .get(&from_node_id)
@@ -717,6 +741,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     Ok(RelationGraph {
         nodes,
         relations,
+        relations_truncated,
         out_edges,
         in_edges,
         roles,

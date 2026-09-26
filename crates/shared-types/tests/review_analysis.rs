@@ -77,6 +77,7 @@ fn analysis() -> ReviewAnalysis {
         summary: "The runtime change is reviewed before the binary asset.".to_owned(),
         confidence: None,
         relations: Vec::new(),
+        relations_truncated: false,
         stacks: vec![ReviewStack {
             id: "runtime-stack".to_owned(),
             title: "Runtime".to_owned(),
@@ -1031,6 +1032,15 @@ fn related_analysis() -> (ReviewAnalysis, ReviewAnalysisInventory) {
         tree: ReviewTree { branches },
     }];
     (candidate, expected)
+}
+
+#[test]
+fn truncated_relations_validate_with_fewer_distinct_relations_than_candidate_limit() {
+    let (mut candidate, expected) = related_analysis();
+    assert!(!candidate.relations.is_empty());
+    assert!(candidate.relations.len() < shared_types::MAX_REVIEW_RELATIONS);
+    candidate.relations_truncated = true;
+    candidate.validated_against(&expected).expect("truncated relation candidate budget");
 }
 
 #[test]

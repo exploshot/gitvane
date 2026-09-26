@@ -290,7 +290,7 @@ pub enum Error {
     #[error("repository {} failed: {}", REPOSITORY_ABSENT_OPERATION, repository_absent_detail())]
     RepositoryNotInSession { path: Option<PathBuf> },
 
-    #[error("repository path '{path}' is no longer available")]
+    #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 
     #[error("access to '{path}' refused: inside the git directory")]

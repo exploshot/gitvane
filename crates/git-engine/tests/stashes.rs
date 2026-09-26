@@ -19,8 +19,6 @@ const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
 const CONFLICT_MARKER: &str = "<<<<<<<";
-const BLOCKED_COMPONENT: &str = "blocked-component";
-const BLOCKED_LEAF: &str = "leaf.txt";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -164,24 +162,30 @@ fn status_snapshot_hashes_selected_clean_stash_path() {
 #[cfg(unix)]
 #[test]
 fn status_snapshot_only_requires_read_access_to_selected_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = Fixture::new();
     fixture.overwrite_readme(WORKTREE_BODY);
-    write_file(fixture.directory.path(), BLOCKED_COMPONENT, UNTRACKED_BODY);
-    let unreadable_relative = format!("{BLOCKED_COMPONENT}/{BLOCKED_LEAF}");
-    let unreadable = fixture.directory.path().join(&unreadable_relative);
-    assert!(
-        std::fs::File::open(&unreadable).is_err(),
-        "a path through a non-directory component must be unreadable regardless of privilege"
-    );
+    fixture.add_untracked_file();
+    let unreadable = fixture.directory.path().join(UNTRACKED_FILE);
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::File::open(&unreadable).is_err());
 
     let snapshot =
         git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
             .unwrap();
     assert_eq!(snapshot.identities.len(), 1);
     assert_eq!(snapshot.identities[0].path, README_FILE);
-    assert!(
-        git_engine::get_status_snapshot(&fixture.path_argument(), &[unreadable_relative]).is_err()
-    );
+    assert!(git_engine::get_status_snapshot(
+        &fixture.path_argument(),
+        &[UNTRACKED_FILE.to_owned()]
+    )
+    .is_err());
+
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
 #[test]

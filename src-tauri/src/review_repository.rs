@@ -292,6 +292,12 @@ impl ResolvedReviewRepository {
             return run_repository_operation(path, GitOperationKind::Read, move || {
                 if let Self::Linked { admission, .. } = repository.as_ref() {
                     repository_scope().validate_repository_admission(admission)?;
+                    return git_engine::with_repository_binding(
+                        admission.canonical(),
+                        admission.gitdir(),
+                        admission.common(),
+                        || operation(repository.path()),
+                    );
                 }
                 operation(repository.path())
             })
@@ -300,7 +306,12 @@ impl ResolvedReviewRepository {
         blocking(move || match repository.as_ref() {
             Self::Linked { admission, .. } => {
                 repository_scope().validate_repository_admission(admission)?;
-                operation(repository.path())
+                git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.gitdir(),
+                    admission.common(),
+                    || operation(repository.path()),
+                )
             }
             Self::Managed { root, request, .. } => {
                 run_review_sandbox(root, request, successful_analysis, |path| {

@@ -432,7 +432,12 @@ pub async fn execute_read(
             authority.scope.validate_repository_admission(&authority.admission)?;
             context.checkpoint()?;
             let path = authority.canonical_path()?;
-            dispatch_read(path, operation, &services, &authority, &|| context.checkpoint())
+            git_engine::with_repository_binding(
+                authority.admission.canonical(),
+                authority.admission.gitdir(),
+                authority.admission.common(),
+                || dispatch_read(path, operation, &services, &authority, &|| context.checkpoint()),
+            )
         })
         .await
 }
@@ -456,10 +461,17 @@ where
             checkpoint()?;
             context.checkpoint()?;
             let path = authority.canonical_path()?;
-            let result = dispatch_read(path, operation, &services, &authority, &|| {
-                checkpoint()?;
-                context.checkpoint()
-            })?;
+            let result = git_engine::with_repository_binding(
+                authority.admission.canonical(),
+                authority.admission.gitdir(),
+                authority.admission.common(),
+                || {
+                    dispatch_read(path, operation, &services, &authority, &|| {
+                        checkpoint()?;
+                        context.checkpoint()
+                    })
+                },
+            )?;
             checkpoint()?;
             context.checkpoint()?;
             Ok(result)

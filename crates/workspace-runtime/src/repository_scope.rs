@@ -484,6 +484,7 @@ fn refuse_repository(path: &Path) -> shared_errors::Error {
 pub struct RepositoryAdmission {
     local: PathBuf,
     canonical: PathBuf,
+    gitdir: PathBuf,
     common: PathBuf,
     grant: AuthorizedGrant,
     authority: std::sync::Arc<()>,
@@ -498,6 +499,9 @@ impl RepositoryAdmission {
     }
     pub fn common(&self) -> &Path {
         &self.common
+    }
+    pub fn gitdir(&self) -> &Path {
+        &self.gitdir
     }
 }
 
@@ -519,10 +523,11 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let common = git_engine::repository_identity(text)?;
+        let (gitdir, common) = git_engine::repository_metadata(text)?;
         Ok(RepositoryAdmission {
             local: path.to_path_buf(),
             canonical,
+            gitdir,
             common,
             grant,
             authority: std::sync::Arc::clone(&self.authority),
@@ -549,8 +554,10 @@ impl RepositoryScope {
                 path: Some(admission.local.clone()),
                 detail: error.to_string(),
             })?;
+        let (gitdir, common) = git_engine::repository_metadata(text)?;
         if current != admission.canonical
-            || git_engine::repository_identity(text)? != admission.common
+            || gitdir != admission.gitdir
+            || common != admission.common
         {
             return Err(shared_errors::Error::Validation {
                 reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),

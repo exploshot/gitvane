@@ -84,7 +84,12 @@ where
         .run(kind, Some(admission.admission.common().to_path_buf()), None, move |context| {
             context.checkpoint()?;
             admission.checkpoint()?;
-            operation(&admission, &context)?;
+            git_engine::with_repository_binding(
+                admission.admission.canonical(),
+                admission.admission.gitdir(),
+                admission.admission.common(),
+                || operation(&admission, &context),
+            )?;
             admission.checkpoint()?;
             context.checkpoint()
         })

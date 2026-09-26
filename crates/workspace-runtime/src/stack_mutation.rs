@@ -40,7 +40,12 @@ where
                 let (operation, context) = pending.take().ok_or_else(|| Error::Validation {
                     reason: PUBLICATION_REENTERED.to_owned(),
                 })?;
-                outcome = Some(operation(canonical.clone(), context)?);
+                outcome = Some(git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.gitdir(),
+                    admission.common(),
+                    || operation(canonical.clone(), context),
+                )?);
                 Ok(())
             })?;
             outcome

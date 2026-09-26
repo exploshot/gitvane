@@ -522,7 +522,12 @@ where
                     external_checkpoint()?;
                     publication()
                 };
-                result = Some(dispatch_mutation(path, operation.clone(), &checkpoint)?);
+                result = Some(git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.gitdir(),
+                    admission.common(),
+                    || dispatch_mutation(path, operation.clone(), &checkpoint),
+                )?);
                 Ok(())
             })?;
             result.ok_or_else(|| Error::Validation {

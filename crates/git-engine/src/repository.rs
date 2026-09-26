@@ -1,6 +1,7 @@
 use crate::validation::canonical_input_path;
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,6 +20,8 @@ const SELECT_OPERATION: &str = "select_repository";
 const INDEX_OPERATION: &str = "open_index";
 const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
 const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
+const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
+const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -28,6 +31,58 @@ struct RepositorySelection {
 }
 
 static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
+
+#[derive(Clone)]
+struct RepositoryBinding {
+    workdir: PathBuf,
+    gitdir: PathBuf,
+    common: PathBuf,
+}
+
+thread_local! {
+    static REPOSITORY_BINDING: RefCell<Option<RepositoryBinding>> = const { RefCell::new(None) };
+}
+
+pub fn with_repository_binding<T>(
+    workdir: &Path,
+    gitdir: &Path,
+    common: &Path,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    struct Restore(Option<RepositoryBinding>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REPOSITORY_BINDING.with(|binding| {
+                binding.replace(self.0.take());
+            });
+        }
+    }
+    let current = RepositoryBinding {
+        workdir: workdir.to_path_buf(),
+        gitdir: gitdir.to_path_buf(),
+        common: common.to_path_buf(),
+    };
+    let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
+    let result = operation();
+    drop(restore);
+    result
+}
+
+pub fn repository_metadata(repo_path: &str) -> Result<(PathBuf, PathBuf), Error> {
+    let repository = open_repository(repo_path)?;
+    repository_directories(&repository)
+}
+
+fn repository_directories(repository: &Repository) -> Result<(PathBuf, PathBuf), Error> {
+    let directory = |path: &Path| {
+        path.canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })
+    };
+    Ok((directory(repository.path())?, directory(repository.commondir())?))
+}
 
 pub fn discover_repository_root(
     start: &Path,
@@ -139,6 +194,16 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
         operation: "open",
         path: Some(open_path.to_path_buf()),
         detail: err.message().to_string(),
+    })?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref().filter(|binding| binding.workdir == path) {
+            let (gitdir, common) = repository_directories(&repository)?;
+            if gitdir != binding.gitdir || common != binding.common {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
     })?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(&path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;

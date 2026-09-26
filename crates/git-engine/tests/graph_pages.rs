@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::process::Command;
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
@@ -19,6 +20,15 @@ const WIDE_GRAPH_PAGE_NODES: u32 = 300;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const OVERSIZED_LOG_COMMITS: usize = 50;
 const OVERSIZED_LOG_MESSAGE_BYTES: usize = 800 * 1024;
+const DAY: i64 = 86_400;
+const HOUR: i64 = 3_600;
+const ALICE: &str = "Alice";
+const BOB: &str = "Bob";
+const DEEP_PAGE_LIMIT: u32 = 2;
+const MIN_DEEP_PAGES: usize = 3;
+const SKEWED_WALK_DETAIL: &str = "log walk clock skew exceeds the resumable window";
+const FRONTIER_OVERFLOW_DETAIL: &str = "log walk frontier exceeds the cursor budget";
+const GRAPH_UNTIL_DETAIL: &str = "graph log with an until bound cannot resume exactly";
 
 struct Fixture {
     directory: TempDir,
@@ -1000,7 +1010,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let payload = payload.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let unsigned = format!("{:016x}-{payload}", 2);
     let mut hasher = Sha256::new();
-    for value in [b"gv-log-v8".as_slice(), cursor.snapshot_id.as_bytes(), unsigned.as_bytes()] {
+    for value in [b"gv-log-v9".as_slice(), cursor.snapshot_id.as_bytes(), unsigned.as_bytes()] {
         hasher.update((value.len() as u64).to_be_bytes());
         hasher.update(value);
     }
@@ -1031,12 +1041,10 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
 fn frontier_queue(cursor: &GraphCursor) -> Vec<String> {
     let state = cursor_state(cursor);
     assert!(state.get("next_oid").is_none());
-    state["frontier"]["queue"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|oid| oid.as_str().unwrap().to_owned())
-        .collect()
+    let walk = &state["walk"];
+    let frontier =
+        if walk.get("topo").is_some() { &walk["topo"]["stack"] } else { &walk["dated"]["queue"] };
+    frontier.as_array().unwrap().iter().map(|oid| oid.as_str().unwrap().to_owned()).collect()
 }
 
 fn remove_loose_commit(fixture: &Fixture, oid: Oid) {
@@ -1153,7 +1161,6 @@ fn equal_dated_ancestor_and_descendant_tips_match_stock_git_on_every_page() {
 fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
     const CHAIN_LENGTH: usize = 12;
     const PAGE_LENGTH: u32 = 3;
-    const ALICE: &str = "Alice";
     let mut resumed = 0;
     for (graph, author) in [(false, None), (false, Some(ALICE)), (true, None), (true, Some(ALICE))]
     {
@@ -1712,4 +1719,247 @@ fn hide_suppresses_worktree_head_and_remote_symbolic_alias_seeds() {
         git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, vec![]).unwrap().nodes;
     assert_eq!(nodes.len(), chain.len());
     assert!(nodes.iter().all(|node| node.sha != other.to_string()));
+}
+
+struct SkewedLanes {
+    merge: Oid,
+    feature: Oid,
+    hidden: Oid,
+}
+
+fn skewed_lanes(fixture: &Fixture) -> SkewedLanes {
+    let root = fixture.commit_as(10 * DAY, &[], "root", BOB);
+    let m1 = fixture.commit_as(12 * DAY, &[root], "m1", ALICE);
+    let m2 = fixture.commit_as(14 * DAY, &[m1], "m2", BOB);
+    let s1 = fixture.commit_as(15 * DAY, &[m2], "s1", ALICE);
+    let m3 = fixture.commit_as(16 * DAY, &[m2], "m3", ALICE);
+    let s2 = fixture.commit_as(16 * DAY, &[s1], "s2", BOB);
+    let s3 = fixture.commit_as(16 * DAY - 2 * HOUR, &[s2], "s3", ALICE);
+    let m4 = fixture.commit_as(18 * DAY, &[m3], "m4", BOB);
+    let s4 = fixture.commit_as(18 * DAY, &[s3], "s4", ALICE);
+    let f1 = fixture.commit_as(19 * DAY, &[m4], "f1", ALICE);
+    let m5 = fixture.commit_as(20 * DAY, &[m4], "m5", ALICE);
+    let s5 = fixture.commit_as(20 * DAY, &[s4], "s5", BOB);
+    let f2 = fixture.commit_as(21 * DAY - HOUR, &[f1], "f2", BOB);
+    let m6 = fixture.commit_as(22 * DAY, &[m5], "m6", BOB);
+    let merge = fixture.commit_as(24 * DAY, &[m6, s5], "merge", ALICE);
+    let feature = fixture.commit_as(24 * DAY, &[f2], "f3", ALICE);
+    fixture.tip("refs/heads/main", merge);
+    fixture.tip("refs/heads/feature", feature);
+    fixture.tip("refs/heads/old", m1);
+    SkewedLanes { merge, feature, hidden: m1 }
+}
+
+fn case_page(
+    store: &GraphPageStore,
+    fixture: &Fixture,
+    case: &LogCase,
+    graph: bool,
+    cursor: Option<GraphCursor>,
+    limit: u32,
+) -> Result<GraphPage, Error> {
+    store.streamed_log_page(
+        fixture.path(),
+        &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
+        &case.positive,
+        &case.filter,
+        graph,
+        || Ok(()),
+    )
+}
+
+fn reachable_commits(fixture: &Fixture, tips: &[String]) -> HashSet<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(fixture.path())
+        .arg("rev-list")
+        .args(tips)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+fn page_without_emitted_history(
+    fixture: &Fixture,
+    case: &LogCase,
+    graph: bool,
+    limit: u32,
+) -> (Vec<String>, usize, usize) {
+    let order = if graph { vec!["--format=%H", "--topo-order"] } else { vec!["--format=%H"] };
+    let expected: Vec<String> =
+        git_log_output(fixture, &order, case).lines().map(str::to_owned).collect();
+    assert_eq!(expected.len(), case.commits);
+    let kept = case.positive.iter().chain(&case.hidden).cloned().collect::<HashSet<_>>();
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut shas = Vec::new();
+    let mut deleted = HashSet::new();
+    let mut pages = 0;
+    let mut cursor = None;
+    loop {
+        let page = case_page(&store, fixture, case, graph, cursor, limit).unwrap();
+        assert!(!page.nodes.is_empty());
+        assert_eq!(page.has_more, page.next_cursor.is_some());
+        shas.extend(page_shas(&page));
+        pages += 1;
+        assert!(pages <= case.commits);
+        assert_eq!(shas, expected[..shas.len()], "graph={graph} page={pages}");
+        let Some(next) = page.next_cursor else { break };
+        let needed = reachable_commits(fixture, &frontier_queue(&next));
+        for sha in &shas {
+            if !kept.contains(sha) && !needed.contains(sha) && deleted.insert(sha.clone()) {
+                remove_loose_commit(fixture, Oid::from_str(sha).unwrap());
+            }
+        }
+        cursor = Some(next);
+    }
+    assert_eq!(shas, expected);
+    (shas, pages, deleted.len())
+}
+
+#[test]
+fn deep_dated_and_topo_pages_match_stock_git_without_reading_emitted_commits() {
+    const EXPECTED_CASES: usize = 8;
+    let mut cases = 0;
+    let mut deleted = 0;
+    for graph in [false, true] {
+        for author in [None, Some(ALICE)] {
+            for hide in [false, true] {
+                let fixture = Fixture::new();
+                let lanes = skewed_lanes(&fixture);
+                let hidden = if hide { vec![lanes.hidden] } else { Vec::new() };
+                let tips = [lanes.merge, lanes.feature];
+                let probe = LogCase::tips(&tips, &hidden, author, 0);
+                let commits = git_log_output(&fixture, &["--format=%H"], &probe).lines().count();
+                assert!(commits >= MIN_DEEP_PAGES * DEEP_PAGE_LIMIT as usize);
+                let case = LogCase::tips(&tips, &hidden, author, commits);
+                let (shas, pages, removed) =
+                    page_without_emitted_history(&fixture, &case, graph, DEEP_PAGE_LIMIT);
+                assert_eq!(shas.len(), commits);
+                assert!(pages >= MIN_DEEP_PAGES, "graph={graph} author={author:?} hide={hide}");
+                assert!(removed > 0, "graph={graph} author={author:?} hide={hide}");
+                deleted += removed;
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, EXPECTED_CASES);
+    assert!(deleted > EXPECTED_CASES);
+}
+
+#[test]
+fn skewed_multi_tip_pages_match_stock_git_text_and_order() {
+    let fixture = Fixture::new();
+    let lanes = skewed_lanes(&fixture);
+    let tips = [lanes.merge, lanes.feature];
+    let mut compared = 0;
+    for hidden in [Vec::new(), vec![lanes.hidden]] {
+        for author in [None, Some(ALICE)] {
+            let probe = LogCase::tips(&tips, &hidden, author, 0);
+            let commits = git_log_output(&fixture, &["--format=%H"], &probe).lines().count();
+            assert!(commits >= MIN_DEEP_PAGES);
+            let case = LogCase::tips(&tips, &hidden, author, commits);
+            assert_paged_log_matches_unpaged(&fixture, &case);
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 4);
+}
+
+#[test]
+fn graph_log_with_an_until_bound_refuses_to_resume() {
+    const CHAIN_LENGTH: usize = 5;
+    const UNTIL: &str = "1970-02-01";
+    let fixture = Fixture::new();
+    let mut parent: Option<Oid> = None;
+    for index in 1..=CHAIN_LENGTH {
+        let parents: Vec<Oid> = parent.into_iter().collect();
+        parent = Some(fixture.commit(index as i64 * DAY, &parents, "commit"));
+    }
+    let tip = parent.unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let filter = LogFilter { until: Some(UNTIL.to_owned()), ..LogFilter::default() };
+    let case = LogCase {
+        positive: vec![tip.to_string()],
+        hidden: Vec::new(),
+        filter: filter.clone(),
+        commits: CHAIN_LENGTH,
+    };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let dated = collect_filtered(&store, &fixture, &case, false);
+    assert_eq!(dated.len(), CHAIN_LENGTH);
+    let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    let cursor = first.next_cursor.unwrap();
+    let result = case_page(&store, &fixture, &case, true, Some(cursor), 1);
+    assert!(matches!(
+        result,
+        Err(Error::GraphCursorRejected { detail, .. }) if detail == GRAPH_UNTIL_DETAIL
+    ));
+}
+
+fn collect_filtered(
+    store: &GraphPageStore,
+    fixture: &Fixture,
+    case: &LogCase,
+    graph: bool,
+) -> Vec<String> {
+    let mut shas = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = case_page(store, fixture, case, graph, cursor, 1).unwrap();
+        shas.extend(page_shas(&page));
+        assert!(shas.len() <= case.commits);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break shas;
+        }
+    }
+}
+
+#[test]
+fn future_dated_parent_beyond_the_retained_window_is_a_typed_error() {
+    const CHAIN_LENGTH: usize = 100;
+    const PAGE_LENGTH: u32 = 70;
+    let fixture = Fixture::new();
+    let base = fixture.commit(10 * DAY, &[], "base");
+    let future = fixture.commit(2_000 * DAY, &[base], "future");
+    let mut tip = future;
+    for index in 0..CHAIN_LENGTH {
+        tip = fixture.commit((100 + 2 * index as i64) * DAY, &[tip], "chain");
+    }
+    fixture.tip("refs/heads/main", tip);
+    let case = LogCase::new(tip, &[], None, CHAIN_LENGTH + 2);
+    let expected: Vec<String> =
+        git_log_output(&fixture, &["--format=%H"], &case).lines().map(str::to_owned).collect();
+    assert_eq!(expected.len(), case.commits);
+    assert_eq!(expected[CHAIN_LENGTH], future.to_string());
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let first = case_page(&store, &fixture, &case, false, None, PAGE_LENGTH).unwrap();
+    assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
+    let result = case_page(&store, &fixture, &case, false, first.next_cursor, PAGE_LENGTH);
+    assert!(matches!(
+        result,
+        Err(Error::GraphCursorRejected { detail, .. }) if detail == SKEWED_WALK_DETAIL
+    ));
+}
+
+#[test]
+fn frontier_over_the_cursor_budget_is_a_typed_error() {
+    let fixture = Fixture::new();
+    let left = fixture.commit(0, &[], "left");
+    let right = fixture.commit(0, &[], "right");
+    let merge = fixture.commit(GRAPH_SEED_TIP_BUDGET as i64 + 1, &[left, right], "merge");
+    let mut positive = vec![merge.to_string()];
+    for index in 1..GRAPH_SEED_TIP_BUDGET {
+        positive.push(fixture.commit(index as i64, &[], &format!("root {index}")).to_string());
+    }
+    assert_eq!(positive.len(), GRAPH_SEED_TIP_BUDGET);
+    let case = LogCase { positive, hidden: Vec::new(), filter: LogFilter::default(), commits: 0 };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let result = case_page(&store, &fixture, &case, false, None, 1);
+    assert!(matches!(
+        result,
+        Err(Error::GraphCursorRejected { detail, .. }) if detail == FRONTIER_OVERFLOW_DETAIL
+    ));
 }

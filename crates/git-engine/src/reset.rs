@@ -51,7 +51,7 @@ pub fn reset_hard_consequence(
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(RESET_CONSEQUENCE, err))?.id();
     let target = resolve_commit(&repo, target_oid, RESET_CONSEQUENCE)?;
     let (discarded_commits, commits_truncated) = unreachable_commits(&repo, tip, target.id())?;
-    let diff = workdir_diff(&repo, target_oid, None)?;
+    let diff = workdir_diff(&repo, target_oid)?;
     let (discarded_paths, paths_truncated) = bounded_diff_paths(&diff)?;
     Ok(OperationConsequence {
         operation: DestructiveOperation::ResetHard {

@@ -592,6 +592,8 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   if (!current()) return null
   let missing = false
   const scopedTab = repository.activeTabId
+  const worktreeLoadState = repository.worktreeLoadState
+  const worktreeRows = repository.worktreeRows
   inspection.close()
   graphReveal.value = null
   search.value = state.search
@@ -601,16 +603,23 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   workingRowKey.value = null
   if (state.inspection !== null) {
     repository.selectUncommitted(scopedTab)
-    await inspection.inspect(state.inspection.path, state.inspection)
-    if (!current()) return null
-    if (inspectionError.value?.code === 'repository_path_unavailable') {
-      inspection.close()
-      missing = true
-    } else if (inspectionError.value !== null) {
-      inspectionSelectedPath.value = state.inspection.selectedPath
-    } else {
-      if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
-      else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
+    const candidate = worktreeRows.find(row => row.worktree.path === state.inspection?.path)
+    if (candidate !== undefined || worktreeLoadState !== 'ready') {
+      await inspection.inspect(state.inspection.path, state.inspection)
+      if (!current()) return null
+      if (worktreeLoadState !== 'ready' || candidate?.error !== null) missing = true
+      if (inspectionError.value !== null) missing = true
+      if (inspectionError.value?.code === 'repository_path_unavailable') {
+        inspection.close()
+        missing = true
+      } else if (inspectionError.value !== null) {
+        inspectionSelectedPath.value = state.inspection.selectedPath
+      } else if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) {
+        inspectionSelectedPath.value = state.inspection.selectedPath
+      } else if (state.inspection.selectedPath !== null) {
+        inspectionSelectedPath.value = null
+        missing = true
+      }
     }
   } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
     await repository.selectCommit(state.selectedSha, scopedTab)
@@ -647,10 +656,14 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   tab.value = state.surface
   if (state.graphReveal !== null) {
     const reveal = state.graphReveal
-    const exists = reveal.kind === 'commit' ? repository.commitGraph.some(commit => commit.sha === reveal.sha)
-      : repository.worktreeRows.some(row => row.worktree.path === reveal.path)
-    if (!exists) missing = true
-    if (exists || reveal.kind === 'commit') graphReveal.value = reveal
+    if (reveal.kind === 'commit') {
+      if (!repository.commitGraph.some(commit => commit.sha === reveal.sha)) missing = true
+      graphReveal.value = reveal
+    } else {
+      const row = worktreeRows.find(entry => entry.worktree.path === reveal.path)
+      if (worktreeLoadState !== 'ready' || (row !== undefined && row.error !== null)) missing = true
+      if (worktreeLoadState !== 'ready' || row !== undefined) graphReveal.value = reveal
+    }
   }
   await restoreScroll(state, current)
   return missing ? VIEW_STATE_COPY.missing : null

@@ -58,3 +58,14 @@ it('shows stale and denied states and discards an old repository reply', async (
   expect(wrapper.text()).toContain(copy.missingMapping)
   expect(wrapper.findAll('li')).toHaveLength(0)
 })
+it('shows the assigned-issues IPC error code and message and clears it on refresh', async () => {
+  const error = { code: 'validation', message: 'Invalid assigned-issues project key' }
+  ipc.listAssignedIssueTrackerIssues.mockResolvedValueOnce({ status: 'error', error })
+  const wrapper = mount(GcIssueIntake); await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain(error.code)
+  expect(wrapper.get('[role="alert"]').text()).toContain(error.message)
+  expect(wrapper.text()).not.toContain(copy.connectionUnavailable)
+  await wrapper.get('button').trigger('click'); await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.text()).toContain(issue.summary)
+})

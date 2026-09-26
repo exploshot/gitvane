@@ -10,6 +10,7 @@ use crate::sql::tables::DROPPED_ENTITY_CHANGE_TABLE;
 const INSERT_OPERATION: &str = "dropped_entity_change_insert";
 const LIST_OPERATION: &str = "dropped_entity_change_list";
 const REVIEW_OPERATION: &str = "dropped_entity_change_review";
+const DELETE_OPERATION: &str = "dropped_entity_change_delete";
 const INVALID_RECORD: &str = "dropped entity change has invalid fields";
 const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
@@ -21,6 +22,7 @@ struct Row {
     id: i64,
     repository_identity: String,
     stack_id: String,
+    operation_id: String,
     branch_name: String,
     entity_kind: String,
     qualified_name: String,
@@ -39,6 +41,7 @@ impl From<Row> for DroppedEntityChange {
             id: row.id,
             repository_identity: row.repository_identity,
             stack_id: row.stack_id,
+            operation_id: row.operation_id,
             branch_name: row.branch_name,
             entity_kind: row.entity_kind,
             qualified_name: row.qualified_name,
@@ -61,6 +64,7 @@ fn validate(record: &NewDroppedEntityChange) -> Result<()> {
     let fields = [
         &record.repository_identity,
         &record.stack_id,
+        &record.operation_id,
         &record.branch_name,
         &record.entity_kind,
         &record.qualified_name,
@@ -89,6 +93,7 @@ pub fn insert(connection: &mut SqliteConnection, records: &[NewDroppedEntityChan
                     .values((
                         dropped_entity_change::repository_identity.eq(&record.repository_identity),
                         dropped_entity_change::stack_id.eq(&record.stack_id),
+                        dropped_entity_change::operation_id.eq(&record.operation_id),
                         dropped_entity_change::branch_name.eq(&record.branch_name),
                         dropped_entity_change::entity_kind.eq(&record.entity_kind),
                         dropped_entity_change::qualified_name.eq(&record.qualified_name),
@@ -105,6 +110,38 @@ pub fn insert(connection: &mut SqliteConnection, records: &[NewDroppedEntityChan
             Ok(())
         })
         .map_err(|error| map_backend_error(INSERT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))
+}
+
+pub fn delete_operation(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    operation_id: &str,
+) -> Result<()> {
+    diesel::delete(
+        dropped_entity_change::table
+            .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+            .filter(dropped_entity_change::operation_id.eq(operation_id)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(DELETE_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    Ok(())
+}
+
+pub fn delete_branch(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    operation_id: &str,
+    branch_name: &str,
+) -> Result<()> {
+    diesel::delete(
+        dropped_entity_change::table
+            .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+            .filter(dropped_entity_change::operation_id.eq(operation_id))
+            .filter(dropped_entity_change::branch_name.eq(branch_name)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(DELETE_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    Ok(())
 }
 
 pub fn list(

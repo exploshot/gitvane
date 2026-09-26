@@ -5,6 +5,7 @@ const PATH: &str = "src/lib.rs";
 const BASE: &str = "fn value() { old(); }\n";
 const UPSTREAM: &str = "fn value() { upstream(); }\n";
 const BRANCH: &str = "fn value() { branch(); }\n";
+const THIRD: &str = "fn value() { third(); }\n";
 
 #[test]
 fn winner_selection_reports_the_upstream_entity_text_and_hash() {
@@ -39,4 +40,46 @@ fn preserving_the_upstream_entity_reports_no_drop() {
     )
     .expect("inspect retained entity");
     assert!(dropped.is_empty());
+}
+
+#[test]
+fn resolving_to_base_records_the_upstream_edit() {
+    let dropped = inspect_dropped_entities(
+        PATH,
+        BASE.as_bytes(),
+        UPSTREAM.as_bytes(),
+        BRANCH.as_bytes(),
+        BASE.as_bytes(),
+    )
+    .expect("inspect base resolution");
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].dropped_text, UPSTREAM.trim_end());
+}
+
+#[test]
+fn deleting_the_entity_records_the_upstream_edit() {
+    let dropped = inspect_dropped_entities(
+        PATH,
+        BASE.as_bytes(),
+        UPSTREAM.as_bytes(),
+        BRANCH.as_bytes(),
+        b"",
+    )
+    .expect("inspect deletion");
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].dropped_text, UPSTREAM.trim_end());
+}
+
+#[test]
+fn a_third_version_records_the_upstream_edit() {
+    let dropped = inspect_dropped_entities(
+        PATH,
+        BASE.as_bytes(),
+        UPSTREAM.as_bytes(),
+        BRANCH.as_bytes(),
+        THIRD.as_bytes(),
+    )
+    .expect("inspect third version");
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].dropped_text, UPSTREAM.trim_end());
 }

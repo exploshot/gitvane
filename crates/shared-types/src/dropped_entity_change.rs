@@ -7,6 +7,7 @@ pub struct DroppedEntityChange {
     pub id: i64,
     pub repository_identity: String,
     pub stack_id: String,
+    pub operation_id: String,
     pub branch_name: String,
     pub entity_kind: String,
     pub qualified_name: String,
@@ -23,6 +24,7 @@ pub struct DroppedEntityChange {
 pub struct NewDroppedEntityChange {
     pub repository_identity: String,
     pub stack_id: String,
+    pub operation_id: String,
     pub branch_name: String,
     pub entity_kind: String,
     pub qualified_name: String,

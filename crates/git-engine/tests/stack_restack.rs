@@ -267,6 +267,8 @@ enum Fault {
 #[derive(Default)]
 struct RecordingJournal {
     operation: Option<StackOperation>,
+    dropped: Vec<git_engine::RestackDroppedEntity>,
+    drop_record_calls: usize,
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
     resolutions: BTreeMap<StackResolutionKey, Oid>,
@@ -314,9 +316,24 @@ impl StackOperationJournal for RecordingJournal {
     fn record_dropped_entities(
         &mut self,
         _: &StackId,
+        _: &StackOperationId,
         _: i64,
-        _: &[git_engine::RestackDroppedEntity],
+        entities: &[git_engine::RestackDroppedEntity],
     ) -> Result<(), Error> {
+        self.drop_record_calls += 1;
+        self.dropped.extend_from_slice(entities);
+        Ok(())
+    }
+
+    fn delete_dropped_entities(
+        &mut self,
+        _: &StackOperationId,
+        branch_name: Option<&str>,
+    ) -> Result<(), Error> {
+        match branch_name {
+            Some(branch_name) => self.dropped.retain(|entry| entry.branch_name != branch_name),
+            None => self.dropped.clear(),
+        }
         Ok(())
     }
 
@@ -7784,6 +7801,69 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     assert_eq!(dropped.entity.file_path, SOURCE_PATH);
     assert_eq!(dropped.entity.qualified_name, "value");
     assert_eq!(dropped.entity.dropped_text, UPSTREAM.trim_end());
+    assert_eq!(journal.dropped.len(), 1);
+}
+
+#[test]
+fn a_failed_ref_move_does_not_persist_dropped_entities() {
+    let scenario = conflicted_tree_scenario("restack-drop-ref-move-failure");
+    let preview = scenario.preview();
+    let mut transaction = scenario.repo().transaction().unwrap();
+    transaction.lock_ref(&format!("{REF_PREFIX}{BRANCH_A}")).unwrap();
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+    let result = apply_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    );
+    assert!(result.operation.is_err());
+    assert_eq!(journal.drop_record_calls, 0);
+    assert!(journal.dropped.is_empty());
+}
+
+fn seeded_drop(branch_name: &str) -> git_engine::RestackDroppedEntity {
+    git_engine::RestackDroppedEntity {
+        branch_name: branch_name.to_string(),
+        trunk_commit_oid: Oid::zero().to_string(),
+        resolved_commit_oid: Oid::zero().to_string(),
+        entity: git_engine::structural_replay::DroppedEntity {
+            entity_kind: "function_item".to_string(),
+            qualified_name: "value".to_string(),
+            file_path: "src/lib.rs".to_string(),
+            content_sha256: String::new(),
+            dropped_text: String::new(),
+        },
+    }
+}
+
+#[test]
+fn aborting_a_paused_restack_discards_its_drops() {
+    let scenario = conflicted_tree_scenario("restack-drop-abort");
+    let mut journal = RecordingJournal::default();
+    let paused_operation = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&paused_operation).is_empty());
+    journal.dropped.push(seeded_drop(BRANCH_A));
+    assert_eq!(journal.dropped.len(), 1);
+    let aborted = run_abort(&scenario, &paused_operation, &mut journal).unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert!(journal.dropped.is_empty());
+}
+
+#[test]
+fn skipping_a_paused_node_discards_its_drops() {
+    let scenario = conflicted_tree_scenario("restack-drop-skip");
+    let mut journal = RecordingJournal::default();
+    let paused_operation = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&paused_operation).is_empty());
+    journal.dropped.push(seeded_drop(BRANCH_B));
+    assert_eq!(journal.dropped.len(), 1);
+    let skipped = run_skip(&scenario, &paused_operation, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(skipped.state, StackOperationState::Completed);
+    assert!(journal.dropped.is_empty());
 }
 
 fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenario, String) {

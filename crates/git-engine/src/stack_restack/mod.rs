@@ -163,8 +163,15 @@ pub trait StackOperationJournal {
     fn record_dropped_entities(
         &mut self,
         stack_id: &StackId,
+        operation_id: &StackOperationId,
         recorded_at_unix_ms: i64,
         entities: &[RestackDroppedEntity],
+    ) -> Result<(), Error>;
+
+    fn delete_dropped_entities(
+        &mut self,
+        operation_id: &StackOperationId,
+        branch_name: Option<&str>,
     ) -> Result<(), Error>;
 
     fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error>;
@@ -366,15 +373,16 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
             Err(error) => return session.discard_and_fail(error, &pauses),
         }
     }
+    if let Err(error) = session.move_refs(&moves, &checkouts) {
+        return session.discard_and_fail(error, &pauses);
+    }
     if let Err(error) = session.journal.record_dropped_entities(
         &validated.stack().id,
+        operation_id,
         context.now_unix_ms,
         &captured_dropped_entities(),
     ) {
-        return session.discard_and_fail(error, &pauses);
-    }
-    if let Err(error) = session.move_refs(&moves, &checkouts) {
-        return session.discard_and_fail(error, &pauses);
+        return session.fail(error);
     }
     let operation = session.conclude(pauses, &stops, None, None, |session| {
         refresh_checkouts(&checkouts)?;
@@ -453,7 +461,9 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
     if matches!(operation.state, StackOperationState::Aborted) {
-        return clear_abort_residue(context, validated, operation);
+        let cleared = clear_abort_residue(context, validated, operation)?;
+        journal.delete_dropped_entities(&operation.id, None)?;
+        return Ok(cleared);
     }
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
@@ -497,6 +507,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     for ordinal in applied {
         session.set_step_state(ordinal, StackStepState::RolledBack)?;
     }
+    session.journal.delete_dropped_entities(&session.operation.id, None)?;
     session.transition(StackOperationState::Aborted)?;
     session.remove_pause_sites()?;
     delete_abort_refs(&session.repository, &session.operation.id)?;
@@ -1019,18 +1030,15 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let tiers = resolution_tiers(&outcomes);
 
         let is_repaused = matches!(target, Target::Repaused { .. });
+        let skipped = matches!(target, Target::Skipped);
         let (pauses, settled_site) =
             self.rebuilt_pauses(previous_pauses, target_line, target, &stops, skip_restore)?;
-        self.journal.record_dropped_entities(
-            &self.validated.stack().id,
-            self.context.now_unix_ms,
-            &captured_dropped_entities(),
-        )?;
         self.commit_moves(
             CommitMoves { moves, checkouts, halts, tiers, pauses, settled_site },
             &stops,
             is_repaused.then_some(target_line.branch_name.as_str()),
             cancelled_branch,
+            skipped.then_some(target_line.branch_name.as_str()),
         )
     }
 
@@ -1172,6 +1180,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         stops: &[Stop],
         repaused_branch: Option<&str>,
         cancelled_branch: Option<&str>,
+        skipped_branch: Option<&str>,
     ) -> Result<StackOperation, Error> {
         let CommitMoves { moves, checkouts, halts, tiers, mut pauses, settled_site } = plan;
         let steps = ref_update_steps(
@@ -1185,7 +1194,33 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let fresh = self.materialize_pauses(&halts, stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
-            return Err(error);
+            return self.fail(error);
+        }
+        if let Some(branch_name) = skipped_branch {
+            let mut discarded = BTreeSet::from([branch_name.to_string()]);
+            for branch_move in &moves {
+                if self.lines.iter().any(|line| {
+                    line.branch_name == branch_move.branch_name
+                        && line.original_tip == branch_move.target
+                }) {
+                    discarded.insert(branch_move.branch_name.clone());
+                }
+            }
+            for branch_name in discarded {
+                if let Err(error) =
+                    self.journal.delete_dropped_entities(&self.operation.id, Some(&branch_name))
+                {
+                    return self.fail(error);
+                }
+            }
+        }
+        if let Err(error) = self.journal.record_dropped_entities(
+            &self.validated.stack().id,
+            &self.operation.id,
+            self.context.now_unix_ms,
+            &captured_dropped_entities(),
+        ) {
+            return self.fail(error);
         }
         pauses.extend(fresh);
         self.conclude(pauses, stops, repaused_branch, cancelled_branch, |session| {
@@ -1353,6 +1388,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     fn fail(mut self, error: Error) -> Result<StackOperation, Error> {
+        self.journal.delete_dropped_entities(&self.operation.id, None)?;
         self.transition(StackOperationState::Failed { detail: error.to_string() })?;
         Err(error)
     }

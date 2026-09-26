@@ -74,26 +74,21 @@ pub fn inspect_dropped_entities(
     let originals = index_triplet(path, &original)?;
     let results = index_triplet(path, &result)?;
     let mut dropped = Vec::new();
-    for region in originals.ours().entity_regions(originals.base())? {
+    for region in originals.theirs().entity_regions(originals.base())? {
         let Some(key) = region.entity_key() else {
             continue;
         };
-        let Some(our_text) = ours.get(region.byte_span().range()) else {
+        let Some(their_text) = theirs.get(region.byte_span().range()) else {
             return Err(Error::Validation {
                 reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
             });
         };
         let base_text = entity_text(base, originals.base(), originals.base(), key)?;
-        let their_text = entity_text(theirs, originals.theirs(), originals.base(), key)?;
         let result_text = entity_text(resolved, results.theirs(), results.base(), key)?;
-        if base_text == Some(our_text)
-            || their_text.is_none()
-            || result_text != their_text
-            || their_text == Some(our_text)
-        {
+        if base_text == Some(their_text) || result_text == Some(their_text) {
             continue;
         }
-        let dropped_text = std::str::from_utf8(our_text)
+        let dropped_text = std::str::from_utf8(their_text)
             .map_err(|_| Error::Validation {
                 reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
             })?
@@ -109,7 +104,7 @@ pub fn inspect_dropped_entities(
             entity_kind: key.kind().to_string(),
             qualified_name,
             file_path: path.to_string(),
-            content_sha256: format!("{:x}", Sha256::digest(our_text)),
+            content_sha256: format!("{:x}", Sha256::digest(their_text)),
             dropped_text,
         });
     }

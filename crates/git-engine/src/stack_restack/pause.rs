@@ -85,10 +85,10 @@ fn dropped_from_resolution(
         let Ok(path) = std::str::from_utf8(&ours.path) else {
             continue;
         };
-        let entry = match resolved.get_path(Path::new(path)) {
-            Ok(entry) if entry.kind() == Some(ObjectType::Blob) => entry,
+        let resolved_oid = match resolved.get_path(Path::new(path)) {
+            Ok(entry) if entry.kind() == Some(ObjectType::Blob) => Some(entry.id()),
             Ok(_) => continue,
-            Err(error) if error.code() == ErrorCode::NotFound => continue,
+            Err(error) if error.code() == ErrorCode::NotFound => None,
             Err(error) => return Err(git_err(OPERATION, error)),
         };
         let base_blob =
@@ -96,14 +96,19 @@ fn dropped_from_resolution(
         let our_blob = repository.find_blob(ours.id).map_err(|error| git_err(OPERATION, error))?;
         let their_blob =
             repository.find_blob(theirs.id).map_err(|error| git_err(OPERATION, error))?;
-        let result_blob =
-            repository.find_blob(entry.id()).map_err(|error| git_err(OPERATION, error))?;
+        let result_blob = match resolved_oid {
+            Some(oid) => {
+                Some(repository.find_blob(oid).map_err(|error| git_err(OPERATION, error))?)
+            }
+            None => None,
+        };
+        let result_bytes = result_blob.as_ref().map_or(&b""[..], |blob| blob.content());
         let inputs = (path, base_blob.content(), our_blob.content(), their_blob.content());
         if !matches!(
             parse_structural_triplet(inputs.0, inputs.1, inputs.2, inputs.3)?,
             StructuralParseOutcome::Parsed(_)
         ) || !matches!(
-            parse_structural_triplet(inputs.0, inputs.1, inputs.2, result_blob.content())?,
+            parse_structural_triplet(inputs.0, inputs.1, inputs.2, result_bytes)?,
             StructuralParseOutcome::Parsed(_)
         ) {
             continue;
@@ -113,7 +118,7 @@ fn dropped_from_resolution(
             inputs.1,
             inputs.2,
             inputs.3,
-            result_blob.content(),
+            result_bytes,
         )?);
     }
     Ok(dropped)

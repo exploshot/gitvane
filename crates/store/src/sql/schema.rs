@@ -6,6 +6,7 @@ diesel::table! {
         id -> BigInt,
         repository_identity -> Text,
         stack_id -> Text,
+        operation_id -> Text,
         branch_name -> Text,
         entity_kind -> Text,
         qualified_name -> Text,

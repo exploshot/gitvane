@@ -306,8 +306,17 @@ impl StackOperationJournal for MatrixJournal {
     fn record_dropped_entities(
         &mut self,
         _: &shared_types::StackId,
+        _: &shared_types::StackOperationId,
         _: i64,
         _: &[git_engine::RestackDroppedEntity],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn delete_dropped_entities(
+        &mut self,
+        _: &shared_types::StackOperationId,
+        _: Option<&str>,
     ) -> Result<(), Error> {
         Ok(())
     }

@@ -219,6 +219,8 @@ fn json_child_exits_before_background_process_closes_stdout() {
     assert_success(&replies[0], "lease.release", "lease");
     assert_eq!(replies[0]["result"]["data"]["state"], "released");
     assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child-output");
+    assert_eq!(replies[0]["result"]["data"]["child"]["stdoutTruncated"], true);
+    assert_eq!(replies[0]["result"]["data"]["child"]["stderrTruncated"], true);
     let (exit, listed) = json_in(&fixture.path, ["lease", "list"]);
     assert_eq!(exit, 0, "{listed}");
     assert_eq!(listed["result"]["data"][0]["state"], "released");
@@ -276,6 +278,63 @@ fn child_record_and_exit_survive_release_failure() {
     let reply = &replies[0];
     assert_eq!(reply["status"], "failure", "{reply}");
     assert_eq!(reply["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
+    assert_eq!(reply["result"]["data"]["child"]["stdout"], "child-output");
+    assert_eq!(reply["result"]["data"]["releaseFailure"]["status"], "failure");
+}
+
+#[test]
+fn successful_child_exits_nonzero_when_lease_release_fails() {
+    let fixture = common::repository();
+    let marker = fixture.temp.path().join("child-ready");
+    let proceed = fixture.temp.path().join("child-proceed");
+    let script =
+        "printf ready > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.01; done; printf child-output";
+    let process = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--repo",
+            fixture.path.to_str().unwrap(),
+            "--json",
+            "lease",
+            "take",
+            "--owner",
+            OWNER,
+            "--task",
+            TASK,
+            "--",
+            "sh",
+            "-c",
+            script,
+            "sh",
+            marker.to_str().unwrap(),
+            proceed.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "child did not start");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let lease_id = listed["result"]["data"][0]["leaseId"].as_str().unwrap();
+    let (break_exit, broken) = json_in(&fixture.path, ["lease", "break", lease_id]);
+    assert_eq!(break_exit, 0, "{broken}");
+    std::fs::write(&proceed, "go").unwrap();
+    let output = process.wait_with_output().unwrap();
+    let exit = output.status.code().unwrap();
+    assert_ne!(exit, 0, "{output:?}");
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let reply = &replies[0];
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["result"]["data"]["child"]["exitCode"], 0);
     assert_eq!(reply["result"]["data"]["child"]["stdout"], "child-output");
     assert_eq!(reply["result"]["data"]["releaseFailure"]["status"], "failure");
 }

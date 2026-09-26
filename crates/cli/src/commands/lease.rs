@@ -89,6 +89,11 @@ struct ChildOutput {
     truncated: bool,
 }
 
+enum ChildStream {
+    Stdout,
+    Stderr,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum LeaseResult {
@@ -194,7 +199,11 @@ async fn take(
     if let Some(failure) = failure {
         output = output.with_partial_failure(failure);
     }
-    Ok(output.with_exit_status(exit_code))
+    if exit_code == EXIT_SUCCESS {
+        Ok(output)
+    } else {
+        Ok(output.with_exit_status(exit_code))
+    }
 }
 
 pub(crate) async fn take_in_process<F, Fut>(
@@ -290,19 +299,27 @@ fn run_child(
         let stdout_completion = completion.clone();
         std::thread::spawn(move || {
             let result = read_child_output(stdout, stdout_capture);
-            let _ = stdout_completion.send(result);
+            let _ = stdout_completion.send((ChildStream::Stdout, result));
         });
         let stderr_capture = Arc::clone(&stderr_output);
         std::thread::spawn(move || {
             let result = read_child_output(stderr, stderr_capture);
-            let _ = completion.send(result);
+            let _ = completion.send((ChildStream::Stderr, result));
         });
         let status = process.wait().map_err(child_io_error)?;
         let deadline = Instant::now() + CHILD_DRAIN_TIMEOUT;
+        let mut stdout_complete = false;
+        let mut stderr_complete = false;
         for _ in 0..2 {
             let remaining = deadline.saturating_duration_since(Instant::now());
             match completed.recv_timeout(remaining) {
-                Ok(result) => result.map_err(child_io_error)?,
+                Ok((stream, result)) => {
+                    result.map_err(child_io_error)?;
+                    match stream {
+                        ChildStream::Stdout => stdout_complete = true,
+                        ChildStream::Stderr => stderr_complete = true,
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(child_thread_error()),
             }
@@ -313,8 +330,8 @@ fn run_child(
             exit_code: child_exit_code(status)?,
             stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
             stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
-            stdout_truncated: stdout.truncated,
-            stderr_truncated: stderr.truncated,
+            stdout_truncated: stdout.truncated || !stdout_complete,
+            stderr_truncated: stderr.truncated || !stderr_complete,
         })
     } else {
         let status = child.status().map_err(|error| Error::Repo {

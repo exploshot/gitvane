@@ -77,6 +77,7 @@ const MEDIUM_COMMIT_PREFIX: &str = "commit ";
 const GRAPH_BODY_INDENT: &str = "    ";
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
+const FIRST_FILTERED_PARENT_COUNT: usize = 1;
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
 const REV_LIST_COMMAND: &str = "rev-list";
@@ -983,76 +984,70 @@ fn visible_graph_parents_batch(
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
+    let window = parents.len();
     let command = git_rev_list_command(
         repo,
         &[
             WALK_RECORD_FORMAT.to_owned(),
             NO_COMMIT_HEADER_OPTION.to_owned(),
             TOPO_ORDER_OPTION.to_owned(),
+            format!("--max-count={window}"),
         ],
         &parents,
         hidden_refs,
         filter,
     )?;
-    let mut ranks = HashMap::new();
+    let mut matches = HashSet::new();
     scan_walk_records(command, &mut || Ok(()), |oid, _, _| {
-        let rank = ranks.len();
-        ranks.insert(oid, rank);
+        matches.insert(oid);
         Ok(Scan::Continue)
     })?;
-    let mut hidden = HashSet::new();
-    if !hidden_refs.is_empty() {
-        let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
-        for reference in hidden_refs {
-            walk.push(crate::validation::validated_oid(reference)?)
-                .map_err(|error| git_err(PAGE_OPERATION, error))?;
-        }
-        for oid in walk {
-            hidden.insert(oid.map_err(|error| git_err(PAGE_OPERATION, error))?);
-        }
-    }
-    let mut cache: HashMap<Oid, Option<(usize, Oid)>> = HashMap::new();
+    let mut cache: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
         let mut visible = Vec::new();
         for parent in row {
             let root = crate::validation::validated_oid(parent)?;
-            let mut pending = vec![(root, false)];
-            while let Some((oid, expanded)) = pending.pop() {
-                if cache.contains_key(&oid) {
-                    continue;
-                }
-                if hidden.contains(&oid) {
-                    cache.insert(oid, None);
-                    continue;
-                }
-                let commit =
-                    repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-                if expanded {
-                    let mut best = ranks.get(&oid).copied().map(|rank| (rank, oid));
-                    for ancestor in commit.parent_ids() {
-                        let candidate = cache
-                            .get(&ancestor)
-                            .ok_or_else(|| invalid("filtered parent walk lost an ancestor"))?;
-                        if let Some(candidate) = candidate {
-                            if best.is_none_or(|current| candidate.0 < current.0) {
-                                best = Some(*candidate);
-                            }
-                        }
+            let selected = if hidden_refs.is_empty() {
+                let mut path = Vec::new();
+                let mut current = root;
+                let selected = loop {
+                    if let Some(selected) = cache.get(&current) {
+                        break *selected;
                     }
-                    cache.insert(oid, best);
-                } else {
-                    pending.push((oid, true));
-                    for ancestor in commit.parent_ids() {
-                        if !cache.contains_key(&ancestor) {
-                            pending.push((ancestor, false));
-                        }
+                    if matches.contains(&current) {
+                        break Some(current);
                     }
+                    if path.len() >= window {
+                        break first_filtered_parent(repo, parent, hidden_refs, filter)?;
+                    }
+                    let commit = repo
+                        .find_commit(current)
+                        .map_err(|error| git_err(PAGE_OPERATION, error))?;
+                    path.push(current);
+                    match commit.parent_count() {
+                        0 => break None,
+                        1 => {
+                            current = commit
+                                .parent_id(0)
+                                .map_err(|error| git_err(PAGE_OPERATION, error))?;
+                        }
+                        _ => break first_filtered_parent(repo, parent, hidden_refs, filter)?,
+                    }
+                };
+                for oid in path {
+                    cache.insert(oid, selected);
                 }
-            }
-            if let Some((_, oid)) =
-                cache.get(&root).ok_or_else(|| invalid("filtered parent walk lost its root"))?
-            {
+                cache.insert(root, selected);
+                selected
+            } else if let Some(selected) = cache.get(&root) {
+                *selected
+            } else {
+                let selected = first_filtered_parent(repo, parent, hidden_refs, filter)?;
+                cache.insert(root, selected);
+                selected
+            };
+            if let Some(oid) = selected {
                 let sha = oid.to_string();
                 if !visible.contains(&sha) {
                     visible.push(sha);
@@ -1062,6 +1057,23 @@ fn visible_graph_parents_batch(
         result.push(visible);
     }
     Ok(result)
+}
+
+fn first_filtered_parent(
+    repo: &Repository,
+    parent: &str,
+    hidden_refs: &[String],
+    filter: &LogFilter,
+) -> Result<Option<Oid>, Error> {
+    let selected = log_commit_order_window(
+        repo,
+        &[parent.to_owned()],
+        hidden_refs,
+        filter,
+        true,
+        FIRST_FILTERED_PARENT_COUNT,
+    )?;
+    Ok(selected.first().copied())
 }
 
 fn render_batched_log_bodies(

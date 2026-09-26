@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CherrypickOptions, ErrorCode, ObjectType, Oid, Repository, WorktreeAddOptions,
+    CherrypickOptions, ErrorCode, ObjectType, Oid, Repository, Tree, WorktreeAddOptions,
     WorktreePruneOptions,
 };
 use sha2::{Digest, Sha256};
@@ -28,7 +28,9 @@ use super::{
 };
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
-use crate::structural_parse::{parse_structural_triplet, StructuralParseOutcome};
+use crate::structural_parse::{
+    parse_structural_triplet, StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES,
+};
 use crate::structural_replay::{inspect_dropped_entities, DroppedEntity};
 
 const OPERATION: &str = "stack_restack_pause";
@@ -44,7 +46,28 @@ const PAUSE_SECONDARY_MISMATCH: &str =
     "paused secondary tip does not match the join shape of the branch being restacked";
 const CACHED_TREE_MISMATCH: &str = "recorded resolution checkout did not reproduce its tree";
 const SINGLE_MERGE_BASE: usize = 1;
-const NON_MERGE_MAINLINE: u32 = 0;
+const DROP_MERGE_BASE_UNAVAILABLE: &str =
+    "paused join resolution has no unique merge base for dropped entity inspection";
+
+fn blob_at(
+    repository: &Repository,
+    tree: &Tree<'_>,
+    path: &Path,
+) -> Result<Option<Vec<u8>>, Error> {
+    match tree.get_path(path) {
+        Ok(entry) if entry.kind() == Some(ObjectType::Blob) => {
+            let blob =
+                repository.find_blob(entry.id()).map_err(|error| git_err(OPERATION, error))?;
+            if blob.size() > MAX_STRUCTURAL_BLOB_BYTES {
+                return Ok(None);
+            }
+            Ok(Some(blob.content().to_vec()))
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(Some(Vec::new())),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
 
 fn dropped_from_resolution(
     repository: &Repository,
@@ -57,69 +80,70 @@ fn dropped_from_resolution(
     let picked_commit =
         repository.find_commit(picked).map_err(|error| git_err(OPERATION, error))?;
     let base_commit = repository.find_commit(base).map_err(|error| git_err(OPERATION, error))?;
-    let index = if is_join_merge(line, &picked_commit) {
+    let (ancestor_tree, theirs_tree) = if is_join_merge(line, &picked_commit) {
         let secondary = secondary_tip.ok_or_else(join_tip_missing)?;
         let secondary_commit =
             repository.find_commit(secondary).map_err(|error| git_err(OPERATION, error))?;
-        repository
-            .merge_commits(&base_commit, &secondary_commit, None)
-            .map_err(|error| git_err(OPERATION, error))?
-    } else {
-        repository
-            .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
-            .map_err(|error| git_err(OPERATION, error))?
-    };
-    let resolved =
-        repository.find_tree(resolved_tree).map_err(|error| git_err(OPERATION, error))?;
-    let mut dropped = Vec::new();
-    for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
-        let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
-        let (Some(ancestor), Some(ours), Some(theirs)) =
-            (conflict.ancestor, conflict.our, conflict.their)
-        else {
-            continue;
-        };
-        if ancestor.path != ours.path || ours.path != theirs.path {
-            continue;
-        }
-        let Ok(path) = std::str::from_utf8(&ours.path) else {
-            continue;
-        };
-        let resolved_oid = match resolved.get_path(Path::new(path)) {
-            Ok(entry) if entry.kind() == Some(ObjectType::Blob) => Some(entry.id()),
-            Ok(_) => continue,
-            Err(error) if error.code() == ErrorCode::NotFound => None,
+        let bases = match repository.merge_bases(base, secondary) {
+            Ok(bases) => bases,
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(Error::Validation { reason: DROP_MERGE_BASE_UNAVAILABLE.to_string() });
+            }
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        let base_blob =
-            repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
-        let our_blob = repository.find_blob(ours.id).map_err(|error| git_err(OPERATION, error))?;
-        let their_blob =
-            repository.find_blob(theirs.id).map_err(|error| git_err(OPERATION, error))?;
-        let result_blob = match resolved_oid {
-            Some(oid) => {
-                Some(repository.find_blob(oid).map_err(|error| git_err(OPERATION, error))?)
-            }
-            None => None,
+        if bases.len() != SINGLE_MERGE_BASE {
+            return Err(Error::Validation { reason: DROP_MERGE_BASE_UNAVAILABLE.to_string() });
+        }
+        let ancestor =
+            repository.find_commit(bases[0]).map_err(|error| git_err(OPERATION, error))?;
+        (
+            ancestor.tree().map_err(|error| git_err(OPERATION, error))?,
+            secondary_commit.tree().map_err(|error| git_err(OPERATION, error))?,
+        )
+    } else {
+        let parent =
+            picked_commit.parent(FIRST_PARENT).map_err(|error| git_err(OPERATION, error))?;
+        (
+            parent.tree().map_err(|error| git_err(OPERATION, error))?,
+            picked_commit.tree().map_err(|error| git_err(OPERATION, error))?,
+        )
+    };
+    let ours_tree = base_commit.tree().map_err(|error| git_err(OPERATION, error))?;
+    let resolved =
+        repository.find_tree(resolved_tree).map_err(|error| git_err(OPERATION, error))?;
+    let upstream_changes = repository
+        .diff_tree_to_tree(Some(&ancestor_tree), Some(&ours_tree), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut dropped = Vec::new();
+    for change in upstream_changes.deltas() {
+        let Some(path) = change.new_file().path() else {
+            continue;
         };
-        let result_bytes = result_blob.as_ref().map_or(&b""[..], |blob| blob.content());
-        let inputs = (path, base_blob.content(), our_blob.content(), their_blob.content());
+        let Some(path_text) = path.to_str() else {
+            continue;
+        };
+        let Some(ours) = blob_at(repository, &ours_tree, path)? else {
+            continue;
+        };
+        let Some(ancestor) = blob_at(repository, &ancestor_tree, path)? else {
+            continue;
+        };
+        let Some(theirs) = blob_at(repository, &theirs_tree, path)? else {
+            continue;
+        };
+        let Some(result) = blob_at(repository, &resolved, path)? else {
+            continue;
+        };
         if !matches!(
-            parse_structural_triplet(inputs.0, inputs.1, inputs.2, inputs.3)?,
+            parse_structural_triplet(path_text, &ancestor, &ours, &theirs)?,
             StructuralParseOutcome::Parsed(_)
         ) || !matches!(
-            parse_structural_triplet(inputs.0, inputs.1, inputs.2, result_bytes)?,
+            parse_structural_triplet(path_text, &ancestor, &ours, &result)?,
             StructuralParseOutcome::Parsed(_)
         ) {
             continue;
         }
-        dropped.extend(inspect_dropped_entities(
-            inputs.0,
-            inputs.1,
-            inputs.2,
-            inputs.3,
-            result_bytes,
-        )?);
+        dropped.extend(inspect_dropped_entities(path_text, &ancestor, &ours, &theirs, &result)?);
     }
     Ok(dropped)
 }

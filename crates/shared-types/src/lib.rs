@@ -790,6 +790,7 @@ pub struct GraphPage {
     pub snapshot_id: String,
     pub nodes: Vec<CommitNode>,
     pub layout: Vec<GraphLayoutRow>,
+    pub opening_rails: Vec<Option<usize>>,
     pub next_cursor: Option<GraphCursor>,
     pub has_more: bool,
     pub truncation: Option<GraphTruncation>,

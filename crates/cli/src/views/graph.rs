@@ -5,16 +5,30 @@ const SHORT_SHA_LEN: usize = 7;
 const NO_COMMITS: &str = "No commits.\n";
 const LANE_SPACING: usize = 2;
 
-pub fn render(commits: &[CommitNode], layout: &[GraphLayoutRow], branches: &[BranchRef]) -> String {
+pub fn render(
+    commits: &[CommitNode],
+    layout: &[GraphLayoutRow],
+    branches: &[BranchRef],
+    opening_rails: &[Option<usize>],
+) -> String {
     if commits.is_empty() {
         return NO_COMMITS.to_owned();
     }
-    let lane_count = match layout.iter().map(|row| row.lane + 1).max() {
+    let lane_count = match layout
+        .iter()
+        .flat_map(|row| {
+            std::iter::once(row.lane).chain(row.edges.iter().map(|edge| edge.parent_lane))
+        })
+        .chain(opening_rails.len().checked_sub(1))
+        .max()
+        .map(|lane| lane + 1)
+    {
         Some(count) => count,
         None => return NO_COMMITS.to_owned(),
     };
     let mut output = String::new();
-    let mut rail_end = vec![None::<usize>; lane_count];
+    let mut rail_end = opening_rails.to_vec();
+    rail_end.resize(lane_count, None);
     for (commit, row) in commits.iter().zip(layout) {
         let mut rails = vec![' '; lane_count * LANE_SPACING];
         for (lane, end) in rail_end.iter().enumerate() {

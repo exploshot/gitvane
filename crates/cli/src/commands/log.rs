@@ -53,7 +53,7 @@ pub async fn run(
     Output::new(COMMAND, &result, views::log(page, &decorations, next_cursor.as_deref()))
 }
 
-fn cursor_hint(cursor: &GraphCursor) -> String {
+pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
     format!("{}{CURSOR_SEPARATOR}{}", cursor.snapshot_id, cursor.position)
 }
 

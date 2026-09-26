@@ -16,7 +16,7 @@ function node(index: number): CommitNode {
   return { sha: index.toString(16).padStart(40, '0'), parents: [], author: signature, committer: signature, summary: `Commit ${index}`, body: null }
 }
 function page(nodes: CommitNode[], position: string | null, snapshotId = 'snapshot-a'): GraphPage {
-  return { snapshotId, nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
+  return { snapshotId, nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), openingRails: [], nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
 }
 function respond(value: GraphPage) { return { status: 'ok', data: value } }
 function setup(nodes: CommitNode[] = []) {
@@ -142,6 +142,7 @@ describe('history snapshot paging', () => {
     expect(isGraphPage({ ...valid, nextCursor: undefined })).toBe(false)
     expect(isGraphPage({ ...valid, nodes: [] })).toBe(false)
     expect(isGraphPage({ ...valid, truncation: 'invented' })).toBe(false)
+    expect(isGraphPage({ ...valid, openingRails: ["invalid"] })).toBe(false)
     expect(isGraphPage({ ...valid, nodes: [{ ...node(1), author: null }] })).toBe(false)
     expect(isGraphPage({ ...valid, nextCursor: { snapshotId: 'other', position: 'page-2' } })).toBe(false)
   })

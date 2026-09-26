@@ -182,11 +182,12 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             snapshot_id: "snapshot-1".into(),
             nodes: vec![commit_node()],
             layout: Vec::new(),
+            opening_rails: Vec::new(),
             next_cursor: Some(cursor()),
             has_more: true,
             truncation: Some(GraphTruncation::ResponseSizeBudgetExhausted),
         },
-        ["hasMore", "layout", "nextCursor", "nodes", "snapshotId", "truncation"]
+        ["hasMore", "layout", "nextCursor", "nodes", "openingRails", "snapshotId", "truncation"]
     );
     check!(
         GraphPage,
@@ -194,11 +195,12 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             snapshot_id: "snapshot-2".into(),
             nodes: Vec::new(),
             layout: Vec::new(),
+            opening_rails: Vec::new(),
             next_cursor: None,
             has_more: false,
             truncation: None,
         },
-        ["hasMore", "layout", "nextCursor", "nodes", "snapshotId", "truncation"]
+        ["hasMore", "layout", "nextCursor", "nodes", "openingRails", "snapshotId", "truncation"]
     );
     check!(HunkLineSelection, HunkLineSelection::WholeHunk, ["kind"]);
     check!(

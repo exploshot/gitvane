@@ -1,9 +1,10 @@
 mod common;
 
 use common::{assert_success, gv_in, json_in, TRACKED};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const UNTRACKED: &str = "new file.txt";
+const CONCURRENT_READERS: usize = 4;
 
 #[test]
 fn status_reports_modified_and_untracked_entries_in_json_and_table() {
@@ -38,6 +39,41 @@ fn clean_status_is_explicit() {
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.ends_with("Working tree clean.\n"), "{text}");
+}
+
+#[test]
+fn concurrent_status_processes_return_the_same_repository_snapshot() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    let mut children = Vec::with_capacity(CONCURRENT_READERS);
+    for _ in 0..CONCURRENT_READERS {
+        children.push(
+            Command::new(env!("CARGO_BIN_EXE_gv"))
+                .arg("--repo")
+                .arg(&fixture.path)
+                .args(["--json", "status"])
+                .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir.path())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+    }
+    assert_eq!(children.len(), CONCURRENT_READERS);
+    let mut replies = Vec::with_capacity(children.len());
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_success(&reply, "status", "status");
+        replies.push(reply);
+    }
+    assert_eq!(replies.len(), CONCURRENT_READERS);
+    for reply in &replies[1..] {
+        assert_eq!(reply, &replies[0]);
+    }
 }
 
 #[test]

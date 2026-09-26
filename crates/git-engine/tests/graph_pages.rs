@@ -128,6 +128,17 @@ fn stock_log_caps_stdout_before_the_child_finishes() {
 }
 
 #[test]
+fn deep_log_pages_do_not_replay_the_walk_or_graph_renderer() {
+    let source = include_str!("../src/graph_pages.rs");
+    let streamed = source.split("pub fn streamed_log_page<").nth(1).unwrap();
+    let streamed = streamed.split("pub fn insert(").next().unwrap();
+    assert!(!streamed.contains("position.index, count"));
+    let rendered = source.split("pub fn render_stock_log(").nth(1).unwrap();
+    let rendered = rendered.split("fn render_log_slice(").next().unwrap();
+    assert!(!rendered.contains("filter, graph, 0, window"));
+}
+
+#[test]
 fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");
@@ -314,6 +325,35 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default(), false),
         Err(Error::GraphCursorRejected { .. })
     ));
+}
+
+#[test]
+fn portable_cursor_rejects_a_recomputed_public_checksum() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(4);
+    let limits = GraphPageLimits::default();
+    let session = fixture.session(limits.clone());
+    assert_eq!(session.node_count(), commits.len());
+    let mut store = GraphPageStore::new_portable(limits).unwrap();
+    let mut cursor = store.insert(session, 1).unwrap().next_cursor.unwrap();
+    let forged_index = 2usize;
+    let mut hasher = Sha256::new();
+    for value in [
+        b"gv-log-v3".as_slice(),
+        cursor.snapshot_id.as_bytes(),
+        &(forged_index as u64).to_be_bytes(),
+    ] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value);
+    }
+    let checksum =
+        hasher.finalize()[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    cursor.position = format!("{forged_index:016x}-{checksum}");
+    let result = store.page(
+        fixture.path(),
+        &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
+    );
+    assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
 }
 
 #[test]
@@ -854,6 +894,38 @@ fn paged_log_of_interleaved_octopus_history_equals_the_unpaged_log() {
     assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[], None, 11));
     assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], Some("Alice"), 6));
     assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], None, 9));
+}
+
+#[test]
+fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let next = fixture.commit(2, &[root], "next");
+    let tip = fixture.commit(3, &[next], &format!("tip\n\n* commit {next}\nbody"));
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let first = render_stock_log(
+        fixture.path(),
+        StockLogOptions { graph: true, oneline: false, limit: 1, skip: 0 },
+        &positive,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    let rest = render_stock_log(
+        fixture.path(),
+        StockLogOptions { graph: true, oneline: false, limit: 2, skip: 1 },
+        &positive,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    let expected = git_log_output(
+        &fixture,
+        &["--graph", "--no-decorate", "--topo-order"],
+        &LogCase::new(tip, &[], None, 3),
+    );
+    assert_eq!(format!("{first}{rest}"), expected);
 }
 
 #[test]

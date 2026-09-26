@@ -615,25 +615,29 @@ fn render_log_slice(
 
 fn is_log_commit_line(line: &str, oid: &str, graph: bool, oneline: bool) -> bool {
     let content = if graph {
-        let content =
-            line.trim_start_matches(|character| GRAPH_RAIL_CHARACTERS.contains(character));
-        if !line.strip_suffix(content).is_some_and(|rails| {
-            rails.contains(GRAPH_COMMIT_MARK)
-                && rails
-                    .split(GRAPH_COMMIT_MARK)
-                    .next()
-                    .is_some_and(|prefix| !prefix.ends_with("    "))
-        }) {
+        let Some((rails, content)) = line.split_once(GRAPH_COMMIT_MARK) else {
+            return false;
+        };
+        if rails.contains("    ")
+            || !rails.chars().all(|character| GRAPH_RAIL_CHARACTERS.contains(character))
+        {
             return false;
         }
+        let Some(content) = content.strip_prefix(' ') else {
+            return false;
+        };
         content
     } else {
         line
     };
     let content = if oneline { Some(content) } else { content.strip_prefix(MEDIUM_COMMIT_PREFIX) };
-    content
-        .and_then(|content| content.split_whitespace().next())
-        .is_some_and(|token| token.len() >= MIN_ABBREVIATED_OID_LENGTH && oid.starts_with(token))
+    content.and_then(|content| content.split_whitespace().next()).is_some_and(|token| {
+        if oneline {
+            token.len() >= MIN_ABBREVIATED_OID_LENGTH && oid.starts_with(token)
+        } else {
+            token == oid
+        }
+    })
 }
 
 fn stop_git_log(child: &mut Child) -> Result<(), Error> {
@@ -672,6 +676,7 @@ struct RetainedSession {
     session: GraphPageSession,
     inserted: Instant,
     secret: RandomState,
+    portable_key: Option<[u8; STREAMED_CURSOR_KEY_BYTES]>,
 }
 
 pub struct GraphPageStore {
@@ -921,7 +926,13 @@ impl GraphPageStore {
         } else {
             format!("{:016x}{:016x}", token_hash(&secret, sequence), token_hash(&secret, !sequence))
         };
-        let retained = RetainedSession { session, inserted: now, secret };
+        let portable_key = if self.portable {
+            let repo = open_repository(session.snapshot.repository_id())?;
+            Some(streamed_cursor_key(&repo)?)
+        } else {
+            None
+        };
+        let retained = RetainedSession { session, inserted: now, secret, portable_key };
         let page = self.build_page(&id, &retained, 0, limit)?;
         self.sessions.insert(id, retained);
         Ok(page)
@@ -972,15 +983,14 @@ impl GraphPageStore {
             .position
             .split_once(CURSOR_SEPARATOR)
             .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
-        if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
+        let checksum_length =
+            if self.portable { STREAMED_CURSOR_MAC_BYTES * 2 } else { TOKEN_PART_LENGTH };
+        if position.len() != TOKEN_PART_LENGTH || checksum.len() != checksum_length {
             return Err(rejected(cursor, "malformed graph position"));
         }
         let index = usize::from_str_radix(position, 16)
             .map_err(|_| rejected(cursor, "malformed graph position"))?;
-        if index == 0
-            || (self.portable
-                && cursor.position != portable_position_token(&cursor.snapshot_id, index))
-        {
+        if index == 0 {
             return Err(rejected(cursor, "graph position is invalid for this snapshot"));
         }
         let now = Instant::now();
@@ -1043,7 +1053,7 @@ impl GraphPageStore {
         if canonical != captured {
             return Err(rejected(cursor, "graph snapshot belongs to another repository"));
         }
-        if cursor.position != self.position_token(&cursor.snapshot_id, &retained.secret, index)
+        if cursor.position != self.position_token(&cursor.snapshot_id, retained, index)?
             || index >= retained.session.nodes.len()
         {
             return Err(rejected(cursor, "graph position is invalid for this snapshot"));
@@ -1102,10 +1112,14 @@ impl GraphPageStore {
             return Err(invalid("a graph node exceeds the response budget"));
         }
         let has_more = end < session.nodes.len();
-        let next_cursor = has_more.then(|| GraphCursor {
-            snapshot_id: id.to_string(),
-            position: self.position_token(id, &retained.secret, end),
-        });
+        let next_cursor = if has_more {
+            Some(GraphCursor {
+                snapshot_id: id.to_string(),
+                position: self.position_token(id, retained, end)?,
+            })
+        } else {
+            None
+        };
         let truncation = if end < desired_end {
             Some(GraphTruncation::ResponseSizeBudgetExhausted)
         } else {
@@ -1126,11 +1140,20 @@ impl GraphPageStore {
         Ok(page)
     }
 
-    fn position_token(&self, id: &str, secret: &RandomState, index: usize) -> String {
+    fn position_token(
+        &self,
+        id: &str,
+        retained: &RetainedSession,
+        index: usize,
+    ) -> Result<String, Error> {
         if self.portable {
-            portable_position_token(id, index)
+            let key = retained
+                .portable_key
+                .as_ref()
+                .ok_or_else(|| invalid("portable graph cursor has no signing key"))?;
+            Ok(portable_position_token(id, index, key))
         } else {
-            position_token(secret, index)
+            Ok(position_token(&retained.secret, index))
         }
     }
 }
@@ -1209,14 +1232,14 @@ fn streamed_log_snapshot_id(
     Ok(digest[..SNAPSHOT_TOKEN_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-fn portable_position_token(id: &str, index: usize) -> String {
-    let mut hasher = Sha256::new();
-    hash_field(&mut hasher, PORTABLE_CURSOR_VERSION);
-    hash_field(&mut hasher, id.as_bytes());
-    hash_field(&mut hasher, &(index as u64).to_be_bytes());
-    let digest = hasher.finalize();
-    let checksum: String =
-        digest[..TOKEN_PART_LENGTH / 2].iter().map(|byte| format!("{byte:02x}")).collect();
+fn portable_position_token(
+    id: &str,
+    index: usize,
+    key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+) -> String {
+    let unsigned = format!("{index:016x}");
+    let checksum =
+        position_checksum(PORTABLE_CURSOR_VERSION, id, &unsigned, key, STREAMED_CURSOR_MAC_BYTES);
     format!("{index:016x}-{checksum}")
 }
 
@@ -1350,6 +1373,16 @@ fn streamed_position_checksum(
     unsigned: &str,
     key: &[u8; STREAMED_CURSOR_KEY_BYTES],
 ) -> String {
+    position_checksum(STREAMED_LOG_CURSOR_VERSION, id, unsigned, key, STREAMED_CURSOR_MAC_BYTES)
+}
+
+fn position_checksum(
+    version: &[u8],
+    id: &str,
+    unsigned: &str,
+    key: &[u8; STREAMED_CURSOR_KEY_BYTES],
+    mac_bytes: usize,
+) -> String {
     let mut inner_pad = [HMAC_INNER_PAD; SHA256_BLOCK_BYTES];
     let mut outer_pad = [HMAC_OUTER_PAD; SHA256_BLOCK_BYTES];
     for (index, byte) in key.iter().enumerate() {
@@ -1358,13 +1391,13 @@ fn streamed_position_checksum(
     }
     let mut inner = Sha256::new();
     inner.update(inner_pad);
-    hash_field(&mut inner, STREAMED_LOG_CURSOR_VERSION);
+    hash_field(&mut inner, version);
     hash_field(&mut inner, id.as_bytes());
     hash_field(&mut inner, unsigned.as_bytes());
     let mut outer = Sha256::new();
     outer.update(outer_pad);
     outer.update(inner.finalize());
-    outer.finalize()[..STREAMED_CURSOR_MAC_BYTES].iter().map(|byte| format!("{byte:02x}")).collect()
+    outer.finalize()[..mac_bytes].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn hash_field(hasher: &mut Sha256, value: &[u8]) {

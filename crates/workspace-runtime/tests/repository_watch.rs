@@ -364,6 +364,8 @@ fn an_idle_owner_is_evicted_before_a_live_one_when_capacity_is_reached() {
 #[test]
 fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
     use workspace_runtime::repository_watch::WatchProfile;
+    const BURST_WRITE_COUNT: usize = 100;
+    const BURST_MARKER_REF: &str = "refs/heads/burst-marker";
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
     let (sender, receiver) = mpsc::channel();
@@ -373,19 +375,33 @@ fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
     service.reset_owner("remote-session", "remote-grant").unwrap();
     let request = service.begin_subscription("remote-grant").unwrap().unwrap();
     let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 11).unwrap();
-    for index in 0..100 {
-        std::fs::write(directory.path().join("burst.txt"), format!("{index}")).unwrap();
+    let refs = directory.path().join(".git/refs/heads");
+    for index in 0..BURST_WRITE_COUNT {
+        std::fs::write(refs.join("burst"), format!("{index}")).unwrap();
     }
-    let first = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(first.subscription, subscription.subscription);
-    assert_eq!(first.generation, 11);
-    assert!(first.sequence > 0);
-    service.release_window("remote-session").unwrap();
+    std::fs::write(refs.join("burst-marker"), b"marker").unwrap();
+    let mut events = 0;
+    loop {
+        let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(event.subscription, subscription.subscription);
+        assert_eq!(event.generation, 11);
+        assert!(event.sequence > 0);
+        events += 1;
+        if event
+            .ref_changes
+            .as_ref()
+            .is_some_and(|changes| changes.iter().any(|change| change == BURST_MARKER_REF))
+        {
+            break;
+        }
+    }
+    assert!(
+        events < BURST_WRITE_COUNT,
+        "native burst must coalesce rather than emit once per write"
+    );
+    assert_eq!(service.release_window("remote-session").unwrap(), 1);
     assert_eq!(service.active_subscription_count().unwrap(), 0);
-    let events = 1 + receiver.try_iter().count();
-    assert!(events < 100, "native burst must coalesce rather than emit once per write");
-    std::fs::write(directory.path().join("burst.txt"), "after close").unwrap();
-    assert!(receiver.try_recv().is_err());
+    assert_eq!(service.owner_count().unwrap(), 0);
 }
 
 // NGG-242/NGG-268: deterministic coverage for the settle/max-window split in

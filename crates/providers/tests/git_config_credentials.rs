@@ -15,6 +15,7 @@ const SECRET: &str = "helper-secret-never-print";
 const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
 const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
 const HELPER_START_HANG_GUARD: Duration = Duration::from_secs(15);
+const HELPER_CANCEL_HANG_GUARD: Duration = Duration::from_secs(10);
 const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
 const TEST_ENV_KEYS: [&str; 8] = [
     "PATH",
@@ -225,14 +226,23 @@ fn cancelled_operation_terminates_noninteractive_fill() {
     ));
     let guard = source.operation_guard();
     let worker_source = std::sync::Arc::clone(&source);
-    let worker = std::thread::spawn(move || worker_source.credential(&request()));
+    let (result_sender, result_receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        result_sender.send(worker_source.credential(&request())).unwrap();
+    });
     let deadline = Instant::now() + HELPER_START_HANG_GUARD;
     while !entered.exists() {
         assert!(Instant::now() < deadline, "credential helper did not start");
         std::thread::yield_now();
     }
     drop(guard);
-    assert!(worker.join().unwrap().is_err());
+    let result = result_receiver.recv_timeout(HELPER_CANCEL_HANG_GUARD).unwrap();
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "git credential operation was cancelled"
+    ));
+    worker.join().unwrap();
 }
 
 #[test]

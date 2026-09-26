@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use git2::{ObjectType, Oid, Repository};
-use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore};
+use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter};
 use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
 
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
-const NEGATIVE_ONLY_WALK_CHECKPOINTS: usize = 3;
+const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
@@ -100,6 +100,8 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
         1,
         Some(&filter),
         &positive_refs,
+        &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -118,6 +120,8 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
                 limit: 1,
             },
             &positive_refs,
+            &LogFilter::default(),
+            false,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -129,12 +133,12 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
 }
 
 #[test]
-fn log_with_only_hidden_refs_has_no_positive_seed() {
+fn log_with_only_hidden_refs_does_not_walk_excluded_ancestry() {
     let fixture = Fixture::new();
     let commits = fixture.chain(NEGATIVE_ONLY_CHAIN_LENGTH);
     let population = fixture.session(GraphPageLimits::default()).node_count();
     assert_eq!(population, commits.len());
-    assert!(population > NEGATIVE_ONLY_WALK_CHECKPOINTS);
+    assert!(population > NEGATIVE_ONLY_LOG_CHECKPOINTS);
     let hidden_tip = commits.last().unwrap();
     let filter = GraphSeedFilter { hidden_refs: vec![hidden_tip.to_string()], solo_ref: None };
     let mut checkpoints = 0;
@@ -144,6 +148,8 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
         1,
         Some(&filter),
         &[],
+        &LogFilter::default(),
+        false,
         || {
             checkpoints += 1;
             Ok(())
@@ -152,7 +158,17 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
     .unwrap();
     assert_eq!(session.node_count(), 0);
     assert_eq!(session.snapshot().tips().len(), 0);
-    assert_eq!(checkpoints, NEGATIVE_ONLY_WALK_CHECKPOINTS);
+    assert_eq!(checkpoints, NEGATIVE_ONLY_LOG_CHECKPOINTS);
+}
+
+#[test]
+fn log_order_does_not_seed_an_unused_frontier() {
+    let source = include_str!("../src/graph_pages.rs");
+    let capture = source.split("fn capture_filtered_pinned<F>(").nth(1).unwrap();
+    let capture = capture.split("pub fn snapshot(&self)").next().unwrap();
+    assert!(capture
+        .contains("let mut frontier = if log_exclusions {\n            None\n        } else {"));
+    assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
 }
 
 #[test]
@@ -183,6 +199,8 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         1,
         Some(&filter),
         &[],
+        &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -214,6 +232,8 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         1,
         Some(&filter),
         &positive,
+        &LogFilter::default(),
+        false,
         || Ok(()),
     )
     .unwrap();
@@ -227,7 +247,8 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         limit: 1,
     };
     let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
-    let resumed = fresh.log_page(fixture.path(), &request, &positive).unwrap();
+    let resumed =
+        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default(), false).unwrap();
     assert_eq!(resumed.nodes.len(), 1);
     assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
 
@@ -239,6 +260,8 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
             fixture.path(),
             &GraphPageRequest { seed_filter: Some(alias_filter), ..request.clone() },
             &positive,
+            &LogFilter::default(),
+            false,
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -246,7 +269,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
     let mut fresh = GraphPageStore::new_portable(limits).unwrap();
     assert!(matches!(
-        fresh.log_page(fixture.path(), &request, &redundant_positive),
+        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default(), false),
         Err(Error::GraphCursorRejected { .. })
     ));
 }

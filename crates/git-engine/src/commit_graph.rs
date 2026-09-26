@@ -379,7 +379,18 @@ pub fn capture_commit_graph_refs_for_log(
     has_hidden_refs: bool,
 ) -> Result<CommitGraphRefSnapshot, Error> {
     if positive_refs.is_empty() && !has_hidden_refs {
-        return capture_commit_graph_refs_filtered(repo_path, None);
+        let repo = open_repository(repo_path)?;
+        let head = repo.head().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        let commit =
+            head.peel_to_commit().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        return snapshot_from_repo(
+            &repo,
+            vec![CommitGraphSeedTip {
+                name: "HEAD".to_owned(),
+                target_oid: commit.id().to_string(),
+            }],
+            None,
+        );
     }
     if positive_refs.len() > MAX_GRAPH_SEED_TIPS {
         return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });

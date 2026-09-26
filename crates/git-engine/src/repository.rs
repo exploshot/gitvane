@@ -139,9 +139,11 @@ pub fn discover_repository_root(
             path: Some(start.to_path_buf()),
             detail: error.message().to_string(),
         })?;
-    let root = repository
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
+    let root = match repository.workdir() {
+        Some(workdir) => workdir,
+        None if repository.is_bare() => repository.path(),
+        None => return Err(Error::Validation { reason: WORKDIR_REQUIRED.to_owned() }),
+    };
     root.canonicalize().map_err(|error| Error::Repo {
         operation: DISCOVER_OPERATION,
         path: Some(root.to_path_buf()),

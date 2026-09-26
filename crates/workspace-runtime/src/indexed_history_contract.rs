@@ -184,7 +184,8 @@ impl ReadResult {
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)
-                | Self::GraphPage(_),
+                | Self::GraphPage(_)
+                | Self::LogPage { .. },
                 _,
             ) => true,
             _ => false,

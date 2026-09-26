@@ -15,6 +15,7 @@ const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
+const NEXT_PREFIX: &str = "next ";
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -40,17 +41,45 @@ pub async fn run(
     target: &Target,
     limit: u32,
     cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
     let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
-    let request = GraphPageRequest { seed_filter, pinned_sha: None, cursor, limit };
-    let result = target.read(ReadOperation::LogPage { request, positive_refs }).await?;
-    let ReadResult::GraphPage(page) = &result else {
+    let request = GraphPageRequest {
+        seed_filter: seed_filter.clone(),
+        pinned_sha: None,
+        cursor: cursor.clone(),
+        limit,
+    };
+    let result = target
+        .read(ReadOperation::LogPage {
+            request,
+            positive_refs: positive_refs.clone(),
+            filter: filter.clone(),
+            graph,
+            oneline,
+        })
+        .await?;
+    let ReadResult::LogPage { page, text: stock_text } = &result else {
         return Err(result_mismatch(COMMAND));
     };
-    let decorations = decorations(target).await?;
     let next_cursor = page.next_cursor.as_ref().map(cursor_hint);
-    Output::new(COMMAND, &result, views::log(page, &decorations, next_cursor.as_deref()))
+    let text = if graph || oneline {
+        let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
+        let mut text = stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n");
+        if let Some(cursor) = next_cursor.as_deref() {
+            text.push_str(NEXT_PREFIX);
+            text.push_str(&views::sanitize(cursor));
+            text.push('\n');
+        }
+        text
+    } else {
+        let decorations = decorations(target).await?;
+        views::log(page, &decorations, next_cursor.as_deref())
+    };
+    Output::new(COMMAND, &ReadResult::GraphPage(page.clone()), text)
 }
 
 pub(crate) fn cursor_hint(cursor: &GraphCursor) -> String {
@@ -74,7 +103,7 @@ async fn seed_filter(
         }
     }
     if positive.is_empty() && hidden.is_empty() {
-        return Ok((None, positive));
+        return Ok((None, vec![resolve_revision(target, COMMAND, "HEAD").await?]));
     }
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }

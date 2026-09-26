@@ -5,7 +5,21 @@ use gitvane_cli::{GlobalArgs, Target};
 use shared_types::GraphPageRequest;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::process::Command;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const MERGED_HISTORY_COMMITS: usize = 4;
+const CONFIGURED_ABBREV: i32 = 12;
+const AMBIGUOUS_ABBREV: i32 = 4;
+const SIDE_DATE: &str = "1704067200 +0000";
+const MAIN_DATE: &str = "1711929600 +0000";
+
+#[test]
+fn log_does_not_clone_the_branch_collection_for_decorations() {
+    let source = include_str!("../src/commands/log.rs");
+    assert!(source.contains("async fn decorations("));
+    assert!(!source.contains("branches.clone()"));
+}
 
 fn append_commit(
     repo: &git2::Repository,
@@ -21,6 +35,387 @@ fn append_commit(
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
     repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn append_dated_commit(
+    repo: &git2::Repository,
+    directory: &Path,
+    contents: &str,
+    message: &str,
+    author: &str,
+    timestamp: i64,
+) -> git2::Oid {
+    std::fs::write(directory.join(TRACKED), contents).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::new(author, EMAIL, &git2::Time::new(timestamp, 0)).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn git_log_shas(directory: &Path, flags: &[&str]) -> Vec<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .arg("log")
+        .arg("--format=%H")
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn log_author_and_date_flags_match_git_across_cursor_pages() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "old", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "middle", "Bob", 1_710_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "four\n", "new", "Alice", 1_720_000_000);
+    let filters = [
+        vec!["--author=Alice"],
+        vec!["--author=Ali.*"],
+        vec!["--since=2024-03-01"],
+        vec!["--until=2024-05-01"],
+        vec!["--author=Alice", "--since=2023-12-01", "--until=2024-08-01"],
+    ];
+    for flags in filters {
+        let expected = git_log_shas(&fixture.path, &flags);
+        assert!(!expected.is_empty());
+        let mut actual = Vec::new();
+        let mut cursor = None;
+        loop {
+            let mut args = vec!["log", "--limit", "1"];
+            args.extend(flags.iter().copied());
+            if let Some(value) = cursor.as_deref() {
+                args.extend(["--cursor", value]);
+            }
+            let (exit, reply) = json_in(&fixture.path, args);
+            assert_eq!(exit, 0, "{reply}");
+            assert_success(&reply, "log", "graphPage");
+            let page = &reply["result"]["data"];
+            let nodes = page["nodes"].as_array().unwrap();
+            assert_eq!(nodes.len(), 1);
+            actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+            cursor = page["nextCursor"].as_object().map(|value| {
+                format!(
+                    "{}:{}",
+                    value["snapshotId"].as_str().unwrap(),
+                    value["position"].as_str().unwrap()
+                )
+            });
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn log_author_filter_with_no_matches_returns_an_empty_page() {
+    let fixture = common::repository();
+    let expected = git_log_shas(&fixture.path, &["--author=Nobody"]);
+    assert!(expected.is_empty());
+    let (exit, reply) = json_in(&fixture.path, ["log", "--author=Nobody"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), expected.len());
+}
+
+#[test]
+fn log_graph_and_oneline_render_commit_rows() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let graph = gv_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert!(graph.status.success());
+    let text = String::from_utf8(graph.stdout).unwrap();
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--graph", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(text, String::from_utf8(stock.stdout).unwrap());
+    assert!(text.contains(&second.to_string()[..7]));
+    let oneline = gv_in(&fixture.path, ["log", "--oneline"]);
+    assert!(oneline.status.success());
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--oneline", "--no-decorate"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(oneline.stdout, stock.stdout);
+    let (exit, reply) = json_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "graphPage");
+    assert_eq!(reply["result"]["data"]["nodes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn log_graph_and_oneline_escape_commit_subject_controls() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "subject \x1b[31mred\x1b[0m end");
+    for flags in [vec!["--graph"], vec!["--oneline"], vec!["--graph", "--oneline"]] {
+        let stock = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["log", "--no-decorate"])
+            .args(&flags)
+            .output()
+            .unwrap();
+        assert!(stock.status.success());
+        assert!(stock.stdout.contains(&b'\x1b'));
+        let mut args = vec!["log"];
+        args.extend(flags);
+        let actual = gv_in(&fixture.path, args);
+        assert!(actual.status.success());
+        assert_eq!(
+            actual.stdout,
+            String::from_utf8(stock.stdout).unwrap().replace('\x1b', "\\u{1b}").into_bytes()
+        );
+    }
+}
+
+#[test]
+fn filtered_log_matches_git_in_a_bare_repository() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "alice", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "bob", "Bob", 1_710_000_000);
+    let bare = fixture.temp.path().join("bare.git");
+    let clone = Command::new("git")
+        .args(["clone", "--bare"])
+        .arg(&fixture.path)
+        .arg(&bare)
+        .output()
+        .unwrap();
+    assert!(clone.status.success(), "{}", String::from_utf8_lossy(&clone.stderr));
+    let unfiltered = json_in(&bare, ["log"]);
+    assert_eq!(unfiltered.0, 0, "{}", unfiltered.1);
+    for flags in [vec!["--author=Alice"], vec!["--since=2024-03-01"], vec!["--until=2024-03-01"]] {
+        let expected = git_log_shas(&bare, &flags);
+        assert!(!expected.is_empty());
+        let mut args = vec!["log"];
+        args.extend(flags);
+        let (exit, reply) = json_in(&bare, args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let actual: Vec<_> = reply["result"]["data"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["sha"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn log_graph_matches_git_for_a_branch_and_merge() {
+    let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    fixture.repo.config().unwrap().set_i32("core.abbrev", CONFIGURED_ABBREV).unwrap();
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "feature"]);
+    commit_file(&fixture.path, "feature.txt", "feature\n", "feature");
+    git_in(&fixture.path, &["switch", &base]);
+    commit_file(&fixture.path, "main.txt", "main\n", "main");
+    git_in(&fixture.path, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    assert_eq!(git_log_shas(&fixture.path, &[]).len(), MERGED_HISTORY_COMMITS);
+    for flags in [vec!["--graph"], vec!["--graph", "--oneline"]] {
+        assert_git_log_text(&fixture.path, &flags);
+    }
+}
+
+#[test]
+fn log_oneline_honors_configured_abbreviation_and_ambiguity() {
+    let fixture = common::repository();
+    let head = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    fixture.repo.config().unwrap().set_i32("core.abbrev", CONFIGURED_ABBREV).unwrap();
+    assert_eq!(git_abbrev(&fixture.path).len(), CONFIGURED_ABBREV as usize);
+    assert_git_log_text(&fixture.path, &["--oneline"]);
+    fixture.repo.config().unwrap().set_i32("core.abbrev", AMBIGUOUS_ABBREV).unwrap();
+    const MAX_BLOBS: usize = 1_000_000;
+    let head_hex = head.to_string();
+    let prefix = &head_hex[..AMBIGUOUS_ABBREV as usize];
+    let mut collision = false;
+    for number in 0..MAX_BLOBS {
+        let blob =
+            fixture.repo.blob(format!("abbreviation collision {number}").as_bytes()).unwrap();
+        if blob.to_string().starts_with(prefix) {
+            collision = true;
+            break;
+        }
+    }
+    assert!(collision, "failed to create an ambiguous four-character prefix");
+    assert!(git_abbrev(&fixture.path).len() > AMBIGUOUS_ABBREV as usize);
+    assert_git_log_text(&fixture.path, &["--oneline"]);
+}
+
+fn git_abbrev(directory: &Path) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["log", "-1", "--format=%h"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn git_in(directory: &Path, args: &[&str]) {
+    let output = Command::new("git").arg("-C").arg(directory).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn commit_file(directory: &Path, name: &str, contents: &str, message: &str) {
+    std::fs::write(directory.join(name), contents).unwrap();
+    git_in(directory, &["add", name]);
+    git_in(directory, &["commit", "-m", message]);
+}
+
+fn commit_file_at(directory: &Path, name: &str, contents: &str, message: &str, date: &str) {
+    std::fs::write(directory.join(name), contents).unwrap();
+    git_in(directory, &["add", name]);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["commit", "-m", message])
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn assert_git_log_text(directory: &Path, flags: &[&str]) {
+    let mut args = vec!["log"];
+    args.extend_from_slice(flags);
+    let actual = gv_in(directory, args);
+    assert!(actual.status.success(), "{}", String::from_utf8_lossy(&actual.stderr));
+    let expected = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["log", "--no-decorate"])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+    assert_eq!(actual.stdout, expected.stdout);
+}
+
+#[test]
+fn implicit_head_log_excludes_other_branch_from_json_and_stock_text() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "side"]);
+    let side = append_commit(&fixture.repo, &fixture.path, "side\n", "side only");
+    git_in(&fixture.path, &["switch", &branch]);
+    let head = append_commit(&fixture.repo, &fixture.path, "head\n", "head only");
+    let expected = git_log_shas(&fixture.path, &[]);
+    assert_eq!(expected.len(), 2);
+    assert!(expected.contains(&head.to_string()));
+    assert!(!expected.contains(&side.to_string()));
+    let (exit, reply) = json_in(&fixture.path, ["log", "--graph", "--oneline"]);
+    assert_eq!(exit, 0, "{reply}");
+    let actual: Vec<_> = reply["result"]["data"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["sha"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actual, expected);
+    assert_git_log_text(&fixture.path, &["--graph", "--oneline"]);
+}
+
+#[test]
+fn branchy_log_pages_follow_git_skip_order_and_text() {
+    let fixture = common::repository();
+    fixture.repo.config().unwrap().set_str("user.name", AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", EMAIL).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "side"]);
+    commit_file_at(&fixture.path, "side.txt", "side\n", "side", SIDE_DATE);
+    git_in(&fixture.path, &["switch", &branch]);
+    commit_file_at(&fixture.path, "main.txt", "main\n", "main", MAIN_DATE);
+    git_in(&fixture.path, &["merge", "--no-ff", "side", "-m", "merge"]);
+    assert_ne!(git_log_shas(&fixture.path, &[]), git_log_shas(&fixture.path, &["--topo-order"]));
+    for flags in [vec!["--oneline"], vec!["--graph", "--oneline"]] {
+        let ordering = if flags.contains(&"--graph") { vec!["--topo-order"] } else { vec![] };
+        let expected = git_log_shas(&fixture.path, &ordering);
+        assert_eq!(expected.len(), MERGED_HISTORY_COMMITS);
+        let mut cursor = None;
+        let mut actual = Vec::new();
+        let mut text = String::new();
+        loop {
+            let mut args = vec!["log", "--limit", "1"];
+            args.extend(flags.iter().copied());
+            if let Some(value) = cursor.as_deref() {
+                args.extend(["--cursor", value]);
+            }
+            let output = gv_in(&fixture.path, &args);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let rendered = String::from_utf8(output.stdout).unwrap();
+            let (exit, reply) = json_in(&fixture.path, &args);
+            assert_eq!(exit, 0, "{reply}");
+            let page = &reply["result"]["data"];
+            let nodes = page["nodes"].as_array().unwrap();
+            assert_eq!(nodes.len(), 1);
+            actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+            let stock = Command::new("git")
+                .arg("-C")
+                .arg(&fixture.path)
+                .args(["log", "--no-decorate"])
+                .args(&flags)
+                .arg("--max-count=1")
+                .arg(format!("--skip={}", actual.len() - 1))
+                .output()
+                .unwrap();
+            assert!(stock.status.success());
+            let expected_text = String::from_utf8(stock.stdout).unwrap();
+            assert!(rendered.starts_with(&expected_text), "{rendered:?} vs {expected_text:?}");
+            text.push_str(&rendered[..expected_text.len()]);
+            cursor = page["nextCursor"].as_object().map(|value| {
+                format!(
+                    "{}:{}",
+                    value["snapshotId"].as_str().unwrap(),
+                    value["position"].as_str().unwrap()
+                )
+            });
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+        assert!(!text.is_empty());
+    }
+}
+
+#[test]
+fn log_cursor_rejects_changed_author_filter() {
+    let fixture = common::repository();
+    append_dated_commit(&fixture.repo, &fixture.path, "two\n", "second", "Alice", 1_700_000_000);
+    append_dated_commit(&fixture.repo, &fixture.path, "three\n", "third", "Alice", 1_710_000_000);
+    let (exit, reply) = json_in(&fixture.path, ["log", "--author=Alice", "--limit", "1"]);
+    assert_eq!(exit, 0);
+    let cursor = &reply["result"]["data"]["nextCursor"];
+    assert!(cursor.is_object());
+    let value = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let (exit, reply) =
+        json_in(&fixture.path, ["log", "--author=Bob", "--limit", "1", "--cursor", &value]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 }
 
 #[test]

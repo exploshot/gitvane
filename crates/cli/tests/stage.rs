@@ -3,6 +3,8 @@ mod common;
 use common::{gv_in, json_in, repository, TRACKED};
 use serde_json::Value;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
@@ -161,6 +163,29 @@ fn stage_rejects_a_pathspec_matching_nothing() {
     let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
     assert!(expected_population > 0);
     assert_eq!(staged.len(), expected_population);
+}
+
+#[test]
+fn stage_path_beneath_regular_file_reports_unmatched_pathspec() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "tracked.txt/child"]);
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_inaccessible_path_propagates_metadata_error() {
+    let fixture = repository();
+    let blocked = fixture.path.join("blocked");
+    fs::create_dir(&blocked).unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "blocked/child"]);
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(exit, 1, "{reply}");
+    common::assert_failure(&reply, "staging", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("stage_ignore_metadata"));
 }
 
 #[cfg(unix)]
@@ -441,6 +466,18 @@ fn stage_hunk_stages_only_one_of_two_hunks() {
     let content = String::from_utf8(index_blob(&fixture.repo)).unwrap();
     assert!(content.contains("changed 2\n"));
     assert!(content.contains("line 25\n"));
+}
+
+#[test]
+fn stage_force_rejects_hunk_selection() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines > 0);
+    assert!(!ids.is_empty());
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--force", "--hunk", &ids[0]]);
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(hunk_ids(&fixture.path, true).is_empty());
 }
 
 #[test]
@@ -834,6 +871,28 @@ fn ignored_literal_path_is_refused_like_stock_git() {
     let git_staged = indexed_paths(&git_fixture.repo);
     assert_eq!(gv_staged, git_staged);
     assert!(!gv_staged.iter().any(|path| path == "secret.log"), "{gv_staged:?}");
+}
+
+#[test]
+fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join(".gitignore"), "secret.log\n").unwrap();
+        fs::write(fixture.path.join("secret.log"), "secret\n").unwrap();
+    }
+    let pattern = "secret.lo[g]";
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", pattern]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &[]);
+    let git_output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", pattern])
+        .output()
+        .unwrap();
+    assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+    assert_eq!(indexed_paths(&gv_fixture.repo), indexed_paths(&git_fixture.repo));
 }
 
 #[test]

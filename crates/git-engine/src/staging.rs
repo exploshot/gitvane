@@ -5,7 +5,8 @@ use std::path::{Component, Path, PathBuf};
 
 use git2::{
     ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index,
-    IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository,
+    IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository, Status, StatusOptions,
+    StatusShow,
 };
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
@@ -190,6 +191,7 @@ pub fn stage_pathspec_with_retry(
             if spec_touched.is_empty()
                 && !spec.is_empty()
                 && !pathspec_matches(&repo, &index, compiled, &touched)?
+                && !ignored_glob_matches(&repo, spec, compiled)?
             {
                 return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {raw}") });
             }
@@ -258,16 +260,18 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &str) -> Result<
         return Ok(false);
     }
     let trimmed = spec.trim_end_matches(PATHSPEC_DIRECTORY_MARKER);
-    if trimmed.is_empty() {
-        return Ok(false);
-    }
     let relative = Path::new(trimmed);
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let metadata = match std::fs::symlink_metadata(workdir.join(relative)) {
         Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                || err.kind() == std::io::ErrorKind::NotADirectory =>
+        {
+            return Ok(false);
+        }
         Err(err) => return Err(staging_io_err("stage_ignore_metadata", err)),
     };
     let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
@@ -340,6 +344,22 @@ fn pathspec_matches(
         .match_workdir(repo, PathspecFlags::DEFAULT)
         .map_err(|err| staging_err("pathspec_match_workdir", err))?;
     Ok(workdir_matches.entries().next().is_some())
+}
+
+fn ignored_glob_matches(repo: &Repository, spec: &str, compiled: &str) -> Result<bool, Error> {
+    if is_literal_pathspec(spec) {
+        return Ok(false);
+    }
+    let mut options = StatusOptions::new();
+    options
+        .show(StatusShow::Workdir)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true)
+        .pathspec(compiled);
+    let statuses = repo
+        .statuses(Some(&mut options))
+        .map_err(|err| staging_err("stage_ignored_glob_status", err))?;
+    Ok(statuses.iter().any(|entry| entry.status().contains(Status::IGNORED)))
 }
 
 fn gitignore_pattern(path: &str) -> String {

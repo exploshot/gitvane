@@ -63,3 +63,44 @@ export function graphDisplayRows(
   }
   return rows
 }
+
+export function graphFilterDisplayRows(
+  baseRows: GraphDisplayRow[],
+  refsBySha: ReadonlyMap<string, readonly BranchRef[]>,
+  query: string,
+  previous: GraphDisplayRow[] | null = null,
+): GraphDisplayRow[] {
+  const needle = query.trim().toLocaleLowerCase()
+  if (needle.length === 0) return baseRows
+  const matches = (value: string) => value.toLocaleLowerCase().includes(needle)
+  const selected: GraphDisplayRow[] = []
+  let attached: GraphDisplayRow[] = []
+  for (const row of baseRows) {
+    if (row.kind === 'worktree') {
+      attached.push(row)
+      continue
+    }
+    const commit = row.commit
+    const commitMatches = matches(commit.sha) || matches(commit.summary) || matches(commit.author.name)
+      || (refsBySha.get(commit.sha) ?? []).some(ref => matches(ref.name))
+    const matchingWorktrees = commitMatches ? attached : attached.filter(candidate => candidate.kind === 'worktree'
+      && (matches(candidate.worktree.path) || matches(candidate.worktree.branchName ?? '')))
+    if (commitMatches || matchingWorktrees.length > 0) selected.push(...matchingWorktrees, row)
+    attached = []
+  }
+  if (selected.length === baseRows.length) return baseRows
+  if (previous !== null && previous.length === selected.length
+    && previous.every((row, index) => row.key === selected[index]?.key)) return previous
+  const commitRows = new Map<string, number>()
+  selected.forEach((row, index) => {
+    if (row.kind === 'commit') commitRows.set(row.commit.sha, index)
+  })
+  return selected.map((row, index) => {
+    const edges = row.graph.edges.flatMap(edge => {
+      const parentRow = commitRows.get(edge.parentSha)
+      return parentRow === undefined ? [] : [{ ...edge, parentRow }]
+    })
+    const graph = { ...row.graph, row: index, edges }
+    return { ...row, graph }
+  })
+}

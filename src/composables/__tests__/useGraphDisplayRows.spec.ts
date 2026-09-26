@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
-import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
+import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 
 const worktree: GraphWorktree = { path: '/work/feature', headOid: childCommit.sha, branchName: 'feature', changeCount: 2, isCurrent: false }
@@ -59,5 +59,18 @@ describe('graphDisplayRows', () => {
     const before = structuredClone(commits)
     expect(graphDisplayRows(commits, new Map(), [worktree], backendLayout)).toHaveLength(3)
     expect(commits).toEqual(before)
+  })
+
+  it('projects filtered rows from reusable geometry with the same WIP and ancestry coordinates', () => {
+    const commits = [childCommit, rootCommit]
+    const worktrees = [worktree, { ...worktree, path: '/work/review' }]
+    const base = graphDisplayRows(commits, new Map(), worktrees, backendLayout)
+    const queries = ['/work/feature', 'Initial commit', 'missing']
+    expect(base.length).toBeGreaterThan(0)
+    for (const query of queries) {
+      const filtered = graphFilterDisplayRows(base, new Map(), query)
+      expect(filtered).toEqual(graphDisplayRows(commits, new Map(), worktrees, backendLayout, query))
+    }
+    expect(base[0]!.graph.edges[0]!.parentRow).toBe(2)
   })
 })

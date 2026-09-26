@@ -564,6 +564,29 @@ describe('GcCommitGraphList', () => {
     expect(rows[0]!.props('commit').summary).toBe('Commit 99')
   })
 
+  it('reuses projected graph rows and indexed edges when search edits keep the same matches', async () => {
+    const parent = { ...makeCommit(2), summary: 'Matching parent' }
+    const child = { ...makeCommit(1), summary: 'Matching child', parents: [parent.sha] }
+    const other = { ...makeCommit(3), summary: 'Unrelated' }
+    const wrapper = mountList([child, parent, other])
+    await wrapper.setProps({ query: 'matching' })
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    const rows = canvas.props('rows')
+    const edges = canvas.props('edgeRows')
+    expect(rows).toHaveLength(2)
+    expect(edges).toHaveLength(1)
+    expect(edges[0]!.edges[0]!.parentRow).toBe(1)
+
+    await wrapper.setProps({ query: 'matching ' })
+    expect(canvas.props('rows')).toBe(rows)
+    expect(canvas.props('edgeRows')).toBe(edges)
+
+    await wrapper.setProps({ query: 'Matching parent' })
+    expect(canvas.props('rows')).toHaveLength(1)
+    expect(canvas.props('rows')[0]!.row).toBe(0)
+    expect(canvas.props('edgeRows')).toHaveLength(0)
+  })
+
   it('navigates past the mounted window and focuses the target row', async () => {
     const wrapper = mountList(undefined, undefined, true)
     await nextTick()

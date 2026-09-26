@@ -133,6 +133,18 @@ pub enum Error {
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
     #[error("repository lease was not found")]
     RepositoryLeaseNotFound,
+    #[error("repository lease owner belongs to a different runtime")]
+    RepositoryLeaseForeignOwner,
+    #[error("repository lease capacity is exhausted")]
+    RepositoryLeaseCapacity,
+    #[error("repository lease configuration or label is invalid")]
+    RepositoryLeaseInvalidInput,
+    #[error("repository lease clock moved backwards or overflowed")]
+    RepositoryLeaseInvalidClock,
+    #[error("repository lease fencing generation is exhausted")]
+    RepositoryLeaseGenerationExhausted,
+    #[error("secure repository lease identifier generation failed")]
+    RepositoryLeaseRandomUnavailable,
     #[error("agent lease '{lease_id}' was not found in this repository session")]
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]

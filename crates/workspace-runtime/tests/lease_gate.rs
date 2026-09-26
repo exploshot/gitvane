@@ -588,8 +588,14 @@ fn release_preserves_repository_lease_error_codes() {
             "repository_lease_malformed_control_record",
         ),
         (LeaseError::NotFound, "repository_lease_not_found"),
+        (LeaseError::ForeignOwner, "repository_lease_foreign_owner"),
+        (LeaseError::Capacity, "repository_lease_capacity"),
+        (LeaseError::InvalidInput, "repository_lease_invalid_input"),
+        (LeaseError::InvalidClock, "repository_lease_invalid_clock"),
+        (LeaseError::GenerationExhausted, "repository_lease_generation_exhausted"),
+        (LeaseError::RandomUnavailable, "repository_lease_random_unavailable"),
     ];
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 12);
     for (failure, expected_code) in cases {
         let gate = LeaseMutationAdmission::new(scope.clone(), leases.clone()).with_test_hook(
             Arc::new(ClassifiedReleaseFailure(std::sync::Mutex::new(Some(failure)))),
@@ -597,6 +603,9 @@ fn release_preserves_repository_lease_error_codes() {
         let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
         let error = guard.execute_with_publication(&mut |_| Ok(())).unwrap_err();
         assert_eq!(error.code(), expected_code);
-        assert_ne!(error.class(), shared_errors::ErrorClass::InvalidInput);
+        assert_eq!(
+            error.class() == shared_errors::ErrorClass::InvalidInput,
+            expected_code == "repository_lease_invalid_input"
+        );
     }
 }

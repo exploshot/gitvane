@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gitvane_core::stack_commands::{StackExecutionScope, STACK_SERVICES};
 use gitvane_core::stack_import_binding::{
@@ -11,6 +12,7 @@ use providers::contract::dto::ChangeRequest;
 use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
+use shared_types::DroppedEntityChange;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
     StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
@@ -30,6 +32,7 @@ use crate::remote_connections::service::RemoteConnectionService;
 use crate::remote_connections::RemoteWindowRegistry;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
+const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
         Box::pin(async move {
@@ -114,6 +117,45 @@ pub async fn list_stacks_for_repository_impl(
     )
     .await
     .map_err(stack_read_error)
+}
+
+pub async fn list_dropped_entity_changes_impl(
+    store: &store::SqlStore,
+    repo_path: String,
+    stack_id: String,
+) -> Result<Vec<DroppedEntityChange>, IpcError> {
+    let identity_path = dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+    )
+    .await?;
+    let identity = path_to_utf8_owned(&identity_path)?;
+    store.list_dropped_entity_changes(identity, stack_id).await.map_err(IpcError::from)
+}
+
+pub async fn mark_dropped_entity_change_reviewed_impl(
+    store: &store::SqlStore,
+    repo_path: String,
+    stack_id: String,
+    id: i64,
+) -> Result<bool, IpcError> {
+    let identity_path = dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+    )
+    .await?;
+    let identity = path_to_utf8_owned(&identity_path)?;
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
+    let timestamp = i64::try_from(elapsed.as_millis())
+        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
+    store
+        .mark_dropped_entity_change_reviewed(identity, stack_id, id, timestamp)
+        .await
+        .map_err(IpcError::from)
 }
 
 pub async fn get_stack_impl(
@@ -643,6 +685,27 @@ pub async fn list_stacks_for_repository(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Stack>, IpcError> {
     list_stacks_for_repository_impl(store.inner(), repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_dropped_entity_changes(
+    repo_path: String,
+    stack_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<DroppedEntityChange>, IpcError> {
+    list_dropped_entity_changes_impl(store.inner(), repo_path, stack_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_dropped_entity_change_reviewed(
+    repo_path: String,
+    stack_id: String,
+    id: i64,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<bool, IpcError> {
+    mark_dropped_entity_change_reviewed_impl(store.inner(), repo_path, stack_id, id).await
 }
 
 #[tauri::command]

@@ -8,6 +8,7 @@ use super::synthetic_anchor::{Anchors, Transport};
 use super::StackRestackCancellation;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, ValidatedStack};
+use crate::stack_restack::record_dropped_entities;
 use crate::structural_replay as structural;
 
 pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
@@ -485,11 +486,11 @@ pub(super) fn replay_commits(
                 &secondary_commit,
                 structural_enabled,
             )? {
-                Join::Merged(tree, accepted_tier) => {
+                Join::Merged(tree, accepted_tier, dropped) => {
                     if accepted_tier != StackResolutionTier::CherryPick {
                         tier = accepted_tier;
                     }
-                    tree
+                    (tree, dropped)
                 }
                 Join::Conflicted(mut index) => {
                     let carry = carry_conflict(
@@ -519,6 +520,8 @@ pub(super) fn replay_commits(
                     }));
                 }
             };
+            let (tree, dropped) = tree;
+            let trunk_commit = base;
             base = merge_commit_like(
                 repository,
                 &picked_commit,
@@ -526,6 +529,7 @@ pub(super) fn replay_commits(
                 &base_commit,
                 &secondary_commit,
             )?;
+            record_dropped_entities(&line.branch_name, trunk_commit, base, dropped);
             continue;
         }
         let mut index = repository
@@ -544,7 +548,7 @@ pub(super) fn replay_commits(
         } else {
             None
         };
-        let Some((tree, accepted_tier)) =
+        let Some((tree, accepted_tier, dropped)) =
             decide_merge_tree(repository, &mut index, synthetic, structural_enabled)?
         else {
             let carry = carry_conflict(
@@ -567,7 +571,9 @@ pub(super) fn replay_commits(
         if accepted_tier != StackResolutionTier::CherryPick {
             tier = accepted_tier;
         }
+        let trunk_commit = base;
         base = commit_like(repository, &picked_commit, tree, &base_commit)?;
+        record_dropped_entities(&line.branch_name, trunk_commit, base, dropped);
     }
     Ok(Replay::Replayed { tip: base, tier })
 }
@@ -741,7 +747,7 @@ pub(super) fn merge_commit_like(
 }
 
 enum Join {
-    Merged(Oid, StackResolutionTier),
+    Merged(Oid, StackResolutionTier, Vec<structural::DroppedEntity>),
     Conflicted(Index),
     Diverged(Vec<String>),
 }
@@ -751,17 +757,18 @@ fn decide_merge_tree(
     index: &mut Index,
     synthetic: Option<Oid>,
     structural_enabled: bool,
-) -> Result<Option<(Oid, StackResolutionTier)>, Error> {
+) -> Result<Option<(Oid, StackResolutionTier, Vec<structural::DroppedEntity>)>, Error> {
     if !index.has_conflicts() {
         let tree = index.write_tree_to(repository).map_err(|error| git_err(OPERATION, error))?;
-        return Ok(Some((tree, StackResolutionTier::CherryPick)));
+        return Ok(Some((tree, StackResolutionTier::CherryPick, Vec::new())));
     }
     if let Some(tree) = synthetic {
-        return Ok(Some((tree, StackResolutionTier::SyntheticAnchor)));
+        return Ok(Some((tree, StackResolutionTier::SyntheticAnchor, Vec::new())));
     }
     if structural_enabled {
-        return Ok(structural::attempt(repository, index)?
-            .map(|tree| (tree, StackResolutionTier::Structural)));
+        return Ok(structural::attempt(repository, index)?.map(|outcome| {
+            (outcome.tree, StackResolutionTier::Structural, outcome.dropped_entities)
+        }));
     }
     Ok(None)
 }
@@ -776,7 +783,8 @@ fn join(
     let mut index = repository
         .merge_commits(base_commit, secondary_commit, None)
         .map_err(|err| git_err(OPERATION, err))?;
-    let Some((tree, tier)) = decide_merge_tree(repository, &mut index, None, structural_enabled)?
+    let Some((tree, tier, dropped)) =
+        decide_merge_tree(repository, &mut index, None, structural_enabled)?
     else {
         return Ok(Join::Conflicted(index));
     };
@@ -788,7 +796,7 @@ fn join(
         tier == StackResolutionTier::Structural,
     )?;
     if diverged_paths.is_empty() {
-        return Ok(Join::Merged(tree, tier));
+        return Ok(Join::Merged(tree, tier, dropped));
     }
     Ok(Join::Diverged(diverged_paths))
 }
@@ -831,7 +839,7 @@ pub(super) fn recovered_halt(
             cause: HaltCause::JoinTreeDiverged { diverged_paths },
             conflicted_paths: Vec::new(),
         }),
-        Join::Merged(_, _) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
+        Join::Merged(_, _, _) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
     }
 }
 

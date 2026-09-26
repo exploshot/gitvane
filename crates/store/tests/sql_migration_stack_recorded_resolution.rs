@@ -10,12 +10,12 @@ use crate::sql_support::{
 
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
 const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000036";
-const MIGRATION_COUNT: usize = 37;
+const MIGRATION_COUNT: usize = 38;
 const RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
 const UP_SQL: &str = include_str!("../migrations/00000000000037_stack_recorded_resolution/up.sql");
 
 #[test]
-fn stack_recorded_resolution_is_the_latest_gap_free_migration_and_drops_only_its_table() {
+fn stack_recorded_resolution_precedes_latest_gap_free_migration_and_drops_only_its_table() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
         .expect("embedded migrations");
     assert_eq!(embedded.len(), MIGRATION_COUNT);
@@ -24,14 +24,17 @@ fn stack_recorded_resolution_is_the_latest_gap_free_migration_and_drops_only_its
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 1], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 2], RECORDED_RESOLUTION_VERSION);
     assert_eq!(created_table_names(UP_SQL), [RECORDED_RESOLUTION_TABLE]);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(RECORDED_RESOLUTION_VERSION));
+    assert_eq!(applied.last().map(String::as_str), Some("00000000000038"));
+    let latest =
+        connection.revert_last_migration(MIGRATIONS).expect("revert dropped entity change");
+    assert_eq!(latest.to_string(), "00000000000038");
     let before = user_table_names(&mut connection);
     assert!(before.len() > 1);
     assert!(before.iter().any(|name| name == RECORDED_RESOLUTION_TABLE));
@@ -43,7 +46,7 @@ fn stack_recorded_resolution_is_the_latest_gap_free_migration_and_drops_only_its
     assert_eq!(after.len(), before.len() - 1);
     assert!(after.iter().all(|name| name != RECORDED_RESOLUTION_TABLE));
     let remaining = applied_migration_versions(&mut connection);
-    assert_eq!(remaining.len(), applied.len() - 1);
+    assert_eq!(remaining.len(), applied.len() - 2);
     assert_eq!(remaining.last().map(String::as_str), Some(STACK_BINDING_SOURCE_REPOSITORY_VERSION));
 
     let reapplied =

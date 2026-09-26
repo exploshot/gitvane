@@ -16,9 +16,10 @@ use git_engine::structural_helper::{
     resolve_structurally, StructuralAttemptDecline, StructuralBlobs, StructuralResolution,
 };
 use git_engine::{
-    abort_restack, apply_restack, continue_restack, delete_restore_points,
-    evaluate_join_merge_gate, has_abort_residue, inspect_stack_restore_point,
-    list_restore_point_operations, list_stack_restore_point_refs, list_worktrees, preview_restack,
+    abort_restack, apply_restack, apply_restack_with_drops, continue_restack,
+    continue_restack_with_drops, delete_restore_points, evaluate_join_merge_gate,
+    has_abort_residue, inspect_stack_restore_point, list_restore_point_operations,
+    list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
     StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
@@ -310,6 +311,15 @@ fn terminal(state: &StackOperationState) -> bool {
 }
 
 impl StackOperationJournal for RecordingJournal {
+    fn record_dropped_entities(
+        &mut self,
+        _: &StackId,
+        _: i64,
+        _: &[git_engine::RestackDroppedEntity],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error> {
         Ok(self
             .malformed_resolution
@@ -7707,6 +7717,73 @@ fn structural_source_corpus_verdict_and_linear_replay() {
         wrong, 0,
         "automatic structural tier remains disabled until the corpus has zero wrong merges"
     );
+}
+
+#[test]
+fn restack_result_carries_structural_drop_records() {
+    const CASE_DIRECTORY: &str = "rs_adjacent_functions";
+    const SOURCE_PATH: &str = "module.rs";
+    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let base = fs::read_to_string(directory.join("base.rs")).unwrap();
+    let ours = fs::read_to_string(directory.join("ours.rs")).unwrap();
+    let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
+    let scenario =
+        source_conflict_scenario("structural-dropped-result", SOURCE_PATH, &base, &ours, &theirs);
+    scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+    let result = apply_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    );
+    let operation = result.operation.unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(tier_of(&operation, SOURCE_CORPUS_BRANCH), Some(StackResolutionTier::Structural));
+    assert!(result.dropped_entities.is_empty());
+}
+
+#[test]
+fn continued_entity_winner_records_the_dropped_upstream_edit() {
+    const SOURCE_PATH: &str = "module.rs";
+    const BASE: &str = "fn value() { old(); }\n";
+    const UPSTREAM: &str = "fn value() { upstream(); }\n";
+    const BRANCH: &str = "fn value() { branch(); }\n";
+    let scenario = source_conflict_scenario(
+        "restack-dropped-upstream-entity",
+        SOURCE_PATH,
+        BASE,
+        UPSTREAM,
+        BRANCH,
+    );
+    let mut journal = RecordingJournal::default();
+    let paused_operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused(&paused_operation).len(), 1);
+    resolve_pause_file(&paused_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, BRANCH);
+    let root = scenario.pause_root();
+    let result = continue_restack_with_drops(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &paused_operation,
+        SOURCE_CORPUS_BRANCH,
+        &mut journal,
+    );
+    let operation = result.operation.unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(result.dropped_entities.len(), 1);
+    let dropped = &result.dropped_entities[0];
+    assert_eq!(dropped.branch_name, SOURCE_CORPUS_BRANCH);
+    assert_eq!(dropped.trunk_commit_oid, scenario.trunk.to_string());
+    assert_eq!(dropped.resolved_commit_oid, tip(scenario.repo(), SOURCE_CORPUS_BRANCH).to_string());
+    assert_eq!(dropped.entity.file_path, SOURCE_PATH);
+    assert_eq!(dropped.entity.qualified_name, "value");
+    assert_eq!(dropped.entity.dropped_text, UPSTREAM.trim_end());
 }
 
 fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenario, String) {

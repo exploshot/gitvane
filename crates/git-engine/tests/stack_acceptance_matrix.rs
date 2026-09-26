@@ -303,6 +303,15 @@ struct MatrixJournal {
 }
 
 impl StackOperationJournal for MatrixJournal {
+    fn record_dropped_entities(
+        &mut self,
+        _: &shared_types::StackId,
+        _: i64,
+        _: &[git_engine::RestackDroppedEntity],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn load_resolution(&self, _: &StackResolutionKey) -> Result<Option<String>, Error> {
         Ok(None)
     }

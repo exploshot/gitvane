@@ -3,13 +3,14 @@ mod sql_support;
 use diesel::prelude::*;
 use store::sql_schema::{
     advisory_corpus_pointer, conditional_request_validator, dependency_analysis_provenance,
-    draft_comment, durable_account_registry, durable_app_settings, durable_authorized_repositories,
-    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
-    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
-    durable_workspace_session, durable_worktree_view_state, local_check_definitions,
-    local_check_runs, local_pull_request_projection, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    draft_comment, dropped_entity_change, durable_account_registry, durable_app_settings,
+    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
+    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
+    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
+    local_check_definitions, local_check_runs, local_pull_request_projection,
+    pr_inbox_last_used_filter, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
+    pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
@@ -824,6 +825,41 @@ fn every_declared_column_survives_the_applied_migrations() {
         .limit(ZERO_ROWS)
         .load::<(String, String, String, String, String)>(&mut connection)
         .expect("stack recorded resolution projection");
+    covered += 1;
+
+    let _dropped = dropped_entity_change::table
+        .select((
+            dropped_entity_change::id,
+            dropped_entity_change::repository_identity,
+            dropped_entity_change::stack_id,
+            dropped_entity_change::branch_name,
+            dropped_entity_change::entity_kind,
+            dropped_entity_change::qualified_name,
+            dropped_entity_change::file_path,
+            dropped_entity_change::trunk_commit_oid,
+            dropped_entity_change::resolved_commit_oid,
+            dropped_entity_change::content_sha256,
+            dropped_entity_change::dropped_text,
+            dropped_entity_change::recorded_at_unix_ms,
+            dropped_entity_change::reviewed_at_unix_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            i64,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            Option<i64>,
+        )>(&mut connection)
+        .expect("dropped entity projection");
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

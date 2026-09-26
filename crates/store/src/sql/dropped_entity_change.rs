@@ -1,0 +1,143 @@
+use diesel::prelude::*;
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, Result};
+use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
+
+use crate::sql::error::map_backend_error;
+use crate::sql::schema::dropped_entity_change;
+use crate::sql::tables::DROPPED_ENTITY_CHANGE_TABLE;
+
+const INSERT_OPERATION: &str = "dropped_entity_change_insert";
+const LIST_OPERATION: &str = "dropped_entity_change_list";
+const REVIEW_OPERATION: &str = "dropped_entity_change_review";
+const INVALID_RECORD: &str = "dropped entity change has invalid fields";
+const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
+const GIT_OID_HEX_LENGTH: usize = 40;
+const SHA256_HEX_LENGTH: usize = 64;
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = dropped_entity_change)]
+struct Row {
+    id: i64,
+    repository_identity: String,
+    stack_id: String,
+    branch_name: String,
+    entity_kind: String,
+    qualified_name: String,
+    file_path: String,
+    trunk_commit_oid: String,
+    resolved_commit_oid: String,
+    content_sha256: String,
+    dropped_text: String,
+    recorded_at_unix_ms: i64,
+    reviewed_at_unix_ms: Option<i64>,
+}
+
+impl From<Row> for DroppedEntityChange {
+    fn from(row: Row) -> Self {
+        Self {
+            id: row.id,
+            repository_identity: row.repository_identity,
+            stack_id: row.stack_id,
+            branch_name: row.branch_name,
+            entity_kind: row.entity_kind,
+            qualified_name: row.qualified_name,
+            file_path: row.file_path,
+            trunk_commit_oid: row.trunk_commit_oid,
+            resolved_commit_oid: row.resolved_commit_oid,
+            content_sha256: row.content_sha256,
+            dropped_text: row.dropped_text,
+            recorded_at_unix_ms: row.recorded_at_unix_ms,
+            reviewed_at_unix_ms: row.reviewed_at_unix_ms,
+        }
+    }
+}
+
+fn valid_hex(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn validate(record: &NewDroppedEntityChange) -> Result<()> {
+    let fields = [
+        &record.repository_identity,
+        &record.stack_id,
+        &record.branch_name,
+        &record.entity_kind,
+        &record.qualified_name,
+        &record.file_path,
+    ];
+    if fields.iter().any(|field| field.is_empty())
+        || record.dropped_text.len() > MAX_DROPPED_TEXT_BYTES
+        || !valid_hex(&record.trunk_commit_oid, GIT_OID_HEX_LENGTH)
+        || !valid_hex(&record.resolved_commit_oid, GIT_OID_HEX_LENGTH)
+        || !valid_hex(&record.content_sha256, SHA256_HEX_LENGTH)
+        || record.content_sha256 != format!("{:x}", Sha256::digest(record.dropped_text.as_bytes()))
+    {
+        return Err(Error::Validation { reason: INVALID_RECORD.to_string() });
+    }
+    Ok(())
+}
+
+pub fn insert(connection: &mut SqliteConnection, records: &[NewDroppedEntityChange]) -> Result<()> {
+    for record in records {
+        validate(record)?;
+    }
+    connection
+        .transaction::<_, diesel::result::Error, _>(|connection| {
+            for record in records {
+                diesel::insert_into(dropped_entity_change::table)
+                    .values((
+                        dropped_entity_change::repository_identity.eq(&record.repository_identity),
+                        dropped_entity_change::stack_id.eq(&record.stack_id),
+                        dropped_entity_change::branch_name.eq(&record.branch_name),
+                        dropped_entity_change::entity_kind.eq(&record.entity_kind),
+                        dropped_entity_change::qualified_name.eq(&record.qualified_name),
+                        dropped_entity_change::file_path.eq(&record.file_path),
+                        dropped_entity_change::trunk_commit_oid.eq(&record.trunk_commit_oid),
+                        dropped_entity_change::resolved_commit_oid.eq(&record.resolved_commit_oid),
+                        dropped_entity_change::content_sha256.eq(&record.content_sha256),
+                        dropped_entity_change::dropped_text.eq(&record.dropped_text),
+                        dropped_entity_change::recorded_at_unix_ms.eq(record.recorded_at_unix_ms),
+                    ))
+                    .on_conflict_do_nothing()
+                    .execute(connection)?;
+            }
+            Ok(())
+        })
+        .map_err(|error| map_backend_error(INSERT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))
+}
+
+pub fn list(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    stack_id: &str,
+) -> Result<Vec<DroppedEntityChange>> {
+    let rows: Vec<Row> = dropped_entity_change::table
+        .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+        .filter(dropped_entity_change::stack_id.eq(stack_id))
+        .order((dropped_entity_change::recorded_at_unix_ms, dropped_entity_change::id))
+        .select(Row::as_select())
+        .load(connection)
+        .map_err(|error| map_backend_error(LIST_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    Ok(rows.into_iter().map(DroppedEntityChange::from).collect())
+}
+
+pub fn mark_reviewed(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    stack_id: &str,
+    id: i64,
+    reviewed_at_unix_ms: i64,
+) -> Result<bool> {
+    let count = diesel::update(
+        dropped_entity_change::table
+            .filter(dropped_entity_change::id.eq(id))
+            .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+            .filter(dropped_entity_change::stack_id.eq(stack_id))
+            .filter(dropped_entity_change::reviewed_at_unix_ms.is_null()),
+    )
+    .set(dropped_entity_change::reviewed_at_unix_ms.eq(reviewed_at_unix_ms))
+    .execute(connection)
+    .map_err(|error| map_backend_error(REVIEW_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    Ok(count != 0)
+}

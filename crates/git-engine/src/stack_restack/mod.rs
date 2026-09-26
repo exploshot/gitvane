@@ -3,6 +3,7 @@ mod refs;
 mod replay;
 mod synthetic_anchor;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,6 +20,7 @@ use shared_types::{
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
+use crate::structural_replay::DroppedEntity;
 
 use pause::{
     cached_tree, materialize, pause_path, recover_site, resolution_key, resolve, Resolution,
@@ -63,6 +65,89 @@ const PAUSE_UNRECOVERABLE: &str =
     "an interrupted restack owes a node that no durable pause site accounts for";
 const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a different branch tip";
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
+const DROPPED_CAPTURE_LOST: &str = "restack dropped entity capture was lost";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestackDroppedEntity {
+    pub branch_name: String,
+    pub trunk_commit_oid: String,
+    pub resolved_commit_oid: String,
+    pub entity: DroppedEntity,
+}
+
+pub struct RestackResult {
+    pub operation: Result<StackOperation, Error>,
+    pub dropped_entities: Vec<RestackDroppedEntity>,
+}
+
+thread_local! {
+    static DROPPED_CAPTURE: RefCell<Option<Vec<RestackDroppedEntity>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn record_dropped_entities(
+    branch_name: &str,
+    trunk_commit: Oid,
+    resolved_commit: Oid,
+    entities: Vec<DroppedEntity>,
+) {
+    DROPPED_CAPTURE.with_borrow_mut(|capture| {
+        if let Some(capture) = capture {
+            capture.extend(entities.into_iter().map(|entity| RestackDroppedEntity {
+                branch_name: branch_name.to_string(),
+                trunk_commit_oid: trunk_commit.to_string(),
+                resolved_commit_oid: resolved_commit.to_string(),
+                entity,
+            }));
+        }
+    });
+}
+
+fn capture_dropped_entities(
+    action: impl FnOnce() -> Result<StackOperation, Error>,
+) -> RestackResult {
+    DROPPED_CAPTURE.with_borrow_mut(|capture| *capture = Some(Vec::new()));
+    let result = action();
+    let dropped_entities = DROPPED_CAPTURE.with_borrow_mut(|capture| capture.take());
+    match dropped_entities {
+        Some(dropped_entities) => RestackResult { operation: result, dropped_entities },
+        None => RestackResult {
+            operation: Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }),
+            dropped_entities: Vec::new(),
+        },
+    }
+}
+
+fn captured_dropped_entities() -> Vec<RestackDroppedEntity> {
+    DROPPED_CAPTURE.with_borrow_mut(|capture| match capture {
+        Some(entities) => entities.clone(),
+        None => Vec::new(),
+    })
+}
+
+pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    operation_id: &StackOperationId,
+    validated: &ValidatedStack,
+    preview: &StackPreview,
+    cancellation: &dyn StackRestackCancellation,
+    journal: &mut J,
+) -> RestackResult {
+    capture_dropped_entities(|| {
+        apply_restack(context, operation_id, validated, preview, cancellation, journal)
+    })
+}
+
+pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> RestackResult {
+    capture_dropped_entities(|| {
+        continue_restack(context, validated, operation, branch_name, journal)
+    })
+}
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -75,6 +160,13 @@ impl StackRestackCancellation for () {
 }
 
 pub trait StackOperationJournal {
+    fn record_dropped_entities(
+        &mut self,
+        stack_id: &StackId,
+        recorded_at_unix_ms: i64,
+        entities: &[RestackDroppedEntity],
+    ) -> Result<(), Error>;
+
     fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error>;
 
     fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<(), Error>;
@@ -273,6 +365,13 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
             Ok(pause) => pauses.push(pause),
             Err(error) => return session.discard_and_fail(error, &pauses),
         }
+    }
+    if let Err(error) = session.journal.record_dropped_entities(
+        &validated.stack().id,
+        context.now_unix_ms,
+        &captured_dropped_entities(),
+    ) {
+        return session.discard_and_fail(error, &pauses);
     }
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
@@ -922,6 +1021,11 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let is_repaused = matches!(target, Target::Repaused { .. });
         let (pauses, settled_site) =
             self.rebuilt_pauses(previous_pauses, target_line, target, &stops, skip_restore)?;
+        self.journal.record_dropped_entities(
+            &self.validated.stack().id,
+            self.context.now_unix_ms,
+            &captured_dropped_entities(),
+        )?;
         self.commit_moves(
             CommitMoves { moves, checkouts, halts, tiers, pauses, settled_site },
             &stops,

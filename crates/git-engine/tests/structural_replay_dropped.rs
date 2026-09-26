@@ -1,0 +1,42 @@
+use git_engine::structural_replay::inspect_dropped_entities;
+use sha2::{Digest, Sha256};
+
+const PATH: &str = "src/lib.rs";
+const BASE: &str = "fn value() { old(); }\n";
+const UPSTREAM: &str = "fn value() { upstream(); }\n";
+const BRANCH: &str = "fn value() { branch(); }\n";
+
+#[test]
+fn winner_selection_reports_the_upstream_entity_text_and_hash() {
+    let dropped = inspect_dropped_entities(
+        PATH,
+        BASE.as_bytes(),
+        UPSTREAM.as_bytes(),
+        BRANCH.as_bytes(),
+        BRANCH.as_bytes(),
+    )
+    .expect("inspect winner");
+    assert_eq!(dropped.len(), 1);
+    let entity = &dropped[0];
+    assert_eq!(entity.entity_kind, "function_item");
+    assert_eq!(entity.qualified_name, "value");
+    assert_eq!(entity.file_path, PATH);
+    assert_eq!(entity.dropped_text, UPSTREAM.trim_end());
+    assert_eq!(
+        entity.content_sha256,
+        format!("{:x}", Sha256::digest(UPSTREAM.trim_end().as_bytes()))
+    );
+}
+
+#[test]
+fn preserving_the_upstream_entity_reports_no_drop() {
+    let dropped = inspect_dropped_entities(
+        PATH,
+        BASE.as_bytes(),
+        UPSTREAM.as_bytes(),
+        BRANCH.as_bytes(),
+        UPSTREAM.as_bytes(),
+    )
+    .expect("inspect retained entity");
+    assert!(dropped.is_empty());
+}

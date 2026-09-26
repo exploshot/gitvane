@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    StackOperation, StackOperationId, StackOperationState, StackOperationStep, StackStepState,
+    NewDroppedEntityChange, StackId, StackOperation, StackOperationId, StackOperationState,
+    StackOperationStep, StackStepState,
 };
 
 use crate::stack_convert::{
@@ -39,6 +40,34 @@ where
 }
 
 impl git_engine::StackOperationJournal for SqlStackOperationJournal {
+    fn record_dropped_entities(
+        &mut self,
+        stack_id: &StackId,
+        recorded_at_unix_ms: i64,
+        entities: &[git_engine::RestackDroppedEntity],
+    ) -> Result<()> {
+        if entities.is_empty() {
+            return Ok(());
+        }
+        let records = entities
+            .iter()
+            .map(|entry| NewDroppedEntityChange {
+                repository_identity: self.repository_identity.clone(),
+                stack_id: stack_id.as_str().to_string(),
+                branch_name: entry.branch_name.clone(),
+                entity_kind: entry.entity.entity_kind.clone(),
+                qualified_name: entry.entity.qualified_name.clone(),
+                file_path: entry.entity.file_path.clone(),
+                trunk_commit_oid: entry.trunk_commit_oid.clone(),
+                resolved_commit_oid: entry.resolved_commit_oid.clone(),
+                content_sha256: entry.entity.content_sha256.clone(),
+                dropped_text: entry.entity.dropped_text.clone(),
+                recorded_at_unix_ms,
+            })
+            .collect();
+        block_on(self.store.insert_dropped_entity_changes(records))
+    }
+
     fn load_resolution(&self, key: &git_engine::StackResolutionKey) -> Result<Option<String>> {
         block_on(self.store.load_stack_resolution(
             self.repository_identity.clone(),

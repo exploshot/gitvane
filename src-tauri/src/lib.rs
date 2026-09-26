@@ -242,6 +242,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
             stack_commands::list_stacks_for_repository,
+            stack_commands::list_dropped_entity_changes,
+            stack_commands::mark_dropped_entity_change_reviewed,
             stack_commands::get_stack,
             stack_commands::preview_stack_restack,
             stack_commands::apply_stack_restack,

@@ -12,6 +12,8 @@ pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
 pub mod daemon_probe;
+mod dropped_entity_change;
+pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};

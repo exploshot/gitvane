@@ -107,6 +107,7 @@ const GET_STACK_OPERATION_COMMAND: &str = "get_stack_operation";
 const CONTINUE_STACK_RESTACK_COMMAND: &str = "continue_stack_restack";
 const SKIP_STACK_RESTACK_COMMAND: &str = "skip_stack_restack_node";
 const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
+
 const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
 const REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND: &str = "refresh_stack_restore_checkouts";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
@@ -395,14 +396,15 @@ pub fn apply_stack_restack_impl(
     let mut journal =
         (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
     let boundary = NodeBoundaryCancellation { job_context, source: cancellation };
-    match git_engine::apply_restack(
+    let result = git_engine::apply_restack_with_drops(
         context,
         &operation_id,
         &validated,
         &preview,
         &boundary,
         journal.as_mut(),
-    ) {
+    );
+    match result.operation {
         Err(error) if restack_cancelled(&error) => {
             job_context.complete_safe_point_cancellation()?;
             Err(error)
@@ -418,7 +420,7 @@ pub fn apply_stack_restack_impl(
             }
             Ok(operation)
         }
-        outcome => outcome,
+        Err(error) => Err(error),
     }
 }
 
@@ -456,13 +458,14 @@ pub fn continue_stack_restack_impl(
     };
     let mut journal =
         (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
-    let outcome = git_engine::continue_restack(
+    let result = git_engine::continue_restack_with_drops(
         context,
         &validated,
         &operation,
         &branch_name,
         journal.as_mut(),
-    )?;
+    );
+    let outcome = result.operation?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {

@@ -237,4 +237,28 @@ describe('history purge wizard state', () => {
       vi.useRealTimers()
     }
   })
+
+  it('suppresses job_not_found when progress polling races purge completion', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: 'job_not_found', message: 'Job completed before progress was read',
+    } })
+    vi.useFakeTimers()
+    try {
+      const running = store.purge()
+      await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
+      expect(commands.getJobProgress).toHaveBeenCalledWith(store.purgeJob)
+      expect(store.error).toBeNull()
+      expect(store.purgeJob).not.toBeNull()
+      finish?.({ status: 'ok', data: PREVIEW })
+      expect(await running).toBe(true)
+      expect(store.step).toBe('result')
+      expect(store.error).toBeNull()
+      expect(store.purgeJob).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

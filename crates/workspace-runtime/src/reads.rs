@@ -57,6 +57,10 @@ pub enum ReadOperation {
     RemoteShow {
         name: String,
     },
+    ConfiguredFetchRefspecs {
+        remote_name: String,
+    },
+    ConfiguredPullPolicy {},
     BuildRebase {
         upstream_oid: String,
         head_oid: String,
@@ -157,6 +161,8 @@ pub enum ReadResult {
     CommitPosition(Option<u64>),
     Remotes(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
+    ConfiguredFetchRefspecs(Vec<String>),
+    ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     BuildRebase(RebasePlan),
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
@@ -209,6 +215,8 @@ impl ReadOperation {
             Self::CommitPosition { .. } => "get_commit_position",
             Self::Remotes { .. } => "list_remotes",
             Self::RemoteShow { .. } => "show_remote",
+            Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
+            Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
@@ -339,6 +347,8 @@ impl ReadResult {
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
+                | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
@@ -563,6 +573,13 @@ fn dispatch_read(
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::RemoteShow { name } => {
             git_engine::show_remote(path, &name).map(ReadResult::RemoteShow)
+        }
+        ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
+            git_engine::configured_fetch_refspecs(path, &remote_name)
+                .map(ReadResult::ConfiguredFetchRefspecs)
+        }
+        ReadOperation::ConfiguredPullPolicy {} => {
+            git_engine::configured_pull_policy(path).map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)

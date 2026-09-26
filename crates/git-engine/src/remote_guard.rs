@@ -14,6 +14,7 @@ pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 const SCHEME_SEPARATOR: &str = "://";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const FORCE_REFSPEC_PREFIX: &str = "+";
+const NEGATIVE_REFSPEC_PREFIX: &str = "^";
 const REFSPEC_SEPARATOR: char = ':';
 const SCP_SEPARATOR: char = ':';
 const USERINFO_SEPARATOR: char = '@';
@@ -323,6 +324,14 @@ pub fn bounded_push_rejections(rejections: Vec<PushRejection>) -> Vec<PushReject
 }
 
 pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {
+    if let Some(source) = refspec.strip_prefix(NEGATIVE_REFSPEC_PREFIX) {
+        refspec_body(refspec)?;
+        if source.contains(REFSPEC_SEPARATOR) || source.starts_with(FORCE_REFSPEC_PREFIX) {
+            return Err(refspec_error(refspec));
+        }
+        validated_refspec_side(source, refspec)?;
+        return Ok(refspec.to_owned());
+    }
     let forced = refspec.starts_with(FORCE_REFSPEC_PREFIX);
     let body = refspec_body(refspec)?;
     let Some((source, destination)) = body.split_once(REFSPEC_SEPARATOR) else {

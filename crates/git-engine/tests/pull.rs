@@ -44,6 +44,21 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
 }
 
 #[test]
+fn branch_rebase_setting_overrides_pull_rebase_setting() {
+    let fixture = BareRemoteFixture::new("pull-branch-policy");
+    let mut config = fixture.local.config().unwrap();
+    config.set_bool("pull.rebase", true).unwrap();
+    config.set_bool("branch.main.rebase", false).unwrap();
+    assert_eq!(git_engine::configured_pull_policy(path(&fixture)).unwrap(), None);
+    config.set_bool("pull.rebase", false).unwrap();
+    config.set_bool("branch.main.rebase", true).unwrap();
+    assert_eq!(
+        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        Some(PullPolicy::Rebase)
+    );
+}
+
+#[test]
 fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
     let fixture = BareRemoteFixture::new("pull-fast-forward");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();

@@ -149,6 +149,22 @@ fn environment_identity_works_without_configured_user_identity() {
         let staged = git(&fixture.path, &["add", SECOND_FILE]);
         assert!(staged.status.success(), "{staged:?}");
     }
+    let isolated_home = stock.temp.path().join("isolated-home");
+    std::fs::create_dir(&isolated_home).unwrap();
+    let isolated_config = stock.temp.path().join("isolated.gitconfig");
+    std::fs::write(&isolated_config, "").unwrap();
+    for fixture in [&stock, &gv] {
+        let identity = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["config", "--get", "user.name"])
+            .env("GIT_CONFIG_GLOBAL", &isolated_config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &isolated_home)
+            .output()
+            .unwrap();
+        assert!(!identity.status.success(), "{identity:?}");
+    }
     let overrides = [
         (AUTHOR_NAME_ENV, AUTHOR_OVERRIDE),
         (AUTHOR_EMAIL_ENV, AUTHOR_OVERRIDE_EMAIL),
@@ -160,6 +176,9 @@ fn environment_identity_works_without_configured_user_identity() {
         .arg(&stock.path)
         .args(["commit", "-m", ENV_MESSAGE])
         .envs(overrides)
+        .env("GIT_CONFIG_GLOBAL", &isolated_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", &isolated_home)
         .output()
         .unwrap();
     let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -167,6 +186,9 @@ fn environment_identity_works_without_configured_user_identity() {
         .arg(&gv.path)
         .args(["commit", "-m", ENV_MESSAGE])
         .envs(overrides)
+        .env("GIT_CONFIG_GLOBAL", &isolated_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", &isolated_home)
         .output()
         .unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");

@@ -116,6 +116,7 @@ const STAGING_TAG_PREFIX: &str = "/tags/";
 const GLOB: char = '*';
 const REFSPEC_SEPARATOR: char = ':';
 const FORCE_PREFIX: char = '+';
+const NEGATIVE_PREFIX: char = '^';
 const STAGING_FAILED: &str = "SSH fetch staging failed";
 const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
@@ -277,6 +278,7 @@ pub(super) fn fetch(
         .arg(EMPTY_REFMAP_FLAG);
     command.arg(ARGUMENT_END).arg(remote_name);
     command.args(mappings.iter().map(|mapping| &mapping.fetch_refspec));
+    command.args(refspecs.iter().filter(|refspec| refspec.starts_with(NEGATIVE_PREFIX)));
     if tag_policy != AutotagOption::None {
         command.arg(format!(
             "{FORCE_PREFIX}{TAG_GLOB}{REFSPEC_SEPARATOR}{stage}{STAGING_TAG_PREFIX}{GLOB}"
@@ -346,6 +348,7 @@ struct StagedMapping {
 fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping>, Error> {
     refspecs
         .iter()
+        .filter(|refspec| !refspec.starts_with(NEGATIVE_PREFIX))
         .enumerate()
         .map(|(index, refspec)| {
             let (forced, body) = match refspec.strip_prefix(FORCE_PREFIX) {

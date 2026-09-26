@@ -406,12 +406,15 @@ fn a_fetch_refspec_may_only_write_tracking_refs_or_unforced_tags() {
         "+refs/heads/*:refs/remotes/origin/*",
         "refs/heads/main:refs/remotes/origin/main",
         "refs/tags/*:refs/tags/*",
+        "^refs/heads/private/*",
     ];
     let refused_destination = vec![
         "+refs/heads/*:refs/heads/*",
         "refs/heads/main:refs/heads/main",
         "refs/heads/main",
         "+refs/heads/*:refs/notes/commits",
+        "^refs/heads/private/*:refs/remotes/origin/private/*",
+        "^+refs/heads/private/*",
     ];
     let refused_tag_write = vec![
         "+refs/tags/*:refs/tags/*",

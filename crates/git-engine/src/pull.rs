@@ -19,6 +19,7 @@ const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete bran
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
 const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
 const PULL_REBASE_CONFIG: &str = "pull.rebase";
+const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
 const PULL_FF_CONFIG: &str = "pull.ff";
 const FF_ONLY: &str = "only";
 
@@ -30,6 +31,17 @@ pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Err
         Ok(_) => {}
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(git_err(PULL, error)),
+    }
+    let head = repo.head().map_err(|error| git_err(PULL, error))?;
+    if head.is_branch() {
+        let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
+        let key = format!("branch.{branch}{BRANCH_REBASE_CONFIG_SUFFIX}");
+        match config.get_bool(&key) {
+            Ok(true) => return Ok(Some(PullPolicy::Rebase)),
+            Ok(false) => return Ok(None),
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(PULL, error)),
+        }
     }
     match config.get_bool(PULL_REBASE_CONFIG) {
         Ok(true) => Ok(Some(PullPolicy::Rebase)),

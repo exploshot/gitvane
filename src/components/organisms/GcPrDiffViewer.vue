@@ -638,6 +638,7 @@ function downloadPatch(): void {
                             <GcPrCommentComposer
                               v-if="editingCommentId === comment.id"
                               :initial-body="comment.body"
+                              :saved-body="comment.body"
                               :saving="draftsSaving"
                               :save-label="draftCopy.saveDraft"
                               :disabled="commentActionsDisabled"
@@ -665,7 +666,7 @@ function downloadPatch(): void {
                                 :disabled="commentActionsDisabled"
                                 @click="void removeLineComment(comment.id)"
                               >
-                                {{ draftCopy.cancel }}
+                                {{ draftCopy.removeDraftComment }}
                               </button>
                             </template>
                           </li>

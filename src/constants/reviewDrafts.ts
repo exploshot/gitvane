@@ -58,6 +58,7 @@ export const REVIEW_DRAFT_COPY = {
   resolveUnsupported: 'Resolving threads from GitVane is not supported yet.',
   replyRequiresDiff: 'Open this comment from the Files tab to reply with location context.',
   editComment: 'Edit',
+  removeDraftComment: 'Remove draft comment',
   discardReview: 'Discard draft review',
   discardReviewTitle: 'Discard this draft review?',
   discardReviewBody: 'This removes the verdict, summary and all pending comments on this review.',

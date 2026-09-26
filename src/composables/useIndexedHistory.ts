@@ -27,13 +27,9 @@ export function physicalScroll(logical: number, count: number, viewport: number)
   const track = Math.max(0, Math.min(count * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT) - viewport)
   return extent === 0 ? 0 : Math.min(track, Math.max(0, logical) / extent * track)
 }
-export function useIndexedScrollAnchor(count: Ref<number>, viewport: Ref<number>, scroll: Ref<number>, container: Ref<HTMLElement | null>): void {
-  watch([count, viewport], ([next, height], [previous, previousHeight]) => {
-    if (previous === 0 || (next <= previous && height === previousHeight)) return
-    const anchor = logicalScroll(scroll.value, previous, previousHeight)
-    scroll.value = physicalScroll(anchor, next, height)
-    if (container.value !== null) container.value.scrollTop = scroll.value
-  }, { flush: 'sync' })
+export function anchoredPhysicalScroll(physical: number, previousCount: number, previousViewport: number, count: number, viewport: number): number {
+  const anchor = logicalScroll(physical, previousCount, previousViewport)
+  return physicalScroll(anchor, count, viewport)
 }
 export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, visibleCount = 60): void {
   for (const key of cache.keys()) {

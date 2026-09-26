@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
-import { splitDiffLines } from '@/composables/useSplitDiff'
+import { splitDiffRow } from '@/composables/useSplitDiff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import type { DiffLine } from '@/types/generated/bindings'
 
@@ -12,6 +12,14 @@ function index(mode: 'unified' | 'split', lines = mixedHunk.lines): DiffSpan[] {
 }
 
 describe('diff viewport indexing', () => {
+  it('pairs an unequal replacement without shifting the next split row', () => {
+    const deletion = mixedHunk.lines.find(line => line.origin === 'deletion')!
+    const addition = mixedHunk.lines.find(line => line.origin === 'addition')!
+    const lines = [deletion, deletion, addition]
+    expect(splitDiffRow(lines, 0, 2, 2, 1, 0)).toEqual({ old: deletion, next: addition })
+    expect(splitDiffRow(lines, 0, 2, 2, 1, 1)).toEqual({ old: deletion, next: null })
+  })
+
   it.each(['unified', 'split'] as const)('indexes added context without replacing original hunk selection in %s', mode => {
     const line = { ...mixedHunk.lines[0]!, oldLineno: 7, newLineno: 7, content: 'preceding\n' }
     const gaps = [{ id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [line], loading: false, error: null, allowUp: true, allowDown: false }]
@@ -44,7 +52,15 @@ describe('diff viewport indexing', () => {
     const spans = index('split', lines)
     const actual = visibleDiffRows(spans, 0, lines.length + DIFF_VIEWPORT.headerRows).filter(row => row.kind === 'split')
     expect(actual.length).toBeGreaterThan(0)
-    expect(actual.map(row => ({ old: row.old, next: row.next }))).toEqual(splitDiffLines(lines))
+    expect(actual.map(row => [row.old?.origin ?? null, row.next?.origin ?? null])).toEqual([
+      ['context', 'context'],
+      ['deletion', 'addition'],
+      ['context', 'context'],
+      ['deletion', 'addition'],
+      ['deletion', null],
+      ['deletion', 'addition'],
+      [null, 'addition'],
+    ])
   })
 
   it('locates the end of a large hunk by span offsets and returns only requested rows', () => {

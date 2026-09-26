@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
@@ -17,6 +17,8 @@ const MAIN_REF = 'refs/heads/main'
 const TOP_STASH = 'refs/stash'
 const TOPIC_BRANCH = 'e2e-topic'
 const STORY = 'story.txt'
+const WORKTREE_NAME = 'native-e2e-worktree'
+const WORKTREE_BRANCH = 'native-e2e-branch'
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -39,6 +41,25 @@ async function choosePullPolicy(policy) {
   const panel = await command('pull')
   await panel.$('[data-ui="repo.pull.policy"]').selectByAttribute('value', policy)
   await panel.$('[data-ui="repo.pull.submit"]').click()
+}
+async function confirmNativeClone() {
+  if (process.platform === 'linux') {
+    let dialog = ''
+    await browser.waitUntil(async () => {
+      try {
+        const { stdout } = await exec('xdotool', ['search', '--name', 'Confirm local clone'])
+        dialog = stdout.trim().split('\n')[0]
+        return dialog.length > 0
+      } catch { return false }
+    })
+    await exec('xdotool', ['key', '--window', dialog, 'Return'])
+    return
+  }
+  if (process.platform === 'darwin') {
+    await exec('osascript', ['-e', 'tell application "System Events" to keystroke return'])
+    return
+  }
+  throw new Error(`Unsupported native clone dialog platform: ${process.platform}`)
 }
 
 describe('real binary repository workflow', () => {
@@ -155,6 +176,34 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
   })
 
+  it('creates and removes a native worktree through the UI', async () => {
+    const path = join(repo, WORKTREE_NAME)
+    const head = await oid(repo)
+    await browser.$('[data-ui="repo.history"]').click()
+    const worktreesToggle = await browser.$('[data-ui="explorer-worktrees-toggle"]')
+    if (await worktreesToggle.getAttribute('aria-expanded') !== 'true') await worktreesToggle.click()
+    await browser.$('[data-ui="explorer-manage-worktrees"]').click()
+    const manager = await browser.$('section[aria-label="Worktrees"]')
+    await manager.$('input[name="worktreeName"]').setValue(WORKTREE_NAME)
+    await manager.$('input[name="worktreePath"]').setValue(WORKTREE_NAME)
+    await manager.$('input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
+    await manager.$('button[type="submit"]').click()
+    await browser.waitUntil(async () => (await git('worktree', 'list', '--porcelain')).includes(`worktree ${path}`))
+    assert.equal(await oid(path), head)
+    assert.equal((await gitAt(path, 'symbolic-ref', 'HEAD')).trim(), `refs/heads/${WORKTREE_BRANCH}`)
+    assert.equal(await oid(repo, `refs/heads/${WORKTREE_BRANCH}`), head)
+
+    const row = await manager.$(`[data-worktree-path="${path}"]`)
+    await row.$('[data-worktree-remove]').click()
+    const confirmation = await browser.$('[role="alertdialog"]')
+    await confirmation.waitForDisplayed()
+    assert.ok((await confirmation.getText()).includes(path))
+    await confirmation.$('button:last-child').click()
+    await browser.waitUntil(async () => !(await git('worktree', 'list', '--porcelain')).includes(`worktree ${path}`))
+    assert.equal((await git('branch', '--list', WORKTREE_BRANCH)).trim(), WORKTREE_BRANCH)
+    assert.equal(await oid(repo), head)
+  })
+
   it('pushes and pulls against a bare remote, refusing non-fast-forward and divergent updates', async () => {
     const localBeforePush = await oid(repo)
     const remoteBeforePush = await oid(remote, MAIN_REF)
@@ -204,5 +253,23 @@ describe('real binary repository workflow', () => {
     assert.equal(await oid(repo, MAIN_REF), remotePull)
     assert.equal(await git('status', '--porcelain'), '')
     assert.ok((await readFile(join(repo, 'peer.txt'), 'utf8')).includes('remote pull'))
+  })
+
+  it('clones a local bare remote through the native clone flow', async () => {
+    const destination = join(dirname(repo), 'native-e2e-clone')
+    const expected = await oid(remote, MAIN_REF)
+    await browser.$('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]').click()
+    await browser.$('[data-ui="repo-source.clone"]').click()
+    const modal = await browser.$('[data-ui="clone-modal.body"]')
+    await modal.$('[data-ui="clone-modal.local-url"]').setValue(remote)
+    await modal.$('[data-ui="clone-modal.local-destination"]').setValue(destination)
+    await modal.$('[data-ui="clone-modal.local-start"]').click()
+    await confirmNativeClone()
+    await modal.$('[data-ui="clone-modal.local-open"]').waitForDisplayed()
+    assert.equal(await oid(destination), expected)
+    assert.equal((await gitAt(destination, 'symbolic-ref', 'HEAD')).trim(), MAIN_REF)
+    assert.equal((await gitAt(destination, 'remote', 'get-url', 'origin')).trim(), remote)
+    await modal.$('[data-ui="clone-modal.local-open"]').click()
+    await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
   })
 })

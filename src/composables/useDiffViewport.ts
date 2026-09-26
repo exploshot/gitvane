@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
+import { splitDiffRow } from '@/composables/useSplitDiff'
 import type { DiffContextGap } from '@/constants/diffContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
@@ -147,8 +148,8 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
     }
     const end = Math.min(span.count, last - span.start)
     for (let offset = Math.max(0, first - span.start); offset < end; offset += 1) {
-      const old = span.oldStart !== null && offset < span.oldCount ? (span.sourceLines ?? span.hunk.lines)[span.oldStart + offset]! : null
-      const next = span.nextStart !== null && offset < span.nextCount ? (span.sourceLines ?? span.hunk.lines)[span.nextStart + offset]! : null
+      const { old, next } = splitDiffRow(span.sourceLines ?? span.hunk.lines,
+        span.oldStart, span.oldCount, span.nextStart, span.nextCount, offset)
       const oldIndex = old !== null && span.sourceLines === undefined && span.oldStart !== null ? span.oldStart + offset : null
       const nextIndex = next !== null && span.sourceLines === undefined && span.nextStart !== null ? span.nextStart + offset : null
       result.push({ index: span.start + offset, hunk: span.hunk, kind: span.kind, line: span.kind === 'unified' ? old : null, old, next, oldIndex, nextIndex })
@@ -178,8 +179,8 @@ export function findDiffAnchorIndex(spans: readonly DiffSpan[], anchor: Pick<Rev
     if (range[0] > anchor.lineEnd) break
     const lines = span.sourceLines ?? span.hunk.lines
     for (let offset = 0; offset < span.count; offset += 1) {
-      const old = span.oldStart !== null && offset < span.oldCount ? lines[span.oldStart + offset]! : null
-      const next = span.nextStart !== null && offset < span.nextCount ? lines[span.nextStart + offset]! : null
+      const { old, next } = splitDiffRow(lines,
+        span.oldStart, span.oldCount, span.nextStart, span.nextCount, offset)
       if (matches(old) || matches(next)) return span.start + offset
     }
   }

@@ -27,8 +27,8 @@ pub mod remote_consent;
 pub mod remote_events;
 pub mod remote_host_specs;
 pub mod remote_leases;
-pub mod remote_protocol;
 pub mod remote_path;
+pub mod remote_protocol;
 pub mod remote_workers;
 mod validated_string;
 #[cfg(test)]
@@ -45,7 +45,7 @@ pub mod review_marks;
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
 pub use local_checks::*;
 pub use local_merge::{
-    LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest,
 };
 pub use local_review::{

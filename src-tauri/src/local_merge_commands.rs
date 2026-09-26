@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use shared_errors::Error;
 use shared_types::{
-    LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalPullRequestId,
+    LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalPullRequestId,
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestState,
     LocalRepositoryIdentity, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
@@ -104,6 +104,22 @@ fn publish_merged_projection(
     }))
 }
 
+pub fn completed_merge(
+    outcome: MergeLocalPullRequestOutcome,
+    projection_result: Result<(), IpcError>,
+) -> MergeLocalPullRequestOutcome {
+    match outcome {
+        MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, .. } => {
+            let projection = match projection_result {
+                Ok(()) => LocalMergeProjection::Current,
+                Err(_) => LocalMergeProjection::RebuildPending,
+            };
+            MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, projection }
+        }
+        refused => refused,
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn merge_local_pull_request(
@@ -135,10 +151,12 @@ pub async fn merge_local_pull_request(
         .into_merge_local_pull_request()
         .map_err(IpcError::from)?;
     if matches!(outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
-        run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
-            publish_merged_projection(projection_store.as_ref(), &path, &projection_id)
-        })
-        .await?;
+        let projection_result =
+            run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
+                publish_merged_projection(projection_store.as_ref(), &path, &projection_id)
+            })
+            .await;
+        return Ok(completed_merge(outcome, projection_result));
     }
     Ok(outcome)
 }

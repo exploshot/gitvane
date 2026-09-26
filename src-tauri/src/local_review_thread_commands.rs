@@ -124,34 +124,40 @@ fn publish(
     projection_store: &store::SqlStore,
     identity: LocalRepositoryIdentity,
     value: &git_engine::LocalPullRequest,
-) -> Result<LocalPullRequestProjection, Error> {
+) -> Result<(), Error> {
     let record = projection_record(identity, value);
     let projection = store::LocalPullRequestProjectionRecord {
         record,
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
     };
     block_on(projection_store.upsert_local_pull_request_projection(projection))?;
-    Ok(LocalPullRequestProjection::Current)
+    Ok(())
 }
 
-fn mutation_outcome(
-    projection_store: &store::SqlStore,
-    identity: LocalRepositoryIdentity,
+pub fn mutation_outcome(
     value: git_engine::LocalReviewThreadMutationOutcome,
-) -> Result<LocalReviewThreadMutationOutcome, Error> {
+    publish: impl FnOnce(&git_engine::LocalPullRequest) -> Result<(), Error>,
+) -> LocalReviewThreadMutationOutcome {
     match value {
         git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread } => {
-            let projection = publish(projection_store, identity, &pull_request)?;
-            Ok(LocalReviewThreadMutationOutcome::Updated {
+            let projection = match publish(&pull_request) {
+                Ok(()) => LocalPullRequestProjection::Current,
+                Err(_) => LocalPullRequestProjection::RebuildPending {
+                    authoritative_revision_oid: LocalPullRequestRevisionOid::new(
+                        pull_request.revision_oid.clone(),
+                    ),
+                },
+            };
+            LocalReviewThreadMutationOutcome::Updated {
                 result: Box::new(LocalReviewThreadMutation {
                     revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
                     thread: dto_thread(*thread),
                     projection,
                 }),
-            })
+            }
         }
         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-            Ok(LocalReviewThreadMutationOutcome::Refused { reason: review_thread_refusal(reason) })
+            LocalReviewThreadMutationOutcome::Refused { reason: review_thread_refusal(reason) }
         }
     }
 }
@@ -175,7 +181,7 @@ fn create_local_review_thread_impl(
         line: request.line,
     };
     let outcome = git_engine::create_local_review_thread(repo_path, &engine)?;
-    mutation_outcome(projection_store, identity, outcome)
+    Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
 }
 
 fn reply_local_review_thread_impl(
@@ -194,7 +200,7 @@ fn reply_local_review_thread_impl(
         created_at: request.created_at,
     };
     let outcome = git_engine::reply_local_review_thread(repo_path, &engine)?;
-    mutation_outcome(projection_store, identity, outcome)
+    Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
 }
 
 fn resolve_local_review_thread_impl(
@@ -210,7 +216,7 @@ fn resolve_local_review_thread_impl(
         resolved: request.resolved,
     };
     let outcome = git_engine::set_local_review_thread_resolution(repo_path, &engine)?;
-    mutation_outcome(projection_store, identity, outcome)
+    Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
 }
 
 fn list_local_review_threads_impl(

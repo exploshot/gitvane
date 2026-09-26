@@ -112,6 +112,7 @@
               nodeRuntime
               pnpmCli
               daggerCli
+              pkgs.git
               pkgs.watchexec
               pkgs.pkg-config
               pkgs.openssl
@@ -121,7 +122,10 @@
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$PWD/tools/shims:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$PWD/tools/shims:${pkgs.git}/bin:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
+              export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
+              NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
+              export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
             '';

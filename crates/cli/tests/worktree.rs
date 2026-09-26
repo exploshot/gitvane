@@ -565,7 +565,7 @@ fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
     let bogus = fixture.path.join("never-added");
     std::fs::create_dir(&bogus).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", bogus.to_str().unwrap()]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
     assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
 }
@@ -578,7 +578,7 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, 4, "{reply}");
     assert_failure(&reply, "worktree_remove_dirty", "refused");
     let expected_message =
         format!("'{path}' contains modified or untracked files, use --force to delete it");
@@ -611,7 +611,7 @@ fn worktree_remove_force_still_refuses_a_locked_worktree_matching_git() {
     assert_eq!(exit, 0, "{locked}");
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, 4, "{reply}");
     assert_failure(&reply, "worktree_remove_locked", "refused");
     assert!(Path::new(&path).exists());
 
@@ -715,7 +715,7 @@ fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_th
 fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_directory() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", "../does-not-exist"]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
     assert_eq!(reply["message"], "'../does-not-exist' is not a working tree");
 

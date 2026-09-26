@@ -28,7 +28,7 @@ type RepositoryStore = ReturnType<typeof useRepositoryStore>
 type RemoteConnectionsStore = ReturnType<typeof useRemoteConnectionsStore>
 
 function refreshError(reason: unknown): IpcError {
-  if (typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string') {
+  if (typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string' && reason.message.length > 0) {
     if ('code' in reason && typeof reason.code === 'string' && isIpcErrorCode(reason.code)) {
       return { code: reason.code, message: reason.message }
     }

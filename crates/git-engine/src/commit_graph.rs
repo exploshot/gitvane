@@ -16,6 +16,7 @@ const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
 const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
 const CHECK_WORKTREE_PRUNABLE_OPERATION: &str = "check_worktree_prunable";
+const CHECK_WORKTREE_PATH_OPERATION: &str = "check_worktree_path";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
@@ -552,6 +553,11 @@ fn collect_seed_tips(
         if worktree
             .is_prunable(None)
             .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
+            || !worktree.path().try_exists().map_err(|error| Error::Repo {
+                operation: CHECK_WORKTREE_PATH_OPERATION,
+                path: Some(worktree.path().to_path_buf()),
+                detail: error.to_string(),
+            })?
         {
             continue;
         }

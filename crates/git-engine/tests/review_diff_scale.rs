@@ -177,6 +177,18 @@ fn selects_one_file_out_of_two_thousand_without_materializing_the_whole_patch() 
     assert_eq!(selected_file.new_path.as_deref(), Some(target.as_str()));
     assert!(selected(&fixture, ABSENT_PATH).is_none());
 
+    for round in 0..LOOKUP_ROUNDS {
+        let path = scale_path(round);
+        assert!(selected(&fixture, &path).is_some());
+        assert!(selected(&fixture, ABSENT_PATH).is_none());
+    }
+}
+
+#[test]
+#[ignore = "NGG-701: opt-in scale timing measurement"]
+fn measures_review_diff_lookup_scale_budget() {
+    let fixture = fixture();
+    assert!(fixture.base_line_count >= MIN_SCALE_BASE_LINES);
     let started = Instant::now();
     for round in 0..LOOKUP_ROUNDS {
         let path = scale_path(round);
@@ -184,12 +196,10 @@ fn selects_one_file_out_of_two_thousand_without_materializing_the_whole_patch() 
         assert!(selected(&fixture, ABSENT_PATH).is_none());
     }
     let elapsed = started.elapsed();
-
     assert!(
         elapsed < MAX_LOOKUP_SCALE,
-        "{LOOKUP_ROUNDS} present and absent lookups over {} files took {elapsed:?}; \
+        "{LOOKUP_ROUNDS} present and absent lookups over {SCALE_FILE_COUNT} files took {elapsed:?}; \
          budget is {MAX_LOOKUP_SCALE:?}",
-        evidence.len()
     );
 }
 

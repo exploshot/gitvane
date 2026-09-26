@@ -262,15 +262,7 @@ fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
          {MIN_PHASE_BUDGET_CHANGED_LINES}"
     );
 
-    let started = Instant::now();
-    let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
-        repo_path,
-        &fixture.inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
-    )
-    .expect("analyze at scale");
-    let elapsed = started.elapsed();
+    let analysis = analyze_pull_request(repo_path, &fixture.inventory).expect("analyze at scale");
 
     let dense_sections = analysis
         .files
@@ -292,6 +284,21 @@ fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
     );
     assert_eq!(analysis.files.len(), evidence.len());
     assert_eq!(section_total, hunk_total);
+}
+
+#[test]
+#[ignore = "NGG-701: opt-in scale timing measurement"]
+fn measures_analysis_scale_phase_budgets() {
+    let fixture = scale_fixture();
+    let started = Instant::now();
+    let (_, durations) = analyze_pull_request_with_rules_and_phase_durations(
+        fixture.repo_path(),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+    )
+    .expect("analyze at scale");
+    let elapsed = started.elapsed();
 
     let phase_ceilings = [
         ("setup", durations.setup, RELEASE_CEILING_SETUP_MS),

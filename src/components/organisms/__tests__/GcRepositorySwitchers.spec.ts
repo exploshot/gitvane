@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -142,20 +143,26 @@ describe('GcRepositorySwitchers', () => {
     document.body.removeChild(dialog)
   })
 
-  it('leaves the panel open and focused when a dialog on top already handled Escape', async () => {
+  it('returns focus to the switcher after the shortcuts dialog handles Escape', async () => {
     const { wrapper } = mountSwitchers()
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
     const input = popup().querySelector('input')!
     expect(document.activeElement).toBe(input)
-    const dialog = document.createElement('div')
-    dialog.setAttribute('role', 'dialog')
-    dialog.addEventListener('keydown', event => event.preventDefault())
-    document.body.appendChild(dialog)
-    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    const modal = mount(GcKeyboardShortcutsModal, { props: { open: false }, attachTo: document.body })
+    await modal.setProps({ open: true })
     await flushPromises()
+    const dialog = document.querySelector<HTMLElement>('.gc-modal[role="dialog"]')
+    if (dialog === null) throw new Error('Expected shortcuts dialog')
+    const focused = document.activeElement
+    if (!(focused instanceof HTMLElement) || !dialog.contains(focused)) throw new Error('Expected focus in shortcuts dialog')
+    expect(document.querySelector('.repository-switch-menu')).not.toBeNull()
+    focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(modal.emitted('close')).toHaveLength(1)
+    await modal.setProps({ open: false })
+    await flushPromises()
+    expect(document.querySelector('.gc-modal')).toBeNull()
     expect(document.querySelector('.repository-switch-menu')).not.toBeNull()
     expect(document.activeElement).toBe(input)
-    document.body.removeChild(dialog)
   })
 
   it('offers the folder picker and preserves state on cancellation', async () => {

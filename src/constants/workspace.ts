@@ -53,6 +53,7 @@ export const WORKSPACE_TAB_SURFACE_CLASSES = {
 export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'
 
 export const WORKSPACE_TAB_MIN_WIDTH_CLASS = 'min-w-gc-150'
+export const WORKSPACE_TAB_REMOTE_WIDTH_CLASS = 'min-w-gc-280 max-w-gc-280'
 export const WORKSPACE_TAB_MAX_WIDTH_CLASS = 'max-w-gc-238'
 export const WORKSPACE_TAB_DRAG_TRANSITION_CLASS = 'transition-transform duration-150'
 export const WORKSPACE_TAB_DRAGGING_CLASSES = 'z-10 cursor-grabbing shadow-lg'
@@ -74,3 +75,4 @@ export const WORKSPACE_TAB_AGENT_BADGE_COPY = {
 } as const
 
 export const WORKSPACE_TAB_STATUS_LAYOUT_CLASSES = 'flex shrink-0 items-center gap-gc-6 pl-gc-6'
+export const WORKSPACE_TAB_REMOTE_STATUS_LAYOUT_CLASSES = 'min-w-0 max-w-gc-96'

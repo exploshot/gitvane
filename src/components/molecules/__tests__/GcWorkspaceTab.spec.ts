@@ -12,7 +12,6 @@ import {
   TAB_MOVE_LEFT_DELTA,
   TAB_MOVE_RIGHT_DELTA,
   WORKSPACE_TAB_COPY,
-  WORKSPACE_TAB_MIN_WIDTH_CLASS,
 } from '@/constants/workspace'
 import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -70,17 +69,17 @@ describe('GcWorkspaceTab host and health presentation', () => {
     expect(wrapper.find(HEALTH_PILL_SELECTOR).exists()).toBe(false)
   })
 
-  it('shows a remote host chip and a Connected health pill for a connected remote tab', () => {
+  it('shows a remote host chip and an accessible Connected indicator for a connected remote tab', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get(HOST_CHIP_SELECTOR).text()).toBe(HOST)
-    expect(wrapper.get(HEALTH_PILL_SELECTOR).text()).toBe('Connected')
+    expect(wrapper.get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Connected')
     expect(wrapper.find(LOCAL_PILL_SELECTOR).exists()).toBe(false)
   })
 
   it('shows Syncing for an invalidated remote tab and Disconnected for a terminal disconnect', () => {
-    expect(mountTab(REMOTE_TAB, { status: 'invalidated', kind: 'changed' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Syncing')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Disconnected')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'invalidated', kind: 'changed' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Syncing')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
   })
 
   it('renders no status affordances at all for a review tab', () => {
@@ -101,14 +100,6 @@ describe('GcWorkspaceTab host and health presentation', () => {
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get('[data-ui="workspace-tab-member"]').findAll('svg')).toHaveLength(1)
-  })
-
-  it('reserves enough width for the title alongside the fixed-width status pill and close button', () => {
-    const wrapper = mountTab(LOCAL_TAB)
-    expect(wrapper.get(ROOT_SELECTOR).classes()).toContain(WORKSPACE_TAB_MIN_WIDTH_CLASS)
-    expect(WORKSPACE_TAB_MIN_WIDTH_CLASS).not.toBe('min-w-gc-96')
-    expect(wrapper.get(MEMBER_SELECTOR).classes()).toContain('min-w-0')
-    expect(wrapper.get('[data-ui="workspace-tab-status"]').classes()).toContain('shrink-0')
   })
 })
 

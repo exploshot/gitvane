@@ -67,7 +67,6 @@ struct State {
     anonymous_sequence: u32,
     latest_sequences: HashMap<String, SequenceMark>,
     single_sequence_order: VecDeque<String>,
-    replay_sequence_order: VecDeque<String>,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
@@ -244,7 +243,6 @@ impl GitScheduler {
                     anonymous_sequence: 0,
                     latest_sequences: HashMap::new(),
                     single_sequence_order: VecDeque::new(),
-                    replay_sequence_order: VecDeque::new(),
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
@@ -511,11 +509,15 @@ impl GitScheduler {
                 .ok_or_else(|| invalid("job registry order is inconsistent"))?;
             state.records.remove(&id);
         }
+        let replay_sensitive = job.sequence > 1
+            || matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation);
         if explicit
+            && !replay_sensitive
             && !state.latest_sequences.contains_key(&job.query_key)
-            && state.latest_sequences.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
+            && state.single_sequence_order.len()
+                >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
         {
-            evict_sequence_mark(&mut state)?;
+            evict_single_sequence_mark(&mut state)?;
         }
         let record = Arc::new(Record {
             kind,
@@ -533,8 +535,6 @@ impl GitScheduler {
         });
         state.order.push_back(job.clone());
         if explicit {
-            let replay_sensitive = job.sequence > 1
-                || matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation);
             match state.latest_sequences.get_mut(&job.query_key) {
                 Some(mark) => {
                     mark.sequence = job.sequence;
@@ -546,7 +546,6 @@ impl GitScheduler {
                             .position(|key| key == &job.query_key)
                             .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
                         state.single_sequence_order.remove(index);
-                        state.replay_sequence_order.push_back(job.query_key.clone());
                     }
                 }
                 None => {
@@ -554,9 +553,7 @@ impl GitScheduler {
                         job.query_key.clone(),
                         SequenceMark { sequence: job.sequence, replay_sensitive },
                     );
-                    if replay_sensitive {
-                        state.replay_sequence_order.push_back(job.query_key.clone());
-                    } else {
+                    if !replay_sensitive {
                         state.single_sequence_order.push_back(job.query_key.clone());
                     }
                 }
@@ -614,41 +611,24 @@ impl GitScheduler {
     }
 }
 
-fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
-    if evict_from_order(state, false)? || evict_from_order(state, true)? {
-        return Ok(());
-    }
-    Err(invalid("job sequence registry has no evictable mark"))
-}
-
-fn evict_from_order(state: &mut State, replay_sensitive: bool) -> Result<bool, Error> {
-    let candidates = if replay_sensitive {
-        state.replay_sequence_order.len()
-    } else {
-        state.single_sequence_order.len()
-    };
+fn evict_single_sequence_mark(state: &mut State) -> Result<(), Error> {
+    let candidates = state.single_sequence_order.len();
     for _ in 0..candidates {
-        let key = if replay_sensitive {
-            state.replay_sequence_order.pop_front()
-        } else {
-            state.single_sequence_order.pop_front()
-        }
-        .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
+        let key = state
+            .single_sequence_order
+            .pop_front()
+            .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
         if state.records.keys().any(|id| id.query_key == key) {
-            if replay_sensitive {
-                state.replay_sequence_order.push_back(key);
-            } else {
-                state.single_sequence_order.push_back(key);
-            }
+            state.single_sequence_order.push_back(key);
             continue;
         }
         state
             .latest_sequences
             .remove(&key)
             .ok_or_else(|| invalid("job sequence mark is missing"))?;
-        return Ok(true);
+        return Ok(());
     }
-    Ok(false)
+    Err(invalid("job sequence registry has no evictable mark"))
 }
 
 struct MutationCompletion {

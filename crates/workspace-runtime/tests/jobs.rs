@@ -58,7 +58,7 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
     let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
     scheduler.run(GitOperationKind::Read, None, Some(next.clone()), |_| Ok(())).await.unwrap();
     assert!(matches!(scheduler.poll(&next), Ok(progress) if progress.phase == JobPhase::Succeeded));
-    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY);
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY + 1);
 
     let called = Arc::clone(&executions);
     let replay = scheduler
@@ -87,18 +87,38 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
 }
 
 #[tokio::test]
-async fn distinct_mutation_keys_reuse_sequence_mark_capacity() {
+async fn oldest_mutation_mark_survives_record_and_mark_pressure() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
         result_bytes: EVICTION_RESULT_BYTES,
     })
     .unwrap();
-    for index in 0..=SEQUENCE_MARK_CAPACITY {
+    let first = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}0"), sequence: 1 };
+    let executions = Arc::new(AtomicUsize::new(0));
+    let called = Arc::clone(&executions);
+    scheduler
+        .run(GitOperationKind::Mutation, None, Some(first.clone()), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for index in 1..=SEQUENCE_MARK_CAPACITY {
         let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
         scheduler.run(GitOperationKind::Mutation, None, Some(id), |_| Ok(())).await.unwrap();
     }
-    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY);
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY + 1);
+
+    let called = Arc::clone(&executions);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first), move |_| {
+            called.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
 
     let latest = JobId {
         query_key: format!("{DISTINCT_QUERY_PREFIX}{SEQUENCE_MARK_CAPACITY}"),
@@ -106,6 +126,37 @@ async fn distinct_mutation_keys_reuse_sequence_mark_capacity() {
     };
     let replay = scheduler.run(GitOperationKind::Mutation, None, Some(latest), |_| Ok(())).await;
     assert!(matches!(replay, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn fresh_query_keys_remain_available_after_mutation_mark_capacity() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let first = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    scheduler.run(GitOperationKind::Mutation, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    for index in 1..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{DISTINCT_QUERY_PREFIX}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Mutation, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    for index in 0..=SEQUENCE_MARK_CAPACITY {
+        let id = JobId { query_key: format!("{EVICTION_QUERY}{index}"), sequence: 1 };
+        scheduler.run(GitOperationKind::Read, None, Some(id), |_| Ok(())).await.unwrap();
+    }
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), SEQUENCE_MARK_CAPACITY * 2 + 1);
+    let called = Arc::new(AtomicBool::new(false));
+    let replay_called = Arc::clone(&called);
+    let replay = scheduler
+        .run(GitOperationKind::Mutation, None, Some(first), move |_| {
+            replay_called.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(!called.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

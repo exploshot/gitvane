@@ -195,3 +195,21 @@ async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
     assert!(!fixture.root.path().join("prepared").exists());
     assert!(!fixture.root.path().join("serving").exists());
 }
+
+#[tokio::test]
+async fn receipt_before_final_frame_token_does_not_launch_until_upload_completes() {
+    let fixture = Fixture::new("early", HELPER);
+    let staged = fixture.staged().await;
+    let intent = fixture.config.intent.clone();
+    let task = tokio::spawn(prepare_and_launch(staged, intent));
+    fixture.marker("receipt-before-token").await;
+    assert!(!task.is_finished());
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(!fixture.root.path().join("prepared").exists());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    let owner = task.await.unwrap().unwrap();
+    fixture.marker("serving").await;
+    assert!(owner.is_running());
+    owner.shutdown().await.unwrap();
+    fixture.no_stage().await;
+}

@@ -446,3 +446,144 @@ async fn actual_binary_probe_output_keeps_recorded_cleanup_authority() {
     ));
     assert!(fixture.stages().is_empty(), "binary tail must not discard valid identity prefix");
 }
+
+#[test]
+fn capabilities_refuse_malformed_schema_fields_paths_uid_and_architecture() {
+    use providers_remote::decode_host_capabilities;
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    let valid = "GITVANE_HOST_V1\nx86_64\n1000\n/home/fixture\n/tmp/gv-1000\n";
+    let parsed = decode_host_capabilities(valid.as_bytes(), &fixture.config).unwrap();
+    assert_eq!(parsed.managed_home(), "/home/fixture");
+    let candidates = [
+        valid.replace("HOST_V1", "HOST_V2"),
+        valid.replace("x86_64", "unknown"),
+        valid.replace("\n1000\n", "\n01000\n"),
+        valid.replace("/home/fixture", "/home/../fixture"),
+        valid.replace("/tmp/gv-1000", "/tmp/other"),
+        format!("banner\n{valid}"),
+        format!("{valid}extra\n"),
+        valid.trim_end().to_owned(),
+    ];
+    assert_eq!(candidates.len(), 8);
+    for candidate in candidates {
+        assert!(decode_host_capabilities(candidate.as_bytes(), &fixture.config).is_err());
+    }
+}
+
+#[test]
+fn complete_inode_records_remain_available_when_probe_output_is_invalid() {
+    use providers_remote::decode_stage;
+    let (directory, file, probe) =
+        decode_stage(b"GITVANE_STAGE_V1\n1:2\n1:3\ninvalid probe").unwrap();
+    assert_eq!([directory, file], ["1:2", "1:3"]);
+    assert!(matches!(
+        probe,
+        Err(shared_errors::RemoteConnectError::Io { operation: "staging_probe", .. })
+    ));
+    let candidates: [&[u8]; 4] = [
+        b"",
+        b"GITVANE_STAGE_V1\n1:2\n",
+        b"GITVANE_STAGE_V1\nwrong\n1:3\n{}",
+        b"GITVANE_STAGE_V1\n1:2\n1:3:4\n{}",
+    ];
+    assert_eq!(candidates.len(), 4);
+    for candidate in candidates {
+        assert!(decode_stage(candidate).is_err());
+    }
+}
+
+#[tokio::test]
+async fn closed_result_receiver_joins_actual_staged_owner_cleanup() {
+    use providers_remote::deliver_staged;
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    let capabilities = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let staged = stage_daemon(
+        fixture.config.clone(),
+        capabilities,
+        Arc::clone(&fixture.artifact),
+        &fixture.token(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.stages().len(), 1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    deliver_staged(sender, Ok(staged)).await.unwrap();
+    fixture.absent().await;
+}
+
+#[test]
+fn secondary_failures_preserve_primary_cancellation_exit_and_both_reader_errors() {
+    use providers_remote::append_error;
+    use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
+    let cases = [
+        Error::Cancelled,
+        Error::Timeout { phase: Phase::Upload },
+        Error::Exited { phase: Phase::Upload, code: Some(42) },
+    ];
+    let outcomes: Vec<_> = cases
+        .into_iter()
+        .map(|primary| {
+            let first = append_error(
+                Err(primary),
+                Error::Io {
+                    phase: Phase::Upload,
+                    operation: "upload_stdin",
+                    source: std::io::Error::other("writer failed"),
+                },
+            );
+            let second = append_error(
+                Err(first),
+                Error::Io {
+                    phase: Phase::Upload,
+                    operation: "read_output",
+                    source: std::io::Error::other("stdout failed"),
+                },
+            );
+            append_error(
+                Err(second),
+                Error::Io {
+                    phase: Phase::Upload,
+                    operation: "read_output",
+                    source: std::io::Error::other("stderr failed"),
+                },
+            )
+        })
+        .collect();
+    assert_eq!(outcomes.len(), 3);
+    for error in outcomes {
+        let Error::CleanupFailed { primary, cleanup } = error else {
+            panic!("stderr failure discarded primary")
+        };
+        assert!(matches!(*cleanup, Error::Io { operation: "read_output", .. }));
+        let Error::CleanupFailed { primary, cleanup } = *primary else {
+            panic!("stdout failure discarded primary")
+        };
+        assert!(matches!(*cleanup, Error::Io { operation: "read_output", .. }));
+        let Error::CleanupFailed { primary, cleanup } = *primary else {
+            panic!("writer failure discarded primary")
+        };
+        assert!(matches!(*cleanup, Error::Io { operation: "upload_stdin", .. }));
+        assert!(matches!(
+            *primary,
+            Error::Cancelled | Error::Timeout { .. } | Error::Exited { code: Some(42), .. }
+        ));
+    }
+}
+
+#[test]
+fn binary_or_truncated_utf8_probe_tail_keeps_complete_ascii_identity_records() {
+    use providers_remote::decode_stage;
+    let tails: [&[u8]; 2] = [b"\xff", b"{\"version\":\"\xe2\x82"];
+    assert_eq!(tails.len(), 2);
+    for tail in tails {
+        let mut bytes = b"GITVANE_STAGE_V1\n1:2\n1:3\n".to_vec();
+        bytes.extend_from_slice(tail);
+        let (directory, file, probe) = decode_stage(&bytes).unwrap();
+        assert_eq!([directory, file], ["1:2", "1:3"]);
+        assert!(matches!(
+            probe,
+            Err(shared_errors::RemoteConnectError::Io { operation: "staging_probe", .. })
+        ));
+    }
+}

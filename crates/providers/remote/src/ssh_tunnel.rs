@@ -22,7 +22,6 @@ const SOCKET_NAME: &str = "s";
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_SOCKET_MODE: u32 = 0o600;
 
-/// Backend-owned configuration; host must be a hostname, not an ambient SSH config alias.
 pub struct SshTunnelConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
@@ -55,7 +54,6 @@ pub struct SshTunnel {
 }
 
 impl SshTunnel {
-    /// Returns a forwarding-ready socket; callers must still authenticate the RPC connection.
     pub async fn open(config: SshTunnelConfig) -> Result<(Self, UnixStream), SshTunnelError> {
         let mut tunnel = Self::launch(&config).await?;
         match tunnel.forwarding_stream(config.startup_timeout).await {
@@ -67,7 +65,7 @@ impl SshTunnel {
         }
     }
 
-    pub(crate) async fn open_owned(
+    pub async fn open_owned(
         config: SshTunnelConfig,
     ) -> Result<(Self, UnixStream), shared_errors::RemoteConnectError> {
         let mut tunnel = Self::launch(&config).await?;
@@ -262,7 +260,6 @@ impl SshTunnel {
         }
     }
 
-    /// Explicit shutdown reaps the child. Drop only requests cleanup on the owning Tokio runtime.
     pub async fn shutdown(mut self) -> Result<SshTunnelExit, SshTunnelError> {
         self.request_shutdown();
         let mut supervisor = self.supervisor.take().ok_or(SshTunnelError::SupervisorStopped)?;
@@ -350,7 +347,3 @@ fn invalid(field: &'static str) -> SshTunnelError {
 fn io(operation: &'static str, source: std::io::Error) -> SshTunnelError {
     SshTunnelError::Io { operation, source }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../tests/support/ssh_tunnel_owned_private.rs"]
-mod owned_private_tests;

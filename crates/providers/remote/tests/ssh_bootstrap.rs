@@ -119,3 +119,63 @@ async fn cancelled_after_confirmed_launch_joins_owned_eof_rollback() {
     fixture.no_stage().await;
     assert!(!fixture.runtime().exists());
 }
+
+#[tokio::test]
+async fn undelivered_success_joins_actual_owned_child_cleanup() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    assert!(fixture.runtime().join("token").exists());
+    owner.shutdown().await.unwrap();
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn undelivered_failure_retains_original_error() {
+    let fixture = Fixture::new("lost", HELPER);
+    let staged = fixture.staged().await;
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    let error = result.err().expect("missing receipt cannot launch");
+    assert!(uncertain(&error));
+    fixture.no_stage().await;
+    assert!(fixture.runtime().join("token").exists());
+}
+
+#[tokio::test]
+async fn generated_frames_bind_one_repository_and_independent_session_and_secret() {
+    let fixture = Fixture::new("normal", HELPER);
+    let mut sessions = std::collections::HashSet::new();
+    let mut secrets = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let staged = fixture.staged().await;
+        let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+        fixture.marker("serving").await;
+        let session = fs::read_to_string(fixture.root.path().join("session-id")).unwrap();
+        let secret = fs::read(fixture.runtime().join("token")).unwrap();
+        assert_eq!(session.len(), 32);
+        assert_eq!(secret.len(), 32);
+        assert!(sessions.insert(session));
+        assert!(secrets.insert(secret));
+        owner.shutdown().await.unwrap();
+    }
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(secrets.len(), 2);
+}
+
+#[tokio::test]
+async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
+    use shared_types::daemon_bootstrap::decode_bootstrap_frame;
+    let frame = b"{\"schemaVersion\":1,\"sessionId\":";
+    assert!(decode_bootstrap_frame(frame, env!("CARGO_PKG_VERSION")).is_err());
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("shim-short-upload"), b"armed").unwrap();
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    assert!(result.is_err());
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("prepared").exists());
+    assert!(!fixture.root.path().join("serving").exists());
+}

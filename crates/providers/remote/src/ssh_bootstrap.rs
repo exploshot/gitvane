@@ -198,7 +198,3 @@ fn uncertain(operation: &'static str) -> Error {
 fn combine(primary: Error, cleanup: Error) -> Error {
     Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }
-
-#[cfg(test)]
-#[path = "../tests/private/ssh_bootstrap.rs"]
-mod tests;

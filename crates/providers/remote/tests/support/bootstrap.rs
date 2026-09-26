@@ -153,6 +153,7 @@ pub fn helper() {
     std::io::stdin().read_to_end(&mut frame).unwrap();
     let (request, token) =
         decode_bootstrap_frame(&frame, env!("CARGO_PKG_VERSION")).unwrap().into_parts();
+    fs::write(root.join("session-id"), request.session_id()).unwrap();
     assert_eq!(request.repositories().len(), 1);
     assert_eq!(fs::read_dir(request.repositories()[0].path()).unwrap().count(), 1);
     let runtime = PathBuf::from(request.runtime_directory());

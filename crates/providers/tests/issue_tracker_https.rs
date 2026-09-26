@@ -1,7 +1,4 @@
-use super::{
-    transport_builder, ApiToken, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection,
-    ISSUE_FIELDS, ISSUE_PAGE_SIZE, MAX_RESPONSE_BYTES,
-};
+use image::ImageEncoder;
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::ec::{EcGroup, EcKey};
@@ -11,6 +8,10 @@ use openssl::pkey::PKey;
 use openssl::ssl::{SslAcceptor, SslMethod};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509NameBuilder, X509};
+use providers::contract::auth::ApiToken;
+use providers::issue_tracker::{
+    TrackerAssets, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection, ISSUE_PAGE_SIZE,
+};
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
@@ -25,6 +26,9 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
+
+const MAX_RESPONSE_BYTES: usize = 262_144;
+const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -176,18 +180,13 @@ impl Server {
             label: "Test".into(),
         })
         .unwrap();
-        let mut builder = transport_builder()
-            .no_proxy()
-            .resolve(host, self.address)
-            .resolve("other.test", self.address);
-        if trusted {
-            builder = builder
-                .add_root_certificate(reqwest::Certificate::from_der(&tls().certificate).unwrap());
-        }
-        TrackerClient::with_transport(
+        let certificate =
+            trusted.then(|| reqwest::Certificate::from_der(&tls().certificate).unwrap());
+        TrackerClient::with_tls_trust(
             connection,
             ApiToken::new(TOKEN).unwrap(),
-            builder.build().unwrap(),
+            certificate,
+            self.address,
         )
         .unwrap()
     }
@@ -465,7 +464,7 @@ async fn actual_asset_request_returns_only_normalized_png_and_cache_is_fenced_on
             content_type: Some("image/png"),
         },
     ]);
-    let assets = Arc::new(super::TrackerAssets::default());
+    let assets = Arc::new(TrackerAssets::default());
     let client = server.client(true).with_assets(assets.clone()).unwrap();
     let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
     else {
@@ -569,4 +568,239 @@ async fn malformed_optional_images_preserve_the_actual_issue_preview() {
         assert!(issue.assignees[0].avatar.is_none());
     }
     assert_eq!(server.captured().len(), invalid_images.len());
+}
+
+#[tokio::test]
+async fn asset_urls_allow_only_same_https_origin_and_context() {
+    let denied = [
+        "http://tracker.test/youtrack/avatar.png",
+        "https://other.test/youtrack/avatar.png",
+        "/outside/avatar.png",
+        "data:image/png;base64,abc",
+        "https://user:secret@tracker.test/youtrack/avatar.png",
+        "avatar.png#fragment",
+        "avatars/%2fsecret",
+        "avatar\\other.png",
+    ];
+    assert_eq!(denied.len(), 8);
+    for url in denied {
+        let mut metadata = issue();
+        metadata["project"]["iconUrl"] = json!(url);
+        let server = Server::new(vec![Reply::json(200, metadata)]);
+        let TrackerIssueOutcome::Found { issue } =
+            server.client(true).issue_preview("NGG-303").await.unwrap()
+        else {
+            panic!("issue missing")
+        };
+        assert!(issue.project.icon.is_none(), "accepted {url}");
+        assert_eq!(server.captured().len(), 1);
+    }
+    let mut metadata = issue();
+    metadata["project"]["iconUrl"] = json!("avatars/me.png?size=small");
+    let server = Server::new(vec![
+        Reply::json(200, metadata),
+        Reply {
+            status: 200,
+            body: raster_png(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/png"),
+        },
+    ]);
+    let client = server.client(true);
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
+    assert!(server.captured()[1].starts_with("GET /youtrack/avatars/me.png?size=small HTTP/1.1"));
+}
+
+#[tokio::test]
+async fn raster_normalization_removes_trailing_payload_and_enforces_dimensions_and_format() {
+    let mut hostile = raster_png();
+    hostile.extend_from_slice(b"<script>unexpected appended payload</script>");
+    let oversize_image = image::RgbaImage::from_pixel(513, 1, image::Rgba([12, 34, 56, 255]));
+    let mut oversize_png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut oversize_png)
+        .write_image(oversize_image.as_raw(), 513, 1, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    let bodies = [
+        (hostile, Some("image/png"), true),
+        (raster_png(), Some("image/jpeg"), false),
+        (b"<svg/>".to_vec(), Some("image/png"), false),
+        (oversize_png, Some("image/png"), false),
+        (vec![0; 262_145], Some("image/png"), false),
+    ];
+    assert_eq!(bodies.len(), 5);
+    for (body, content_type, valid) in bodies {
+        let server = Server::new(vec![
+            Reply::json(200, metadata_with_icon()),
+            Reply { status: 200, body, chunked: false, redirect_host: None, content_type },
+        ]);
+        let client = server.client(true);
+        let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+        else {
+            panic!("issue missing")
+        };
+        let result = client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await;
+        if valid {
+            let normalized = result.unwrap();
+            assert_eq!(image::guess_format(&normalized).unwrap(), image::ImageFormat::Png);
+            assert!(!normalized.windows(8).any(|bytes| bytes == b"<script>"));
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    let jpeg_image = image::RgbImage::from_pixel(2, 2, image::Rgb([12, 34, 56]));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&jpeg_image).unwrap();
+    let server = Server::new(vec![
+        Reply::json(200, metadata_with_icon()),
+        Reply {
+            status: 200,
+            body: jpeg,
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/jpeg"),
+        },
+    ]);
+    let client = server.client(true);
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    let normalized = client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
+    assert_eq!(image::guess_format(&normalized).unwrap(), image::ImageFormat::Png);
+}
+
+#[tokio::test]
+async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
+    let replies = (0..257).map(|_| Reply::json(200, metadata_with_icon())).collect();
+    let server = Server::new(replies);
+    let assets = Arc::new(TrackerAssets::default());
+    let client = server.client(true).with_assets(Arc::clone(&assets)).unwrap();
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    let id = issue.project.icon.unwrap().asset_id;
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert!(client.asset("NGG-404", &id).await.is_err());
+    let other_connection = ValidatedTrackerConnection::new(&TrackerConnection {
+        connection_id: "another-tracker".into(),
+        base_url: format!("https://tracker.test:{}/youtrack/", server.address.port()),
+        label: "Test".into(),
+    })
+    .unwrap();
+    let other = TrackerClient::new(other_connection, ApiToken::new(TOKEN).unwrap())
+        .unwrap()
+        .with_assets(assets)
+        .unwrap();
+    assert!(other.asset("NGG-303", &id).await.is_err());
+    for _ in 1..257 {
+        assert!(matches!(
+            client.issue_preview("NGG-303").await.unwrap(),
+            TrackerIssueOutcome::Found { .. }
+        ));
+    }
+    assert!(client.asset("NGG-303", &id).await.is_err());
+    assert_eq!(server.captured().len(), 257);
+}
+
+#[tokio::test]
+async fn invalidation_fences_old_metadata_registration_and_asset_completion() {
+    let server = Server::new(vec![
+        Reply::json(200, metadata_with_icon()),
+        Reply::json(200, metadata_with_icon()),
+        Reply::json(200, metadata_with_icon()),
+    ]);
+    let assets = Arc::new(TrackerAssets::default());
+    let client = server.client(true).with_assets(assets.clone()).unwrap();
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    let id = issue.project.icon.unwrap().asset_id;
+    assets.invalidate_connection("test-tracker").unwrap();
+    assert!(client.asset("NGG-303", &id).await.is_err());
+    assert!(client.issue_preview("NGG-303").await.is_err());
+    let fresh = server.client(true).with_assets(assets).unwrap();
+    let TrackerIssueOutcome::Found { issue } = fresh.issue_preview("NGG-303").await.unwrap() else {
+        panic!("fresh connection did not register metadata")
+    };
+    assert_ne!(issue.project.icon.unwrap().asset_id, id);
+    assert_eq!(server.captured().len(), 3);
+}
+
+#[tokio::test]
+async fn metadata_registers_project_icon_and_multiple_assignee_avatars() {
+    let mut metadata = metadata_with_icon();
+    metadata["customFields"] = json!([{"name": "Assignee", "value": [
+        {"login": "alice", "avatarUrl": "avatars/alice.png"},
+        {"login": "bob", "avatarUrl": "https://external.example/bob.png"}
+    ]}]);
+    let server = Server::new(vec![Reply::json(200, metadata)]);
+    let TrackerIssueOutcome::Found { issue } =
+        server.client(true).issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    assert!(issue.project.icon.is_some());
+    assert_eq!(issue.assignees.len(), 2);
+    assert!(issue.assignees[0].avatar.is_some());
+    assert!(issue.assignees[1].avatar.is_none());
+    assert_eq!(server.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn bounded_reader_parses_real_http_json_and_rejects_malformed_json() {
+    let server = Server::new(vec![
+        Reply::json(200, issue()),
+        Reply {
+            status: 200,
+            body: b"not JSON".to_vec(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("application/json"),
+        },
+    ]);
+    let client = server.client(true);
+    assert!(matches!(
+        client.issue_preview("NGG-303").await.unwrap(),
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert!(matches!(
+        client.issue_preview("NGG-303").await.unwrap(),
+        TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::InvalidResponse, .. }
+    ));
+    assert_eq!(server.captured().len(), 2);
+}
+
+#[tokio::test]
+async fn bounded_reader_rejects_declared_and_chunked_oversized_bodies() {
+    let server = Server::new(
+        [false, true]
+            .into_iter()
+            .map(|chunked| Reply {
+                status: 200,
+                body: vec![b'x'; MAX_RESPONSE_BYTES + 1],
+                chunked,
+                redirect_host: None,
+                content_type: Some("application/json"),
+            })
+            .collect(),
+    );
+    let client = server.client(true);
+    for _ in 0..2 {
+        assert!(matches!(
+            client.issue_preview("NGG-303").await.unwrap(),
+            TrackerIssueOutcome::Unavailable {
+                reason: TrackerUnavailableReason::InvalidResponse,
+                ..
+            }
+        ));
+    }
+    assert_eq!(server.captured().len(), 2);
 }

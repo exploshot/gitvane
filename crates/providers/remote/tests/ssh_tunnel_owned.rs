@@ -1,4 +1,6 @@
-use super::{SshTunnel, SshTunnelConfig};
+#![cfg(target_os = "linux")]
+
+use providers_remote::{SshTunnel, SshTunnelConfig};
 use shared_errors::{RemoteConnectError, SshTunnelError};
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -19,13 +19,16 @@ pub use parser::parse_issue_preview;
 
 use crate::contract::auth::ApiToken;
 use crate::wire;
-use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
+use reqwest::{
+    header::AUTHORIZATION, redirect::Policy, Certificate, Client, Response, StatusCode, Url,
+};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
     TrackerUnavailableReason,
 };
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -134,6 +137,24 @@ impl TrackerClient {
         let client = transport_builder()
             .build()
             .map_err(|_| failure("could not initialize issue tracker transport"))?;
+        Self::with_transport(connection, token, client)
+    }
+
+    pub fn with_tls_trust(
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+        certificate: Option<Certificate>,
+        address: SocketAddr,
+    ) -> Result<Self> {
+        let base = Url::parse(&connection.connection().base_url)
+            .map_err(|_| failure("invalid tracker transport origin"))?;
+        let host = base.host_str().ok_or_else(|| failure("invalid tracker transport host"))?;
+        let mut builder = transport_builder().no_proxy().resolve(host, address);
+        if let Some(certificate) = certificate {
+            builder = builder.add_root_certificate(certificate);
+        }
+        let client =
+            builder.build().map_err(|_| failure("could not initialize issue tracker transport"))?;
         Self::with_transport(connection, token, client)
     }
 
@@ -283,14 +304,6 @@ fn failure(detail: &str) -> Error {
     Error::Provider { provider: PROVIDER.to_owned(), detail: detail.to_owned() }
 }
 
-#[cfg(test)]
-#[path = "../../tests/private/issue_tracker_http.rs"]
-mod tests;
-
 fn transport_builder() -> reqwest::ClientBuilder {
     Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(TIMEOUT_SECONDS))
 }
-
-#[cfg(test)]
-#[path = "../../tests/private/issue_tracker_https.rs"]
-mod transport_tests;

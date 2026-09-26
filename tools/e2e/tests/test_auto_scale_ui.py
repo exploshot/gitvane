@@ -11,6 +11,36 @@ SPEC.loader.exec_module(auto_scale_ui)
 
 
 class AutoScaleUiTests(unittest.TestCase):
+    def test_started_probe_launches_qa_app_and_stops_its_process_group(self):
+        process = Mock()
+        process.pid = 42
+        process.poll.return_value = None
+        bridge = Mock()
+        with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+            with patch.object(auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
+                    with patch.object(auto_scale_ui, 'run') as probe:
+                        with patch.object(auto_scale_ui.os, 'killpg') as kill:
+                            auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+        self.assertEqual(launch.call_args.args[0][-1], '/tmp/ngg')
+        self.assertEqual(launch.call_args.kwargs['env']['GITVANE_MCP_ENABLED'], '1')
+        self.assertEqual(len(launch.call_args.kwargs['env']['GITVANE_MCP_TOKEN']), 64)
+        probe.assert_called_once_with('/tmp/large.git', 'debug')
+        kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
+
+    def test_started_probe_refuses_app_exit_before_bridge_ready(self):
+        process = Mock()
+        process.pid = 42
+        process.poll.return_value = 1
+        with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+            with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
+                with patch.object(auto_scale_ui, 'run') as probe:
+                    with patch.object(auto_scale_ui.os, 'killpg') as kill:
+                        with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
+                            auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+        probe.assert_not_called()
+        kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
+
     def test_release_profile_is_rejected_before_connecting(self):
         with patch.object(auto_scale_ui, 'load_bridge') as bridge:
             with self.assertRaisesRegex(ValueError, 'debug'):

@@ -219,6 +219,36 @@ export class Ci {
       .stdout()
   }
 
+  @func()
+  async e2eAutoScaleFixture(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    endpoint: string,
+    publicKey: File,
+    ca: Secret,
+    certificate: Secret,
+    key: Secret,
+    sourcePath: string,
+    fixtureBinary: string,
+    project: string = E2E_INCUS_PROJECT,
+  ): Promise<string> {
+    if (!/^https:\/\/[^/]+$/.test(endpoint)) throw new Error('Incus endpoint must be an HTTPS origin')
+    return dag.container().from(YOUTRACK_IMAGE)
+      .withFile('/driver.py', source.file(`${E2E_SOURCE}/drivers.py`))
+      .withFile('/auto_scale_incus.py', source.file(`${E2E_SOURCE}/auto_scale_incus.py`))
+      .withMountedFile(E2E_PUBLIC_KEY_PATH, publicKey)
+      .withMountedSecret(E2E_CA_PATH, ca)
+      .withMountedSecret(E2E_CERT_PATH, certificate)
+      .withMountedSecret(E2E_KEY_PATH, key)
+      .withExec([
+        'python3', '/auto_scale_incus.py', '--public-key', E2E_PUBLIC_KEY_PATH,
+        '--source', sourcePath, '--fixture-binary', fixtureBinary,
+        '--incus-endpoint', endpoint, '--incus-ca', E2E_CA_PATH,
+        '--incus-cert', E2E_CERT_PATH, '--incus-key', E2E_KEY_PATH,
+        '--incus-project', project,
+      ])
+      .stdout()
+  }
+
   private async engineCapacity(source: Directory, runId: string = ''): Promise<EngineCapacity> {
     const probeRunId = `${runId}-${Date.now()}-${Math.random()}`
     const output = await dag.container().from(YOUTRACK_IMAGE)
@@ -835,7 +865,7 @@ export class Ci {
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
-      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 16, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
+      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py', 'test_auto_scale_incus.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 19, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
   }
 

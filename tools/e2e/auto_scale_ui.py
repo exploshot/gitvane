@@ -3,6 +3,11 @@ import argparse
 import importlib.util
 import json
 import os
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,6 +17,10 @@ SEEK_BUDGET_MS = 500
 INDEXING_TIMEOUT_SECONDS = 300
 INDEXING_POLL_SECONDS = 0.25
 SUPPORTED_PROFILE = 'debug'
+APP_STARTUP_TIMEOUT_SECONDS = 120
+APP_STARTUP_POLL_SECONDS = 0.25
+APP_SHUTDOWN_TIMEOUT_SECONDS = 10
+TOKEN_BYTES = 32
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / 'tauri-mcp' / 'headless_driver.py'
 BENCHMARK_PATH = Path(__file__).resolve().parents[1] / 'benchmarks' / 'indexed_history_scale.js'
 
@@ -25,6 +34,84 @@ def load_bridge():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def rotate_private_token():
+    repository = Path(__file__).resolve().parents[2]
+    path = Path(subprocess.check_output(
+        ['git', 'rev-parse', '--path-format=absolute', '--git-path', 'gitvane-mcp.token'],
+        cwd=repository, text=True,
+    ).strip())
+    token = secrets.token_hex(TOKEN_BYTES)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        try:
+            os.chmod(temporary_path, 0o600)
+            temporary.write(token.encode('ascii'))
+        except BaseException:
+            temporary_path.unlink()
+            raise
+    try:
+        os.replace(temporary_path, path)
+    except BaseException:
+        temporary_path.unlink()
+        raise
+    return token
+
+
+def wait_for_app_bridge(bridge, token, process):
+    deadline = time.monotonic() + APP_STARTUP_TIMEOUT_SECONDS
+    repository = Path(__file__).resolve().parents[2]
+    while True:
+        status = process.poll()
+        if status is not None:
+            raise RuntimeError(f'QA app exited before MCP bridge readiness: {status}')
+        try:
+            connection = bridge.connect(token)
+        except (ConnectionError, OSError):
+            pass
+        else:
+            try:
+                bridge.Driver(connection).verify_repository(repository)
+                return
+            finally:
+                connection.close()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('QA app MCP bridge did not become ready')
+        time.sleep(min(APP_STARTUP_POLL_SECONDS, remaining))
+
+
+def stop_app(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    if process.poll() is not None:
+        return
+    try:
+        process.wait(timeout=APP_SHUTDOWN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=APP_SHUTDOWN_TIMEOUT_SECONDS)
+
+
+def run_started(repository_path, app_binary):
+    token = rotate_private_token()
+    bridge = load_bridge()
+    environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token)
+    command = [str(app_binary)]
+    if sys.platform.startswith('linux'):
+        command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
+    process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2],
+                               env=environment, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    try:
+        wait_for_app_bridge(bridge, token, process)
+        run(repository_path, SUPPORTED_PROFILE)
+    finally:
+        stop_app(process)
 
 
 def validate_result(kind, result):
@@ -100,5 +187,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--repository', default=os.environ.get('E2E_SCALE_REPOSITORY'))
     parser.add_argument('--profile', default=os.environ.get('E2E_SCALE_PROFILE'))
+    parser.add_argument('--app-binary', type=Path, default=os.environ.get('E2E_APP_BINARY'))
     args = parser.parse_args()
-    run(args.repository, args.profile)
+    if args.app_binary is None:
+        run(args.repository, args.profile)
+    else:
+        if args.profile != SUPPORTED_PROFILE:
+            raise ValueError('QA app startup requires the debug profile')
+        run_started(args.repository, args.app_binary)

@@ -3,7 +3,7 @@ pub mod common;
 use std::path::Path;
 
 use common::commit_all;
-use git2::{Patch, Repository};
+use git2::{DiffOptions, Patch, Repository};
 use shared_types::{DiffFileStats, DiffTarget};
 
 const FILE_PATH: &str = "tracked.txt";
@@ -147,4 +147,69 @@ fn text_diff_driver_matches_libgit2_patch() {
 #[test]
 fn text_without_diff_attribute_matches_libgit2_patch() {
     assert_attribute_patch_matches_libgit2(None, None, false);
+}
+
+fn assert_conflicting_attributes_match_libgit2(
+    staged_attributes: &[u8],
+    workdir_attributes: &[u8],
+    expected_binary: bool,
+) {
+    let (directory, repo) = tracked_repo(ORIGINAL_TEXT, Some(staged_attributes));
+    std::fs::write(directory.path().join(ATTRIBUTES_PATH), workdir_attributes)
+        .expect("workdir attributes");
+    std::fs::write(directory.path().join(FILE_PATH), b"same\nafter\n").expect("changed text");
+    let head = repo.head().expect("HEAD").target().expect("HEAD commit");
+    let tree = repo.find_commit(head).expect("HEAD commit").tree().expect("HEAD tree");
+    let repo_path = directory.path().to_str().expect("UTF-8 path");
+    for target in [DiffTarget::WorkdirToIndex, DiffTarget::TreeToWorkdir { sha: head.to_string() }]
+    {
+        let mut options = DiffOptions::new();
+        options.pathspec(FILE_PATH);
+        let diff = match &target {
+            DiffTarget::WorkdirToIndex => {
+                repo.diff_index_to_workdir(None, Some(&mut options)).expect("workdir diff")
+            }
+            DiffTarget::TreeToWorkdir { .. } => repo
+                .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
+                .expect("tree to workdir diff"),
+            _ => unreachable!(),
+        };
+        assert!(diff.deltas().len() >= 1);
+        assert_eq!(diff.deltas().len(), 1);
+        let patch = Patch::from_diff(&diff, 0).expect("libgit2 patch").expect("patch");
+        let (_, additions, deletions) = patch.line_stats().expect("libgit2 line counts");
+        let delta = patch.delta();
+        let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+        assert_eq!(binary, expected_binary);
+        let stats = git_engine::get_diff_file_stats(repo_path, &target, &[FILE_PATH.to_string()])
+            .expect("file stats");
+        assert!(stats.len() >= 1);
+        assert_eq!(stats.len(), 1);
+        assert!(matches!(
+            stats.as_slice(),
+            [DiffFileStats::Ready { path, additions: actual_additions, deletions: actual_deletions, binary: actual_binary, .. }]
+                if path == FILE_PATH
+                    && *actual_additions as usize == additions
+                    && *actual_deletions as usize == deletions
+                    && *actual_binary == binary
+        ));
+    }
+}
+
+#[test]
+fn staged_binary_workdir_text_attribute_matches_libgit2_patch() {
+    assert_conflicting_attributes_match_libgit2(
+        b"tracked.txt -diff\n",
+        b"tracked.txt diff\n",
+        false,
+    );
+}
+
+#[test]
+fn staged_text_workdir_binary_attribute_matches_libgit2_patch() {
+    assert_conflicting_attributes_match_libgit2(
+        b"tracked.txt diff\n",
+        b"tracked.txt -diff\n",
+        true,
+    );
 }

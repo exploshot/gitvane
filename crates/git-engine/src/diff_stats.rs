@@ -37,7 +37,7 @@ const DIFF_ATTRIBUTE: &str = "diff";
 
 fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Error> {
     let attribute = repo
-        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::INDEX_THEN_FILE)
+        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
     let mut options = DiffOptions::new();
     match AttrValue::from_string(attribute) {

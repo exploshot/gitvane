@@ -113,6 +113,11 @@ impl IssueClient {
         Ok(Self { token, client, origin })
     }
 
+    pub fn with_client(token: ApiToken, client: Client) -> Result<Self> {
+        let origin = Url::parse(YOUTRACK_ORIGIN).map_err(|_| failure(CONNECTION_FAILED))?;
+        Ok(Self { token, client, origin })
+    }
+
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {
         valid_issue_id(issue_id)?;
         let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
@@ -133,7 +138,7 @@ impl IssueClient {
             )
             .await?;
         let value = read_json(response, &self.origin).await?;
-        wire::root_list(&value, "issues")?.iter().map(parse_issue_preview).collect()
+        parse_search_results(&value, top)
     }
 
     async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<Response> {
@@ -176,6 +181,11 @@ fn bounded_top(top: u32) -> Result<u32> {
         });
     }
     Ok(top)
+}
+
+pub fn parse_search_results(value: &Value, top: u32) -> Result<Vec<IssuePreviewDto>> {
+    let top = bounded_top(top)?;
+    wire::root_list(value, "issues")?.iter().take(top as usize).map(parse_issue_preview).collect()
 }
 
 fn valid_search_query(raw: &str) -> Result<&str> {

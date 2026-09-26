@@ -1,11 +1,23 @@
+use openssl::asn1::Asn1Time;
+use openssl::bn::BigNum;
+use openssl::ec::{EcGroup, EcKey};
+use openssl::hash::MessageDigest;
+use openssl::nid::Nid;
+use openssl::pkey::PKey;
+use openssl::ssl::{SslAcceptor, SslMethod};
+use openssl::x509::{X509NameBuilder, X509};
 use providers::contract::auth::{ApiToken, REDACTED};
 use providers::youtrack::{
-    parse_issue_preview, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS,
+    parse_issue_preview, IssueClient, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS,
 };
 use serde_json::{json, Value};
 use shared_errors::Error;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
+const MAX_REQUEST_BYTES: usize = 16_384;
 
 fn issue(assignee: Option<&str>) -> Value {
     json!({
@@ -36,6 +48,87 @@ fn parses_and_normalizes_an_assigned_issue() {
 fn parses_an_unassigned_issue_without_error() {
     let dto = parse_issue_preview(&issue(None)).expect("unassigned issue parses");
     assert_eq!(dto.assignee, None);
+}
+
+#[tokio::test]
+async fn search_results_stop_at_the_requested_limit() {
+    const REQUESTED_LIMIT: u32 = 2;
+    const RESPONSE_COUNT: usize = 3;
+    let mut first = issue(None);
+    first["idReadable"] = json!("NGG-1");
+    let mut second = issue(None);
+    second["idReadable"] = json!("NGG-2");
+    let mut extra = issue(None);
+    extra["idReadable"] = json!("NGG-3");
+    let response = json!([first, second, extra]);
+    assert_eq!(response.as_array().expect("issue list").len(), RESPONSE_COUNT);
+
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
+            .expect("key"),
+    )
+    .expect("private key");
+    let mut name = X509NameBuilder::new().expect("certificate name");
+    name.append_entry_by_text("CN", "aethercrystal.youtrack.cloud")
+        .expect("certificate common name");
+    let name = name.build();
+    let mut certificate = X509::builder().expect("certificate builder");
+    certificate.set_version(2).expect("certificate version");
+    certificate
+        .set_serial_number(&BigNum::from_u32(1).expect("serial").to_asn1_integer().expect("serial"))
+        .expect("certificate serial");
+    certificate.set_subject_name(&name).expect("certificate subject");
+    certificate.set_issuer_name(&name).expect("certificate issuer");
+    certificate.set_pubkey(&key).expect("certificate key");
+    certificate
+        .set_not_before(&Asn1Time::days_from_now(0).expect("start"))
+        .expect("certificate start");
+    certificate.set_not_after(&Asn1Time::days_from_now(1).expect("end")).expect("certificate end");
+    certificate.sign(&key, MessageDigest::sha256()).expect("certificate signature");
+    let certificate = certificate.build();
+    let mut acceptor =
+        SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).expect("TLS acceptor");
+    acceptor.set_certificate(&certificate).expect("TLS certificate");
+    acceptor.set_private_key(&key).expect("TLS key");
+    acceptor.check_private_key().expect("TLS key check");
+    let acceptor = acceptor.build();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("local listener");
+    let address = listener.local_addr().expect("local address");
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("client connection");
+        let mut stream = acceptor.accept(stream).expect("TLS handshake");
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).expect("request byte");
+            request.extend_from_slice(&byte);
+            assert!(request.len() < MAX_REQUEST_BYTES);
+        }
+        let request = String::from_utf8(request).expect("request text");
+        let request_line = request.lines().next().expect("request line");
+        assert!(request_line.starts_with("GET /api/issues?"));
+        assert!(request_line.contains("%24top=2"));
+        let body = serde_json::to_vec(&response).expect("response JSON");
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).expect("response headers");
+        stream.write_all(&body).expect("response body");
+    });
+    let client = reqwest::Client::builder()
+        .resolve("aethercrystal.youtrack.cloud", address)
+        .tls_danger_accept_invalid_certs(true)
+        .no_proxy()
+        .build()
+        .expect("local client");
+    let token = ApiToken::new(TOKEN).expect("token");
+    let client = IssueClient::with_client(token, client);
+    let results = client.search_issues("project: NGG", REQUESTED_LIMIT).await.expect("search");
+    server.join().expect("server thread");
+    assert_eq!(results.len(), REQUESTED_LIMIT as usize);
+    assert_eq!(results[0].id, "NGG-1");
+    assert_eq!(results[1].id, "NGG-2");
 }
 
 #[test]

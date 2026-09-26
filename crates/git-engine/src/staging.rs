@@ -42,6 +42,7 @@ const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
 const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
+const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -451,6 +452,9 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let relative = crate::validation::validated_path(path)?;
     validated_repo_path(&repo, path)?;
+    if relative.as_os_str().as_bytes().iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
+        return Err(Error::Validation { reason: GITIGNORE_LINE_BREAK_PATH.to_string() });
+    }
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;

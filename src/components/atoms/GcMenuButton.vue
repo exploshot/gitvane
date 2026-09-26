@@ -19,8 +19,7 @@ const trigger = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-menu-button-${useId()}`
 const panelTop = ref(0)
-const panelLeft = ref<number | null>(null)
-const panelRight = ref<number | null>(null)
+const panelLeft = ref(0)
 
 function menuItems(): HTMLElement[] {
   return focusableWithin(panel.value)
@@ -28,16 +27,13 @@ function menuItems(): HTMLElement[] {
 
 function place(): void {
   const anchor = trigger.value
-  if (anchor === null) return
+  const element = panel.value
+  if (anchor === null || element === null) return
   const rect = anchor.getBoundingClientRect()
-  panelTop.value = rect.bottom
-  if (props.align === 'end') {
-    panelRight.value = window.innerWidth - rect.right
-    panelLeft.value = null
-    return
-  }
-  panelLeft.value = rect.left
-  panelRight.value = null
+  const margin = CONTEXT_MENU_GEOMETRY.viewportMargin
+  const desiredLeft = props.align === 'end' ? rect.right - element.offsetWidth : rect.left
+  panelLeft.value = Math.max(margin, Math.min(desiredLeft, window.innerWidth - element.offsetWidth - margin))
+  panelTop.value = Math.max(margin, Math.min(rect.bottom + CONTEXT_MENU_GEOMETRY.triggerGap, window.innerHeight - element.offsetHeight - margin))
 }
 
 function removeListeners(): void {
@@ -109,13 +105,14 @@ function onKeydown(event: KeyboardEvent): void {
 
 async function show(): Promise<void> {
   if (props.disabled || open.value) return
-  place()
   open.value = true
   document.addEventListener('pointerdown', onOutside)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', dismiss)
   document.addEventListener('scroll', dismiss, true)
   await nextTick()
+  if (!open.value) return
+  place()
   focusAt(0)
 }
 
@@ -161,12 +158,13 @@ defineExpose({ close })
       <div
         v-if="open" :id="panelId" ref="panel" role="menu" tabindex="-1" :aria-label="label"
         data-ui="menu-button.panel"
-        class="fixed mt-gc-4 rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
+        class="fixed overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
         :class="panelClass"
         :style="{
           top: `${panelTop}px`,
-          left: panelLeft !== null ? `${panelLeft}px` : undefined,
-          right: panelRight !== null ? `${panelRight}px` : undefined,
+          left: `${panelLeft}px`,
+          maxWidth: `calc(100vw - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
+          maxHeight: `calc(100vh - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
           zIndex: CONTEXT_MENU_GEOMETRY.layer,
         }"
         @click.capture="onPanelClick"

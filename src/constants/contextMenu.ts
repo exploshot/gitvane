@@ -1,6 +1,7 @@
 export const CONTEXT_MENU_GEOMETRY = {
   panelWidth: 360,
   viewportMargin: 12,
+  triggerGap: 4,
   estimatedItemHeight: 36,
   layer: 900,
 } as const

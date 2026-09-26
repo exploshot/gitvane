@@ -1,21 +1,26 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
-import { CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
+import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
 
 const LABEL = 'More ways to add a repository'
 const TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
 const PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
 const ITEM_SELECTOR = '[data-item]'
+const VIEWPORT_WIDTH = 420
+const VIEWPORT_HEIGHT = 320
+const PANEL_WIDTH = 300
+const PANEL_HEIGHT = 220
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-function mountMenu(disabled = false) {
+function mountMenu(disabled = false, align: 'start' | 'end' = 'end') {
   return mount(GcMenuButton, {
     attachTo: document.body,
-    props: { label: LABEL, disabled },
+    props: { label: LABEL, disabled, align },
     slots: {
       default: '<span>Trigger</span>',
       panel: `
@@ -34,8 +39,6 @@ async function open(wrapper: ReturnType<typeof mountMenu>) {
   return trigger.element
 }
 
-// see NGG-244: the panel is teleported to document.body, outside VTU's
-// find/get/findAll subtree - query and drive it through the real document.
 function panelElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>(PANEL_SELECTOR)
 }
@@ -53,6 +56,30 @@ function click(element: HTMLElement): void {
 }
 
 describe('GcMenuButton', () => {
+  it.each([
+    { align: 'start' as const, anchorLeft: 380, anchorRight: 400, expectedLeft: VIEWPORT_WIDTH - PANEL_WIDTH - CONTEXT_MENU_GEOMETRY.viewportMargin },
+    { align: 'end' as const, anchorLeft: 4, anchorRight: 24, expectedLeft: CONTEXT_MENU_GEOMETRY.viewportMargin },
+  ])('keeps a wide $align menu inside the viewport near an edge', async ({ align, anchorLeft, anchorRight, expectedLeft }) => {
+    vi.stubGlobal('innerWidth', VIEWPORT_WIDTH)
+    vi.stubGlobal('innerHeight', VIEWPORT_HEIGHT)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: anchorLeft, right: anchorRight, top: 270, bottom: 290,
+      width: anchorRight - anchorLeft, height: 20, x: anchorLeft, y: 270, toJSON() {},
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(PANEL_WIDTH)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(PANEL_HEIGHT)
+    const wrapper = mountMenu(false, align)
+    await open(wrapper)
+    const panel = panelElement()
+    if (panel === null) throw new Error('panel is not rendered')
+    expect(Number.parseFloat(panel.style.left)).toBe(expectedLeft)
+    expect(Number.parseFloat(panel.style.top)).toBe(VIEWPORT_HEIGHT - PANEL_HEIGHT - CONTEXT_MENU_GEOMETRY.viewportMargin)
+    expect(Number.parseFloat(panel.style.left) + PANEL_WIDTH).toBeLessThanOrEqual(VIEWPORT_WIDTH - CONTEXT_MENU_GEOMETRY.viewportMargin)
+    expect(Number.parseFloat(panel.style.top) + PANEL_HEIGHT).toBeLessThanOrEqual(VIEWPORT_HEIGHT - CONTEXT_MENU_GEOMETRY.viewportMargin)
+    expect(panel.style.maxWidth).toContain('100vw')
+    expect(panel.style.maxHeight).toContain('100vh')
+  })
+
   it('opens on click, exposes menu semantics and focuses the first enabled item', async () => {
     const wrapper = mountMenu()
     const trigger = wrapper.get(TRIGGER_SELECTOR)
@@ -145,11 +172,6 @@ describe('GcMenuButton', () => {
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
   })
 
-  // see NGG-244: the panel used to render inside its `relative inline-flex`
-  // trigger wrapper, so an ancestor with overflow-hidden (eg the topbar's
-  // repo-source.group) clipped it. Teleporting to document.body means the
-  // rendered ancestor chain, walked at runtime, has nothing between the
-  // panel and the body no app-authored ancestor can clip it.
   it('teleports the panel straight to the document body, escaping every ancestor that could clip it', async () => {
     const wrapper = mountMenu()
     await open(wrapper)

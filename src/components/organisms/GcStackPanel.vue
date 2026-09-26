@@ -349,7 +349,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
-          <GcEmptyState v-else-if="state.stacks.length === 0" icon="branch" :line="STACK_COPY.empty" data-stack-empty />
+          <GcEmptyState
+            v-else-if="state.stacks.length === 0" icon="branch"
+            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
+            data-stack-empty
+          />
           <template v-else>
             <nav aria-label="Stacks" data-ui="stacks.list" class="flex flex-col gap-gc-4">
               <button

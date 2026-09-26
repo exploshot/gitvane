@@ -51,13 +51,8 @@ fn uncertain_drain_retains_runtime_lock_until_executor_workers_exit() {
     worker_entered.recv_timeout(DEADLINE).unwrap();
     let (completed, result) = mpsc::channel();
     let finisher = std::thread::spawn(move || {
-        completed
-            .send(finish_serving(
-                runtime,
-                executor,
-                Err(shared_errors::DaemonBootstrapError::Conflict),
-            ))
-            .unwrap();
+        drop(executor);
+        completed.send(runtime.finish(Err(shared_errors::DaemonBootstrapError::Conflict))).unwrap();
     });
     shutdown_observed.recv_timeout(DEADLINE).unwrap();
     assert!(matches!(

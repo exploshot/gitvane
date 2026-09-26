@@ -315,7 +315,3 @@ fn incarnation() -> Result<RemoteIncarnationId> {
 fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/owned_runtime.rs"]
-mod owned_runtime_tests;

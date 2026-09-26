@@ -1,0 +1,45 @@
+#![cfg(unix)]
+#![allow(dead_code)]
+
+mod config {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/config.rs"));
+
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/config.rs"));
+    }
+}
+
+mod owned_runtime {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/owned_runtime.rs"));
+}
+
+mod host_transport {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host_transport.rs"));
+
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/host_transport.rs"));
+    }
+}
+
+mod worker_catalog {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/worker_catalog.rs"));
+
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/worker_catalog.rs"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod prepare_bootstrap {
+    mod linux {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/prepare_bootstrap_linux.rs"));
+
+        mod tests {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/prepare_bootstrap.rs"));
+        }
+    }
+}
+
+mod owned_runtime_tests {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/owned_runtime.rs"));
+}

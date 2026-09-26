@@ -6,6 +6,7 @@ use gitvane_cli::{Cli, Command};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
 
 const PAGED_GRAPH_LIMIT: usize = 2;
+const SILENT_GRAPH_BOUNDARY: usize = 256;
 
 #[test]
 fn graph_closing_rows_keep_every_open_lane_to_the_left() {
@@ -243,4 +244,66 @@ fn graph_default_window_reports_the_next_page() {
     assert_eq!(next_exit, 0, "{next}");
     assert_eq!(next["result"]["nodes"].as_array().unwrap().len(), 1);
     assert_eq!(next["result"]["hasMore"], false);
+}
+
+#[test]
+fn graph_exposes_continuation_past_the_old_silent_boundary() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let mut parent = fixture.head;
+    let expected_count = SILENT_GRAPH_BOUNDARY + 1;
+    for index in 1..expected_count {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+
+    let stock = std::process::Command::new("git")
+        .arg("rev-list")
+        .args(["--count", "HEAD"])
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_count: usize = String::from_utf8(stock.stdout).unwrap().trim().parse().unwrap();
+    assert_eq!(stock_count, expected_count);
+
+    let (default_exit, default_page) = json_in(&fixture.path, ["graph"]);
+    assert_eq!(default_exit, 0, "{default_page}");
+    assert_eq!(default_page["result"]["hasMore"], true);
+    assert!(default_page["result"]["nextCursor"].as_str().is_some());
+    let default_plain = gv_in(&fixture.path, ["graph"]);
+    assert!(default_plain.status.success());
+    let default_plain = String::from_utf8(default_plain.stdout).unwrap();
+    assert!(default_plain.lines().any(|line| line.starts_with("next ")), "{default_plain}");
+
+    let limit = SILENT_GRAPH_BOUNDARY.to_string();
+    let (exit, first) = json_in(&fixture.path, ["graph", "--limit", limit.as_str()]);
+    assert_eq!(exit, 0, "{first}");
+    assert_eq!(first["result"]["nodes"].as_array().unwrap().len(), SILENT_GRAPH_BOUNDARY);
+    assert_eq!(first["result"]["hasMore"], true);
+    let cursor = first["result"]["nextCursor"].as_str().unwrap();
+    let (next_exit, next) = json_in(&fixture.path, ["graph", "--cursor", cursor]);
+    assert_eq!(next_exit, 0, "{next}");
+    assert_eq!(
+        next["result"]["nodes"].as_array().unwrap().len(),
+        stock_count - SILENT_GRAPH_BOUNDARY
+    );
+    assert_eq!(next["result"]["hasMore"], false);
+
+    let plain = gv_in(&fixture.path, ["graph", "--limit", limit.as_str()]);
+    assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+    let plain = String::from_utf8(plain.stdout).unwrap();
+    assert_eq!(plain.lines().filter(|line| line.starts_with('*')).count(), SILENT_GRAPH_BOUNDARY);
+    assert!(plain.lines().any(|line| line.starts_with("next ")), "{plain}");
 }

@@ -356,9 +356,7 @@ fn unique_tracking_branch<'repo>(
         if branch.get().symbolic_target().map_err(|err| git_err(ADD_OPERATION, err))?.is_some() {
             continue;
         }
-        let Some(reference_name) = branch.get().name() else {
-            continue;
-        };
+        let reference_name = branch.get().name().map_err(|err| git_err(ADD_OPERATION, err))?;
         let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
             continue;
         };
@@ -371,9 +369,7 @@ fn unique_tracking_branch<'repo>(
             }
             Err(err) => return Err(git_err(ADD_OPERATION, err)),
         };
-        let Some(remote) = remote_buf.as_str() else {
-            continue;
-        };
+        let remote = remote_buf.as_str().map_err(|err| git_err(ADD_OPERATION, err))?;
         let prefix = format!("{remote}/");
         let Some(local_short) = remote_qualified.strip_prefix(&prefix) else {
             continue;

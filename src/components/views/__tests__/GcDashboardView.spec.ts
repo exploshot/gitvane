@@ -88,6 +88,21 @@ describe('GcDashboardView', () => {
     expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
   })
 
+  it('renders no empty toolbar card when no repository is open', () => {
+    const { wrapper } = mountDashboard()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
+  })
+
+  it('shows and hides the toolbar card as a repository opens and closes', async () => {
+    const { wrapper, repository } = mountDashboard()
+    repository.$patch({ repoPath: '/work/repo' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(true)
+    repository.$patch({ repoPath: null })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
+  })
+
   it('does not show a stale clean badge on the current repository after a refresh failure', async () => {
     const { wrapper, recent, repository } = mountDashboard()
     recent.recordRepository('/work/repo', 1)

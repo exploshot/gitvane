@@ -5,7 +5,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 
 <template>
   <div class="dashboard-stage">
-    <GcWorkspaceToolbar><slot name="toolbar" /></GcWorkspaceToolbar>
+    <GcWorkspaceToolbar v-if="$slots.toolbar"><slot name="toolbar" /></GcWorkspaceToolbar>
     <div class="dashboard-content">
       <GcIsland class="flex flex-wrap items-center justify-between gap-gc-12 p-gc-16"><slot name="header" /></GcIsland>
       <div class="grid min-w-0 grid-cols-1 items-start gap-gc-16 lg:grid-cols-[var(--gc-dashboard-columns)]">

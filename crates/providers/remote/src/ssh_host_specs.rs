@@ -10,7 +10,9 @@ use shared_types::remote_host_specs::{
 };
 use tokio::process::{Child, Command};
 
-use crate::ssh_capture::{self, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS};
+use crate::ssh_capture::{
+    self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS,
+};
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -31,12 +33,6 @@ pub struct SshHostSpecsConfig {
     pub timeout: Duration,
 }
 
-struct Captured {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-}
-
 pub async fn probe_host_specs(
     config: SshHostSpecsConfig,
     request: &RemoteHostSpecsRequest,
@@ -51,35 +47,36 @@ pub async fn probe_host_specs(
     parse(&captured.stdout)
 }
 
-async fn capture(child: &mut Child, timeout: Duration) -> Result<Captured> {
+async fn capture(child: &mut Child, timeout: Duration) -> Result<CapturedOutput> {
     let pipes = (child.stdout.take(), child.stderr.take());
     let (Some(stdout), Some(stderr)) = pipes else {
         return Err(reap(child, Error::SupervisorStopped).await);
     };
-    let drained = tokio::time::timeout(timeout, async {
-        let out = tokio::spawn(async move {
-            ssh_capture::read_bounded(stdout, STDOUT_LIMIT, READ_CHUNK)
-                .await
-                .map_err(|source| io("read_host_specs_stdout", source))
-        });
-        let err = tokio::spawn(async move {
-            ssh_capture::read_bounded(stderr, STDERR_LIMIT, READ_CHUNK)
-                .await
-                .map_err(|source| io("read_host_specs_stderr", source))
-        });
-        let status = child.wait().await.map_err(|source| io("wait_ssh_host_specs", source))?;
-        let (stdout, stdout_truncated) = out.await.map_err(|_| Error::SupervisorStopped)??;
-        let (stderr, stderr_truncated) = err.await.map_err(|_| Error::SupervisorStopped)??;
-        if stdout_truncated || stderr_truncated {
-            return Err(Error::OutputTooLarge);
-        }
-        Ok::<_, Error>(Captured { status, stdout, stderr })
-    })
+    let drained = ssh_capture::capture_child(
+        child,
+        stdout,
+        stderr,
+        STDOUT_LIMIT,
+        STDERR_LIMIT,
+        READ_CHUNK,
+        timeout,
+    )
     .await;
     match drained {
-        Ok(Ok(captured)) => Ok(captured),
-        Ok(Err(error)) => Err(reap(child, error).await),
-        Err(_) => Err(reap(child, Error::Timeout).await),
+        Ok(captured) if captured.stdout_truncated || captured.stderr_truncated => {
+            Err(Error::OutputTooLarge)
+        }
+        Ok(captured) => Ok(captured),
+        Err(failure) => {
+            let error = match failure {
+                CaptureFailure::Wait(source) => io("wait_ssh_host_specs", source),
+                CaptureFailure::Stdout(source) => io("read_host_specs_stdout", source),
+                CaptureFailure::Stderr(source) => io("read_host_specs_stderr", source),
+                CaptureFailure::Timeout => Error::Timeout,
+                CaptureFailure::Incomplete => Error::CleanupTimeout,
+            };
+            Err(reap(child, error).await)
+        }
     }
 }
 

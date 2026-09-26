@@ -14,6 +14,7 @@ fi
 printf '%s\0' "$@" >"$root/argv"
 mode=session
 overflow_bytes=4000000
+inherited_seconds=10
 if [ -f "$root/mode" ]; then
 	mode=$(cat "$root/mode")
 fi
@@ -23,6 +24,10 @@ custom)
 	;;
 overflow_stderr)
 	dd if=/dev/zero bs="$overflow_bytes" count=1 2>/dev/null | tr '\000' x >&2
+	cat "$root/stdout"
+	;;
+inherited_stdout)
+	sleep "$inherited_seconds" &
 	cat "$root/stdout"
 	;;
 unreachable)

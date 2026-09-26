@@ -163,6 +163,18 @@ async fn oversized_stdout_is_reported_after_the_child_exits() {
 }
 
 #[tokio::test]
+async fn oversized_stdout_with_an_inherited_pipe_reports_size_after_child_exit() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.path().join(STDOUT_FILE), vec![b'x'; FLOOD_BYTES])
+        .expect("oversized stdout fixture");
+    fixture.mode("inherited_stdout");
+    let mut config = fixture.config();
+    config.timeout = FLOOD_DEADLINE;
+    let outcome = probe_host_specs(config, &request()).await;
+    assert!(matches!(&outcome, Err(SshHostSpecsError::OutputTooLarge)), "{outcome:?}");
+}
+
+#[tokio::test]
 async fn oversized_stderr_is_reported_after_the_child_exits() {
     let fixture = Fixture::new();
     std::fs::write(

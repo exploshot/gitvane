@@ -14,7 +14,8 @@ use shared_types::remote_connect::{
 use tokio::process::{Child, Command};
 
 use crate::ssh_capture::{
-    self, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS, EMPTY_KNOWN_HOSTS,
+    self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS,
+    EMPTY_KNOWN_HOSTS,
 };
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 
@@ -61,13 +62,6 @@ pub struct SshDirectoryConfig {
     pub timeout: Duration,
 }
 
-struct Captured {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    capped: bool,
-    stderr: Vec<u8>,
-}
-
 pub async fn list_remote_directory(
     config: SshDirectoryConfig,
     request: &RemoteDirectoryRequest,
@@ -76,39 +70,41 @@ pub async fn list_remote_directory(
     let mut child =
         command(&config, request)?.spawn().map_err(|source| io("spawn_ssh_directory", source))?;
     let captured = capture(&mut child, config.timeout).await?;
-    let refusal = if captured.capped { None } else { failure(captured.status, &captured.stderr) };
+    let refusal =
+        if captured.stdout_truncated { None } else { failure(captured.status, &captured.stderr) };
     if let Some(error) = refusal {
         return Err(error);
     }
-    parse(&captured.stdout, captured.capped, request.path())
+    parse(&captured.stdout, captured.stdout_truncated, request.path())
 }
 
-async fn capture(child: &mut Child, timeout: Duration) -> Result<Captured> {
+async fn capture(child: &mut Child, timeout: Duration) -> Result<CapturedOutput> {
     let pipes = (child.stdout.take(), child.stderr.take());
     let (Some(stdout), Some(stderr)) = pipes else {
         return Err(reap(child, Error::SupervisorStopped).await);
     };
-    let drained = tokio::time::timeout(timeout, async {
-        let out = tokio::spawn(async move {
-            ssh_capture::read_bounded(stdout, MAX_LISTING_BYTES, READ_CHUNK)
-                .await
-                .map_err(|source| io("read_directory_stdout", source))
-        });
-        let err = tokio::spawn(async move {
-            ssh_capture::read_bounded(stderr, STDERR_LIMIT, READ_CHUNK)
-                .await
-                .map_err(|source| io("read_directory_stderr", source))
-        });
-        let status = child.wait().await.map_err(|source| io("wait_ssh_directory", source))?;
-        let (stdout, capped) = out.await.map_err(|_| Error::SupervisorStopped)??;
-        let (stderr, _) = err.await.map_err(|_| Error::SupervisorStopped)??;
-        Ok::<_, Error>(Captured { status, stdout, capped, stderr })
-    })
+    let drained = ssh_capture::capture_child(
+        child,
+        stdout,
+        stderr,
+        MAX_LISTING_BYTES,
+        STDERR_LIMIT,
+        READ_CHUNK,
+        timeout,
+    )
     .await;
     match drained {
-        Ok(Ok(captured)) => Ok(captured),
-        Ok(Err(error)) => Err(reap(child, error).await),
-        Err(_) => Err(reap(child, Error::Timeout).await),
+        Ok(captured) => Ok(captured),
+        Err(failure) => {
+            let error = match failure {
+                CaptureFailure::Wait(source) => io("wait_ssh_directory", source),
+                CaptureFailure::Stdout(source) => io("read_directory_stdout", source),
+                CaptureFailure::Stderr(source) => io("read_directory_stderr", source),
+                CaptureFailure::Timeout => Error::Timeout,
+                CaptureFailure::Incomplete => Error::CleanupTimeout,
+            };
+            Err(reap(child, error).await)
+        }
     }
 }
 

@@ -434,6 +434,20 @@ async fn an_unbounded_remote_stream_is_capped_and_reported_as_truncated() {
 }
 
 #[tokio::test]
+async fn oversized_listing_with_an_inherited_pipe_finishes_after_child_exit() {
+    let fixture = Fixture::new();
+    fixture.mode("inherited_overflow");
+    let base = fixture.base();
+    let mut config = fixture.config();
+    config.timeout = FLOOD_DEADLINE;
+    let listing = list_remote_directory(config, &request(text(&base)))
+        .await
+        .expect("inherited pipe must not turn capped listing into timeout");
+    assert!(listing.truncated);
+    assert_eq!(listing.path, text(&base));
+}
+
+#[tokio::test]
 async fn oversized_stderr_is_drained_before_directory_listing_completes() {
     let fixture = Fixture::new();
     fixture.mode("overflow_stderr");

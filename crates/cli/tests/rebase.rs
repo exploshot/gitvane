@@ -193,6 +193,38 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
 }
 
 #[test]
+fn clean_rebase_matches_git_refs_and_exit_status() {
+    let stock = build(false);
+    let gv = build(false);
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["rebase", UPSTREAM_BRANCH])
+        .output()
+        .unwrap();
+    let gv_output = gv_in(&gv.path, ["rebase", "run", UPSTREAM_BRANCH]);
+
+    assert!(stock_output.status.success(), "{}", String::from_utf8_lossy(&stock_output.stderr));
+    assert_eq!(gv_output.status.code(), stock_output.status.code());
+    let stock_refs = Command::new("git")
+        .arg("-C")
+        .arg(&stock.path)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .unwrap();
+    let gv_refs = Command::new("git")
+        .arg("-C")
+        .arg(&gv.path)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .unwrap();
+    assert!(stock_refs.status.success());
+    assert!(gv_refs.status.success());
+    assert!(!stock_refs.stdout.is_empty());
+    assert_eq!(gv_refs.stdout, stock_refs.stdout);
+}
+
+#[test]
 fn rebase_ignores_inherited_repository_location() {
     let fixture = build(false);
     let other = build(false);

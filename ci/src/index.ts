@@ -1027,7 +1027,7 @@ export class Ci {
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec(['cargo', 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--tests', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--tests', '--no-fail-fast'])
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--tests', '--target', DAEMON_MACOS_TARGET])
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])

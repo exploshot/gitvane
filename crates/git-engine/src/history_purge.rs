@@ -341,7 +341,9 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name.ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked =
             Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
@@ -756,7 +758,9 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
     validate_worktree(&main)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name.ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked =
             Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
@@ -836,7 +840,9 @@ fn selected_detached_heads(
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name.ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked =
             Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
@@ -1092,12 +1098,8 @@ impl Rewrite<'_> {
     fn target(&mut self, oid: Oid) -> Result<Oid, Error> {
         let object = self.repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
         if object.kind() == Some(ObjectType::Tag) {
-            let tag = self
-                .repo
-                .odb()
-                .map_err(|error| git_err(OPERATION, error))?
-                .read(oid)
-                .map_err(|error| git_err(OPERATION, error))?;
+            let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+            let tag = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
             let raw = tag.data().to_vec();
             let target =
                 self.repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
@@ -1547,7 +1549,9 @@ fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name.ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked =
             Repository::open_from_worktree(&worktree).map_err(|error| git_err(OPERATION, error))?;
@@ -1727,11 +1731,8 @@ fn blob_contains_secret(
         cache.insert(oid, false);
         return Ok(false);
     }
-    let object = repo
-        .odb()
-        .map_err(|error| git_err(OPERATION, error))?
-        .read(oid)
-        .map_err(|error| object_error(oid, error))?;
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let object = odb.read(oid).map_err(|error| object_error(oid, error))?;
     let bytes = object.data();
     let found = request.replace_text.iter().any(|pattern| match pattern {
         SecretPattern::Literal { bytes: literal } => {

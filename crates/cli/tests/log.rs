@@ -798,3 +798,197 @@ fn portable_cursor_rejects_tampering_and_changed_history() {
     assert_eq!(exit, 2);
     assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 }
+
+#[test]
+fn plain_log_reports_response_budget_truncation() {
+    let fixture = common::repository();
+    const LARGE_SUMMARY_BYTES: usize = 600;
+    const COMMIT_COUNT: usize = 2_000;
+    for index in 0..COMMIT_COUNT {
+        let summary = format!("{index} {}", "x".repeat(LARGE_SUMMARY_BYTES));
+        append_commit(&fixture.repo, &fixture.path, &summary, &summary);
+    }
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "5000"]);
+    assert_eq!(exit, 0, "{reply}");
+    let page = &reply["result"]["data"];
+    assert_eq!(page["truncation"], "responseSizeBudgetExhausted");
+    let nodes = page["nodes"].as_array().unwrap();
+    assert!(!nodes.is_empty());
+    assert!(nodes.len() < COMMIT_COUNT);
+    let cursor = &page["nextCursor"];
+    let value = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let (second_exit, second_reply) =
+        json_in(&fixture.path, ["log", "--limit", "5000", "--cursor", &value]);
+    assert_eq!(second_exit, 0, "{second_reply}");
+    let second_nodes = second_reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len() + second_nodes.len(), COMMIT_COUNT + 1);
+    assert_ne!(nodes.last().unwrap()["sha"], second_nodes.first().unwrap()["sha"]);
+    let plain = gv_in(&fixture.path, ["log", "--limit", "5000"]);
+    assert!(plain.status.success());
+    assert!(String::from_utf8(plain.stdout)
+        .unwrap()
+        .contains("truncated: response size budget exhausted\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn first_log_page_requests_only_its_rows_from_git() {
+    let fixture = common::repository();
+    const HISTORY_LENGTH: usize = 60;
+    const PAGE_LENGTH: usize = 5;
+    for index in 0..HISTORY_LENGTH {
+        append_commit(&fixture.repo, &fixture.path, &index.to_string(), &index.to_string());
+    }
+    let expected = git_log_shas(&fixture.path, &["--max-count=5"]);
+    assert_eq!(expected.len(), PAGE_LENGTH);
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let git_path = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let wrapper = wrapper_dir.path().join("git");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in --max-count=*) count=${arg#--max-count=}; test \"$count\" -le 6 || exit 86;; esac; done\nexec \"$REAL_GIT\" \"$@\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", wrapper_dir.path().display(), std::env::var("PATH").unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["log", "--limit", "5"])
+        .env("PATH", path)
+        .env("REAL_GIT", git_path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let actual: Vec<_> = reply["result"]["data"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["sha"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
+    const NEXT_LINE_PREFIX: &str = "next ";
+    const ALICE: &str = "Alice";
+    const BOB: &str = "Bob";
+    const UNFILTERED_COMMITS: usize = 8;
+    const ALICE_COMMITS: usize = 5;
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    git_in(&fixture.path, &["switch", "-c", "side"]);
+    commit_file_as(&fixture.path, "side.txt", "one\n", "side one", ALICE, "1704067201 +0000");
+    commit_file_as(&fixture.path, "side.txt", "two\n", "side two", ALICE, "1704067203 +0000");
+    git_in(&fixture.path, &["switch", &branch]);
+    commit_file_as(&fixture.path, "main.txt", "one\n", "main one", ALICE, "1704067202 +0000");
+    git_as(
+        &fixture.path,
+        BOB,
+        "1704067204 +0000",
+        &["merge", "--no-ff", "side", "-m", "unmatched"],
+    );
+    git_in(&fixture.path, &["switch", "-c", "topic"]);
+    commit_file_as(&fixture.path, "topic.txt", "one\n", "topic one", BOB, "1704067205 +0000");
+    git_in(&fixture.path, &["switch", &branch]);
+    commit_file_as(&fixture.path, "main.txt", "two\n", "main two", ALICE, "1704067206 +0000");
+    git_as(
+        &fixture.path,
+        ALICE,
+        "1704067207 +0000",
+        &["merge", "--no-ff", "topic", "-m", "matched"],
+    );
+    let mut compared = 0;
+    for filter in [vec![], vec!["--author=Alice"]] {
+        for flags in [vec!["--graph"], vec!["--graph", "--oneline"], vec!["--oneline"]] {
+            let mut selection = flags.clone();
+            selection.extend(filter.iter().copied());
+            let ordering: Vec<&str> =
+                if flags.contains(&"--graph") { vec!["--topo-order"] } else { vec![] };
+            let mut shas_flags = ordering.clone();
+            shas_flags.extend(filter.iter().copied());
+            let commits = git_log_shas(&fixture.path, &shas_flags).len();
+            let population = if filter.is_empty() { UNFILTERED_COMMITS } else { ALICE_COMMITS };
+            assert_eq!(commits, population, "{selection:?}");
+            let expected = Command::new("git")
+                .arg("-C")
+                .arg(&fixture.path)
+                .args(["log", "--no-decorate"])
+                .args(&selection)
+                .output()
+                .unwrap();
+            assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+            let expected = String::from_utf8(expected.stdout).unwrap();
+            assert!(!expected.is_empty());
+            let mut cursor: Option<String> = None;
+            let mut text = String::new();
+            let mut pages = 0;
+            loop {
+                let mut args = vec!["log", "--limit", "1"];
+                args.extend(selection.iter().copied());
+                if let Some(value) = cursor.as_deref() {
+                    args.extend(["--cursor", value]);
+                }
+                let output = gv_in(&fixture.path, &args);
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                let rendered = String::from_utf8(output.stdout).unwrap();
+                cursor = None;
+                for line in rendered.split_inclusive('\n') {
+                    match line.strip_prefix(NEXT_LINE_PREFIX) {
+                        Some(value) => cursor = Some(value.trim_end().to_owned()),
+                        None => text.push_str(line),
+                    }
+                }
+                pages += 1;
+                assert!(pages <= commits, "{selection:?}");
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(pages, commits, "{selection:?}");
+            assert_eq!(text, expected, "{selection:?}");
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 6);
+}
+
+fn git_as(directory: &Path, author: &str, date: &str, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", author)
+        .env("GIT_AUTHOR_EMAIL", EMAIL)
+        .env("GIT_COMMITTER_NAME", author)
+        .env("GIT_COMMITTER_EMAIL", EMAIL)
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn commit_file_as(
+    directory: &Path,
+    name: &str,
+    contents: &str,
+    message: &str,
+    author: &str,
+    date: &str,
+) {
+    std::fs::write(directory.join(name), contents).unwrap();
+    git_in(directory, &["add", name]);
+    git_as(directory, author, date, &["commit", "-m", message]);
+}

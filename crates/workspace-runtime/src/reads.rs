@@ -26,8 +26,6 @@ const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for thi
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
-const LOG_CURSOR_RADIX: u32 = 16;
-const LOG_CURSOR_SEPARATOR: char = '-';
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -695,29 +693,44 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
             let text = if graph || oneline {
-                let skip = match request.cursor.as_ref() {
-                    Some(cursor) => {
-                        let (position, _) =
-                            cursor.position.split_once(LOG_CURSOR_SEPARATOR).ok_or_else(|| {
-                                Error::Validation { reason: "malformed log cursor".to_owned() }
-                            })?;
-                        usize::from_str_radix(position, LOG_CURSOR_RADIX).map_err(|_| {
-                            Error::Validation { reason: "malformed log cursor".to_owned() }
-                        })?
-                    }
-                    None => 0,
-                };
                 let hidden = request
                     .seed_filter
                     .as_ref()
                     .map_or(&[][..], |filter| filter.hidden_refs.as_slice());
-                Some(git_engine::render_stock_log(
-                    path,
-                    git_engine::StockLogOptions { graph, oneline, limit: page.nodes.len(), skip },
-                    &positive_refs,
-                    hidden,
-                    &filter,
-                )?)
+                if page.nodes.is_empty() {
+                    Some(String::new())
+                } else {
+                    let row = page
+                        .layout
+                        .first()
+                        .ok_or_else(|| Error::Validation {
+                            reason: "log page has no layout".to_owned(),
+                        })?
+                        .row;
+                    let anchored = positive_refs.len() <= 1
+                        && hidden.is_empty()
+                        && filter.author.is_none()
+                        && filter.since.is_none()
+                        && filter.until.is_none()
+                        && page.opening_rails.len() <= 1;
+                    let render_refs = if anchored {
+                        std::slice::from_ref(&page.nodes[0].sha)
+                    } else {
+                        positive_refs.as_slice()
+                    };
+                    Some(git_engine::render_stock_log(
+                        path,
+                        git_engine::StockLogOptions {
+                            graph,
+                            oneline,
+                            limit: page.nodes.len(),
+                            skip: if anchored { 0 } else { row },
+                        },
+                        render_refs,
+                        hidden,
+                        &filter,
+                    )?)
+                }
             } else {
                 None
             };
@@ -760,6 +773,20 @@ fn log_page(
     pages: &Mutex<git_engine::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    {
+        let pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        if pages.is_portable() {
+            return pages.streamed_log_page(
+                path,
+                request,
+                positive_refs,
+                filter,
+                graph,
+                checkpoint,
+            );
+        }
+    }
     if request.cursor.is_none() {
         let session = git_engine::GraphPageSession::capture_for_log(
             path,

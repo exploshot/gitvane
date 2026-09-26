@@ -3,7 +3,9 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use shared_errors::Error;
-use shared_types::{BranchRef, GraphCursor, GraphPageRequest, GraphSeedFilter, RefKind};
+use shared_types::{
+    BranchRef, GraphCursor, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
+};
 use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -16,6 +18,7 @@ const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const NEXT_PREFIX: &str = "next ";
+const TRUNCATED_PREFIX: &str = "truncated: ";
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -79,6 +82,15 @@ pub async fn run(
         let decorations = decorations(target).await?;
         views::log(page, &decorations, next_cursor.as_deref())
     };
+    let mut text = text;
+    if let Some(reason) = page.truncation {
+        text.push_str(TRUNCATED_PREFIX);
+        text.push_str(match reason {
+            GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
+            GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
+        });
+        text.push('\n');
+    }
     Output::new(COMMAND, &ReadResult::GraphPage(page.clone()), text)
 }
 

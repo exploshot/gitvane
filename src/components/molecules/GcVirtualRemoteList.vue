@@ -6,11 +6,11 @@ import type { ExplorerRemote } from '@/composables/useExplorer'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { classifyRemoteProvider } from '@/composables/useRemoteProvider'
 import { EXPLORER_COPY, EXPLORER_LIST_MAX_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
-import type { BranchRef } from '@/types/generated/bindings'
+import type { BranchRef, IpcError } from '@/types/generated/bindings'
 
 type RemoteRow = { kind: 'remote'; key: string; name: string; url: string | null } | { kind: 'branch'; key: string; branch: BranchRef }
-const props = defineProps<{ remotes: readonly ExplorerRemote[] }>()
-const emit = defineEmits<{ select: [sha: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
+const props = defineProps<{ remotes: readonly ExplorerRemote[]; error?: IpcError | null }>()
+const emit = defineEmits<{ select: [sha: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string]; retry: [] }>()
 const items = computed<RemoteRow[]>(() => props.remotes.flatMap(remote => [
   { kind: 'remote' as const, key: `remote:${remote.name}`, name: remote.name, url: remote.url },
   ...remote.branches.map(branch => ({ kind: 'branch' as const, key: `ref:${branch.fullName}`, branch })),
@@ -54,6 +54,11 @@ async function navigate(event: KeyboardEvent): Promise<void> {
 </script>
 
 <template>
+  <div v-if="error" role="alert" data-ui="explorer-remotes-error" class="break-words px-gc-12 py-gc-4 text-gc-11 text-red">
+    <p>{{ EXPLORER_COPY.remoteMetadataError }}</p>
+    <p>{{ error.message }}</p>
+    <button class="mt-gc-4 underline" data-ui="explorer-remotes-retry" @click="emit('retry')">{{ EXPLORER_COPY.retry }}</button>
+  </div>
   <div ref="containerRef" data-ui="explorer-remote-list" class="overflow-y-auto" :style="{ maxHeight: `${EXPLORER_LIST_MAX_HEIGHT_PX}px` }" tabindex="0" @scroll="onScroll" @keydown="navigate">
     <div class="relative" :style="{ height: `${totalHeightPx}px` }">
       <div v-for="(row, index) in visibleItems" :key="row.key" data-virtual-remote-row class="absolute inset-x-0" :style="{ top: `${(range.first + index) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px` }">

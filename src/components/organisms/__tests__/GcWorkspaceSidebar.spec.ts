@@ -390,6 +390,17 @@ describe('GcWorkspaceSidebar Explorer', () => {
     }
   })
 
+  it('surfaces remote metadata errors and retries the listing from the explorer', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
+    store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
+    await nextTick()
+    expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
+    expect(wrapper.get(ui('explorer-ref')).exists()).toBe(true)
+    await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('preserves the explicit management event and slotted manager', async () => {
     const { wrapper } = mountSidebar(true, { managingWorktrees: true, slot: '<div data-ui="test-manager">Manager</div>' })
     await flushPromises()

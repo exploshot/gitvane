@@ -119,6 +119,7 @@ export interface RepositoryTabState {
   indexedCommits: CommitNode[]
   branches: BranchRef[]
   remoteEntries: RemoteEntry[]
+  remoteEntriesError: IpcError | null
   status: RepositoryStatus | null
   watchStatus: RepositoryWatchStatus
 }
@@ -133,6 +134,7 @@ export interface RepositoryTabHandles {
   diffGeneration: number
   commitDiffGeneration: number
   loadGeneration: number
+  remoteEntriesGeneration: number
 }
 
 export interface RepositoryTabSlice {
@@ -193,6 +195,7 @@ function initialTabState(): RepositoryTabState {
     indexedCommits: [],
     branches: [],
     remoteEntries: [],
+    remoteEntriesError: null,
     status: null,
     watchStatus: idleWatchStatus(),
   }
@@ -209,6 +212,7 @@ function initialTabHandles(): RepositoryTabHandles {
     diffGeneration: 0,
     commitDiffGeneration: 0,
     loadGeneration: 0,
+    remoteEntriesGeneration: 0,
   }
 }
 
@@ -253,6 +257,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     indexedCommits: source.indexedCommits,
     branches: source.branches,
     remoteEntries: source.remoteEntries,
+    remoteEntriesError: source.remoteEntriesError,
     status: source.status,
     watchStatus: source.watchStatus,
   }
@@ -269,6 +274,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     diffGeneration: source.diffGeneration,
     commitDiffGeneration: source.commitDiffGeneration,
     loadGeneration: source.loadGeneration,
+    remoteEntriesGeneration: source.remoteEntriesGeneration,
   }
 }
 
@@ -1476,8 +1482,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.diffLoadState = 'error'; live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
-    // see NGG-294: non-blocking so a slow or failing remote listing never
-    // gates load/refresh; the explorer falls back to unknown provider copy.
+    // see NGG-294
     async loadRemoteEntries(tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -1485,14 +1490,30 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       if (repoPath === null) return
       const generation = tab.handles.loadGeneration
+      const remoteGeneration = ++tab.handles.remoteEntriesGeneration
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.loadGeneration
+          && remoteGeneration === live.handles.remoteEntriesGeneration
+          && repoPath === live.state.repoPath ? live : null
+      }
       try {
         const result = await commands.listRemotes(repoPath)
-        const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return
-        if (result.status === 'error' || !isRemoteEntryArray(result.data)) return
+        const live = current()
+        if (live === null) return
+        if (result.status === 'error') {
+          live.state.remoteEntriesError = result.error
+          return
+        }
+        if (!isRemoteEntryArray(result.data)) {
+          live.state.remoteEntriesError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          return
+        }
         live.state.remoteEntries = result.data
-      } catch {
-        return
+        live.state.remoteEntriesError = null
+      } catch (reason: unknown) {
+        const live = current()
+        if (live !== null) live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
     async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
@@ -1523,6 +1544,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.indexedCommits = []
       tab.state.branches = []
       tab.state.remoteEntries = []
+      tab.state.remoteEntriesError = null
       tab.state.status = null
 
       void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).catch(() => undefined)

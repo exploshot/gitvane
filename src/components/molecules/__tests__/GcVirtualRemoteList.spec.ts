@@ -5,11 +5,28 @@ import { nextTick } from 'vue'
 
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
-import { EXPLORER_LIST_OVERSCAN_ROWS } from '@/constants/explorer'
+import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS } from '@/constants/explorer'
 
 enableAutoUnmount(afterEach)
 
 describe('virtual remote navigation', () => {
+  it('shows the remote metadata failure and offers retry while retaining branch navigation', async () => {
+    const branch = makeBranch('origin/main', 'abc', 'remoteBranch')
+    const wrapper = mount(GcVirtualRemoteList, {
+      props: { remotes: [{ name: 'origin', url: null, branches: [branch] }], error: { code: 'git', message: 'remote config failed' } },
+      global: { plugins: [createPinia()] },
+    })
+    const alert = wrapper.get('[data-ui="explorer-remotes-error"]')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toContain('remote config failed')
+    expect(wrapper.get('[data-ui="explorer-remote-group"]').text()).toContain(EXPLORER_COPY.providerUnknown)
+    expect(wrapper.get('[data-ui="explorer-ref"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="explorer-remotes-retry"]').trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    await wrapper.setProps({ error: null })
+    expect(wrapper.find('[data-ui="explorer-remotes-error"]').exists()).toBe(false)
+  })
+
   it('omits missing remote details without showing a core placeholder', () => {
     const wrapper = mount(GcVirtualRemoteList, {
       props: { remotes: [{ name: 'origin', url: null, branches: [] }] },

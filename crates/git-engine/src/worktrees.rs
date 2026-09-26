@@ -260,11 +260,12 @@ fn add_worktree_with_placement_internal(
     }
     if run_hook {
         if let Err(original) = run_post_checkout_hook(&target_path, &git_dir) {
-            return Err(with_rollback(original, rollback_add(&repo, &rollback)));
+            return Err(original);
         }
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
+        Err(original) if run_hook => Err(original),
         Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback))),
     }
 }
@@ -305,7 +306,10 @@ pub fn add_worktree_from_start_with_placement(
     create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
     match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
         Ok(state) => Ok(state),
-        Err(err) => Err(with_rollback(err, delete_created_branch(&repo, branch_name))),
+        Err(err) => Err(with_rollback(
+            err,
+            delete_created_branch_if_worktree_absent(&repo, name, branch_name),
+        )),
     }
 }
 
@@ -486,7 +490,10 @@ fn add_worktree_from_tracking_branch(
     }
     match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
         Ok(state) => Ok(state),
-        Err(err) => Err(with_rollback(err, delete_created_branch(repo, branch_name))),
+        Err(err) => Err(with_rollback(
+            err,
+            delete_created_branch_if_worktree_absent(repo, name, branch_name),
+        )),
     }
 }
 
@@ -525,10 +532,7 @@ fn add_worktree_detached_at_revision(
         ));
     }
     if let Err(error) = run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir) {
-        return Err(with_rollback(
-            error,
-            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
-        ));
+        return Err(error);
     }
     get_worktree_state(repo_path, &state.worktree.path)
 }
@@ -722,6 +726,20 @@ fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Err
         .map_err(|error| git_err(ADD_OPERATION, error))?
         .delete()
         .map_err(|error| git_err(ADD_OPERATION, error))
+}
+
+fn delete_created_branch_if_worktree_absent(
+    repo: &Repository,
+    name: &str,
+    branch_name: &str,
+) -> Result<(), Error> {
+    match repo.find_worktree(name) {
+        Ok(_) => Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            delete_created_branch(repo, branch_name)
+        }
+        Err(error) => Err(git_err(ADD_OPERATION, error)),
+    }
 }
 
 fn missing_directories(target: &Path) -> Result<Vec<PathBuf>, Error> {

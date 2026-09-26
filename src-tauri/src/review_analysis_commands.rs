@@ -236,6 +236,8 @@ pub(crate) async fn dependency_repository(
     service: &ReviewRepositoryService,
 ) -> Result<Arc<ResolvedReviewRepository>, IpcError> {
     let mut target = resolve_review_target(review, store, provider).await?;
+    crate::ipc::dispatch::dependency_insights::validate_revisions(dependency_scope)
+        .map_err(IpcError::from)?;
     let review_scope = cached_scope(&target)?;
     if dependency_scope.head_revision != review_scope.head_oid
         || dependency_scope.base_revision.as_deref() != Some(review_scope.base_oid.as_str())

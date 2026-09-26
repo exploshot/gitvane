@@ -12,6 +12,8 @@ use std::fs;
 
 const EXPECTED_COMMANDS: usize = 6;
 const REGISTERED_COMMAND_FLOOR: usize = 200;
+const ABBREVIATED_OID_LENGTH: usize = 8;
+const OID_HEX_LENGTH: usize = 40;
 
 #[tokio::test]
 async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_directory() {
@@ -51,6 +53,26 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
     .expect("worktree revision read");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].identity.name, "unicode-width");
+    for (head_revision, base_revision) in [
+        (oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned(), None),
+        (oid.to_string(), Some(oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned())),
+        ("g".repeat(OID_HEX_LENGTH), None),
+    ] {
+        let mut invalid_scope = scope.clone();
+        invalid_scope.head_revision = head_revision;
+        invalid_scope.base_revision = base_revision;
+        let error = ngg::ipc::dispatch::dependency_insights::read_local(
+            worktree.to_string_lossy().into_owned(),
+            invalid_scope,
+        )
+        .await
+        .expect_err("invalid dependency revision rejected");
+        assert_eq!(
+            serde_json::to_value(error.code).expect("error code serialized"),
+            "revision_invalid"
+        );
+        assert!(!error.message.contains("manifest"));
+    }
     ngg::ipc::dispatch::dependency_insights::read_local(
         repository.path().to_string_lossy().into_owned(),
         scope,

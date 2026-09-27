@@ -154,13 +154,19 @@ describe('GcContextMenu', () => {
     if (!(invoker instanceof HTMLElement)) throw new Error('invoker is not an element')
     const rect = invoker.getBoundingClientRect()
     const delta = CONTEXT_MENU_GEOMETRY.viewportMargin
-    const changed = new DOMRect(
-      rect.left,
-      rect.top,
-      rect.width + (dimension === 'width' ? delta : 0),
-      rect.height + (dimension === 'height' ? delta : 0),
-    )
+    const changed = {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right + (dimension === 'width' ? delta : 0),
+      bottom: rect.bottom + (dimension === 'height' ? delta : 0),
+    } as DOMRect
+    expect(changed.left).toBe(rect.left)
+    expect(changed.top).toBe(rect.top)
+    expect(changed[dimension === 'width' ? 'right' : 'bottom'])
+      .not.toBe(rect[dimension === 'width' ? 'right' : 'bottom'])
     vi.spyOn(invoker, 'getBoundingClientRect').mockReturnValue(changed)
+    expect(invoker.isConnected).toBe(true)
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(true)
     document.body.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)

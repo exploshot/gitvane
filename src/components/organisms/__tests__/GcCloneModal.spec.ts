@@ -20,6 +20,7 @@ vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigatio
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
 const JOB = 'clone-job-fixture-one'
+const NEXT_JOB = 'clone-job-fixture-two'
 const URL = 'https://example.com/org/repo.git'
 const DESTINATION = '/srv/repo'
 const ENDPOINT = 'ssh://user@host:22/srv/repo'
@@ -354,5 +355,60 @@ describe('GcCloneModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="clone-modal.remote-cancel-error"]').text()).toBe('Remote cancellation was refused')
     expect(wrapper.get('[data-ui="clone-progress.cancel"]').text()).not.toBe(REMOTE_CLONE_COPY.cancelling)
+  })
+
+  it('keeps a late local cancellation error off the next clone', async () => {
+    commands.startLocalClone
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: NEXT_JOB, destination: DESTINATION } })
+    let resolveCancel!: (value: { status: 'error', error: { code: string, message: string } }) => void
+    commands.cancelLocalClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const { wrapper, pinia } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void, close: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="clone-progress.cancel"]').trigger('click')
+    instance.close()
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    resolveCancel({ status: 'error', error: { code: 'git', message: 'Old local cancellation failed' } })
+    await flushPromises()
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    const localClones = useLocalCloneStore(pinia)
+    expect(localClones.jobFor(NEXT_JOB)).not.toBeNull()
+    expect(wrapper.find('[data-ui="clone-modal.local-cancel-error"]').exists()).toBe(false)
+  })
+
+  it('keeps a late remote cancellation error off the next clone', async () => {
+    commands.startRemoteClone
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: NEXT_JOB, destination: DESTINATION } })
+    let resolveCancel!: (value: { status: 'error', error: { code: string, message: string } }) => void
+    commands.cancelRemoteClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const { wrapper, connections, pinia } = mountModal()
+    connectSession(connections)
+    const instance = wrapper.vm as unknown as { show: () => void, close: () => void }
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="clone-progress.cancel"]').trigger('click')
+    instance.close()
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    resolveCancel({ status: 'error', error: { code: 'git', message: 'Old remote cancellation failed' } })
+    await flushPromises()
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    const clones = useRemoteCloneStore(pinia)
+    expect(clones.jobFor(NEXT_JOB)).not.toBeNull()
+    expect(wrapper.find('[data-ui="clone-modal.remote-cancel-error"]').exists()).toBe(false)
   })
 })

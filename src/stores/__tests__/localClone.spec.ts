@@ -123,7 +123,7 @@ describe('useLocalCloneStore cancelClone', () => {
     const store = useLocalCloneStore()
     await store.startClone(DRAFT)
     expect(await store.cancelClone(JOB)).toBe(false)
-    expect(store.cancelError?.message).toBe('Local cancellation timed out')
+    expect(store.cancelErrorFor(JOB)?.message).toBe('Local cancellation timed out')
     expect(store.jobFor(JOB)?.status).toBe('starting')
   })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {

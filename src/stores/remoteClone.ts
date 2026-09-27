@@ -40,15 +40,18 @@ interface RemoteCloneState {
   starting: boolean
   cancelling: Record<string, boolean>
   startError: IpcError | null
-  cancelError: IpcError | null
+  cancelErrors: Record<string, IpcError>
   remoteConnectReturnIntent: string | null
 }
 
 export const useRemoteCloneStore = defineStore('remoteClone', {
-  state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null, cancelError: null, remoteConnectReturnIntent: null }),
+  state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
   getters: {
     jobFor(state) {
       return (jobId: string): CloneJobRecord | null => state.jobs[jobId] ?? null
+    },
+    cancelErrorFor(state) {
+      return (jobId: string): IpcError | null => state.cancelErrors[jobId] ?? null
     },
   },
   actions: {
@@ -62,7 +65,6 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
     async startClone(sessionId: string, incarnation: string, draft: CloneDraft): Promise<string | null> {
       this.startError = null
-      this.cancelError = null
       if (this.starting) return null
       this.starting = true
       try {
@@ -88,19 +90,19 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     async cancelClone(jobId: string): Promise<boolean> {
       const job = this.jobs[jobId]
       if (job === undefined || TERMINAL_STATUSES.includes(job.status) || this.cancelling[jobId] === true) return false
-      this.cancelError = null
+      delete this.cancelErrors[jobId]
       this.cancelling[jobId] = true
       try {
         const result = await commands.cancelRemoteClone(job.sessionId, job.incarnation, jobId)
-        if (result.status === 'error') { this.cancelError = result.error; return false }
+        if (result.status === 'error') { this.cancelErrors[jobId] = result.error; return false }
         if (!result.data.accepted) {
-          this.cancelError = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
+          this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
           return false
         }
         job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
-        this.cancelError = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
+        this.cancelErrors[jobId] = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
         return false
       } finally {
         delete this.cancelling[jobId]

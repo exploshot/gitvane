@@ -86,7 +86,7 @@ describe('useRemoteCloneStore cancelClone', () => {
     const store = useRemoteCloneStore()
     await store.startClone(SESSION, INCARNATION, DRAFT)
     expect(await store.cancelClone(JOB)).toBe(false)
-    expect(store.cancelError?.message).toBe('Remote cancellation timed out')
+    expect(store.cancelErrorFor(JOB)?.message).toBe('Remote cancellation timed out')
     expect(store.jobFor(JOB)?.status).toBe('starting')
   })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {

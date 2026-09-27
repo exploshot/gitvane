@@ -12,6 +12,7 @@ interface ProviderState {
   accounts: ProviderAccountView[]
   accountsLoading: boolean
   accountLoadGeneration: number
+  accountMutationGeneration: number
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   busy: boolean
@@ -43,7 +44,8 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accounts: [], accountsLoading: false, accountLoadGeneration: 0, unavailable: [], error: null,
+    accounts: [], accountsLoading: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
+    unavailable: [], error: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
     verificationOpenError: null,
@@ -75,19 +77,21 @@ export const useProvidersStore = defineStore('providers', {
     },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
       if (this.connecting || this.signingIn) return false
-      const generation = ++this.accountLoadGeneration
+      ++this.accountLoadGeneration
+      const generation = ++this.accountMutationGeneration
       this.accountsLoading = false
       this.connecting = true
       this.error = null
       try {
         const result = await commands.connectProvider(request)
-        if (generation !== this.accountLoadGeneration) return false
+        if (generation !== this.accountMutationGeneration) return false
         if (result.status === 'error') { this.error = result.error.message; return false }
+        ++this.accountLoadGeneration
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)
         this.accounts = [...this.accounts.filter((account) => account.connectionId !== result.data.connectionId), result.data]
         return true
       } catch {
-        if (generation === this.accountLoadGeneration) this.error = PROVIDER_COPY.connectFailed
+        if (generation === this.accountMutationGeneration) this.error = PROVIDER_COPY.connectFailed
         return false
       }
       finally { this.connecting = false }
@@ -190,18 +194,20 @@ export const useProvidersStore = defineStore('providers', {
     },
     async disconnect(connectionId: string): Promise<void> {
       let generation = ++this.accountLoadGeneration
+      ++this.accountMutationGeneration
       this.accountsLoading = false
       this.busy = true
       try {
         const result = await commands.disconnectProvider(connectionId)
-        if (generation !== this.accountLoadGeneration) return
         if (result.status === 'error') {
+          if (generation !== this.accountLoadGeneration) return
           const reloading = this.loadAccounts()
           generation = this.accountLoadGeneration
           await reloading
           if (generation === this.accountLoadGeneration) this.error = result.error.message
           return
         }
+        ++this.accountLoadGeneration
         this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
       } catch (reason: unknown) {

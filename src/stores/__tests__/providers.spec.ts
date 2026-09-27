@@ -85,6 +85,21 @@ describe('provider accounts', () => {
     expect(JSON.stringify(store.$state)).not.toContain(connectRequest.token)
   })
 
+  it('applies a successful connect after a later account load finishes first', async () => {
+    const store = useProvidersStore()
+    let resolveConnect!: (value: unknown) => void
+    commands.connectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveConnect = resolve }))
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [] } })
+
+    const connecting = store.connect(connectRequest)
+    await store.loadAccounts()
+    expect(store.accounts).toEqual([])
+    resolveConnect({ status: 'ok', data: account })
+
+    expect(await connecting).toBe(true)
+    expect(store.accounts).toEqual([account])
+  })
+
   it('discards a connect result that arrives after disconnect', async () => {
     const store = useProvidersStore()
     let resolveConnect!: (value: unknown) => void
@@ -100,7 +115,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toEqual([])
   })
 
-  it('discards a disconnect result that arrives after a newer connect', async () => {
+  it('applies a successful disconnect that arrives after a newer connect', async () => {
     const store = useProvidersStore()
     store.accounts = [account]
     let resolveDisconnect!: (value: unknown) => void
@@ -112,7 +127,23 @@ describe('provider accounts', () => {
     resolveDisconnect({ status: 'ok', data: null })
     await disconnecting
 
+    expect(store.accounts).toEqual([])
+  })
+
+  it('applies a successful disconnect after a later account load finishes first', async () => {
+    const store = useProvidersStore()
+    store.accounts = [account]
+    let resolveDisconnect!: (value: unknown) => void
+    commands.disconnectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveDisconnect = resolve }))
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+
+    const disconnecting = store.disconnect(account.connectionId)
+    await store.loadAccounts()
     expect(store.accounts).toEqual([account])
+    resolveDisconnect({ status: 'ok', data: null })
+    await disconnecting
+
+    expect(store.accounts).toEqual([])
   })
 
   it('discards an account load that arrives after disconnect', async () => {

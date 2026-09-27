@@ -913,11 +913,13 @@ impl ApiClient {
         mut visited_pages: BTreeSet<u32>,
     ) -> Result<Page<Value>> {
         self.check_status(response)?;
-        visited_pages.insert(page_number(url)?);
+        let current_page = page_number(url)?;
+        visited_pages.insert(current_page);
         let next = next_page(&response.headers, self.credential.origin())?;
         if let Some(next) = &next {
             validate_page_url(endpoint, next, alternate_path)?;
-            if visited_pages.contains(&page_number(next)?) {
+            let next_page = page_number(next)?;
+            if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(invalid("pagination cursor repeated the provider page"));
             }
         }

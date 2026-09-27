@@ -1597,6 +1597,34 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
 }
 
 #[tokio::test]
+async fn pagination_rejects_a_cycle_after_reconstructing_the_review_cursor() {
+    let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
+    let second_url = format!("{first_url}&page=2");
+    let earlier_url = format!("{first_url}&page=1");
+    let mut first_reply = response(json!([])).unwrap();
+    first_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{second_url}>; rel=\"next\"")).unwrap());
+    let mut second_reply = response(json!([])).unwrap();
+    second_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{earlier_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(first_reply), Ok(second_reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    let serialized = first.next.as_ref().unwrap().as_str();
+    let cursor = PageCursor::from_next(serialized).unwrap();
+    let error = api.page(&["projects"], &query, cursor).await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
+    );
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn pagination_accepts_gitlab_sync_pages_through_the_provider_cap() {
     const GITLAB_SYNC_PAGE_CAP: u32 = 10_000;
     let query = [("per_page", "100".to_owned())];

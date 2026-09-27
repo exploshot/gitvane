@@ -5,6 +5,7 @@ import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
+import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -44,9 +45,15 @@ export function useRepositoryCommands() {
     epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
-  watch(() => repository.refreshRevision, () => {
-    if (error.value === copy.refreshFailed) error.value = null
+  watch(notice, (message, _previous, onCleanup) => {
+    if (message === null) return
+    const timer = setTimeout(() => { notice.value = null }, TOAST_SUCCESS_MS)
+    onCleanup(() => clearTimeout(timer))
   })
+  watch(() => repository.refreshRevision, () => {
+    notice.value = null
+    if (error.value === copy.refreshFailed) error.value = null
+  }, { flush: 'sync' })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
   function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }

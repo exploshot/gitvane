@@ -111,6 +111,19 @@ describe('branch integration recovery', () => {
 })
 
 describe('branch integration copy', () => {
+  it.each(['merge', 'rebase'] as const)('shows a neutral fast-forward hint from the %s context action', async operation => {
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(source, main.fullName, operation)
+    await flushPromises()
+    const hint = dialog.get('[data-integration-option="fastForward"] [data-integration-disabled-reason]')
+    expect(hint.text()).toBe('Fast-forward is not possible: main is not a strict ancestor of feature.')
+    expect(hint.classes()).toContain('text-tx2')
+    expect(hint.classes()).not.toContain('text-red')
+    expect(dialog.get('[data-integration-option="fastForward"] input').attributes('disabled')).toBeDefined()
+    expect(dialog.get(`[data-integration-option="${operation}"] input`).element).toHaveProperty('checked', true)
+  })
+
   it('uses short branch names and singular commit counts', () => {
     expect(BRANCH_INTEGRATION_COPY.title(source.fullName, main.fullName)).toBe('Integrate feature into main')
     expect(BRANCH_INTEGRATION_COPY.moved(1)).toBe('1 commit will be integrated')
@@ -196,6 +209,10 @@ describe('branch integration drag and drop', () => {
     expect(useBranchIntegrationStore().choice?.candidate.targetRef).toBe(main.fullName)
     expect(dialog.get('[data-integration-option="fastForward"] input').attributes('disabled')).toBeDefined()
     expect(dialog.get('[data-integration-option="fastForward"] [data-integration-disabled-reason]').text()).toContain('strict ancestor')
+    const hint = dialog.get('[data-integration-option="fastForward"] [data-integration-disabled-reason]')
+    expect(hint.text()).toBe('Fast-forward is not possible: main is not a strict ancestor of feature.')
+    expect(hint.classes()).toContain('text-tx2')
+    expect(hint.classes()).not.toContain('text-red')
     expect(dialog.get('[data-integration-option="merge"] input').element).toHaveProperty('checked', true)
     expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(commands.integrateBranches).not.toHaveBeenCalled()

@@ -159,15 +159,12 @@ function requestBreakLease(leaseId: string): void {
         </form>
         <div v-if="worktreeError" role="alert" class="text-red">
           <p>{{ worktreeError.message }}</p>
-          <p class="font-mono">{{ worktreeError.code }}</p>
         </div>
         <div v-if="actionError" role="alert" data-ui="worktree-action.error" class="text-red">
           <p>{{ actionError.message }}</p>
-          <p class="font-mono">{{ actionError.code }}</p>
         </div>
         <div v-if="worktreeOpenError" role="alert" data-ui="worktree-open.error" class="text-red">
           <p>{{ worktreeOpenError.message }}</p>
-          <p class="font-mono">{{ worktreeOpenError.code }}</p>
         </div>
         <div v-if="partialRemoval" role="alert" data-ui="worktree-action.partial" class="text-amber">
           <p>{{ WORKTREE_COPY.branchSurvives(partialRemoval.worktreePath, partialRemoval.branchName) }}</p>
@@ -243,7 +240,6 @@ function requestBreakLease(leaseId: string): void {
                 <div v-if="entry.row.error" role="alert" class="text-red">
                   <p>{{ WORKTREE_COPY.unavailable }}</p>
                   <p>{{ entry.row.error.message }}</p>
-                  <p class="font-mono">{{ entry.row.error.code }}</p>
                 </div>
               </div>
               <GcWorktreeStatus v-if="entry.row.state !== null" :status="entry.row.state.status" />

@@ -443,7 +443,8 @@ impl TextGraph {
     }
 
     fn collapsing_line(&mut self) -> Result<String, Error> {
-        let previous = std::mem::replace(&mut self.mapping, vec![None; self.mapping.len()]);
+        let width = self.mapping.len();
+        let previous = std::mem::replace(&mut self.mapping, vec![None; width]);
         let mut horizontal: Option<(usize, usize)> = None;
         let targets = previous
             .iter()

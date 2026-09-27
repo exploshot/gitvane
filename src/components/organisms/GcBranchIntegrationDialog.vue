@@ -43,7 +43,7 @@ function close(): void {
 <template>
   <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null || (integration.error !== null && integration.mergeRequest === null && integration.rebaseRequest === null)" :title="integration.choice === null
     ? copy.resultTitle
-    : copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
+    : copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
     <template v-if="integration.choice !== null">
       <p data-integration-commits>{{ copy.moved(integration.choice.candidate.sourceCommitCount) }}</p>
       <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
@@ -54,7 +54,7 @@ function close(): void {
         {{ integration.loadingCommits ? copy.loadingCommits : copy.loadMoreCommits }}
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </button>
-      <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
+      <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
         <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="flex items-center gap-gc-8 px-gc-8 py-gc-6" :data-integration-option="operation">
           <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
           <span>{{ label(operation) }}</span>

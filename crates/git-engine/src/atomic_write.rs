@@ -3,14 +3,16 @@ use std::io::{self, Write};
 use std::path::Path;
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::fd::AsRawFd;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 #[cfg(unix)]
 const NEW_FILE_MODE: u32 = 0o666;
 
 pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
-    let permissions = match fs::symlink_metadata(path) {
+    let original = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(io::Error::other("destination is a symlink"));
         }
@@ -22,21 +24,21 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         }
         Ok(metadata) => {
             ensure_writable(path, &metadata)?;
-            Some(metadata.permissions())
+            Some(open_original(path)?)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    builder.permissions(match &permissions {
-        Some(permissions) => permissions.clone(),
+    builder.permissions(match &original {
+        Some(file) => file.metadata()?.permissions(),
         None => fs::Permissions::from_mode(NEW_FILE_MODE),
     });
     let mut temporary = builder.tempfile_in(parent)?;
     temporary.write_all(bytes)?;
-    if let Some(permissions) = permissions {
-        temporary.as_file().set_permissions(permissions)?;
+    if let Some(original) = original {
+        copy_metadata(&original, temporary.as_file())?;
     }
     temporary.as_file().sync_all()?;
     let current = fs::symlink_metadata(path);
@@ -59,6 +61,98 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
     #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn copy_metadata(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
+    let source = original.metadata()?;
+    let destination = replacement.metadata()?;
+    if source.uid() != destination.uid() || source.gid() != destination.gid() {
+        if unsafe { libc::fchown(replacement.as_raw_fd(), source.uid(), source.gid()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    replacement.set_permissions(source.permissions())?;
+    #[cfg(target_os = "macos")]
+    if unsafe {
+        libc::fcopyfile(
+            original.as_raw_fd(),
+            replacement.as_raw_fd(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_METADATA,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(target_os = "linux")]
+    copy_xattrs(original, replacement)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn copy_metadata(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
+    replacement.set_permissions(original.metadata()?.permissions())
+}
+
+#[cfg(target_os = "linux")]
+fn copy_xattrs(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
+    let size = unsafe { libc::flistxattr(original.as_raw_fd(), std::ptr::null_mut(), 0) };
+    if size < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut names = vec![0_u8; size as usize];
+    let count =
+        unsafe { libc::flistxattr(original.as_raw_fd(), names.as_mut_ptr().cast(), names.len()) };
+    if count < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    names.truncate(count as usize);
+    for name in names.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+        let name = std::ffi::CString::new(name).map_err(io::Error::other)?;
+        let size = unsafe {
+            libc::fgetxattr(original.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0)
+        };
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut value = vec![0_u8; size as usize];
+        let count = unsafe {
+            libc::fgetxattr(
+                original.as_raw_fd(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+            )
+        };
+        if count < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        value.truncate(count as usize);
+        if unsafe {
+            libc::fsetxattr(
+                replacement.as_raw_fd(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_original(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+}
+
+#[cfg(not(unix))]
+fn open_original(path: &Path) -> io::Result<fs::File> {
+    fs::File::open(path)
 }
 
 fn ensure_writable(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {

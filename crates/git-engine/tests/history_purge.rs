@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{fs, io::Write, os::unix::fs::symlink, path::Path, process::Command};
 
 use git2::{ObjectType, Repository};
 
@@ -1146,6 +1146,35 @@ fn appended_ignore_rule_starts_on_a_new_line() {
         .status()
         .unwrap();
     assert!(ignored.success());
+}
+
+#[test]
+fn purge_gitignore_append_keeps_writes_to_existing_inode() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".gitignore"), b"existing\n").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "base"]);
+    let mut collaborator =
+        fs::OpenOptions::new().append(true).open(path.join(".gitignore")).unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+
+    purge_history(path, &request).unwrap();
+    collaborator.write_all(b"collaborator-rule\n").unwrap();
+    collaborator.sync_all().unwrap();
+
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"existing\n/.env\ncollaborator-rule\n");
 }
 
 #[test]

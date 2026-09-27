@@ -1,7 +1,9 @@
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::Path,
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -1598,24 +1600,37 @@ fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Err
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(refused(error.to_string())),
     };
-    let mut bytes = match fs::read(&ignore_path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(refused(error.to_string())),
-    };
-    let needs_separator = !bytes.is_empty() && bytes.last() != Some(&b'\n');
-    if needs_separator
+    let mut options = fs::OpenOptions::new();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+    let mut file = options.open(&ignore_path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() };
+        }
+        refused(error.to_string())
+    })?;
+    let length = file.seek(SeekFrom::End(0)).map_err(|error| refused(error.to_string()))?;
+    if length > 0
         && request.paths.iter().any(|matcher| matches!(matcher, PathMatcher::Exact { .. }))
     {
-        bytes.push(b'\n');
+        file.seek(SeekFrom::End(-1)).map_err(|error| refused(error.to_string()))?;
+        let mut last = [0_u8; 1];
+        file.read_exact(&mut last).map_err(|error| refused(error.to_string()))?;
+        if last[0] != b'\n' {
+            file.write_all(b"\n").map_err(|error| refused(error.to_string()))?;
+        }
     }
     for matcher in &request.paths {
         if let PathMatcher::Exact { path } = matcher {
             let text = gitignore_pattern(path)?;
-            writeln!(bytes, "/{text}").map_err(|error| refused(error.to_string()))?;
+            writeln!(file, "/{text}").map_err(|error| refused(error.to_string()))?;
         }
     }
-    crate::atomic_write::publish(&ignore_path, &bytes, false)
+    file.sync_all().map_err(|error| refused(error.to_string()))?;
+    fs::File::open(workdir)
+        .and_then(|directory| directory.sync_all())
         .map_err(|error| refused(error.to_string()))
 }
 

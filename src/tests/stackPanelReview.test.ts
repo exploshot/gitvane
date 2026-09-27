@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
-import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
+import { STACK_NODE_VERDICT_LABELS, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS, STACK_VIEW_COPY } from '@/constants/stackView'
 import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture, stackPause } from '@/tests/support/stackFixtures'
@@ -89,21 +89,93 @@ describe('stack panel review regressions', () => {
     { status: 'ok', data: null },
     { status: 'ok', data: stackOperationFixture({ id: 'wrong-operation' }) },
     { status: 'ok', data: stackOperationFixture({ id: 'saved', stackId: 'wrong-stack' }) },
-  ])('surfaces a failed restore-point journal lookup %#', async (result) => {
-    const { stacks, state } = setup()
+    new Error('Journal lookup rejected'),
+  ])('isolates a failed journal lookup between completed restacks %#', async (result) => {
+    const { stacks, state, wrapper, stack } = setup()
+    await flushPromises()
+    vi.mocked(stacks.loadRestorePoints).mockRestore()
+    const before = stackOperationFixture({ id: 'before', updatedAtUnixMs: 100 })
+    const after = stackOperationFixture({ id: 'after', updatedAtUnixMs: 300 })
+    const points = [before.id, 'saved', after.id].map((operationId, index) => ({
+      operationId, stackId: stack.id,
+      branches: [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }],
+      writtenAtUnixMs: (index + 1) * 100, status: { kind: 'restorable' },
+    }))
+    mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: points })
+    mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: before })
+    if (result instanceof Error) mocks.getStackOperation.mockRejectedValueOnce(result)
+    else mocks.getStackOperation.mockResolvedValueOnce(result)
+    mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: after })
+    await stacks.loadRestorePoints(repoPath)
+    await flushPromises()
+    expect(mocks.getStackOperation.mock.calls).toEqual([
+      [repoPath, before.id], [repoPath, 'saved'], [repoPath, after.id],
+    ])
+    expect(state.restorePointLoadState).toBe('ready')
+    expect(state.restorePointError).toBeNull()
+    expect(Object.keys(state.restorePointOperationErrors)).toEqual(['saved'])
+    expect(state.operationsByStack[stack.id]).toEqual([after, before])
+    const entries = wrapper.findAll('[data-stack-timeline-operation]')
+    expect(entries).toHaveLength(2)
+    expect(entries.map((entry) => entry.attributes('data-stack-timeline-operation'))).toEqual(['after', 'before'])
+    for (const entry of entries) expect(entry.text()).toContain('Undo')
+    expect(wrapper.get('[data-stack-restore-point="saved"] summary').text())
+      .toContain(state.restorePointOperationErrors.saved!.message)
+    expect(wrapper.get('[data-stack-restore-point="saved"]').find('[data-stack-restore-action]').exists()).toBe(false)
+    mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: before })
+      .mockResolvedValueOnce({ status: 'ok', data: stackOperationFixture({ id: 'saved' }) })
+      .mockResolvedValueOnce({ status: 'ok', data: after })
+    await stacks.loadRestorePoints(repoPath)
+    expect(state.restorePointOperationErrors).toEqual({})
+    expect(state.operationsByStack[stack.id]).toHaveLength(3)
+  })
+
+  it.each(['invalidRef', 'operationUnavailable'] as const)('keeps %s refusal and records every available operation', async (reason) => {
+    const { stacks, state, wrapper, stack } = setup()
+    await flushPromises()
+    vi.mocked(stacks.loadRestorePoints).mockRestore()
+    const before = stackOperationFixture({ id: 'before', updatedAtUnixMs: 100 })
+    const after = stackOperationFixture({ id: 'after', updatedAtUnixMs: 300 })
+    const unfinished = stackOperationFixture({ id: 'unfinished', state: { kind: 'running' }, updatedAtUnixMs: 400 })
+    const points = [before.id, 'unavailable', after.id, unfinished.id].map((operationId) => ({
+      operationId, stackId: stack.id, writtenAtUnixMs: 100,
+      branches: operationId === 'unavailable' && reason === 'invalidRef' ? [] : [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }],
+      status: operationId === 'unavailable' ? { kind: 'refused', reason } : { kind: 'restorable' },
+    }))
+    mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: points })
+    mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: before })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Missing journal' } })
+      .mockResolvedValueOnce({ status: 'ok', data: after })
+      .mockResolvedValueOnce({ status: 'ok', data: unfinished })
+    await stacks.loadRestorePoints(repoPath)
+    await flushPromises()
+    expect(mocks.getStackOperation).toHaveBeenCalledTimes(4)
+    expect(state.restorePointLoadState).toBe('ready')
+    expect(state.operationsByStack[stack.id]).toEqual([unfinished, after, before])
+    expect(state.restorePoints).toHaveLength(4)
+    expect(wrapper.get('[data-stack-restore-point="unavailable"] summary').text())
+      .toContain(STACK_RESTORE_POINT_REFUSAL_COPY[reason])
+  })
+
+  it.each([
+    stackOperationFixture({ id: 'running', state: { kind: 'running' } }),
+    stackOperationFixture({ id: 'submission', kind: 'submit' }),
+  ])('records fetched $id operations even when the restore point is refused', async (operation) => {
+    const { stacks, state, wrapper, stack } = setup()
     await flushPromises()
     vi.mocked(stacks.loadRestorePoints).mockRestore()
     mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: [{
-      operationId: 'saved', stackId: diamondStackFixture().id,
+      operationId: operation.id, stackId: stack.id, writtenAtUnixMs: 100,
       branches: [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }],
-      writtenAtUnixMs: 100, status: { kind: 'restorable' },
+      status: { kind: 'refused', reason: 'operationMismatch' },
     }] })
-    mocks.getStackOperation.mockResolvedValue(result)
+    mocks.getStackOperation.mockResolvedValue({ status: 'ok', data: operation })
     await stacks.loadRestorePoints(repoPath)
-    expect(mocks.getStackOperation).toHaveBeenCalledWith(repoPath, 'saved')
-    expect(state.restorePointLoadState).toBe('error')
-    expect(state.restorePointError).not.toBeNull()
-    expect(state.operationsByStack).toEqual({})
+    await flushPromises()
+    expect(state.operationsByStack[stack.id]).toEqual([operation])
+    expect(wrapper.findAll('[data-stack-timeline-operation]')).toHaveLength(1)
+    expect(wrapper.get(`[data-stack-restore-point="${operation.id}"] summary`).text())
+      .toContain(STACK_RESTORE_POINT_REFUSAL_COPY.operationMismatch)
   })
 
   it('shows uncertain submission guidance without offering Recover', async () => {

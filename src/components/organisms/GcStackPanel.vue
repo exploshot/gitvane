@@ -689,7 +689,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
             <details v-for="point in restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
-              <summary data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 font-semibold text-tx">{{ STACK_COPY.restorePointTitle(point.branches.map((branch) => branch.branchName).join(', ') || STACK_COPY.restorePointUnknownStack, point.branches.length) }}<span v-if="point.status.kind === 'refused'" class="block font-normal text-tx2">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span></summary>
+              <summary data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 font-semibold text-tx">
+                {{ STACK_COPY.restorePointTitle(point.branches.map((branch) => branch.branchName).join(', ') || STACK_COPY.restorePointUnknownStack, point.branches.length) }}
+                <span v-if="point.status.kind === 'refused'" class="block font-normal text-tx2">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
+                <span v-if="state.restorePointOperationErrors[point.operationId]" role="alert" data-stack-restore-operation-error class="block font-normal text-red">{{ errorMessage(state.restorePointOperationErrors[point.operationId] ?? null) }}</span>
+              </summary>
               <p v-if="point.writtenAtUnixMs !== null" class="text-gc-12 text-tx2">
                 {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString(UI_LOCALE)) }}
               </p>
@@ -699,10 +703,10 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <p v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-12 text-tx2">
                 {{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}
               </p>
-              <GcButton v-else-if="confirmingRestorePointId !== point.operationId" data-stack-restore-action :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">
+              <GcButton v-else-if="!state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">
                 {{ STACK_COPY.undo }}
               </GcButton>
-              <div v-else data-stack-restore-confirm class="flex flex-col gap-gc-6">
+              <div v-else-if="!state.restorePointOperationErrors[point.operationId]" data-stack-restore-confirm class="flex flex-col gap-gc-6">
                 <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
                 <div class="flex gap-gc-8">
                   <GcButton data-stack-restore-confirm-action variant="primary" :disabled="mutationBusy" @click="restorePoint(point.operationId)">{{ STACK_COPY.undoConfirm }}</GcButton>

@@ -116,6 +116,7 @@ interface StackRepoState {
   restore: StackBackupRestore | null
   restorePointLoadState: StackLoadState
   restorePointError: IpcError | null
+  restorePointOperationErrors: Record<string, IpcError>
   restorePoints: StackRestorePoint[]
 
   checkoutRefreshBusy: boolean
@@ -165,7 +166,7 @@ function initialRepoState(): StackRepoState {
     operationsByStack: {}, restoresByStack: {},
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restoreAttemptOperationId: null, restore: null,
-    restorePointLoadState: 'idle', restorePointError: null, restorePoints: [],
+    restorePointLoadState: 'idle', restorePointError: null, restorePointOperationErrors: {}, restorePoints: [],
     checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
     joinNavigation: {}, joinNavigationError: null,
@@ -770,6 +771,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       state.restorePointLoadState = 'loading'
       state.restorePointError = null
+      state.restorePointOperationErrors = {}
       state.restorePoints = []
       try {
         const result = await commands.listStackRestorePoints(repoPath)
@@ -792,26 +794,24 @@ export const useStacksStore = defineStore('stacks', {
           }
           return left.operationId.localeCompare(right.operationId)
         })
-        const operations: StackOperation[] = []
         for (const operationId of new Set(result.data.map((point) => point.operationId))) {
-          const operation = await commands.getStackOperation(repoPath, operationId)
-          if (operation.status === 'error') {
-            state.restorePointError = operation.error
-            state.restorePointLoadState = 'error'
-            return
-          }
-          if (!isStackOperation(operation.data) || operation.data.id !== operationId
-            || result.data.some((point) => point.operationId === operationId
-              && point.stackId !== null && point.stackId !== operation.data.stackId)) {
-            state.restorePointError = malformedPayloadError()
-            state.restorePointLoadState = 'error'
-            return
-          }
-          if (operation.data.kind === 'restack' && operation.data.state.kind === 'completed') {
-            operations.push(operation.data)
+          try {
+            const operation = await commands.getStackOperation(repoPath, operationId)
+            if (operation.status === 'error') {
+              state.restorePointOperationErrors[operationId] = operation.error
+              continue
+            }
+            if (!isStackOperation(operation.data) || operation.data.id !== operationId
+              || result.data.some((point) => point.operationId === operationId
+                && point.stackId !== null && point.stackId !== operation.data.stackId)) {
+              state.restorePointOperationErrors[operationId] = malformedPayloadError()
+              continue
+            }
+            this.rememberOperations(repoPath, [operation.data])
+          } catch (reason: unknown) {
+            state.restorePointOperationErrors[operationId] = toIpcError(reason, STACK_COPY.ipcFailed)
           }
         }
-        this.rememberOperations(repoPath, operations)
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)

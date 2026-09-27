@@ -50,6 +50,8 @@ mod sql_dropped_entity_change;
 mod sql_durable_concurrency;
 #[path = "../sql_durable_list_overflow.rs"]
 mod sql_durable_list_overflow;
+#[path = "../sql_durable_row_bounds.rs"]
+mod sql_durable_row_bounds;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
 #[path = "../sql_local_checks.rs"]

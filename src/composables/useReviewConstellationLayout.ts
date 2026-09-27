@@ -232,12 +232,35 @@ function treeEdgePath(
   return `M ${startX} ${startY} H ${startGutter} V ${topGutter} H ${endGutter} V ${endY} H ${endX}`
 }
 
-function relationEdgePath(from: ReviewCanvasNode, to: ReviewCanvasNode): string {
-  const startX = from.x + from.width / 2
+function relationEdgePath(
+  from: ReviewCanvasNode,
+  to: ReviewCanvasNode,
+  columnRights: ReadonlyMap<string, number>,
+  stackTops: ReadonlyMap<string, number>,
+): string {
+  const gutterOf = (node: ReviewCanvasNode): number => {
+    const right = columnRights.get(node.id)
+    if (right === undefined) throw new RangeError(node.id)
+    return right + REVIEW_CANVAS_COLUMN_GAP_PX / 2
+  }
+  const topOf = (node: ReviewCanvasNode): number => {
+    const top = stackTops.get(node.id)
+    if (top === undefined) throw new RangeError(node.id)
+    return top - REVIEW_CANVAS_ROW_GAP_PX / 2
+  }
+  const startX = from.x + from.width
   const startY = from.y + from.height / 2
-  const endX = to.x + to.width / 2
+  const endX = to.x + to.width
   const endY = to.y + to.height / 2
-  return `M ${startX} ${startY} L ${endX} ${endY}`
+  const startGutter = gutterOf(from)
+  const endGutter = gutterOf(to)
+  const startTop = topOf(from)
+  const endTop = topOf(to)
+  const outside = REVIEW_CANVAS_PADDING_PX / 2
+  const bridge = startTop === endTop
+    ? `H ${endGutter}`
+    : `H ${outside} V ${endTop} H ${endGutter}`
+  return `M ${startX} ${startY} H ${startGutter} V ${startTop} ${bridge} V ${endY} H ${endX}`
 }
 
 export function computeReviewCanvasLayout(
@@ -335,7 +358,7 @@ export function computeReviewCanvasLayout(
       fromId: relation.fromId,
       toId: relation.toId,
       kind: relation.kind,
-      path: relationEdgePath(from, to),
+      path: relationEdgePath(from, to, columnRights, stackTops),
     })
   }
 

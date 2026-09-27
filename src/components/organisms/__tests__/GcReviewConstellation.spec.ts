@@ -21,6 +21,9 @@ import {
   REVIEW_CANVAS_MAX_RENDERED_NODES,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
+  REVIEW_CANVAS_TILE_FONT_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX,
   REVIEW_CANVAS_ZOOM_STEP,
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
@@ -911,7 +914,7 @@ describe('constellation QA regressions', () => {
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
   })
 
-  it('shows the complete compact overview even when full cards would exceed the render cap', async () => {
+  it('bounds mounted compact cards while retaining every node in the overview', async () => {
     const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES }, (_, index) => largeFile(index))
     const plan = {
       ...largeAnalysis(),
@@ -925,7 +928,58 @@ describe('constellation QA regressions', () => {
     await nextTick()
     api(wrapper).zoomToFit()
     await nextTick()
-    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(population)
+    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    const overview = wrapper.findAll('.review-canvas-overview')
+    expect(overview.length).toBeGreaterThan(0)
+    expect(overview.length).toBeLessThanOrEqual(3)
+    expect(overview.reduce((total, path) => total + (path.attributes('d').match(/M /g)?.length ?? 0), 0)).toBe(population)
+  })
+
+  it('uses legible labels or text-free tiles when fitting 240 files', async () => {
+    const files = Array.from({ length: 240 }, (_, index) => largeFile(index))
+    const plan = {
+      ...largeAnalysis(), files,
+      stacks: [reviewStack({ id: 'all', title: 'All', explanation: 'Overview.', fileIds: files.map((file) => file.id) })],
+    }
+    const population = visible('10x', plan)
+    expect(population.files.length).toBe(240)
+    expect(population.sections.length).toBeGreaterThan(0)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    const assertReadableTiles = () => {
+      const stage = wrapper.get('.review-canvas-stage').element as HTMLElement
+      const zoom = Number(stage.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(zoom).toBeGreaterThan(0)
+      const tiles = wrapper.findAll('.review-canvas-tile')
+      expect(tiles.length).toBeGreaterThan(0)
+      for (const tile of tiles) {
+        const node = tile.element.parentElement as HTMLElement
+        const labelFits = parseFloat(node.style.width) * zoom >= REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX
+          && parseFloat(node.style.height) * zoom >= REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX
+        expect(tile.attributes('aria-label')).toBeTruthy()
+        expect(tile.attributes('title')).toBe(tile.attributes('aria-label'))
+        if (labelFits) {
+          const label = tile.get('span').element as HTMLElement
+          expect(parseFloat(label.style.fontSize) * zoom).toBeCloseTo(REVIEW_CANVAS_TILE_FONT_PX)
+          expect(tile.text()).toBe(tile.attributes('aria-label'))
+        } else {
+          expect(tile.text()).toBe('')
+        }
+      }
+      return tiles
+    }
+    expect(assertReadableTiles().some((tile) => tile.text() === '')).toBe(true)
+    const readableZoom = 0.4
+    const maxZoomSteps = 30
+    for (let step = 0; step < maxZoomSteps; step += 1) {
+      const transform = (wrapper.get('.review-canvas-stage').element as HTMLElement).style.transform
+      if (Number(transform.match(/scale\(([^)]+)\)/)?.[1]) >= readableZoom) break
+      api(wrapper).zoomIn()
+      await nextTick()
+    }
+    expect(assertReadableTiles().some((tile) => tile.find('span').exists())).toBe(true)
   })
 
   it('selects the next stack explicitly instead of jumping across the all-stack canvas', async () => {

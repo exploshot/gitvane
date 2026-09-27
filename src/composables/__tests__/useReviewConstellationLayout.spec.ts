@@ -405,6 +405,53 @@ describe('compact stack traversal regressions', () => {
     expect(Math.max(scopedLayout.width / scopedLayout.height, scopedLayout.height / scopedLayout.width)).toBeLessThan(3)
   })
 
+  it('routes active relations around every card across columns and wrapped stack rows', () => {
+    const plan = largeStackPlan()
+    const view = useReviewDensity(() => plan, () => '10x', () => [])
+    const constellation = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, [], null,
+      new Map([[reviewCanvasFileNodeId(plan.files[0]!.id), {
+        width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
+      }]]))
+    const focus = constellation.nodes[0]!
+    expect(constellation.nodes.length).toBeGreaterThan(500)
+    const relations = constellation.nodes.slice(1).map((node) => ({
+      id: `focused-${node.id}`, fromId: focus.id, toId: node.id, kind: 'symbolDefUse' as const,
+    }))
+    const layout = computeReviewCanvasLayout(constellation.nodes, relations)
+    expect(layout.relationEdges.length).toBe(relations.length)
+    expect(layout.relationEdges.length).toBeGreaterThan(500)
+    const roots = layout.nodes.filter((node) => node.parentId === null)
+    expect(new Set(roots.map((node) => node.y)).size).toBeGreaterThan(1)
+    let checkedSegments = 0
+    const crossings: string[] = []
+    for (const edge of layout.relationEdges) {
+      const tokens = edge.path.split(' ')
+      let x = Number(tokens[1])
+      let y = Number(tokens[2])
+      expect(tokens[0]).toBe('M')
+      for (let index = 3; index < tokens.length; index += 2) {
+        const command = tokens[index]
+        expect(['H', 'V']).toContain(command)
+        const value = Number(tokens[index + 1])
+        const nextX = command === 'H' ? value : x
+        const nextY = command === 'V' ? value : y
+        for (const card of layout.nodes) {
+          const intersects = command === 'H'
+            ? y > card.y && y < card.y + card.height
+              && Math.max(x, nextX) > card.x && Math.min(x, nextX) < card.x + card.width
+            : x > card.x && x < card.x + card.width
+              && Math.max(y, nextY) > card.y && Math.min(y, nextY) < card.y + card.height
+          if (intersects) crossings.push(`${edge.id} crosses ${card.id}`)
+        }
+        checkedSegments += 1
+        x = nextX
+        y = nextY
+      }
+    }
+    expect(checkedSegments).toBeGreaterThan(layout.relationEdges.length)
+    expect(crossings).toEqual([])
+  })
+
   it('derives steps from the drawn preorder instead of source file and section arrays', () => {
     const plan = analysis()
     const runtime = plan.files.find((entry) => entry.id === 'runtime')

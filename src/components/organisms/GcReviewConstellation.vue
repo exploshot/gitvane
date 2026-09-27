@@ -43,6 +43,9 @@ import {
   REVIEW_CANVAS_RELATION_EDGE_DASH,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_SIMPLIFY_ZOOM,
+  REVIEW_CANVAS_TILE_FONT_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
   REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD,
@@ -249,7 +252,7 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
     height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
   }
   const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
-  return !simplified.value && kept.length > REVIEW_CANVAS_MAX_RENDERED_NODES
+  return kept.length > REVIEW_CANVAS_MAX_RENDERED_NODES
     ? kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
     : kept
 })
@@ -318,6 +321,26 @@ const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.v
   height: node.height,
   priority: priorityByNodeId.value.get(node.id) ?? 'skim',
 })))
+const overviewPaths = computed(() => {
+  if (!simplified.value) return []
+  const paths = new Map<string, string[]>()
+  for (const node of layout.value.nodes) {
+    const priority = priorityByNodeId.value.get(node.id)
+    if (priority === undefined) throw new RangeError(node.id)
+    const segments = paths.get(priority) ?? []
+    segments.push(`M ${node.x} ${node.y} h ${node.width} v ${node.height} h ${-node.width} Z`)
+    paths.set(priority, segments)
+  }
+  return [...paths].map(([priority, segments]) => ({ priority, path: segments.join(' ') }))
+})
+
+function tileLabelVisible(node: ReviewCanvasNode): boolean {
+  return node.width * viewport.zoom.value >= REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX
+    && node.height * viewport.zoom.value >= REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX
+}
+
+const tileLabelStyle = computed(() => ({ fontSize: `${REVIEW_CANVAS_TILE_FONT_PX / viewport.zoom.value}px` }))
+
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
 
 const panStyle = computed(() => {
@@ -826,6 +849,13 @@ defineExpose({
             :height="layout.height"
             aria-hidden="true"
           >
+            <path
+              v-for="overview in overviewPaths"
+              :key="overview.priority"
+              class="review-canvas-overview"
+              :d="overview.path"
+              :fill="`var(--gc-review-${overview.priority})`"
+            />
             <defs>
               <marker
                 id="review-constellation-arrow"
@@ -884,7 +914,7 @@ defineExpose({
               :aria-label="compactTitle(placed.card)"
               @click="activateCompactCard(placed.card)"
             >
-              {{ compactTitle(placed.card) }}
+              <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
             </button>
             <div
               v-else-if="placed.card.kind === 'file'"
@@ -1244,7 +1274,6 @@ defineExpose({
   background: var(--gc-review-node-bg);
   padding: var(--gc-size-8);
   color: var(--gc-tx);
-  font-size: var(--gc-size-16);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

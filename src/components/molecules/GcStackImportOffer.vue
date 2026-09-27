@@ -36,6 +36,11 @@ function alreadyImported(stackId: string, branchName: string): boolean {
     && !membershipChoices.value.some((choice) => choice.importedStackId === stackId && choice.branchName === branchName)
 }
 
+const importableStackCount = computed(() => detection.value.kind === 'importable'
+  ? detection.value.preview.stacks.filter((stack) =>
+      stack.nodes.some((node) => !alreadyImported(stack.id, node.branchName))).length
+  : 0)
+
 const keepByChoice = ref<Record<string, StackMembershipKeep>>({})
 
 function choiceKey(choice: StackMembershipChoice): string {
@@ -111,14 +116,14 @@ function dismissHandoff(): void {
     </div>
     <section v-else data-ui="stacks.import-preview" :aria-label="STACK_COPY.importPreviewHeading" class="flex flex-col gap-gc-8">
       <GcSectionLabel :label="STACK_COPY.importPreviewHeading" />
-      <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(detection.preview.stacks.length) }}</p>
+      <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(importableStackCount) }}</p>
 
       <section v-for="stack in detection.preview.stacks" :key="stack.id" :data-stack-import-tree="stack.id" class="flex flex-col gap-gc-4">
         <p class="text-gc-12_5 font-semibold text-tx">{{ STACK_COPY.importTrunk(stack.trunkBranch) }}</p>
         <ul class="flex flex-col gap-gc-4">
           <li v-for="node in orderStackNodes(stack)" :key="node.branchName" :data-stack-import-node="node.branchName" class="text-gc-12 text-tx2">
             <span class="font-mono">{{ node.branchName }}</span>
-            <span v-if="alreadyImported(stack.id, node.branchName)" :data-stack-import-retained="node.branchName">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
+            <span v-if="alreadyImported(stack.id, node.branchName)" :data-stack-import-retained="node.branchName" class="ml-gc-4">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
             <p v-for="edge in stack.edges.filter((entry) => entry.childBranch === node.branchName)" :key="edge.parentBranch" :data-stack-import-parent="edge.parentBranch">
               {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}
             </p>

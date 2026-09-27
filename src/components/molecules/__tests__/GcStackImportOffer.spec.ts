@@ -230,6 +230,34 @@ describe('foreign stack import offer priority', () => {
     }
   })
 
+  it('NGG-937 separates retained badges and counts only groups with importable branches', async () => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
+    expect(preview.stacks).toHaveLength(2)
+    const retained = preview.stacks[0]!
+    expect(retained.nodes.length).toBeGreaterThan(1)
+    expect(preview.stacks[1]!.nodes.length).toBeGreaterThan(0)
+    state.stacks = [retained]
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(1))
+    expect(wrapper.findAll('[data-stack-import-tree]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-stack-import-retained]')).toHaveLength(retained.nodes.length)
+    for (const node of retained.nodes) {
+      expect(wrapper.get(`[data-stack-import-retained="${node.branchName}"]`).classes()).toContain('ml-gc-4')
+    }
+
+    state.stacks = [{ ...retained, nodes: retained.nodes.slice(1) }]
+    await flushPromises()
+    expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(2))
+
+    state.stacks = preview.stacks
+    await flushPromises()
+    expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(0))
+  })
+
   it.each([1, 3])('NGG-926 describes %i membership branches with matching grammar', async (count) => {
     const state = useStacksStore().repoState(REPO_PATH)
     const stack = diamondStackFixture()

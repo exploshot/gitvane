@@ -440,7 +440,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               />
             </template>
 
-            <div v-if="operation !== null" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+            <div v-if="operation !== null && restoredOperationId !== operation.id" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <details v-if="stack !== null && operation.stackId === stack.id" data-stack-operation-history>
                 <summary class="text-gc-12 text-tx2">{{ STACK_COPY.operationHistory }}</summary>
                 <ol>

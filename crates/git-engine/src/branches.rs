@@ -187,7 +187,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         connections[upstream].push((pair_index, local, false));
     }
 
-    let reachability = collect_reachability(repo, &tips, word_count, &connections)?;
+    let reachability = collect_reachability(repo, &tips, word_count)?;
     let mut signatures = HashMap::new();
     for state in reachability.into_values() {
         let entry = signatures.entry(state.mask).or_insert((0_usize, None));
@@ -264,7 +264,6 @@ fn collect_reachability(
     repo: &Repository,
     tips: &[Oid],
     word_count: usize,
-    connections: &[Vec<(usize, usize, bool)>],
 ) -> Result<HashMap<Oid, Reachability>, Error> {
     let word_bits = u64::BITS as usize;
     let mut states = HashMap::new();
@@ -283,104 +282,38 @@ fn collect_reachability(
         }
     }
 
-    loop {
-        while let Some(oid) = ready.pop_front() {
-            queued.remove(&oid);
-            let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
-                operation: "branches_reachability",
-                detail: format!("missing ready commit {oid}"),
-            })?;
-            let (active_mask, _) = reachability_masks(&state.mask, connections);
-            if active_mask.iter().all(|word| *word == 0) {
-                if !state.loaded {
-                    match repo.find_commit(oid) {
-                        Ok(commit) => state.parents = commit.parent_ids().collect(),
-                        Err(err) => state.missing = Some(err),
-                    }
-                    state.loaded = true;
-                }
-                continue;
+    while let Some(oid) = ready.pop_front() {
+        queued.remove(&oid);
+        let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
+            operation: "branches_reachability",
+            detail: format!("missing ready commit {oid}"),
+        })?;
+        if !state.loaded {
+            match repo.find_commit(oid) {
+                Ok(commit) => state.parents = commit.parent_ids().collect(),
+                Err(err) => state.missing = Some(err),
             }
-            if !state.loaded {
-                match repo.find_commit(oid) {
-                    Ok(commit) => state.parents = commit.parent_ids().collect(),
-                    Err(err) => state.missing = Some(err),
-                }
-                state.loaded = true;
-            }
-            let parents = state.parents.clone();
-            for parent in parents {
-                let state = states.entry(parent).or_insert_with(|| Reachability {
-                    mask: vec![0_u64; word_count],
-                    parents: Vec::new(),
-                    missing: None,
-                    loaded: false,
-                });
-                let mut changed = false;
-                for (parent_word, word) in state.mask.iter_mut().zip(&active_mask) {
-                    changed |= *parent_word & *word != *word;
-                    *parent_word |= *word;
-                }
-                if changed && queued.insert(parent) {
-                    ready.push_back(parent);
-                }
-            }
+            state.loaded = true;
         }
-
-        let mut shared: Vec<_> = states.keys().copied().collect();
-        while let Some(oid) = shared.pop() {
-            let state = states.get(&oid).ok_or_else(|| Error::Git {
-                operation: "branches_reachability",
-                detail: format!("missing shared commit {oid}"),
-            })?;
-            let (_, shared_mask) = reachability_masks(&state.mask, connections);
-            let parents = state.parents.clone();
-            for parent in parents {
-                if let Some(state) = states.get_mut(&parent) {
-                    let mut changed = false;
-                    for (word, shared_word) in state.mask.iter_mut().zip(&shared_mask) {
-                        changed |= *word & *shared_word != *shared_word;
-                        *word |= *shared_word;
-                    }
-                    if changed {
-                        shared.push(parent);
-                        if queued.insert(parent) {
-                            ready.push_back(parent);
-                        }
-                    }
-                }
+        let parents = state.parents.clone();
+        let mask = state.mask.clone();
+        for parent in parents {
+            let state = states.entry(parent).or_insert_with(|| Reachability {
+                mask: vec![0_u64; word_count],
+                parents: Vec::new(),
+                missing: None,
+                loaded: false,
+            });
+            let mut changed = false;
+            for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
+                changed |= *parent_word & *word != *word;
+                *parent_word |= *word;
             }
-        }
-        if ready.is_empty() {
-            break;
+            if changed && queued.insert(parent) {
+                ready.push_back(parent);
+            }
         }
     }
 
     Ok(states)
-}
-
-fn reachability_masks(
-    mask: &[u64],
-    connections: &[Vec<(usize, usize, bool)>],
-) -> (Vec<u64>, Vec<u64>) {
-    let word_bits = u64::BITS as usize;
-    let mut active = vec![0; mask.len()];
-    let mut shared = vec![0; mask.len()];
-    for (word_index, &bits) in mask.iter().enumerate() {
-        let mut remaining = bits;
-        while remaining != 0 {
-            let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
-            remaining &= remaining - 1;
-            for &(_, opposite, _) in &connections[tip_index] {
-                let opposite_bit = 1_u64 << (opposite % word_bits);
-                if mask[opposite / word_bits] & opposite_bit == 0 {
-                    active[word_index] |= 1_u64 << (tip_index % word_bits);
-                } else {
-                    shared[word_index] |= 1_u64 << (tip_index % word_bits);
-                    shared[opposite / word_bits] |= opposite_bit;
-                }
-            }
-        }
-    }
-    (active, shared)
 }

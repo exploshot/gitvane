@@ -509,6 +509,47 @@ fn shared_merge_parent_propagates_upstream_reachability_to_direct_parent() {
 }
 
 #[test]
+fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let fork = fixture.commit("fork", &[&root]);
+    let upstream_middle = fixture.commit("upstream-middle", &[&fork]);
+    let upstream_parent = fixture.commit("upstream-parent", &[&upstream_middle]);
+    let upstream = fixture.commit("upstream", &[&upstream_parent]);
+    let side = fixture.commit("side", &[&fork]);
+    let merged = fixture.commit("merged", &[&upstream, &side]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("merged", &merged);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "merged").expect("merged branch");
+    let output = Command::new("git")
+        .args(["-C", path, "rev-list", "--left-right", "--count"])
+        .arg("refs/heads/merged...refs/remotes/origin/main")
+        .output()
+        .expect("stock git must run");
+    assert!(output.status.success(), "git rev-list must succeed: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("git counts must be UTF-8");
+    let counts: Vec<u32> = stdout
+        .split_whitespace()
+        .map(|count| count.parse().expect("git count must be a number"))
+        .collect();
+    assert_eq!(counts.len(), 2);
+    assert_eq!(counts, [2, 0]);
+    assert_eq!((branch.ahead, branch.behind), (counts[0], counts[1]));
+}
+
+#[test]
 fn batch_counts_distinct_tips_across_mask_words() {
     let fixture = Fixture::new();
     let base = fixture.commit("base", &[]);

@@ -293,6 +293,11 @@ function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
   return wrapper.findAllComponents(GcStackNodeRow).filter((row) => row.props('trailingOid') === undefined && !row.props('historical'))
 }
 
+function stackHistoryRows(wrapper: ReturnType<typeof panel>['wrapper']) {
+  const history = wrapper.get('[data-stack-operation-history]')
+  return wrapper.findAllComponents(GcStackNodeRow).filter((row) => history.element.contains(row.element))
+}
+
 async function appliedRestack(operation: StackOperation = stackOperationFixture()) {
   const stack = diamondStackFixture()
   mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -683,7 +688,7 @@ describe('GcStackPanel', () => {
     expect(journalled.size).toBeGreaterThan(1)
     expect(new Set(journalled.values()).size).toBeGreaterThan(1)
 
-    const rows = wrapper.get('[data-stack-operation-history]').findAllComponents(GcStackNodeRow)
+    const rows = stackHistoryRows(wrapper)
     expect(rows.length).toBeGreaterThan(journalled.size)
     rows.forEach((row) => {
       const branchName = row.props('branchName') as string
@@ -715,7 +720,7 @@ describe('GcStackPanel', () => {
     )
     expect(journalled.size).toBeGreaterThan(0)
 
-    const rows = wrapper.get('[data-stack-operation-history]').findAllComponents(GcStackNodeRow)
+    const rows = stackHistoryRows(wrapper)
     expect(rows.length).toBeGreaterThan(journalled.size)
     rows.forEach((row) => {
       const branchName = row.props('branchName') as string
@@ -1769,7 +1774,7 @@ describe('stack QA regressions', () => {
     if (replayed === undefined) throw new Error('Missing replayed descendant row')
     expect(replayed.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
     expect(replayed.find('[data-stack-resolution-tier]').exists()).toBe(false)
-    const historyRows = wrapper.get('[data-stack-operation-history]').findAllComponents(GcStackNodeRow)
+    const historyRows = stackHistoryRows(wrapper)
     expect(historyRows).toHaveLength(rows.length)
     const replayedHistory = historyRows.find((row) => row.props('branchName') === 'feature/join')
     if (replayedHistory === undefined) throw new Error('Missing replayed descendant history row')

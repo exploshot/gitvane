@@ -31,7 +31,7 @@ import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffHunk, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, ReviewAnalysis, ReviewAnchor, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -352,7 +352,7 @@ function card(wrapper: Canvas, sectionId: string) {
 }
 
 function lastAnchor(wrapper: Canvas) {
-  const emitted = wrapper.emitted('selectAnchor') ?? []
+  const emitted = wrapper.emitted<[ReviewAnchor]>('selectAnchor') ?? []
   return emitted[emitted.length - 1]?.[0]
 }
 
@@ -522,7 +522,7 @@ describe('GcReviewConstellation', () => {
     await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
     await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
     await nextTick()
-    const anchors = wrapper.emitted('selectAnchor') ?? []
+    const anchors = wrapper.emitted<[ReviewAnchor]>('selectAnchor') ?? []
     expect(anchors.at(-1)?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
   })
 
@@ -871,7 +871,7 @@ describe('constellation QA regressions', () => {
     expect(section.attributes('aria-label')).toBe(sectionOf('handler')?.title)
     await section.trigger('click')
     expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
-    expect(card(wrapper, 'handler').exists()).toBe(true)
+    expect(wrapper.find('[data-review-canvas-card="handler"]').exists()).toBe(true)
     expect(lastAnchor(wrapper)).toEqual(sectionOf('handler')?.changedLineRanges[0])
   })
 
@@ -933,7 +933,11 @@ describe('constellation QA regressions', () => {
     const overview = wrapper.findAll('.review-canvas-overview')
     expect(overview.length).toBeGreaterThan(0)
     expect(overview.length).toBeLessThanOrEqual(3)
-    expect(overview.reduce((total, path) => total + (path.attributes('d').match(/M /g)?.length ?? 0), 0)).toBe(population)
+    expect(overview.reduce((total, path) => {
+      const commands = path.attributes('d')
+      if (commands === undefined) throw new Error('Missing overview path commands')
+      return total + (commands.match(/M /g)?.length ?? 0)
+    }, 0)).toBe(population)
     const initiallyMounted = new Set(wrapper.findAll('[data-review-canvas-node]').map((node) => node.attributes('data-review-canvas-node')))
     expect(initiallyMounted.size).toBe(REVIEW_CANVAS_MAX_RENDERED_NODES)
     expect(expected.sections.length).toBeGreaterThan(1)

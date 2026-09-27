@@ -150,7 +150,9 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) return 1
     const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
     const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    return clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), Number.EPSILON)
+    const fitted = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), Number.EPSILON)
+    const exceedsBounds = size.width * fitted > availableWidth || size.height * fitted > availableHeight
+    return exceedsBounds ? fitted * (1 - Number.EPSILON) : fitted
   }
 
   function zoomAt(factor: number, clientX: number, clientY: number): void {

@@ -720,8 +720,8 @@ function focusMeasuredCanvas(stackFocus: boolean): void {
   if (targetStep !== undefined) focusNode(targetStep, false, false)
 }
 
-watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density], () => {
-  const selectedStepId = currentStepId.value
+watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density] as const, ([, stackId], [, previousStackId]) => {
+  const selectedStepId = stackId === previousStackId ? currentStepId.value : null
   const stackFocus = pendingStackFocus.value
   pendingStackFocus.value = false
   announcement.value = ''

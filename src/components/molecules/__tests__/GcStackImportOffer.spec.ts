@@ -7,6 +7,7 @@ import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { graphiteImportPreviewFixture, GRAPHITE_TOOL } from '@/tests/support/stackFixtures'
+import type { IpcError } from '@/types/generated/bindings'
 
 const mockPreviewStackImport = vi.hoisted(() => vi.fn())
 vi.mock('@/types/generated/bindings', () => ({ commands: { previewStackImport: mockPreviewStackImport } }))
@@ -94,8 +95,8 @@ describe('foreign stack import offer priority', () => {
         const preview = graphiteImportPreviewFixture()
         expect(preview.stacks.length).toBeGreaterThan(0)
         const latestOffer = { kind: 'importable' as const, tool: GRAPHITE_TOOL, preview }
-        const latestError = { code: 'ipc', message: 'latest scan failed' }
-        const olderError = { code: 'ipc', message: 'older scan failed' }
+        const latestError: IpcError = { code: 'ipc', message: 'latest scan failed' }
+        const olderError: IpcError = { code: 'ipc', message: 'older scan failed' }
         const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
 
         await wrapper.get('[data-stack-retry-import-detection]').trigger('click')

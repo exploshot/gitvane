@@ -294,7 +294,10 @@ fn macos_acl_writable(path: &Path) -> Result<bool, TrustRefusal> {
         .map_err(|_| TrustRefusal { reason: TRUST_PATH_UNSUPPORTED })?;
     let acl = unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) };
     if acl.is_null() {
-        return Err(TrustRefusal { reason: TRUST_UNREADABLE });
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(code) if code == rustix::io::Errno::NOENT.raw_os_error() => Ok(false),
+            _ => Err(TrustRefusal { reason: TRUST_UNREADABLE }),
+        };
     }
     let inspection = (|| {
         let mut entry = std::ptr::null_mut();

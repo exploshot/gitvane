@@ -1683,145 +1683,144 @@ fn first_shared_graph_parents(
         .enumerate()
         .map(|(index, oid)| (*oid, index))
         .collect::<HashMap<_, _>>();
-    for roots in walk_roots.chunks(usize::BITS as usize) {
-        let mask_words = roots.len().div_ceil(usize::BITS as usize);
-        let mut reachable = HashMap::<Oid, Vec<usize>>::new();
-        let mut scheduled = BTreeMap::<usize, Oid>::new();
-        for (index, root) in roots.iter().enumerate() {
-            let mask = reachable.entry(*root).or_insert_with(|| vec![0; mask_words]);
-            mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-            let position = record_positions
-                .get(root)
-                .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
-            scheduled.insert(*position, *root);
+    let roots = walk_roots.as_slice();
+    let mask_words = roots.len().div_ceil(usize::BITS as usize);
+    let mut reachable = HashMap::<Oid, Vec<usize>>::new();
+    let mut scheduled = BTreeMap::<usize, Oid>::new();
+    for (index, root) in roots.iter().enumerate() {
+        let mask = reachable.entry(*root).or_insert_with(|| vec![0; mask_words]);
+        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+        let position = record_positions
+            .get(root)
+            .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
+        scheduled.insert(*position, *root);
+    }
+    let mut visited = HashSet::new();
+    while let Some((_, oid)) = scheduled.pop_first() {
+        if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
+        if !visited.insert(oid) {
+            continue;
+        }
+        let mask = reachable
+            .get(&oid)
+            .ok_or_else(|| invalid("filtered graph ancestry mask is absent"))?
+            .clone();
+        let (parents, _) =
+            records.get(&oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        for parent in parents {
+            if records.contains_key(parent) {
+                let inherited = reachable.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                for (target, source) in inherited.iter_mut().zip(&mask) {
+                    *target |= source;
+                }
+                let position = record_positions
+                    .get(parent)
+                    .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
+                scheduled.insert(*position, *parent);
+            }
+        }
+    }
+    let mut indegree = HashMap::<Oid, Vec<usize>>::new();
+    for (index, (oid, mask)) in reachable.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let (parents, _) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        for parent in parents {
+            if !records.contains_key(parent) {
+                continue;
+            }
+            let counts = indegree.entry(*parent).or_insert_with(|| vec![0; roots.len()]);
+            for (word_index, word) in mask.iter().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    counts[word_index * usize::BITS as usize + bit] += 1;
+                    bits &= bits - 1;
+                }
+            }
+        }
+    }
+    for (root_index, root) in roots.iter().enumerate() {
+        if let Some(Some(candidate)) = unique_matches.get(root) {
+            selected.insert(*root, Some(*candidate));
+            continue;
+        }
+        let mut pending = vec![*root];
         let mut visits = 0_usize;
-        while let Some((_, oid)) = scheduled.pop_first() {
+        let mut winner = None;
+        let mut suffixes = Vec::new();
+        while let Some(oid) = pending.pop() {
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
             visits += 1;
-            let mask = reachable
-                .get(&oid)
-                .ok_or_else(|| invalid("filtered graph ancestry mask is absent"))?
-                .clone();
             let (parents, _) = records
                 .get(&oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            for parent in parents {
-                if records.contains_key(parent) {
-                    let inherited = reachable.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                    for (target, source) in inherited.iter_mut().zip(&mask) {
-                        *target |= source;
-                    }
-                    let position = record_positions
-                        .get(parent)
-                        .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
-                    scheduled.insert(*position, *parent);
-                }
+            if pending.is_empty() {
+                suffixes.push(oid);
             }
-        }
-        let mut indegree = HashMap::<Oid, Vec<usize>>::new();
-        for (index, (oid, mask)) in reachable.iter().enumerate() {
-            if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
-            }
-            let (parents, _) = records
-                .get(oid)
-                .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            for parent in parents {
-                if !records.contains_key(parent) {
-                    continue;
-                }
-                let counts = indegree.entry(*parent).or_insert_with(|| vec![0; roots.len()]);
-                for (word_index, word) in mask.iter().enumerate() {
-                    let mut bits = *word;
-                    while bits != 0 {
-                        let bit = bits.trailing_zeros() as usize;
-                        counts[word_index * usize::BITS as usize + bit] += 1;
-                        bits &= bits - 1;
-                    }
-                }
-            }
-        }
-        for (root_index, root) in roots.iter().enumerate() {
-            if let Some(Some(candidate)) = unique_matches.get(root) {
-                selected.insert(*root, Some(*candidate));
-                continue;
-            }
-            let mut pending = vec![*root];
-            let mut visits = 0_usize;
-            let mut winner = None;
-            let mut suffixes = Vec::new();
-            while let Some(oid) = pending.pop() {
-                if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
-                    return Err(invalid("filtered graph parent exceeds the page time budget"));
-                }
-                visits += 1;
-                let (parents, _) = records
-                    .get(&oid)
-                    .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-                if pending.is_empty() {
-                    suffixes.push(oid);
-                }
-                if let Some(candidate) = suffix_matches.get(&oid) {
-                    let blocked = candidate.is_some_and(|candidate| {
-                        pending.iter().any(|other| {
-                            graph_record_reaches(
-                                *other,
-                                candidate,
-                                records,
-                                &mut relations,
-                                &mut relation_visits,
-                            ) != Some(false)
-                        })
-                    });
-                    if !blocked && (candidate.is_some() || pending.is_empty()) {
-                        winner = *candidate;
-                        break;
-                    }
-                }
-                if let Some(Some(candidate)) = unique_matches.get(&oid) {
-                    let blocked = pending.iter().any(|other| {
+            if let Some(candidate) = suffix_matches.get(&oid) {
+                let blocked = candidate.is_some_and(|candidate| {
+                    pending.iter().any(|other| {
                         graph_record_reaches(
                             *other,
-                            *candidate,
+                            candidate,
                             records,
                             &mut relations,
                             &mut relation_visits,
                         ) != Some(false)
-                    });
-                    if !blocked {
-                        winner = Some(*candidate);
-                        break;
-                    }
-                }
-                if let Some(candidate) = linear_matches.get(&oid).copied().flatten() {
-                    winner = Some(candidate);
+                    })
+                });
+                if !blocked && (candidate.is_some() || pending.is_empty()) {
+                    winner = *candidate;
                     break;
                 }
-                for parent in parents {
-                    let Some(counts) = indegree.get_mut(parent) else {
-                        continue;
-                    };
-                    let count = counts
-                        .get_mut(root_index)
-                        .ok_or_else(|| invalid("filtered graph ancestry count is absent"))?;
-                    if *count == 0 {
-                        return Err(invalid("filtered graph ancestry count is exhausted"));
-                    }
-                    *count -= 1;
-                    if *count == 0 {
-                        pending.push(*parent);
-                    }
+            }
+            if let Some(Some(candidate)) = unique_matches.get(&oid) {
+                let blocked = pending.iter().any(|other| {
+                    graph_record_reaches(
+                        *other,
+                        *candidate,
+                        records,
+                        &mut relations,
+                        &mut relation_visits,
+                    ) != Some(false)
+                });
+                if !blocked {
+                    winner = Some(*candidate);
+                    break;
                 }
             }
-            for suffix in suffixes {
-                suffix_matches.insert(suffix, winner);
+            if let Some(candidate) = linear_matches.get(&oid).copied().flatten() {
+                winner = Some(candidate);
+                break;
             }
-            suffix_matches.insert(*root, winner);
-            selected.insert(*root, winner);
+            for parent in parents.iter().rev() {
+                let Some(counts) = indegree.get_mut(parent) else {
+                    continue;
+                };
+                let count = counts
+                    .get_mut(root_index)
+                    .ok_or_else(|| invalid("filtered graph ancestry count is absent"))?;
+                if *count == 0 {
+                    return Err(invalid("filtered graph ancestry count is exhausted"));
+                }
+                *count -= 1;
+                if *count == 0 {
+                    pending.push(*parent);
+                }
+            }
         }
+        for suffix in suffixes {
+            suffix_matches.insert(suffix, winner);
+        }
+        suffix_matches.insert(*root, winner);
+        selected.insert(*root, winner);
     }
     Ok(selected.into_iter().filter(|(root, _)| shared.contains(root)).collect())
 }

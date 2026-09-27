@@ -4517,9 +4517,92 @@ fn shared_independent_branches_do_not_rescan_unreachable_records() {
 
 fn shared_entry_batch_record_scans() -> usize {
     let source = include_str!("../src/graph_pages.rs");
-    let batch = source.split("for roots in walk_roots.chunks(").nth(1).unwrap();
+    let batch = source.split("let roots = walk_roots.as_slice();").nth(1).unwrap();
     let batch = batch.split("for (root_index, root) in roots.iter().enumerate()").next().unwrap();
     batch.matches("record_order.iter()").count()
+}
+
+#[test]
+fn shared_matching_parent_keeps_first_parent_priority() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let shared = fixture.commit_as(10, &[base], "shared match", ALICE);
+    let mut tips = Vec::new();
+    let mut roots = Vec::new();
+    for index in 0..SHARED_MERGE_ROOTS {
+        let older = fixture.commit_as(1, &[base], &format!("older match {index}"), ALICE);
+        let root = fixture.commit_as(11, &[shared, older], &format!("root {index}"), BOB);
+        roots.push(root);
+        tips.push(fixture.commit_as(12, &[root], &format!("tip {index}"), ALICE));
+    }
+    assert_eq!((roots.len(), tips.len()), (SHARED_MERGE_ROOTS, SHARED_MERGE_ROOTS));
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        SHARED_MERGE_ROOTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), SHARED_MERGE_ROOTS);
+    let mut expected_page = page.clone();
+    for (tip, root) in tips.iter().zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let winner = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+        assert_eq!(winner, shared.to_string());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![root.to_string()]);
+        node.parents = vec![winner];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(shared_entry_batch_record_scans(), 0);
+}
+
+#[test]
+fn shared_ancestry_visit_set_is_bounded_by_records() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn first_shared_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert_eq!(resolver.matches("let mut visited = HashSet::new();").count(), 1);
+    assert!(!resolver.contains("walk_roots.chunks("));
+    assert_eq!(shared_entry_batch_record_scans(), 0);
 }
 
 fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(
@@ -5296,7 +5379,7 @@ fn ambiguous_root_cutoffs_do_not_restart_ancestry_walks() {
     let source = include_str!("../src/graph_pages.rs");
     let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
     let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
-    assert!(!resolver.contains("let mut visited = HashSet::new()"));
+    assert_eq!(resolver.matches("let mut visited = HashSet::new();").count(), 1);
     assert!(!resolver.contains("let mut pending = parents.clone()"));
 }
 

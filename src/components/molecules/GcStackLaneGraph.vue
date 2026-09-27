@@ -6,12 +6,13 @@ import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 
 const props = withDefaults(defineProps<{
   stack: Stack
+  canonicalStepOrder?: readonly string[]
   nativeChildByBranch?: Readonly<StackProviderProjection['nativeChildByBranch']>
   compact?: boolean
   nodeColors?: Readonly<Record<string, string>>
   selectedBranch?: string | null
   unimportableItems?: readonly StackUnimportableItem[]
-}>(), { nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
+}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -33,7 +34,7 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch))
+const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder))
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName

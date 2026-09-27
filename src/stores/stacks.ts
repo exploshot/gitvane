@@ -467,7 +467,7 @@ export const useStacksStore = defineStore('stacks', {
       const key = JSON.stringify([repoPath, stack.id])
       const generation = (this.reconciliationGenerations[key] ?? 0) + 1
       this.reconciliationGenerations[key] = generation
-      delete state.reconciliationErrors[stack.id]
+      delete state.reconciliationByStack[stack.id]
       try {
         const result = await commands.reconcileStack(repoPath, stack)
         if (this.reconciliationGenerations[key] !== generation) return
@@ -479,6 +479,7 @@ export const useStacksStore = defineStore('stacks', {
           state.reconciliationErrors[stack.id] = malformedPayloadError()
           return
         }
+        delete state.reconciliationErrors[stack.id]
         state.reconciliationByStack[stack.id] = result.data
       } catch (reason: unknown) {
         if (this.reconciliationGenerations[key] !== generation) return

@@ -15,10 +15,23 @@ function tree(edges: [string, string, boolean?][]): Pick<Stack, 'nodes' | 'edges
 const fork = tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['d', 'b'], ['e', 'main']])
 
 describe('computeStackLaneLayout', () => {
-  it('places every primary child above its parent in postorder and retains restack steps', () => {
+  it('numbers recorded c, b siblings from the engine order without reordering visual rows', () => {
+    const stack = tree([['a', 'main'], ['c', 'a'], ['b', 'a']])
+    const layout = computeStackLaneLayout(stack, new Set(), [], {}, ['a', 'b', 'c'])
+    expect(layout.rows.map(({ branchName, step }) => [branchName, step]))
+      .toEqual([['c', 3], ['b', 2], ['a', 1], ['main', null]])
+  })
+
+  it('leaves steps unknown until the backend exposes its order', () => {
     const layout = computeStackLaneLayout(fork)
+    expect(layout.rows).toHaveLength(6)
+    expect(layout.rows.map((row) => row.step)).toEqual([null, null, null, null, null, null])
+  })
+
+  it('places every primary child above its parent in postorder and retains restack steps', () => {
+    const layout = computeStackLaneLayout(fork, new Set(), [], {}, ['a', 'b', 'c', 'd', 'e'])
     expect(layout.rows.map((row) => row.branchName)).toEqual(['d', 'b', 'c', 'a', 'e', 'main'])
-    expect(layout.rows.map((row) => row.step)).toEqual([3, 2, 4, 1, 5, null])
+    expect(layout.rows.map((row) => row.step)).toEqual([4, 2, 3, 1, 5, null])
     expect(layout.edges).toHaveLength(5)
     layout.edges.forEach((edge) => expect(edge.childRow).toBeLessThan(edge.parentRow))
   })
@@ -141,7 +154,7 @@ describe('computeStackLaneLayout', () => {
   })
 
   it('numbers joins after both parents while retaining primary postorder rows', () => {
-    const layout = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['join', 'b'], ['c', 'a'], ['join', 'c', false]]))
+    const layout = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['join', 'b'], ['c', 'a'], ['join', 'c', false]]), new Set(), [], {}, ['a', 'b', 'c', 'join'])
     expect(layout.rows.map((row) => row.branchName)).toEqual(['join', 'b', 'c', 'a', 'main'])
     expect(layout.rows.map((row) => row.step)).toEqual([4, 2, 3, 1, null])
     const steps = new Map(layout.rows.map((row) => [row.branchName, row.step]))
@@ -154,7 +167,7 @@ describe('computeStackLaneLayout', () => {
   })
 
   it('folds descendants into the parent row without changing step numbers', () => {
-    const layout = computeStackLaneLayout(fork, new Set(['a']))
+    const layout = computeStackLaneLayout(fork, new Set(['a']), [], {}, ['a', 'b', 'c', 'd', 'e'])
     expect(layout.rows.map((row) => row.branchName)).toEqual(['a', 'e', 'main'])
     expect(layout.rows[0]).toMatchObject({ collapsed: true, descendantCount: 3, step: 1 })
     expect(layout.rows[1]?.step).toBe(5)
@@ -162,9 +175,9 @@ describe('computeStackLaneLayout', () => {
   })
 
   it('uses primary edge order even when the node collection is shuffled', () => {
-    const layout = computeStackLaneLayout({ ...fork, nodes: [...fork.nodes].reverse() })
+    const layout = computeStackLaneLayout({ ...fork, nodes: [...fork.nodes].reverse() }, new Set(), [], {}, ['a', 'b', 'c', 'd', 'e'])
     expect(layout.rows.map((row) => row.branchName)).toEqual(['d', 'b', 'c', 'a', 'e', 'main'])
-    expect(layout.rows.map((row) => row.step)).toEqual([4, 3, 5, 2, 1, null])
+    expect(layout.rows.map((row) => row.step)).toEqual([4, 2, 3, 1, 5, null])
   })
 
   it('keeps orphan subtrees visible without inventing a trunk relationship', () => {

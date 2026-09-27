@@ -119,6 +119,9 @@ function shapeLabel(candidate: Stack): string {
   return candidate.edges.some((edge) => !edge.primary) ? STACK_VIEW_COPY.tree : STACK_VIEW_COPY.linear
 }
 
+const canonicalStepOrder = computed(() => stack.value === null ? []
+  : state.value.reconciliationByStack[stack.value.id]?.map((entry) => entry.branchName) ?? [])
+
 function nodeOutcome(branchName: string): StackNodeOutcome['kind'] | null {
   if (showRestackPreview.value && nodeVerdict(branchName) !== null) return null
   if (pauses.value.some((pause) => pause.branchName === branchName && pause.reason === 'conflict')) return 'conflicted'
@@ -273,6 +276,7 @@ function nodeResolutionDetail(branchName: string): StackResolutionDetail | null 
 }
 
 function nodeJoin(branchName: string): StackNavigationJoin | null {
+  if (stack.value !== null && state.value.reconciliationErrors[stack.value.id] !== undefined) return null
   return state.value.joinNavigation[branchName]?.join ?? null
 }
 
@@ -476,7 +480,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
           <p v-if="projectionError !== null" role="alert">{{ errorMessage(projectionError) }}</p>
-          <GcStackLaneGraph :stack="stack" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
+          <GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
                 :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"

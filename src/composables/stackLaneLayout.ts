@@ -1,6 +1,5 @@
 import type { Stack, StackNode, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
-import { orderStackNodes } from '@/composables/useStackPlan'
 
 export interface StackLaneRow {
   branchName: string
@@ -36,6 +35,7 @@ export function computeStackLaneLayout(
   collapsedBranches: ReadonlySet<string> = new Set(),
   excluded: readonly StackUnimportableItem[] = [],
   nativeChildByBranch: Readonly<StackProviderProjection['nativeChildByBranch']> = {},
+  canonicalStepOrder: readonly string[] = [],
 ): StackLaneLayout {
   const nodes = new Map<string, StackNode | null>(stack.nodes.map((node) => [node.branchName, node]))
   for (const item of excluded) {
@@ -87,8 +87,7 @@ export function computeStackLaneLayout(
   })
   const visited = new Set<string>()
   const active = new Set<string>()
-  const steps = new Map(orderStackNodes(stack).filter((node) => node.branchName !== stack.trunkBranch)
-    .map((node, index) => [node.branchName, index + 1]))
+  const steps = new Map(canonicalStepOrder.map((branchName, index) => [branchName, index + 1]))
   const descendants = new Map<string, number>()
   const visible: string[] = []
   const levels = new Map<string, number>()

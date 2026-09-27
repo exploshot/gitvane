@@ -1,3 +1,6 @@
+#[path = "stack_restack/canonical_order.rs"]
+mod canonical_order;
+
 #[path = "stack_restack/external_tips.rs"]
 mod external_tips;
 

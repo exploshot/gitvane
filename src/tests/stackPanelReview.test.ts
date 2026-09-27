@@ -5,10 +5,10 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
-import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn() }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -114,6 +114,62 @@ describe('stack panel review regressions', () => {
     const row = wrapper.get('[data-branch="feature/a"]')
     expect(row.text()).toContain(STACK_OUTCOME_LABELS[outcome.kind])
     expect(row.text()).not.toContain('Not checked')
+  })
+
+  it('shows a failed refresh instead of previous node outcomes and cached join gates', async () => {
+    const { state, stack, wrapper, stacks } = setup()
+    await flushPromises()
+    vi.mocked(stacks.reconcile).mockRestore()
+    state.reconciliationByStack[stack.id] = stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } }))
+    state.joinNavigation['feature/join'] = {
+      stackId: stack.id, branchName: 'feature/join', position: { index: 3, count: 5 },
+      parents: [], children: [], join: { gateOpen: false, secondaryParents: [] },
+    }
+    await flushPromises()
+    expect(wrapper.get('[data-branch="feature/a"]').text()).toContain(STACK_OUTCOME_LABELS.inSync)
+    mocks.reconcileStack.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'refresh unavailable' } })
+    await stacks.reconcile(repoPath, stack)
+    await flushPromises()
+    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toContain('refresh unavailable')
+    expect(stack.nodes).toHaveLength(5)
+    expect(wrapper.findAll('[data-branch]')).toHaveLength(stack.nodes.length + 1)
+    expect(wrapper.findAll('[data-branch] [data-stack-outcome]')).toHaveLength(0)
+    expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
+    expect(wrapper.get('[data-branch="feature/join"]').text()).toContain('Not checked')
+    let finish!: (value: unknown) => void
+    mocks.reconcileStack.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const retry = stacks.reconcile(repoPath, stack)
+    await flushPromises()
+    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toContain('refresh unavailable')
+    expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
+    finish({ status: 'ok', data: stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'orphaned' } })) })
+    await retry
+    await flushPromises()
+    expect(wrapper.find('[data-stack-reconciliation-error]').exists()).toBe(false)
+    expect(wrapper.get('[data-branch="feature/a"] [data-stack-outcome]').attributes('data-stack-outcome')).toBe('orphaned')
+  })
+
+  it('numbers recorded c, b siblings in the same order as backend restack steps', async () => {
+    const { state, stack, wrapper, stacks } = setup()
+    await flushPromises()
+    const byBranch = new Map(stack.nodes.map((node) => [node.branchName, node]))
+    state.stacks[0]!.nodes = ['feature/a', 'feature/c', 'feature/b'].map((branch) => byBranch.get(branch)!)
+    state.stacks[0]!.edges = ['feature/a', 'feature/c', 'feature/b'].map((branch) => stack.edges.find((edge) => edge.childBranch === branch)!)
+    expect(stack.nodes.map((node) => node.branchName)).toEqual(['feature/a', 'feature/c', 'feature/b'])
+    expect(stack.edges.map((edge) => edge.childBranch)).toEqual(['feature/a', 'feature/c', 'feature/b'])
+    await flushPromises()
+    vi.mocked(stacks.reconcile).mockRestore()
+    const engineOrder = ['feature/a', 'feature/b', 'feature/c']
+    mocks.reconcileStack.mockResolvedValue({ status: 'ok', data: engineOrder.map((branchName) => ({ branchName, outcome: { kind: 'inSync' } })) })
+    await stacks.reconcile(repoPath, stack)
+    const operation = stackOperationFixture()
+    state.operation = { ...operation, stackId: stack.id, steps: operation.steps.slice(0, 2) }
+    await flushPromises()
+    expect(wrapper.get('[data-branch="feature/b"] .stack-lane-graph__step').text()).toBe('2')
+    expect(wrapper.get('[data-branch="feature/c"] .stack-lane-graph__step').text()).toBe('3')
+    const steps = wrapper.findAll('[data-stack-step-table] tbody tr')
+    expect(steps).toHaveLength(2)
+    expect(steps.map((row) => row.findAll('td')[1]!.text())).toEqual(['feature/b', 'feature/c'])
   })
 
   it('prefers refreshed reconciliation to cached join navigation', async () => {

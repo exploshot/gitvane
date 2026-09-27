@@ -895,6 +895,28 @@ pub fn render_graph_page(
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
+    render_graph_page_with_visit_count(
+        repo_path,
+        cursor,
+        page,
+        oneline,
+        hidden_refs,
+        filter,
+        environment,
+    )
+    .map(|(text, _)| text)
+}
+
+pub fn render_graph_page_with_visit_count(
+    repo_path: &str,
+    cursor: Option<&GraphCursor>,
+    page: &GraphPage,
+    oneline: bool,
+    hidden_refs: &[String],
+    filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(String, usize), Error> {
+    let mut selection_steps = 0;
     let repo = open_repository(repo_path)?;
     let mut graph = if let Some(cursor) = cursor {
         if cursor.snapshot_id != page.snapshot_id {
@@ -913,8 +935,14 @@ pub fn render_graph_page(
         None
     };
     let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
-    let visible_parents =
-        visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter, environment)?;
+    let visible_parents = visible_graph_parents_batch(
+        &repo,
+        &parent_rows,
+        hidden_refs,
+        filter,
+        environment,
+        &mut selection_steps,
+    )?;
     let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
     let bodies = render_batched_log_bodies(&repo, &commits, oneline, environment)?;
     for (index, ((node, parents), body)) in
@@ -951,7 +979,7 @@ pub fn render_graph_page(
         lookahead.update(&next.sha, &next.parents)?;
         push_graph_line(&mut text, &lookahead.separator_line()?, "")?;
     }
-    Ok(text)
+    Ok((text, selection_steps))
 }
 
 fn visible_graph_parents_batch(
@@ -960,6 +988,7 @@ fn visible_graph_parents_batch(
     hidden_refs: &[String],
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
+    selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
         return Ok(parent_rows.to_vec());
@@ -986,7 +1015,14 @@ fn visible_graph_parents_batch(
         .iter()
         .map(|parent| crate::validation::validated_oid(parent))
         .collect::<Result<Vec<_>, _>>()?;
-    let selected = first_matching_graph_parents(repo, &roots, hidden_refs, filter, environment)?;
+    let selected = first_matching_graph_parents(
+        repo,
+        &roots,
+        hidden_refs,
+        filter,
+        environment,
+        selection_steps,
+    )?;
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
         let mut visible = Vec::new();
@@ -1010,6 +1046,7 @@ fn first_matching_graph_parents(
     hidden_refs: &[String],
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
+    selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
     let mut seen = HashSet::new();
     let roots = roots.iter().copied().filter(|root| seen.insert(*root)).collect::<Vec<_>>();
@@ -1034,6 +1071,7 @@ fn first_matching_graph_parents(
         hidden_refs,
         filter,
         environment,
+        selection_steps,
     )?;
     selected.extend(merged);
     Ok(selected)
@@ -1196,6 +1234,7 @@ fn first_matching_merged_parents(
     hidden_refs: &[String],
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
+    selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
     let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
     let options = [
@@ -1221,7 +1260,8 @@ fn first_matching_merged_parents(
             return Err(error);
         }
     };
-    let selected = read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline);
+    let selected =
+        read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline, selection_steps);
     match selected {
         Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
@@ -1291,6 +1331,7 @@ fn read_matching_graph_parents(
     ancestry: &mut GitLogStream,
     roots: &[Oid],
     deadline: Instant,
+    selection_steps: &mut usize,
 ) -> Result<MatchingParentRead, Error> {
     let mut selected = HashMap::new();
     let mut resolved = HashMap::new();
@@ -1607,6 +1648,7 @@ fn read_matching_graph_parents(
         &record_times,
         &unique_matches,
         deadline,
+        selection_steps,
     )?;
     Ok((selected, uncertain_roots, shared, next_match.is_none(), ancestry_done))
 }
@@ -1618,6 +1660,7 @@ fn first_shared_graph_parents(
     record_times: &HashMap<Oid, i64>,
     unique_matches: &HashMap<Oid, Option<Oid>>,
     deadline: Instant,
+    selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
     if shared.is_empty() {
         return Ok(HashMap::new());
@@ -1736,17 +1779,45 @@ fn first_shared_graph_parents(
             }
         }
     }
-    let mut indegree = HashMap::<Oid, Vec<usize>>::new();
-    for (index, (oid, mask)) in reachable.iter().enumerate() {
+    let root_set = roots.iter().copied().collect::<HashSet<_>>();
+    let mut aliases = HashMap::<Oid, Oid>::new();
+    let mut selection_parents = HashMap::<Oid, Vec<Oid>>::new();
+    for (index, oid) in record_order.iter().rev().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
-        let (parents, _) =
+        let (parents, matched) =
             records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        for parent in parents {
-            if !records.contains_key(parent) {
-                continue;
+        let compact = parents
+            .iter()
+            .filter(|parent| records.contains_key(parent))
+            .map(|parent| {
+                aliases
+                    .get(parent)
+                    .copied()
+                    .ok_or_else(|| invalid("filtered graph ancestry parent has no alias"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !root_set.contains(oid) && !*matched {
+            if let [parent] = parents.as_slice() {
+                if let Some(alias) = aliases.get(parent) {
+                    aliases.insert(*oid, *alias);
+                    continue;
+                }
             }
+        }
+        aliases.insert(*oid, *oid);
+        selection_parents.insert(*oid, compact);
+    }
+    let mut indegree = HashMap::<Oid, Vec<usize>>::new();
+    for (index, (oid, parents)) in selection_parents.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(mask) = reachable.get(oid) else {
+            continue;
+        };
+        for parent in parents {
             let counts = indegree.entry(*parent).or_insert_with(|| vec![0; roots.len()]);
             for (word_index, word) in mask.iter().enumerate() {
                 let mut bits = *word;
@@ -1758,7 +1829,6 @@ fn first_shared_graph_parents(
             }
         }
     }
-    let mut selection_visited = HashSet::new();
     let mut candidate_descendants = HashMap::<Oid, HashSet<Oid>>::new();
     let mut children = HashMap::<Oid, Vec<Oid>>::new();
     for (oid, (parents, _)) in records {
@@ -1766,8 +1836,7 @@ fn first_shared_graph_parents(
             children.entry(*parent).or_default().push(*oid);
         }
     }
-    let visit_budget = records.len() + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
-    let mut selection_steps = 0;
+    let visit_budget = selection_parents.len() + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
     for (root_index, root) in roots.iter().enumerate() {
         if let Some(Some(candidate)) = unique_matches.get(root) {
             selected.insert(*root, Some(*candidate));
@@ -1808,9 +1877,7 @@ fn first_shared_graph_parents(
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            if let Some(candidate) =
-                selection_visited.contains(&oid).then(|| suffix_matches.get(&oid)).flatten()
-            {
+            if let Some(candidate) = suffix_matches.get(&oid) {
                 if let Some(candidate) = candidate {
                     let time = record_times
                         .get(candidate)
@@ -1821,15 +1888,11 @@ fn first_shared_graph_parents(
                 continue;
             }
             visits += 1;
-            if selection_visited.insert(oid) {
-                selection_steps += 1;
-                if selection_steps > visit_budget {
-                    return Err(invalid(
-                        "filtered graph ancestry exceeded the shared visit budget",
-                    ));
-                }
+            *selection_steps += 1;
+            if *selection_steps > visit_budget {
+                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
             }
-            let (parents, _) = records
+            let parents = selection_parents
                 .get(&oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
             suffixes.push(oid);
@@ -3890,12 +3953,14 @@ impl GraphPageStore {
             } else {
                 None
             };
+            let mut selection_steps = 0;
             let mut visible_parents = visible_graph_parents_batch(
                 walk.repo,
                 &parent_rows,
                 walk.hidden,
                 walk.filter,
                 walk.environment,
+                &mut selection_steps,
             )?;
             let next_graph_commit = match next_oid {
                 Some(next_oid) => Some(TextGraphCommit {

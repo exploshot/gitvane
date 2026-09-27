@@ -82,6 +82,8 @@ const SHARED_MERGE_DISTINCT_MATCHES: usize = 2;
 const SHARED_UNCACHED_CHAIN_LENGTH: usize = 1_000;
 const SHARED_UNCACHED_SIDE_TIME: i64 = (SHARED_UNCACHED_CHAIN_LENGTH / 2) as i64;
 const SHARED_ENTRY_ROOTS: usize = 2;
+const SHARED_UNCACHED_MERGE_COUNT: usize = 1;
+const MAX_SHARED_UNCACHED_VISITS_PER_ROOT: usize = 6;
 const SHARED_INDEPENDENT_BRANCHES: usize = 128;
 const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
@@ -4697,7 +4699,7 @@ fn shared_merge_roots_stay_within_the_runtime_visit_budget() {
 }
 
 #[test]
-fn shared_merge_entries_reuse_the_distinct_ancestry_visit_budget() {
+fn shared_merge_entries_bound_actual_ancestry_visits() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "base match", ALICE);
     let other_match = fixture.commit_as(1, &[base], "other match", ALICE);
@@ -4769,7 +4771,7 @@ fn shared_merge_entries_reuse_the_distinct_ancestry_visit_budget() {
         let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
         node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
     }
-    let actual = git_engine::render_graph_page(
+    let (actual, ancestry_visits) = git_engine::render_graph_page_with_visit_count(
         fixture.path(),
         None,
         &page,
@@ -4790,6 +4792,17 @@ fn shared_merge_entries_reuse_the_distinct_ancestry_visit_budget() {
     )
     .unwrap();
     assert_eq!(actual, expected);
+    assert!(
+        ancestry_visits
+            > SHARED_MERGE_ROOTS
+                + SHARED_MERGE_ROOTS / SHARED_ENTRY_ROOTS
+                + SHARED_MERGE_DISTINCT_MATCHES
+                + SHARED_UNCACHED_MERGE_COUNT
+    );
+    assert!(
+        ancestry_visits <= SHARED_MERGE_ROOTS * MAX_SHARED_UNCACHED_VISITS_PER_ROOT,
+        "visited {ancestry_visits} ancestry records"
+    );
 }
 
 #[test]

@@ -33,11 +33,12 @@ class AutoScaleUiTests(unittest.TestCase):
         process.pid = 42
         process.poll.return_value = 1
         with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-            with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
-                with patch.object(auto_scale_ui, 'run') as probe:
-                    with patch.object(auto_scale_ui.os, 'killpg') as kill:
-                        with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
-                            auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+            with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
+                with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
+                    with patch.object(auto_scale_ui, 'run') as probe:
+                        with patch.object(auto_scale_ui.os, 'killpg') as kill:
+                            with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
+                                auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
         probe.assert_not_called()
         kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
 

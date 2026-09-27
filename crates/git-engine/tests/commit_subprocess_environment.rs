@@ -354,7 +354,7 @@ fn commit_does_not_use_daemon_email_without_repository_email() {
             let created = repository
                 .find_commit(Oid::from_str(&outcome.commit_oid).expect("commit oid"))
                 .expect("created commit");
-            assert_ne!(created.committer().email(), Some(POISON_EMAIL));
+            assert_ne!(created.committer().email().ok(), Some(POISON_EMAIL));
         }
         Err(_) => assert_eq!(repository.head().expect("head").target(), Some(base)),
     }

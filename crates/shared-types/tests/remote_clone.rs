@@ -43,6 +43,8 @@ const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
 ];
 
 const FORBIDDEN_URL_CHARACTERS: &str = "`$;&|<>(){}[]!*?~'\"\\";
+const TRANSPORT_HELPER_URLS: [&str; 4] =
+    ["ext::payload", "ext::sh -c touch% /tmp/pwned", "fd::0", "foo::bar"];
 
 struct Case {
     reason: &'static str,
@@ -260,6 +262,28 @@ fn clone_urls_reject_embedded_passwords_on_ssh() -> TestResult {
         RemoteCloneRefusal::EmbeddedCredentials
     );
     assert_eq!(clone_url()?.as_str(), "ssh://git@fixture.example.test:2222/srv/repo.git");
+    Ok(())
+}
+
+#[test]
+fn local_clone_requests_refuse_transport_helpers() -> TestResult {
+    let mut wire = serde_json::to_value(request()?)?;
+    for url in TRANSPORT_HELPER_URLS {
+        wire["url"] = serde_json::json!(url);
+        assert_eq!(refusal(refuse_url(url)), RemoteCloneRefusal::UnsupportedTransport);
+        assert!(serde_json::from_value::<RemoteCloneRequest>(wire.clone()).is_err(), "{url}");
+    }
+    Ok(())
+}
+
+#[test]
+fn remote_clone_intents_refuse_transport_helpers() -> TestResult {
+    let mut wire = serde_json::to_value(intent()?)?;
+    for url in TRANSPORT_HELPER_URLS {
+        wire["request"]["url"] = serde_json::json!(url);
+        assert_eq!(refusal(refuse_url(url)), RemoteCloneRefusal::UnsupportedTransport);
+        assert!(serde_json::from_value::<RemoteCloneIntent>(wire.clone()).is_err(), "{url}");
+    }
     Ok(())
 }
 

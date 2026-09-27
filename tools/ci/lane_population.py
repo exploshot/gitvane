@@ -19,11 +19,11 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1812),
+    'git-engine': ('git_engine_integration', 1819),
     'store': ('store_integration', 528),
     'ngg': ('ngg_integration', 390),
     'providers': ('providers_integration', 577),
-    'shared-types': ('shared_types_integration', 279),
+    'shared-types': ('shared_types_integration', 282),
     'workspace-runtime': ('workspace_runtime_integration', 236),
     'gitvane-cli': ('gitvane_cli_integration', 522),
 }
@@ -45,17 +45,17 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 249)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '4b1e3b2982fa50f7c48f202aba821fa5f3b6ed208997b0515c9fc01e7e66fd10',
+    'git-engine': '59443f29663a2287b1a3046e952eea23695b1e148f89e74013e13c2ea53ae802',
     'store': '87a31388a3e000a0a91836e36e791f9283bc72987a9c46d5201d39553f704078',
     'ngg': '8a547a9aa53b6af9c496586786a9e5ef938a74f9d9b1d5a1db978f272540694e',
     'providers': 'eedd76875f42a7aaa1ff0055678bf9bc0dae719e3ed4dd2be0efb000fd5b839d',
-    'shared-types': 'fe7730395fb8c0dfc1831f6aa45023e346bfe44b0f957ba583810f50c0ae3d08',
+    'shared-types': '4192c86a96f448d605de9d48f96fbff44e0a91fa0cc21cdb37b4ab98854544eb',
     'workspace-runtime': 'f986cb143c86fb03b96814b7655f93bfb9fb6e2fc9c4c8ae115e0a4c6fa2eebe',
     'workspace-runtime+lease-test-support': '10a4052860a5bec6d51f351e17104128faec3c04d3410a0d1ba55f1985bbb019',
     'gitvane-cli': 'c26b86088e57225ad62883954dd79444a423fc6518e749fda2729d84351068a3',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1811),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1818),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 527),
 }
 REQUIRED_TEST_NAMES = {

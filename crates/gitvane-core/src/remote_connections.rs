@@ -90,6 +90,7 @@ where
     F: FnOnce(RepositoryOperation) -> Fut,
     Fut: Future<Output = shared_errors::Result<RpcResponse<RepositoryResult>>>,
 {
+    request.ensure_network_transport().map_err(RemoteCloneFailure::Operation)?;
     let operation = RepositoryOperation::HostClone(CloneOperation::Start(request));
     let response = request_host(operation).await.map_err(RemoteCloneFailure::Operation)?;
     match response {

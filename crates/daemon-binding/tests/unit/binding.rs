@@ -59,7 +59,8 @@ fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }
 use shared_types::remote_clone::{
-    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneTransport, CloneUrl,
+    RemoteCloneRequest,
 };
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
@@ -778,6 +779,32 @@ async fn host_clone_start_dispatches_through_execute_with_the_session_host_grant
         RepositoryResult::HostClone(CloneResult::Start(ref outcome))
             if outcome.destination.as_str() == destination.to_str().unwrap()
     ));
+}
+
+#[tokio::test]
+async fn host_clone_start_refuses_a_local_transport_source() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let host_grant = binding.host_grant(&session.session_id).unwrap();
+    let destination = root.path().join("local-source-clone");
+    let source = CloneUrl::try_from(root.path().to_str().unwrap().to_owned()).unwrap();
+    assert_eq!(source.transport(), CloneTransport::Local);
+    let clone_request = RemoteCloneRequest::new(
+        source,
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+    .unwrap();
+    let operation = CloneOperation::Start(clone_request);
+    let request = host_clone_request(&session, host_grant, 1, operation);
+    let result = binding.execute(request, Cancellation::default()).await;
+    assert!(matches!(
+        result,
+        Err(Error::RemoteClone { reason: shared_errors::RemoteCloneRefusal::UnsupportedTransport })
+    ));
+    assert!(!destination.exists());
 }
 
 #[tokio::test]

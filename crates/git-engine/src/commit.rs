@@ -4,6 +4,7 @@ use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::command_failure::bounded_failure_detail;
 use crate::git_environment::scrub_repository_location;
 use crate::repository::{git_err, open_repository};
 
@@ -26,7 +27,6 @@ const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
-const MAX_ERROR_CHARS: usize = 4096;
 const MINUTES_PER_HOUR: i32 = 60;
 const USER_NAME_CONFIG: &str = "user.name";
 const USER_EMAIL_CONFIG: &str = "user.email";
@@ -169,8 +169,7 @@ fn write_commit(
         .output()
         .map_err(|error| commit_error(&error.to_string()))?;
     if !output.status.success() {
-        let detail: String =
-            String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+        let detail = bounded_failure_detail(&output.stdout, &output.stderr);
         return Err(commit_error(if detail.is_empty() { COMMIT_FAILED } else { &detail }));
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;

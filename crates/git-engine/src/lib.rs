@@ -9,6 +9,7 @@ mod checkout;
 mod clone_process;
 mod commit;
 mod commit_graph;
+mod command_failure;
 mod conflicts;
 mod consequences;
 mod credentials;

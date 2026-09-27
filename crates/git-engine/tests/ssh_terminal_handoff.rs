@@ -29,6 +29,7 @@ const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
 const TEST_NAME: &str = "ssh_terminal_handoff::ssh_grandchild_terminal_access_handoff";
 const DRIVE_LATE_SESSION: &str = "drive-late-session";
+const DRIVE_LATE_READ: &str = "drive-late-read";
 const DRIVE_LATE_STOPPED: &str = "drive-late-stopped";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -373,7 +374,7 @@ fn drive_late_ssh_child(root: &Path) {
     let mut terminal = File::open("/dev/tty").unwrap();
     std::fs::write(root.join("drive-late-pid"), std::process::id().to_string()).unwrap();
     std::fs::write(root.join("drive-late-ready"), "ready").unwrap();
-    wait_for_file(&root.join("drive-late-read"));
+    wait_for_file(&root.join(DRIVE_LATE_READ));
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
@@ -442,7 +443,7 @@ fn drive_late_terminal_session(root: &Path) {
             let ssh_pid: i32 =
                 std::fs::read_to_string(root.join("drive-late-pid")).unwrap().parse().unwrap();
             assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), own_group) }, 0);
-            std::fs::write(root.join("drive-late-read"), "ready").unwrap();
+            std::fs::write(root.join(DRIVE_LATE_READ), "ready").unwrap();
             let deadline = Instant::now() + TIMEOUT;
             while !process_stopped(ssh_pid) {
                 assert!(Instant::now() < deadline, "SSH did not stop on terminal read");
@@ -516,9 +517,12 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
     wait_for_file(&root.join(ready));
     if let Some(input) = input {
         if stage == DRIVE_LATE_SESSION {
-            wait_for_file(&root.join(DRIVE_LATE_STOPPED));
+            wait_for_file(&root.join(DRIVE_LATE_READ));
         }
         terminal.write_all(input).unwrap();
+        if stage == DRIVE_LATE_SESSION {
+            wait_for_file(&root.join(DRIVE_LATE_STOPPED));
+        }
     }
     let mut output = Vec::new();
     let deadline = Instant::now() + TIMEOUT;

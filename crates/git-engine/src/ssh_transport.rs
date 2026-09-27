@@ -156,6 +156,7 @@ const PROGRESS_FLAG: &str = "--progress";
 const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
 const HOST_IDENTIFICATION_CHANGED: &str = "remote host identification has changed";
 const REPOSITORY_NOT_FOUND: &str = "repository not found";
+const NO_SUCH_REMOTE: &str = "no such remote";
 const REMOTE_STDERR_PREFIX: &str = "remote:";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -212,19 +213,18 @@ pub(super) fn effective_fetch_url(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let repository = crate::repository::open_repository(repo_path)?;
-    let caller_only_remote = match repository.find_remote(remote_name) {
-        Ok(_) => false,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => true,
-        Err(error) => return Err(crate::repository::git_err(REMOTE, error)),
-    };
-    let urls = if environment == crate::GitEnvironmentPolicy::HonourCaller && caller_only_remote {
-        let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
-        command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
-        let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;
-        parse_urls(output.stdout)?
-    } else {
-        configured_urls(repo_path, remote_name, false, environment)?
+    let urls = match configured_urls(repo_path, remote_name, false, environment) {
+        Ok(urls) => urls,
+        Err(Error::Git { operation: REMOTE, detail })
+            if environment == crate::GitEnvironmentPolicy::HonourCaller
+                && detail == NO_SUCH_REMOTE =>
+        {
+            let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
+            command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
+            let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;
+            parse_urls(output.stdout)?
+        }
+        Err(error) => return Err(error),
     };
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
 }
@@ -1148,6 +1148,7 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         HOST_KEY_VERIFICATION_FAILED,
         HOST_IDENTIFICATION_CHANGED,
         REPOSITORY_NOT_FOUND,
+        NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
         return transport_failed();

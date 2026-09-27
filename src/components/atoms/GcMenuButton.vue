@@ -20,6 +20,7 @@ const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-menu-button-${useId()}`
 const panelTop = ref(0)
 const panelLeft = ref(0)
+let anchorRect: DOMRect | null = null
 
 function menuItems(): HTMLElement[] {
   return focusableWithin(panel.value)
@@ -45,9 +46,16 @@ function removeListeners(): void {
 
 function dismiss(): void { close() }
 
+function triggerMoved(): boolean {
+  const anchor = trigger.value
+  if (anchor === null || !anchor.isConnected || anchorRect === null) return true
+  const current = anchor.getBoundingClientRect()
+  return current.top !== anchorRect.top || current.left !== anchorRect.left
+}
+
 function onScroll(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
-  close()
+  if (triggerMoved()) close()
 }
 
 function close(restore = false): void {
@@ -111,6 +119,7 @@ function onKeydown(event: KeyboardEvent): void {
 async function show(): Promise<void> {
   if (props.disabled || open.value) return
   open.value = true
+  anchorRect = trigger.value?.getBoundingClientRect() ?? null
   document.addEventListener('pointerdown', onOutside)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', dismiss)

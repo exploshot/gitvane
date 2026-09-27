@@ -13,6 +13,7 @@ const VIEWPORT_WIDTH = 420
 const VIEWPORT_HEIGHT = 320
 const PANEL_WIDTH = 300
 const PANEL_HEIGHT = 220
+const SCROLLED_TRIGGER_TOP = -40
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -145,6 +146,31 @@ describe('GcMenuButton', () => {
     const enabled = items()
     expect(enabled).toHaveLength(2)
     click(enabled[1])
+    await nextTick()
+    expect(panelElement()).toBeNull()
+  })
+
+  it('stays open when a scroll outside the panel leaves the trigger in place', async () => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    const container = invoker.parentElement
+    if (container === null) throw new Error('trigger has no container')
+    container.dispatchEvent(new Event('scroll'))
+    document.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(panelElement()).not.toBeNull()
+    expect(invoker.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('closes when a scroll moves the trigger away from where the panel was anchored', async () => {
+    const wrapper = mountMenu()
+    await open(wrapper)
+    expect(panelElement()).not.toBeNull()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 20, top: SCROLLED_TRIGGER_TOP, bottom: SCROLLED_TRIGGER_TOP + 20,
+      width: 20, height: 20, x: 0, y: SCROLLED_TRIGGER_TOP, toJSON() {},
+    })
+    document.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(panelElement()).toBeNull()
   })

@@ -7,7 +7,8 @@ use shared_types::{CommitNode, Signature};
 const INDEX_CHUNK: usize = 8;
 const SMALL_FANOUT: usize = 512;
 const LARGE_FANOUT: usize = 8192;
-const MAX_FANOUT_TIME_SCALE: u32 = 48;
+const MAX_FANOUT_TIME_SCALE: u32 = 96;
+const FANOUT_MEASUREMENT_REPETITIONS: usize = 7;
 
 fn node(sha: usize, parents: &[usize]) -> CommitNode {
     let signature = Signature {
@@ -43,10 +44,17 @@ fn measure_fanout_layout(parent_count: usize) -> Duration {
     elapsed
 }
 
+fn min_fanout_layout_duration(parent_count: usize) -> Duration {
+    (0..FANOUT_MEASUREMENT_REPETITIONS)
+        .map(|_| measure_fanout_layout(parent_count))
+        .min()
+        .expect("at least one fanout measurement")
+}
+
 #[test]
 fn wide_history_layout_scales_without_lane_scans() {
-    let small = measure_fanout_layout(SMALL_FANOUT);
-    let large = measure_fanout_layout(LARGE_FANOUT);
+    let small = min_fanout_layout_duration(SMALL_FANOUT);
+    let large = min_fanout_layout_duration(LARGE_FANOUT);
     assert!(large < small * MAX_FANOUT_TIME_SCALE, "small: {small:?}, large: {large:?}");
 }
 

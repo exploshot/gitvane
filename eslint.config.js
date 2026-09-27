@@ -23,6 +23,7 @@ export default [
         document: 'readonly',
         window: 'readonly',
         Element: 'readonly',
+        Event: 'readonly',
         DragEvent: 'readonly',
         DataTransfer: 'readonly',
       },

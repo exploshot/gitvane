@@ -36,6 +36,7 @@ const REBASE_PANEL = 'section[aria-label="Interactive rebase"]'
 const BRANCH_MENU = '.repository-switch-menu'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
+const DROPPED_STEP = 'Removed from resulting history'
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -77,9 +78,24 @@ async function command(kind) {
   await panel.waitForDisplayed()
   return panel
 }
+async function selectOption(select, value) {
+  await select.waitForEnabled()
+  const refusal = await browser.execute((element, wanted) => {
+    const option = Array.from(element.options).find((candidate) => candidate.value === wanted)
+    if (option === undefined || option.disabled) {
+      return `option ${wanted} unavailable in [${Array.from(element.options).map((candidate) => candidate.value).join(', ')}]`
+    }
+    element.value = wanted
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+    return null
+  }, select, value)
+  if (refusal !== null) throw new Error(refusal)
+  await browser.waitUntil(async () => await select.getValue() === value)
+}
 async function choosePullPolicy(policy) {
   const panel = await command('pull')
-  await panel.$('[data-ui="repo.pull.policy"]').selectByAttribute('value', policy)
+  await selectOption(await panel.$('[data-ui="repo.pull.policy"]'), policy)
   const submit = await panel.$('[data-ui="repo.pull.submit"]')
   await submit.waitForEnabled()
   await submit.click()
@@ -287,7 +303,8 @@ async function prepareConflictingRebase() {
   await panel.$('button=Prepare plan').click()
   const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
   await waitForDisplayedWithin(first, REBASE_PANEL)
-  await first.$('select').selectByAttribute('value', 'drop')
+  await selectOption(await first.$('select'), 'drop')
+  await browser.waitUntil(async () => (await first.getText()).includes(DROPPED_STEP))
   await panel.$('button=Validate and execute rebase').waitForEnabled()
   await panel.$('button=Validate and execute rebase').click()
   const recovery = await panel.$('[data-rebase-recovery="conflict"]')
@@ -488,7 +505,9 @@ describe('real binary repository workflow', () => {
     await panel.$('button=Prepare plan').click()
     const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
     await waitForDisplayedWithin(await panel.$(`[data-rebase-commit="${firstCommit}"]`), REBASE_PANEL)
-    await panel.$(`[data-rebase-commit="${firstCommit}"] select`).selectByAttribute('value', 'drop')
+    const dropped = await panel.$(`[data-rebase-commit="${firstCommit}"]`)
+    await selectOption(await dropped.$('select'), 'drop')
+    await browser.waitUntil(async () => (await dropped.getText()).includes(DROPPED_STEP))
     await panel.$('button=Validate and execute rebase').waitForEnabled()
     await panel.$('button=Validate and execute rebase').click()
     const recovery = await panel.$('[data-rebase-recovery="conflict"]')
@@ -601,10 +620,15 @@ describe('real binary repository workflow', () => {
     await checkoutThroughSwitcher(MAIN_BRANCH)
     await browser.waitUntil(async () => (await git('symbolic-ref', 'HEAD')).trim() === MAIN_REF)
     const deletePanel = await command('branch')
-    await deletePanel.$('.delete-branch select').selectByAttribute('value', TOPIC_BRANCH)
-    await deletePanel.$('.delete-branch input[type="checkbox"]').click()
-    await deletePanel.$('.delete-branch .command-submit').click()
-    await browser.waitUntil(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() === '')
+    await selectOption(await deletePanel.$('.delete-branch select'), TOPIC_BRANCH)
+    const confirmDelete = await deletePanel.$('.delete-branch input[type="checkbox"]')
+    await confirmDelete.waitForEnabled()
+    await confirmDelete.click()
+    const staleBeforeDelete = await commandAlertText()
+    const deleteSubmit = await deletePanel.$('.delete-branch .command-submit')
+    await deleteSubmit.waitForEnabled()
+    await deleteSubmit.click()
+    await waitForCommandOutcome(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() === '', staleBeforeDelete)
     assert.equal(await oid(repo), baseline)
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
   })
@@ -616,7 +640,7 @@ describe('real binary repository workflow', () => {
     assert.notEqual(localBeforePush, remoteBeforePush)
     let panel = await command('push')
     await panel.$('select option[value="origin"]').waitForExist()
-    await panel.$('select').selectByAttribute('value', 'origin')
+    await selectOption(await panel.$('select'), 'origin')
     const staleBeforePush = await commandAlertText()
     await panel.$('.command-submit').waitForEnabled()
     await panel.$('.command-submit').click()
@@ -636,7 +660,7 @@ describe('real binary repository workflow', () => {
     const localDivergence = await oid(repo)
     await refresh()
     panel = await command('push')
-    await panel.$('select').selectByAttribute('value', 'origin')
+    await selectOption(await panel.$('select'), 'origin')
     await panel.$('.command-submit').click()
     await panel.$('[role="alert"]').waitForDisplayed()
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)

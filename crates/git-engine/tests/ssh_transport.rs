@@ -1038,8 +1038,8 @@ fn silent_user_pre_push_hook_can_exceed_the_network_idle_timeout() {
     let hooks = temp.path().join("hooks");
     std::fs::create_dir(&hooks).unwrap();
     fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
-    script(&hooks.join("pre-push"), "#!/bin/sh\nsleep 0.4\nexit 0\n");
-    std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "100");
+    script(&hooks.join("pre-push"), "#!/bin/sh\nsleep 2\nexit 0\n");
+    std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "1000");
     let started = std::time::Instant::now();
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
@@ -1051,8 +1051,8 @@ fn silent_user_pre_push_hook_can_exceed_the_network_idle_timeout() {
         &NoCredential,
         &|_| Ok(()),
     );
-    assert!(result.is_ok());
-    assert!(started.elapsed().as_millis() >= 400);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(started.elapsed().as_millis() >= 2000);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
 }
 

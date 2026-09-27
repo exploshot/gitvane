@@ -114,3 +114,17 @@ function verdictOf(preview: StackPreview, branchName: string) {
   if (node === undefined) throw new Error(branchName)
   return node.verdict
 }
+
+it('NGG-910 keeps both diagrams at intrinsic size with a narrow-container cap', () => {
+  const preview = diamondPreviewAllVerdicts()
+  expect(preview.nodes.length).toBeGreaterThan(0)
+  for (const side of ['before', 'after'] as const) {
+    const canvas = graph(side, preview).get('svg')
+    const dimensions = canvas.attributes('viewBox')?.split(' ')
+    expect(dimensions).toHaveLength(4)
+    expect(canvas.attributes('width')).toBe(dimensions?.[2])
+    expect(canvas.attributes('height')).toBe(dimensions?.[3])
+    expect(canvas.classes()).toContain('max-w-full')
+    expect(canvas.classes()).not.toContain('w-full')
+  }
+})

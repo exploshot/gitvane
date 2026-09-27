@@ -14,7 +14,7 @@ import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPr
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { UI_LOCALE } from '@/constants/locale'
-import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -84,6 +84,12 @@ const canCleanUp = computed(() => {
     && state.value.recoverableOperations.some((entry) => entry.id === active.id)
 })
 const restoredOperationId = computed(() => state.value.restore?.operationId ?? null)
+const skipped = computed(() => operation.value === null
+  ? { roots: [], branches: new Set<string>() }
+  : skippedStackBranches(operation.value, state.value.stacks.find((entry) => entry.id === operation.value?.stackId) ?? null))
+const skippedRows = computed(() => operation.value?.stackId === stack.value?.id
+  && restoredOperationId.value !== operation.value?.id && operation.value?.state.kind !== 'aborted'
+  ? skipped.value.branches : new Set<string>())
 const canUndo = computed(() => operation.value !== null
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
@@ -155,7 +161,7 @@ const pausedAnchorNextStep = computed(() => {
 })
 
 function nodeResolutionTier(branchName: string): StackResolutionTier | null {
-  return operation.value === null ? null : resolutionTierForBranch(operation.value, branchName)
+  return operation.value === null || skippedRows.value.has(branchName) ? null : resolutionTierForBranch(operation.value, branchName)
 }
 
 function nodeResolutionDetail(branchName: string): StackResolutionDetail | null {
@@ -170,6 +176,10 @@ function operationLabel(candidate: StackOperation): string {
   if (candidate.state.kind === 'paused') {
     const branchName = candidate.state.pauses[0]?.branchName ?? ''
     return branchName === '' ? STACK_OPERATION_STATE_LABELS.paused : STACK_COPY.operationPaused(branchName)
+  }
+  const skipped = skippedStackBranches(candidate, state.value.stacks.find((entry) => entry.id === candidate.stackId) ?? null)
+  if (candidate.state.kind === 'completed' && skipped.roots.length > 0) {
+    return STACK_COPY.completedWithSkipped(skipped.roots.join(', '), skipped.branches.size - skipped.roots.length)
   }
   return STACK_OPERATION_STATE_LABELS[candidate.state.kind]
 }
@@ -307,7 +317,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
             <div v-for="point in state.restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
-              <p class="text-gc-12 font-semibold text-tx">{{ point.stackId ?? STACK_COPY.restorePointUnknownStack }} — {{ point.operationId }}</p>
+              <p data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 font-semibold text-tx">{{ STACK_COPY.restorePointTitle(point.branches.map((branch) => branch.branchName).join(', ') || STACK_COPY.restorePointUnknownStack, point.branches.length) }}</p>
               <p v-if="point.writtenAtUnixMs !== null" class="text-gc-12 text-tx2">
                 {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString(UI_LOCALE)) }}
               </p>
@@ -376,6 +386,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   v-for="node in orderedNodes" :key="node.branchName"
                   :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
                   :paused="pausedBranches.has(node.branchName)"
+                  :skipped="skippedRows.has(node.branchName)"
                   :frozen="stack.frozenBranches?.includes(node.branchName) === true"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
                   :resolution-tier="nodeResolutionTier(node.branchName)"
@@ -391,7 +402,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 data-stack-build-preview :disabled="state.previewState === 'loading' || mutationBusy"
                 @click="buildPreview"
               >
-                {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : STACK_COPY.buildPreview }}
+                {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : skippedRows.size > 0 ? STACK_COPY.retrySkipped : STACK_COPY.buildPreview }}
               </GcButton>
               <p v-if="state.previewError" role="alert" data-stack-preview-error class="text-gc-12 text-red">
                 {{ errorMessage(state.previewError) }}
@@ -429,7 +440,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <div v-if="operation !== null" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcStatusPill
                 :data-stack-operation-state="operation.state.kind"
-                :tone="STACK_OPERATION_STATE_TONES[operation.state.kind]"
+                :tone="operation.state.kind === 'completed' && skipped.roots.length > 0 ? 'running' : STACK_OPERATION_STATE_TONES[operation.state.kind]"
                 :label="operationLabel(operation)"
               />
               <template v-if="operation.state.kind === 'paused' && selectedPause !== null">

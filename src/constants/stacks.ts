@@ -389,6 +389,12 @@ export const STACK_COPY = {
   restorePointsLoadFailed: 'Restore points could not be loaded.',
   restorePointWritten: (timestamp: string) => `Saved ${timestamp}`,
   restorePointUnknownStack: 'Unknown stack',
+  restorePointTitle: (branches: string, count: number) => `Before restack of ${branches} (${count} ${count === 1 ? 'branch' : 'branches'})`,
+  skippedBranch: 'Skipped / behind parent',
+  retrySkipped: 'Preview restack to retry skipped branches',
+  completedWithSkipped: (branches: string, descendants: number) => `Restack completed with skipped branches: ${branches}${descendants > 0 ? ` and ${descendants} ${descendants === 1 ? 'descendant' : 'descendants'}` : ''}. They still need a restack.`,
+  importTrunk: (branch: string) => `Trunk: ${branch}`,
+  importParent: (branch: string, primary: boolean) => `${primary ? 'Parent' : 'Join parent'}: ${branch}`,
   restorePointBranch: (branch: string, oid: string) => `${branch} → ${oid}`,
 
   refreshCheckout: 'Refresh the stale worktree',

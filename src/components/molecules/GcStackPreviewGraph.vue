@@ -52,7 +52,8 @@ function edgeTitle(childBranch: string, parentBranch: string, primary: boolean):
     <figcaption class="text-gc-11_5 font-semibold uppercase text-tx3">{{ heading }}</figcaption>
     <svg
       :data-stack-graph-canvas="side" :viewBox="`0 0 ${graph.width} ${graph.height}`"
-      :aria-label="heading" role="img" preserveAspectRatio="xMinYMin meet" class="h-auto w-full"
+      :width="graph.width" :height="graph.height"
+      :aria-label="heading" role="img" preserveAspectRatio="xMinYMin meet" class="h-auto max-w-full shrink-0"
     >
       <path
         v-for="edge in graph.edges" :key="`${edge.childBranch}|${edge.parentBranch}`"

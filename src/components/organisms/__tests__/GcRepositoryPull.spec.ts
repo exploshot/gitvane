@@ -62,3 +62,48 @@ it('shows a rebase conflict error after the GUI pull aborts', async () => {
   expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.paused)
   expect(refresh).not.toHaveBeenCalled()
 })
+
+it('opens a different command without the previous pull status', async () => {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const sha = 'a'.repeat(40)
+  store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
+  vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
+    branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
+    targetOid: sha, headOid: sha, status: 'upToDate', refusalReason: null, rebase: null,
+  } })
+  const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('fastForwardOnly')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain(PULL_STATUS_COPY.upToDate)
+  await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+  expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.upToDate)
+  expect(wrapper.find('.command-panel [role="status"]').exists()).toBe(false)
+})
+
+it('clears the previous pull notice when inline commit receives focus', async () => {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const sha = 'a'.repeat(40)
+  store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 0, behind: 0 }] })
+  vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
+    branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
+    targetOid: sha, headOid: sha, status: 'upToDate', refusalReason: null, rebase: null,
+  } })
+  const wrapper = mount(GcRepositoryCommands, { props: { inlineCommit: true }, global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('fastForwardOnly')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.findAll('[role="status"]').length).toBeGreaterThan(0)
+  expect(wrapper.text()).toContain(PULL_STATUS_COPY.upToDate)
+  await wrapper.get('[data-ui="repo.command.commit"]').trigger('click')
+  expect(wrapper.emitted('focusCommit')).toHaveLength(1)
+  expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.upToDate)
+})

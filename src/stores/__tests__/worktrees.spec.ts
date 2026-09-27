@@ -356,7 +356,7 @@ describe('repository worktree slice', () => {
     await reload
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
-    const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
+    const refused: IpcError = { code: 'worktree', message: 'Path contains a disallowed component' }
     pending.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)
     expect(store.worktreeError).toEqual(refused)
@@ -374,7 +374,7 @@ describe('repository worktree slice', () => {
     expect(store.worktreeLoadState).toBe('loading')
     const mutation = store.addWorktree('linked', '../outside', 'feature')
     expect(store.worktreeMutationPending).toBe(true)
-    const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
+    const refused: IpcError = { code: 'worktree', message: 'Path contains a disallowed component' }
     pendingMutation.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)
     expect(store.worktreeError).toEqual(refused)
@@ -398,7 +398,7 @@ describe('repository worktree slice', () => {
     const mutation = store.addWorktree('linked', '../outside', 'feature')
     pendingList.resolve({ status: 'error', error: failure })
     await reload
-    const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
+    const refused: IpcError = { code: 'worktree', message: 'Path contains a disallowed component' }
     pendingMutation.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)
     expect(store.worktreeRows.length).toBeGreaterThan(0)

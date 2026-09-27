@@ -1110,8 +1110,12 @@ export class Ci {
     const target = await this.nativeLinuxTauriTarget()
     const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
       'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
+      .withExec(['sh', '-ec', [
+        `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
+        `set -- ${CARGO_TARGET_PATH}/${target}/debug/bundle/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
+      ].join('\n')])
     return this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
-      .withDirectory('/bundle', builder.directory(`${CARGO_TARGET_PATH}/${target}/debug/bundle/deb`))
+      .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
       .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
       .withWorkdir('/src/tools/tauri-wdio')
       .withExec(['apt-get', 'update'])

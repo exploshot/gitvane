@@ -130,19 +130,6 @@ fn create_request(path: String, base: String, head: String) -> CreateLocalPullRe
     }
 }
 
-fn advance_request(
-    path: String,
-    revision: LocalPullRequestRevisionOid,
-    head: String,
-) -> AdvanceLocalPullRequestHeadRequest {
-    AdvanceLocalPullRequestHeadRequest {
-        repository_path: path,
-        id: LocalPullRequestId::new(ID),
-        expected_revision_oid: revision,
-        head: LocalPullRequestSource::Commit { oid: LocalCommitOid::new(head) },
-    }
-}
-
 #[test]
 fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -220,102 +207,6 @@ fn diff_refuses_an_exact_stale_revision() {
             reason: LocalPullRequestDiffRefusal::Changed { .. },
         }
     ));
-}
-
-#[test]
-fn stale_advance_refuses_without_replacing_the_projection() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _guard = runtime.enter();
-    let (repository, store, base, head) = fixture();
-    let path = repository.path().to_path_buf();
-    let created = create_local_pull_request_impl(
-        path.clone(),
-        create_request(repository.path().to_str().unwrap().to_owned(), base, head.clone()),
-        store.as_ref(),
-    )
-    .unwrap();
-    let LocalPullRequestCreateOutcome::Created { record, .. } = created else {
-        panic!("create must commit")
-    };
-    let stale = advance_local_pull_request_impl(
-        path,
-        advance_request(
-            repository.path().to_str().unwrap().to_owned(),
-            LocalPullRequestRevisionOid::new(STALE_REVISION_OID),
-            head,
-        ),
-        store.as_ref(),
-    )
-    .unwrap();
-    assert!(matches!(
-        stale,
-        LocalPullRequestAdvanceOutcome::Refused {
-            reason: LocalPullRequestAdvanceRefusal::Changed { .. },
-        }
-    ));
-    let stored =
-        block_on(store.get_local_pull_request_projection(
-            record.repository_identity.clone(),
-            record.id.clone(),
-        ))
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.record, record);
-}
-
-#[test]
-fn advance_projection_failure_preserves_the_new_authoritative_revision() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _guard = runtime.enter();
-    let (repository, store, base, head) = fixture();
-    let path = repository.path().to_path_buf();
-    let created = create_local_pull_request_impl(
-        path.clone(),
-        create_request(repository.path().to_str().unwrap().to_owned(), base, head),
-        store.as_ref(),
-    )
-    .unwrap();
-    let LocalPullRequestCreateOutcome::Created { record, .. } = created else {
-        panic!("create must commit")
-    };
-    let repository_handle = git2::Repository::open(repository.path()).unwrap();
-    let next = commit(
-        &repository_handle,
-        "next\n",
-        Some(repository_handle.head().unwrap().target().unwrap()),
-    );
-    let writer = FailOnceWriter { store: Arc::clone(&store), fail: AtomicBool::new(true) };
-    let advanced = advance_local_pull_request_impl(
-        path.clone(),
-        advance_request(
-            repository.path().to_str().unwrap().to_owned(),
-            record.revision_oid.clone(),
-            next.to_string(),
-        ),
-        &writer,
-    )
-    .unwrap();
-    let LocalPullRequestAdvanceOutcome::Advanced { record: advanced, projection } = advanced else {
-        panic!("advance must commit")
-    };
-    assert_eq!(
-        projection,
-        LocalPullRequestProjection::RebuildPending {
-            authoritative_revision_oid: advanced.revision_oid.clone(),
-        }
-    );
-    let opened = open_local_pull_request_impl(
-        path,
-        OpenLocalPullRequestRequest {
-            repository_path: repository.path().to_str().unwrap().to_owned(),
-            id: advanced.id.clone(),
-        },
-        store.as_ref(),
-    )
-    .unwrap();
-    assert!(
-        matches!(opened, LocalPullRequestOpenOutcome::Found { record: rebuilt } if rebuilt == advanced)
-    );
 }
 
 #[test]

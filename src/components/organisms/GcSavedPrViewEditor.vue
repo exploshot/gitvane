@@ -17,6 +17,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { errorMessage } from '@/utils/ipcError'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -39,6 +40,7 @@ const clauses = ref<SavedPrViewDraftClause[]>([])
 const editable = ref(true)
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
+const previewError = ref<string | null>(null)
 let previewGeneration = 0
 
 function defaultClause(): SavedPrViewDraftClause {
@@ -52,6 +54,7 @@ const submittable = computed(() => editable.value && name.value.trim().length > 
 const previewLabel = computed<string>(() => {
   if (query.value === null) return SAVED_PR_VIEW_COPY.previewEmpty
   if (previewing.value) return SAVED_PR_VIEW_COPY.previewPending
+  if (previewError.value !== null) return SAVED_PR_VIEW_COPY.previewFailed
   const matched = preview.value
   if (matched === null) return SAVED_PR_VIEW_COPY.previewEmpty
   return matched.truncated
@@ -64,6 +67,11 @@ const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
     if (generation !== previewGeneration) return
     preview.value = matched
     previewing.value = false
+  }).catch((reason: unknown) => {
+    if (generation !== previewGeneration) return
+    preview.value = null
+    previewError.value = errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
+    previewing.value = false
   })
 }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
 
@@ -72,6 +80,7 @@ function reset(): void {
   previewGeneration++
   preview.value = null
   previewing.value = false
+  previewError.value = null
   const entry = props.entry
   if (entry === null) {
     name.value = ''
@@ -90,6 +99,7 @@ watch(() => [props.open, props.entry] as const, ([open]) => { if (open) reset() 
 watch([() => props.open, query, () => store.providerAccountId], ([open, next, accountId]) => {
   debouncedPreview.cancel()
   previewGeneration++
+  previewError.value = null
   if (!open || next === null || accountId === null) {
     preview.value = null
     previewing.value = false
@@ -196,7 +206,8 @@ function submit(): void {
         <GcButton :data-ui="`${namespace}.add-clause`" @click="addClause">{{ SAVED_PR_VIEW_COPY.addCondition }}</GcButton>
       </fieldset>
 
-      <p role="status" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
+      <p :role="previewError === null ? 'status' : 'alert'" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
+      <p v-if="previewError !== null" role="alert" :data-ui="`${namespace}.preview-error`" class="saved-view-editor-note">{{ previewError }}</p>
 
       <div class="saved-view-editor-actions">
         <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>

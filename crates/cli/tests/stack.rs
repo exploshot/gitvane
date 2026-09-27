@@ -8,7 +8,8 @@ use std::process::Command;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 4] = ["list", "show", "preview", "restore-points"];
+const STACK_READS: [&str; 6] =
+    ["list", "show", "preview", "restore-points", "discover-local", "discover-provider"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -160,6 +161,38 @@ fn list_on_a_fresh_repository_is_empty() {
     assert_success(&reply, "stack.list", "list");
     let stacks = reply["result"]["data"].as_array().unwrap();
     assert_eq!(stacks.len(), 0, "expected 0 stacks on a fresh repository, found {}", stacks.len());
+}
+
+#[test]
+fn local_stack_discovery_is_available_through_the_cli() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap();
+    let (exit, reply) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-local", "--trunk-branch", trunk],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.discover-local", "discover");
+    assert_eq!(reply["result"]["data"]["stacks"].as_array().unwrap().len(), 0);
+    assert_eq!(reply["result"]["data"]["rejected"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn provider_stack_discovery_is_available_through_the_cli() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap();
+    let (exit, reply) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-provider", "--trunk-branch", trunk, "--links", "[]"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.discover-provider", "discover");
+    assert_eq!(reply["result"]["data"]["stacks"].as_array().unwrap().len(), 0);
+    assert_eq!(reply["result"]["data"]["rejected"].as_array().unwrap().len(), 0);
 }
 
 #[test]

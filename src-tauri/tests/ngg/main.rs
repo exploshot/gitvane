@@ -2,8 +2,6 @@
 mod agent_leases;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
-#[path = "../branch_hygiene_admission.rs"]
-mod branch_hygiene_admission;
 #[path = "../branch_upstream_contract.rs"]
 mod branch_upstream_contract;
 #[path = "../capability_embedding.rs"]
@@ -129,5 +127,7 @@ mod structural_helper_bundle;
 mod submodule_wire_contract;
 #[path = "../subtree_merge_conflict_error.rs"]
 mod subtree_merge_conflict_error;
+#[path = "../unused_ipc_commands.rs"]
+mod unused_ipc_commands;
 #[path = "../worker_channel_bindings.rs"]
 mod worker_channel_bindings;

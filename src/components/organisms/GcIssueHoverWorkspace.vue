@@ -8,6 +8,8 @@ import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueReposi
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+import { IpcApiError } from '@/api/ipcResult'
+import { errorMessage } from '@/utils/ipcError'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -37,7 +39,7 @@ const hover = useIssueHovercard(context, async reference => {
   const repoPath = path.value
   if (repoPath === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
   const result = await commands.getIssueTrackerPreview(repoPath, reference.connectionId, reference.issueId)
-  if (result.status === 'error') return { kind: 'unavailable', ...reference, reason: 'network' }
+  if (result.status === 'error') throw new IpcApiError(result.error)
   return result.data
 })
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
@@ -58,15 +60,15 @@ async function open(reference: IssueHoverReference): Promise<void> {
   if (repoPath === null) return
   try {
     const result = await commands.openIssueTrackerIssue(repoPath, reference.connectionId, reference.issueId)
-    if (owner === context.value && result.status === 'error') toast.show({ key: 'issue-open', kind: 'error', message: copy.openFailed })
-  } catch { if (owner === context.value) toast.show({ key: 'issue-open', kind: 'error', message: copy.openFailed }) }
+    if (owner === context.value && result.status === 'error') toast.show({ key: 'issue-open', kind: 'error', message: result.error.message })
+  } catch (reason: unknown) { if (owner === context.value) toast.show({ key: 'issue-open', kind: 'error', message: errorMessage(reason, copy.openFailed) }) }
 }
 </script>
 <template>
   <div class="issue-workspace">
     <div class="issue-workspace-content"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-      :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" :error="hover.error.value" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
   </div>
 </template>

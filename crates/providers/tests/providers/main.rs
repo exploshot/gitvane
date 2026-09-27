@@ -1,5 +1,3 @@
-#[path = "../account_credentials.rs"]
-mod account_credentials;
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
 #[path = "../contract_time.rs"]

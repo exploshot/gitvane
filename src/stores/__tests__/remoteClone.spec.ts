@@ -1,9 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
-import type { CloneProgressFrame } from '@/types/generated/bindings'
+import type { CloneProgressFrame, RemoteCloneFailureCode } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
@@ -20,6 +20,7 @@ const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo
 const KNOWN_REFUSAL_CODES = [
   'invalidSchemaVersion',
   'invalidUrl',
+  'embeddedCredentials',
   'unsupportedTransport',
   'invalidDestination',
   'invalidFrame',
@@ -27,6 +28,8 @@ const KNOWN_REFUSAL_CODES = [
   'stageRegressed',
   'jobCapacity',
   'terminalAlreadyDelivered',
+  'unknownJob',
+  'consentDeclined',
 ] as const
 
 function frame(overrides: Partial<CloneProgressFrame> = {}): CloneProgressFrame {
@@ -80,6 +83,15 @@ describe('useRemoteCloneStore startClone', () => {
 })
 
 describe('useRemoteCloneStore cancelClone', () => {
+  it('retains a rejected cancellation message for the modal', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelRemoteClone.mockRejectedValue({ code: 'git', message: 'Remote cancellation timed out' })
+    const store = useRemoteCloneStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    expect(await store.cancelClone(JOB)).toBe(false)
+    expect(store.cancelErrorFor(JOB)?.message).toBe('Remote cancellation timed out')
+    expect(store.jobFor(JOB)?.status).toBe('starting')
+  })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })
@@ -201,8 +213,12 @@ describe('useRemoteCloneStore applyProgressFrame terminal completions', () => {
 })
 
 describe('remoteCloneErrorMessage refusal mapping', () => {
+  it('uses the generated refusal code type without an added key union', () => {
+    expectTypeOf(REMOTE_CLONE_REFUSAL_COPY).toEqualTypeOf<Record<RemoteCloneFailureCode, string>>()
+  })
+
   it('maps every known RemoteCloneFailureCode to non-blank copy', () => {
-    expect(KNOWN_REFUSAL_CODES.length).toBe(9)
+    expect(KNOWN_REFUSAL_CODES.length).toBe(12)
     for (const code of KNOWN_REFUSAL_CODES) {
       expect(Object.hasOwn(REMOTE_CLONE_REFUSAL_COPY, code)).toBe(true)
       expect(remoteCloneErrorMessage(code, 'fallback message').length).toBeGreaterThan(0)

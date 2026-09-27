@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
+import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
@@ -23,11 +24,6 @@ export interface ReviewTabState {
   selectedPath: string | null
   filesPageError: string | null
   filesAutoPaging: boolean
-}
-export const REVIEW_TAB_COPY = {
-  unavailable: 'This account is unavailable. Connect it from Pull requests, then retry this tab.',
-  retry: 'Retry review',
-  accounts: 'Manage accounts',
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }

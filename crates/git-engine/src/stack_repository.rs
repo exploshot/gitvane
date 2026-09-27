@@ -36,6 +36,8 @@ const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex 
 const MIXED_REMOTE_REASON: &str =
     "provider base links must share one provider and remote repository";
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderBaseLink {
     pub head_branch: String,
     pub binding: StackProviderBinding,

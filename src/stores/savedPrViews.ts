@@ -17,6 +17,7 @@ import {
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { errorMessage } from '@/utils/ipcError'
 import type {
   PrQuery,
   SavedPrViewDto,
@@ -37,6 +38,7 @@ export interface SavedPrViewsState {
   truncated: boolean
   loadState: SavedPrViewLoadState
   loadError: string | null
+  countError: string | null
   selectedViewId: string | null
   matchCounts: Record<string, SavedPrViewMatchPreview>
   mutationPending: boolean
@@ -48,8 +50,7 @@ export interface SavedPrViewsState {
 
 function failureMessage(reason: unknown): string {
   if (reason instanceof SavedPrViewApiError) return reason.ipcError.message
-  if (reason instanceof Error) return reason.message
-  return SAVED_PR_VIEW_COPY.operationFailed
+  return errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
 }
 
 export const useSavedPrViewsStore = defineStore('savedPrViews', {
@@ -61,6 +62,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     truncated: false,
     loadState: 'idle',
     loadError: null,
+    countError: null,
     selectedViewId: null,
     matchCounts: {},
     mutationPending: false,
@@ -112,6 +114,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       this.selectedViewId = null
       this.matchCounts = {}
       this.loadError = null
+      this.countError = null
       this.mutationError = null
       this.mutationPending = false
       this.loadState = 'idle'
@@ -132,6 +135,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         this.limit = page.limit
         this.truncated = page.truncated
         this.matchCounts = {}
+        this.countError = null
         this.loadState = 'ready'
         if (this.selectedViewId !== null && this.selectedEntry === null) this.selectedViewId = null
       } catch (reason: unknown) {
@@ -148,8 +152,16 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const loadGeneration = this.loadGeneration
       const countGeneration = ++this.countGeneration
       const counted: Record<string, SavedPrViewMatchPreview> = {}
+      this.countError = null
       for (const view of this.views.slice(0, SAVED_PR_VIEW_COUNT_BUDGET)) {
-        const preview = await this.previewMatches(view.filter)
+        let preview: SavedPrViewMatchPreview | null = null
+        try {
+          preview = await this.previewMatches(view.filter)
+        } catch (reason: unknown) {
+          if (generation === this.generation && loadGeneration === this.loadGeneration && countGeneration === this.countGeneration) {
+            this.countError = failureMessage(reason)
+          }
+        }
         if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
         if (preview !== null) counted[view.id] = preview
       }
@@ -159,11 +171,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     async previewMatches(filter: PrQuery): Promise<SavedPrViewMatchPreview | null> {
       const accountId = this.providerAccountId
       if (accountId === null) return null
-      try {
-        return await previewSavedPrViewMatches(accountId, filter)
-      } catch {
-        return null
-      }
+      return previewSavedPrViewMatches(accountId, filter)
     },
     select(id: string): void {
       const entry = this.entries.find(candidate => candidate.id === id)

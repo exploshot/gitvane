@@ -74,7 +74,8 @@ export const REMOTE_CLONE_COPY = {
 export const REMOTE_CLONE_REFUSAL_COPY: Record<RemoteCloneFailureCode, string> = {
   invalidSchemaVersion: 'This build of GitVane cannot start this clone request.',
   invalidUrl: 'Enter a valid, safe repository URL.',
-  unsupportedTransport: 'Only ssh:// and https:// repository URLs are supported.',
+  embeddedCredentials: 'Remove embedded credentials from the clone URL. Use host credentials instead.',
+  unsupportedTransport: 'Only SSH and HTTPS repository URLs are supported.',
   invalidDestination: 'Enter a valid, safe destination path on the remote host.',
   invalidFrame: 'The remote host sent an invalid clone progress update.',
   staleSequence: 'Lost track of clone progress; the connection may be unstable.',

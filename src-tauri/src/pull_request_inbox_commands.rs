@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
-    list_saved_pr_inbox_filters_impl, reorder_saved_pr_inbox_filters_impl,
-    set_pr_inbox_last_used_filter_impl, upsert_saved_pr_inbox_filter_impl, validated_query,
+    list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
+    upsert_saved_pr_inbox_filter_impl, validated_query,
 };
 use providers::contract::{
     capability::CapabilityOutcome,
@@ -757,17 +757,6 @@ pub async fn delete_saved_pr_inbox_filter(
     filter_id: String,
 ) -> Result<(), IpcError> {
     delete_saved_pr_inbox_filter_impl(&store, filter_id).await.map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn reorder_saved_pr_inbox_filters(
-    store: State<'_, Arc<store::SqlStore>>,
-    ordered_ids: Vec<String>,
-) -> Result<(), IpcError> {
-    reorder_saved_pr_inbox_filters_impl(&store, ordered_ids, &SystemClock)
-        .await
-        .map_err(IpcError::from)
 }
 
 #[tauri::command]

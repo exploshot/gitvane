@@ -1043,8 +1043,8 @@ impl ProviderCommandSource for ProviderService {
             repository,
             ReviewSubmission {
                 number,
-                base_oid: None,
                 expected_head,
+                expected_base: None,
                 verdict,
                 body,
                 comments: Vec::new(),
@@ -1340,15 +1340,6 @@ pub async fn submit_provider_review(
     request: ProviderReviewSubmit,
 ) -> Result<ProviderReviewReceipt, IpcError> {
     core::submit_provider_review_impl(&**state, request).await.map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_provider_job_log(
-    state: State<'_, Arc<ProviderService>>,
-    request: ProviderJobLogRequest,
-) -> Result<ProviderJobLog, IpcError> {
-    core::get_provider_job_log_impl(&**state, request).await.map_err(IpcError::from)
 }
 
 fn invalid(reason: &str) -> Error {

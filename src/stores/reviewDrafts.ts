@@ -457,7 +457,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       draft.body = body
       try {
         const saved = await this.saveDraftNow(id)
-        if (!saved) { record.submitError = REVIEW_DRAFT_COPY.saveFailed; return false }
+        if (!saved) { record.submitError = record.error ?? REVIEW_DRAFT_COPY.saveFailed; return false }
         const result = await commands.submitReviewDraft({
           reviewDraftId: draft.id,
           repository,

@@ -277,23 +277,18 @@ const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 9] = [
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 5] = [
     "create_local_pull_request",
-    "advance_local_pull_request",
     "merge_local_pull_request",
-    "create_local_review_thread",
     "reply_local_review_thread",
     "resolve_local_review_thread",
-    "put_local_check_definition",
-    "remove_local_check_definition",
     "run_local_checks",
 ];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 6] = [
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "list_local_review_threads",
-    "list_local_check_definitions",
     "get_latest_local_check_run",
 ];
 
@@ -308,7 +303,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -327,18 +322,13 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     // see NGG-304/NGG-323: repository_path names the local checkout the
     // local pull request refs live in; admitted before git-engine runs.
     "create_local_pull_request",
-    "advance_local_pull_request",
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
-    "create_local_review_thread",
     "reply_local_review_thread",
     "resolve_local_review_thread",
     "list_local_review_threads",
     "merge_local_pull_request",
-    "list_local_check_definitions",
-    "put_local_check_definition",
-    "remove_local_check_definition",
     "run_local_checks",
     "get_latest_local_check_run",
     // see NGG-235: repo_path names the checkout the stack is submitted from.
@@ -350,12 +340,11 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 13] = [
     "save_workspace_session",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",
-    "get_provider_job_log",
     "list_cached_pull_requests",
     "sync_pull_requests",
     "save_review_draft",
@@ -500,8 +489,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
     // see NGG-323
-    ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
-    // see NGG-323
     ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "list_local_pull_requests_impl"),
@@ -509,9 +496,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     ("src/local_pull_request_commands.rs", "read_local_pull_request_diff_impl"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "read_refusal"),
-    // see NGG-323
-    ("src/local_pull_request_commands.rs", "advance_refusal"),
-    // see NGG-304
+    // see NGG-323/NGG-304
     ("src/local_pull_request_commands.rs", "local_pull_request_record"),
     // see NGG-304
     ("src/local_review_thread_commands.rs", "author"),
@@ -519,7 +504,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     ("src/local_review_thread_commands.rs", "dto_thread"),
     ("src/local_review_thread_commands.rs", "review_thread_refusal"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
-    ("src/local_review_thread_commands.rs", "create_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),

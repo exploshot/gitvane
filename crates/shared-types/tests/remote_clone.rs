@@ -15,7 +15,7 @@ const URL_REFUSAL_REASONS: [&str; 17] = [
     "control",
     "whitespace",
     "nul",
-    "scp-style",
+    "userinfo-username",
     "unsupported-scheme",
     "leading-dash",
     "metacharacter",
@@ -184,14 +184,14 @@ fn clone_urls_refuse_every_documented_reason() {
         case("whitespace", "https://fixture.example.test/re po", RemoteCloneRefusal::InvalidUrl),
         case("nul", "https://fixture.example.test/repo\u{0}", RemoteCloneRefusal::InvalidUrl),
         case(
-            "scp-style",
-            "git@fixture.example.test:srv/repo.git",
-            RemoteCloneRefusal::UnsupportedTransport,
+            "userinfo-username",
+            "https://user@fixture.example.test/repo.git",
+            RemoteCloneRefusal::EmbeddedCredentials,
         ),
         case(
             "unsupported-scheme",
             "ftp://fixture.example.test/repo.git",
-            RemoteCloneRefusal::InvalidUrl,
+            RemoteCloneRefusal::UnsupportedTransport,
         ),
         case("leading-dash", "-oProxyCommand=payload", RemoteCloneRefusal::InvalidUrl),
         case(
@@ -202,7 +202,7 @@ fn clone_urls_refuse_every_documented_reason() {
         case(
             "userinfo-password",
             "https://user:secret@fixture.example.test/repo.git",
-            RemoteCloneRefusal::InvalidUrl,
+            RemoteCloneRefusal::EmbeddedCredentials,
         ),
         case("empty-host", "https:///repo.git", RemoteCloneRefusal::InvalidUrl),
         case("invalid-host", "https://-fixture.example.test/repo", RemoteCloneRefusal::InvalidUrl),
@@ -246,6 +246,20 @@ fn clone_urls_normalise_the_scheme_and_expose_transport_and_host() -> TestResult
     let shell = clone_url()?;
     assert_eq!(shell.transport(), CloneTransport::Ssh);
     assert_eq!(shell.host(), "fixture.example.test");
+    let scp = CloneUrl::try_from("git@fixture.example.test:srv/repo.git".to_owned())?;
+    assert_eq!(scp.as_str(), "git@fixture.example.test:srv/repo.git");
+    assert_eq!(scp.transport(), CloneTransport::Ssh);
+    assert_eq!(scp.host(), "fixture.example.test");
+    Ok(())
+}
+
+#[test]
+fn clone_urls_reject_embedded_passwords_on_ssh() -> TestResult {
+    assert_eq!(
+        refusal(refuse_url("ssh://git:secret@fixture.example.test/srv/repo.git")),
+        RemoteCloneRefusal::EmbeddedCredentials
+    );
+    assert_eq!(clone_url()?.as_str(), "ssh://git@fixture.example.test:2222/srv/repo.git");
     Ok(())
 }
 
@@ -589,14 +603,14 @@ fn clone_outcomes_carry_the_job_and_destination() -> TestResult {
     Ok(())
 }
 
-// see NGG-285: RemoteCloneFailure closes the typegen gap so a refusal
-// reaches the UI as a typed code, never a bare Display string.
 #[test]
 fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult {
+    const MINIMUM_REFUSAL_VARIANTS: usize = 12;
     use RemoteCloneFailureCode as Code;
     let cases = [
         (RemoteCloneRefusal::InvalidSchemaVersion, Code::InvalidSchemaVersion),
         (RemoteCloneRefusal::InvalidUrl, Code::InvalidUrl),
+        (RemoteCloneRefusal::EmbeddedCredentials, Code::EmbeddedCredentials),
         (RemoteCloneRefusal::UnsupportedTransport, Code::UnsupportedTransport),
         (RemoteCloneRefusal::InvalidDestination, Code::InvalidDestination),
         (RemoteCloneRefusal::InvalidFrame, Code::InvalidFrame),
@@ -604,8 +618,23 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         (RemoteCloneRefusal::StageRegressed, Code::StageRegressed),
         (RemoteCloneRefusal::JobCapacity, Code::JobCapacity),
         (RemoteCloneRefusal::TerminalAlreadyDelivered, Code::TerminalAlreadyDelivered),
+        (RemoteCloneRefusal::UnknownJob, Code::UnknownJob),
+        (RemoteCloneRefusal::ConsentDeclined, Code::ConsentDeclined),
     ];
-    assert_eq!(cases.len(), 9);
+    let declared = syn::parse_file(include_str!("../../shared-errors/src/remote_clone.rs"))?
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "RemoteCloneRefusal" => Some(item.variants),
+            _ => None,
+        })
+        .ok_or("RemoteCloneRefusal enum is missing")?;
+    let variants: BTreeSet<String> =
+        declared.into_iter().map(|variant| variant.ident.to_string()).collect();
+    assert!(variants.len() >= MINIMUM_REFUSAL_VARIANTS);
+    let covered: BTreeSet<String> =
+        cases.iter().map(|(reason, _)| format!("{reason:?}")).collect();
+    assert_eq!(covered, variants);
     let mut public_values = Vec::new();
     for (reason, expected) in cases {
         let public = RemoteCloneFailure::from_reason(reason);
@@ -616,7 +645,7 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         assert_eq!(value["schemaVersion"], REMOTE_CLONE_SCHEMA_VERSION);
         public_values.push(value);
     }
-    assert_eq!(public_values.len(), 9);
+    assert_eq!(public_values.len(), variants.len());
     fn exported<T: specta::Type>() {}
     exported::<RemoteCloneFailure>();
     Ok(())

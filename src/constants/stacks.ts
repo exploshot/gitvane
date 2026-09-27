@@ -15,6 +15,8 @@ import type {
 
 export type StackTone = StatusTone
 
+export const STACK_LIST_LABEL = 'Stacks'
+
 export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
   noRemote: 'No usable Git remote was found.',
   noMatchingAccount: 'No connected provider account matches the Git remote.',

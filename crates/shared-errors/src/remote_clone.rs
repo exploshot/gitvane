@@ -4,6 +4,8 @@ pub enum RemoteCloneRefusal {
     InvalidSchemaVersion,
     #[error("clone url is malformed or unsafe")]
     InvalidUrl,
+    #[error("clone url must not contain embedded credentials")]
+    EmbeddedCredentials,
     #[error("clone url transport is not supported")]
     UnsupportedTransport,
     #[error("clone destination is malformed or unsafe")]

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 253
+COMMAND_COUNT = 232
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -32,6 +33,26 @@ def default_names(count=COMMAND_COUNT):
 
 
 class IpcBindingsContractTests(unittest.TestCase):
+    def test_recorded_commands_match_registered_signature_fixture(self):
+        contract = json.loads(
+            (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
+        )
+        signatures = (
+            ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
+        ).read_text().splitlines()
+        names = []
+        for signature in signatures:
+            match = re.fullmatch(r"async ([A-Za-z][A-Za-z0-9]*)\(.*", signature)
+            self.assertIsNotNone(match, signature)
+            names.append(match.group(1))
+        expected = [
+            parts[0] + "".join(part.title() for part in parts[1:])
+            for command in contract["commands"]
+            for parts in [command.split("_")]
+        ]
+        self.assertGreaterEqual(len(names), 200)
+        self.assertEqual(names, expected)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)

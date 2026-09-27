@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
-import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
@@ -13,8 +13,9 @@ import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
 const emit = defineEmits<{ approve: []; decline: [] }>()
 
-const { preparing, request, prepareError, prepare, granting, grantError, grant } = useRemoteDeploymentConsent()
+const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grantError, grant } = useRemoteDeploymentConsent()
 const digestFeedback = ref<Record<string, 'idle' | 'copied' | 'failed'>>({})
+let approvalGeneration = 0
 
 const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.title)
 const cleanupText = computed(() => request.value === null
@@ -23,10 +24,14 @@ const cleanupText = computed(() => request.value === null
 const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
 
-watch(() => props.open, async (isOpen) => {
+watch(() => props.open && props.target !== null
+  ? JSON.stringify([props.target.schemaVersion, remoteDeploymentConsentKey(props.target)])
+  : null, (key) => {
+  approvalGeneration += 1
   digestFeedback.value = {}
-  if (isOpen && props.target !== null) await prepare(props.target)
-}, { immediate: true })
+  invalidatePrepare()
+  if (key !== null && props.target !== null) void prepare(props.target)
+}, { immediate: true, flush: 'sync' })
 
 async function retryPrepare(): Promise<void> {
   if (props.target !== null) await prepare(props.target)
@@ -42,21 +47,25 @@ async function copyDigest(sha256: string): Promise<void> {
 }
 
 function onDecline(): void {
+  approvalGeneration += 1
+  invalidatePrepare()
   emit('decline')
 }
 
 async function onApprove(): Promise<void> {
-  if (request.value === null) return
+  if (!props.open || !matchesRequest(props.target) || request.value === null) return
+  const approvedRequest = request.value
+  const generation = approvalGeneration
   const target: RemoteDeploymentTarget & { proxyCommand?: string | null; proxyJump?: string | null } = {
-    schemaVersion: request.value.schemaVersion,
-    host: request.value.host,
-    user: request.value.user,
-    port: request.value.port,
+    schemaVersion: approvedRequest.schemaVersion,
+    host: approvedRequest.host,
+    user: approvedRequest.user,
+    port: approvedRequest.port,
     ...(proxyCommand.value === null ? {} : { proxyCommand: proxyCommand.value }),
     ...(proxyJump.value === null ? {} : { proxyJump: proxyJump.value }),
   }
   const granted = await grant(target)
-  if (granted === null) return
+  if (granted === null || generation !== approvalGeneration || !props.open || request.value !== approvedRequest || !matchesRequest(props.target)) return
   emit('approve')
 }
 </script>
@@ -130,7 +139,7 @@ async function onApprove(): Promise<void> {
       <div class="flex gap-gc-8">
         <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
         <GcButton
-          data-ui="remote-consent.approve" variant="primary" :disabled="request === null || granting"
+          data-ui="remote-consent.approve" variant="primary" :disabled="request === null || preparing || granting || !matchesRequest(target)"
           :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"
         >
           <GcIcon v-if="granting" name="spinner" size="control" class="animate-spin" />

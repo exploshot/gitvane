@@ -12,6 +12,7 @@ import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ANCHOR_VERDICT_LABELS,
   STACK_COPY,
+  STACK_LIST_LABEL,
   STACK_JOIN_GATE_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
@@ -74,12 +75,8 @@ const mockCommands = vi.hoisted(() => ({
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   listStackRestorePoints: vi.fn(),
-  createStack: vi.fn(),
-  updateStack: vi.fn(),
-  deleteStack: vi.fn(),
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
-  reconcileStack: vi.fn(),
   getStackNavigationView: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
@@ -201,11 +198,7 @@ const MUTATING_COMMANDS = [
   mockCommands.abortStackRestack,
   mockCommands.restoreStackBackup,
   mockCommands.refreshStackRestoreCheckouts,
-  mockCommands.createStack,
-  mockCommands.updateStack,
-  mockCommands.deleteStack,
   mockCommands.confirmStackImport,
-  mockCommands.reconcileStack,
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
   mockCommands.pushBranch,
@@ -328,6 +321,13 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('labels the stack list for assistive technology', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(STACK_LIST_LABEL).toBe('Stacks')
+    expect(wrapper.get('[data-ui="stacks.list"]').attributes('aria-label')).toBe(STACK_LIST_LABEL)
+  })
   it('explains how to find a stack when no import offer is available', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
 
@@ -1429,7 +1429,6 @@ describe('GcStackPanel', () => {
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
       repoPath, stack.id, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
     )
-    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-reparent-upstream-merge-done]').text())
       .toBe(STACK_COPY.upstreamMergeReparented(reparented.childBranch, reparented.parentBranch))
@@ -1447,7 +1446,6 @@ describe('GcStackPanel', () => {
       mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
       mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
       mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
-      mockCommands.updateStack.mockReset()
 
       const { wrapper } = panel(tips)
       await flushPromises()
@@ -1458,7 +1456,6 @@ describe('GcStackPanel', () => {
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
       expect(message).toContain(STACK_REFUSAL_COPY[reason])
       expect(message).not.toContain(RAW_IPC_MESSAGE)
-      expect(mockCommands.updateStack).not.toHaveBeenCalled()
       expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
       rendered.add(message)
       wrapper.unmount()

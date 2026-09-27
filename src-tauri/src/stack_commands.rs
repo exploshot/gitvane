@@ -17,7 +17,7 @@ use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
     StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
     StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackOperation, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
+    StackProviderProjection, StackRestorePoint, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use tauri::State;
@@ -442,30 +442,6 @@ pub async fn list_stack_restore_points_impl(
     .await
 }
 
-pub async fn create_stack_impl(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
-    stack: Stack,
-) -> Result<Stack, IpcError> {
-    let target = repo_path.clone();
-    dispatch::run_repository_stack_mutation(
-        None,
-        repo_path,
-        None,
-        move |canonical, _context| -> shared_errors::Result<Stack> {
-            gitvane_core::stack_commands::create_stack_impl(
-                &STACK_SERVICES,
-                store,
-                target,
-                stack,
-                canonical,
-                &_context,
-            )
-        },
-    )
-    .await
-}
-
 pub async fn preview_stack_import_impl(
     store: Arc<store::SqlStore>,
     repo_path: String,
@@ -507,74 +483,6 @@ pub async fn confirm_stack_import_impl(
                 preview,
                 choices,
                 observations,
-            )
-        },
-    )
-    .await
-}
-
-pub async fn update_stack_impl(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
-    stack: Stack,
-) -> Result<Stack, IpcError> {
-    let target = repo_path.clone();
-    dispatch::run_repository_stack_mutation(
-        None,
-        repo_path,
-        None,
-        move |canonical, _context| -> shared_errors::Result<Stack> {
-            gitvane_core::stack_commands::update_stack_impl(
-                &STACK_SERVICES,
-                store,
-                target,
-                stack,
-                canonical,
-                &_context,
-            )
-        },
-    )
-    .await
-}
-
-pub async fn delete_stack_impl(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
-    stack_id: String,
-) -> Result<(), IpcError> {
-    let target = repo_path.clone();
-    dispatch::run_repository_stack_mutation(
-        None,
-        repo_path,
-        None,
-        move |canonical, _context| -> shared_errors::Result<()> {
-            gitvane_core::stack_commands::delete_stack_impl(
-                &STACK_SERVICES,
-                store,
-                target,
-                stack_id,
-                canonical,
-                &_context,
-            )
-        },
-    )
-    .await
-}
-
-pub async fn reconcile_stack_impl(
-    repo_path: String,
-    stack: Stack,
-) -> Result<Vec<StackReconciliation>, IpcError> {
-    let target = repo_path.clone();
-    dispatch::run_repository_identity_operation(
-        repo_path,
-        GitOperationKind::Read,
-        move |identity_path| -> shared_errors::Result<Vec<StackReconciliation>> {
-            gitvane_core::stack_commands::reconcile_stack_impl(
-                &STACK_SERVICES,
-                target,
-                stack,
-                identity_path,
             )
         },
     )
@@ -939,36 +847,6 @@ pub async fn list_stack_restore_points(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_stack(
-    repo_path: String,
-    stack: Stack,
-    store: State<'_, Arc<store::SqlStore>>,
-) -> Result<Stack, IpcError> {
-    create_stack_impl(store.inner().clone(), repo_path, stack).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn update_stack(
-    repo_path: String,
-    stack: Stack,
-    store: State<'_, Arc<store::SqlStore>>,
-) -> Result<Stack, IpcError> {
-    update_stack_impl(store.inner().clone(), repo_path, stack).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn delete_stack(
-    repo_path: String,
-    stack_id: String,
-    store: State<'_, Arc<store::SqlStore>>,
-) -> Result<(), IpcError> {
-    delete_stack_impl(store.inner().clone(), repo_path, stack_id).await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn preview_stack_import(
     repo_path: String,
     tool: ForeignStackTool,
@@ -1005,15 +883,6 @@ pub async fn confirm_stack_import(
         observations,
     )
     .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn reconcile_stack(
-    repo_path: String,
-    stack: Stack,
-) -> Result<Vec<StackReconciliation>, IpcError> {
-    reconcile_stack_impl(repo_path, stack).await
 }
 
 #[tauri::command]

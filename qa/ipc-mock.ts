@@ -7,15 +7,11 @@ import {
 } from '@/constants/dependencyInsights'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import type {
-  AccountRegistry,
   AdvisoryCorpusStatus,
   AdvisoryProvenance,
   AgentWorktreeLease,
   AppSettings,
   ApplicationIdentity,
-  BranchHygieneReport,
-  BranchRemovalOutcome,
-  BranchRemovalUndo,
   BranchRef,
   BranchIntegrationOutcome,
   BranchIntegrationPreview,
@@ -49,9 +45,7 @@ import type {
   PrInboxAccountStatus,
   JobProgress,
   LinkedProviderRepository,
-  LocalCheckDefinition,
   LocalCheckRun,
-  LocalPullRequestAdvanceOutcome,
   LocalPullRequestCreateOutcome,
   LocalPullRequestId,
   LocalPullRequestListOutcome,
@@ -68,7 +62,6 @@ import type {
   ProviderChangedFile,
   ProviderChangeRequest,
   ProviderCheck,
-  ProviderJobLog,
   ProviderOAuthAvailability,
   ProviderRepository,
   ProviderReviewComment,
@@ -92,7 +85,6 @@ import type {
   RemoteDirectoryListing,
   RemoteEntry,
   RemoteHostSpecs,
-  RepositoryConfigurationRead,
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
@@ -122,7 +114,6 @@ import type {
   StackProviderProjection,
   StackSubmissionPreview,
   StackSubmissionReceipt,
-  StackReconciliation,
   StashEntry,
   StashListing,
   SubmoduleEntry,
@@ -597,10 +588,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
   }),
-  advance_local_pull_request: (): LocalPullRequestAdvanceOutcome => ({
-    kind: 'Advanced',
-    data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
-  }),
   merge_local_pull_request: (): MergeLocalPullRequestOutcome => ({
     kind: 'Refused',
     data: { reason: { kind: 'ThreadStateUnavailable' } },
@@ -617,9 +604,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     kind: 'Found',
     data: { diff: { record: LOCAL_PULL_REQUEST_RECORD, files: [] } },
   }),
-  create_local_review_thread: (): LocalReviewThreadMutationOutcome => ({
-    kind: 'refused', reason: { kind: 'pullRequestMissing' },
-  }),
   reply_local_review_thread: (): LocalReviewThreadMutationOutcome => ({
     kind: 'refused', reason: { kind: 'pullRequestMissing' },
   }),
@@ -629,9 +613,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_local_review_threads: (): LocalReviewThreadListOutcome => ({
     kind: 'listed', result: { revisionOid: LOCAL_PULL_REQUEST_RECORD.revision_oid, threads: [] },
   }),
-  list_local_check_definitions: (): LocalCheckDefinition[] => [],
-  put_local_check_definition: (): null => null,
-  remove_local_check_definition: (): boolean => false,
   run_local_checks: (): RunLocalChecksOutcome => ({
     kind: 'Refused', data: { reason: { kind: 'NotOpen' } },
   }),
@@ -640,9 +621,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_stack: stackFixture,
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
-  create_stack: stackFixture,
-  update_stack: stackFixture,
-  delete_stack: (): null => null,
   preview_stack_import: (): StackImportPreview | null => stackImportPreview(),
   confirm_stack_import: (): StackImportOutcome => ({
     record: { snapshot: STACK_IMPORT_SNAPSHOT, importedAtUnixMs: STACK_TIMESTAMP_MS },
@@ -675,9 +653,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_incomplete_stack_operations: (): StackOperation[] => [],
   list_recoverable_stack_operations: (): StackOperation[] => [],
   list_stack_restore_points: (): StackRestorePoint[] => [],
-  reconcile_stack: (): StackReconciliation[] => [
-    { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
-  ],
   get_stack_provider_projection: (): StackProviderProjection => ({
     stackId: STACK_ID, nativeChains: [],
     baseChains: [{ bottomToTopBranches: [STACK_BRANCH] }],
@@ -695,33 +670,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   detect_stack_merge: (): StackMergeDetection => ({ kind: 'notMerged' }),
   reparent_stack_onto_merged_upstream: (): StackEdge => ({ ...STACK_EDGE }),
-  classify_branch_hygiene: (): BranchHygieneReport => ({
-    baseRef: MAIN_BRANCH, baseRefName: `refs/heads/${MAIN_BRANCH}`, baseTipOid: ROOT_SHA,
-    entries: [{
-      branchName: STACK_BRANCH, tipOid: HEAD_SHA, isHead: false, upstreamRef: null,
-      lastActivityUnixSeconds: 0, worktree: null,
-      verdict: {
-        kind: 'diverged',
-        evidence: {
-          forkOid: ROOT_SHA, branchCommitsSinceFork: [], branchPathsSinceFork: [],
-          unmergedPaths: [], conflictingPaths: [],
-        },
-      },
-    }, {
-      branchName: SYMBOLIC_BRANCH, tipOid: null, isHead: false, upstreamRef: null,
-      lastActivityUnixSeconds: null, worktree: null,
-      verdict: {
-        kind: 'unclassified',
-        reason: { kind: 'tipUnresolved', cause: { kind: 'symbolic' } },
-      },
-    }],
-  }),
-  remove_branch_and_worktree: (): BranchRemovalOutcome => ({
-    branchName: STACK_BRANCH, removedWorktreePath: null, backupRef: `refs/ngg/branch-removal/${STACK_BRANCH}/0`,
-  }),
-  undo_branch_removal: (): BranchRemovalUndo => ({
-    branchName: STACK_BRANCH, restoredTipOid: HEAD_SHA,
-  }),
   list_issue_tracker_connections: (): TrackerConnection[] => [],
   connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),
   disconnect_issue_tracker: (): null => null,
@@ -752,19 +700,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   load_provider_review_page: (): ProviderReviewPage => ({ kind: 'files', page: emptyPage<ProviderChangedFile>() }),
   submit_provider_review: (): ProviderReviewReceipt => ({ confirmed: false, receiptId: null, detail: '' }),
-  get_provider_job_log: (): ProviderJobLog => ({
-    checkId: '', lines: [], truncated: false, byteLength: 0, ansiStripped: false,
-    searchHits: [], searchHitsTruncated: false,
-  }),
   sync_pull_requests: () => ({ kind: 'synced', pagesWalked: 0, status: 'complete', providerAccountId: '' }),
   list_cached_pull_requests: () => ({
     items: [], page: 1, limit: 0, returned: 0, truncated: false, freshness: { kind: 'offline' },
     providerAccountId: '',
-  }),
-  get_pull_request_details: () => ({
-    id: '', providerRepositoryId: '', remotePullRequestId: '', number: 0, title: '',
-    state: 'open', headOid: HEAD_SHA, fetchedAt: 0, baseOid: null, author: null,
-    labels: null, reviewDecision: null, providerUpdatedAt: null,
   }),
   save_review_draft: () => ({
     id: '', pullRequestId: '', localRepositoryId: '', worktreeId: null,
@@ -774,7 +713,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   delete_draft_comment: (): boolean => false,
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
-  reconcile_review_draft_anchors: () => ({ outcomes: [] }),
   compute_anchor_context_hash: (): string => 'a'.repeat(64),
   confirm_review_draft_submission: (): null => null,
   reopen_unconfirmed_review_draft: (): null => null,
@@ -800,7 +738,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     id: 'qa-saved-inbox-filter', name: 'QA inbox filter', filter: { query: null, includeDrafts: true }, sortOrder: 0, updatedAt: 0, origin: 'custom',
   }),
   delete_saved_pr_inbox_filter: (): null => null,
-  reorder_saved_pr_inbox_filters: (): null => null,
   get_pr_inbox_last_used_filter: (): null => null,
   set_pr_inbox_last_used_filter: () => ({
     bucket: 'authored', filter: { query: null, includeDrafts: true }, savedFilterId: null, updatedAt: 0,
@@ -915,7 +852,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_subtrees: (): SubtreeListing => ({ entries: [] }),
   add_subtree: (): SubtreeEntry => subtreeEntry(),
   pull_subtree: (): SubtreeEntry => subtreeEntry(),
-  get_diff: (): DiffFile[] => [],
   get_worktree_wip_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({
@@ -962,14 +898,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_worktree_states: (): WorktreeStateRead[] => [],
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   save_worktree_view_state: (): null => null,
-  get_repository_configuration: (): RepositoryConfigurationRead => ({
-    layers: [], unreadableCount: 0,
-  }),
-  put_repository_configuration: (): null => null,
-  get_account_registry: (): AccountRegistry => ({
-    schemaVersion: 1, accounts: [], globalSelections: [], repositoryOverrides: [],
-  }),
-  put_account_registry: (): null => null,
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),

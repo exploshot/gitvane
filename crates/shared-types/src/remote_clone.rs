@@ -31,6 +31,7 @@ pub const LOCAL_CLONE_PROGRESS_EVENT: &str = "local-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
+const SCHEME_SEPARATOR: &str = "://";
 const AUTHORITY_PREFIX: &str = "//";
 const ROOT_PATH: &str = "/";
 const PARENT_SEGMENT: &str = "..";
@@ -77,6 +78,7 @@ pub fn consent_declined() -> Error {
 pub enum RemoteCloneFailureCode {
     InvalidSchemaVersion,
     InvalidUrl,
+    EmbeddedCredentials,
     UnsupportedTransport,
     InvalidDestination,
     InvalidFrame,
@@ -93,6 +95,7 @@ impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
         match value {
             RemoteCloneRefusal::InvalidSchemaVersion => Self::InvalidSchemaVersion,
             RemoteCloneRefusal::InvalidUrl => Self::InvalidUrl,
+            RemoteCloneRefusal::EmbeddedCredentials => Self::EmbeddedCredentials,
             RemoteCloneRefusal::UnsupportedTransport => Self::UnsupportedTransport,
             RemoteCloneRefusal::InvalidDestination => Self::InvalidDestination,
             RemoteCloneRefusal::InvalidFrame => Self::InvalidFrame,
@@ -203,6 +206,25 @@ impl TryFrom<String> for CloneUrl {
         let (transport, rest) = match split_scheme(&value) {
             Some(scheme) => scheme,
             None if is_scp_style(&value) => {
+                let (authority, path) = value.split_once(PORT_SEPARATOR).ok_or_else(invalid_url)?;
+                let host = match authority.split_once(USERINFO_SEPARATOR) {
+                    Some((user, host)) if ssh_label(user, USER_BYTES) => host,
+                    Some(_) => return Err(invalid_url()),
+                    None => authority,
+                };
+                if !ssh_label(host, HOST_BYTES)
+                    || path.is_empty()
+                    || path.split(PATH_SEPARATOR).any(|segment| segment == PARENT_SEGMENT)
+                {
+                    return Err(invalid_url());
+                }
+                return Ok(Self {
+                    text: value,
+                    transport: CloneTransport::Ssh,
+                    host: host.to_owned(),
+                });
+            }
+            None if value.contains(SCHEME_SEPARATOR) => {
                 return Err(refusal(RemoteCloneRefusal::UnsupportedTransport))
             }
             None => return Err(invalid_url()),
@@ -218,6 +240,12 @@ impl TryFrom<String> for CloneUrl {
         let host_port = match authority.rsplit_once(USERINFO_SEPARATOR) {
             Some((userinfo, host_port)) => {
                 if userinfo.contains(PORT_SEPARATOR) {
+                    return Err(refusal(RemoteCloneRefusal::EmbeddedCredentials));
+                }
+                if transport == CloneTransport::Https {
+                    return Err(refusal(RemoteCloneRefusal::EmbeddedCredentials));
+                }
+                if !ssh_label(userinfo, USER_BYTES) {
                     return Err(invalid_url());
                 }
                 host_port

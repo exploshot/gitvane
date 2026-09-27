@@ -1,19 +1,23 @@
-use std::io::Read;
 use std::path::Path;
-use std::process::{ChildStdout, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
 use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 
+#[path = "ssh_destination_capture.rs"]
+mod capture;
+
+use capture::{read_available, CaptureState, OUTPUT_LIMIT};
+
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const OUTPUT_LIMIT: usize = 16 * 1024;
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
@@ -34,49 +38,43 @@ pub fn resolve_ssh_deployment_target(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::ConsentUnreadable)?;
-    let stdout = match child.stdout.take() {
+    let mut stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
             stop(&mut child)?;
             return Err(Error::ConsentUnreadable);
         }
     };
-    let reader = match thread::Builder::new().spawn(move || read_output(stdout)) {
-        Ok(reader) => reader,
+    let flags = match fcntl_getfl(&stdout) {
+        Ok(flags) => flags,
         Err(_) => {
             stop(&mut child)?;
             return Err(Error::ConsentUnreadable);
         }
     };
+    if fcntl_setfl(&stdout, flags | OFlags::NONBLOCK).is_err() {
+        stop(&mut child)?;
+        return Err(Error::ConsentUnreadable);
+    }
     let deadline = Instant::now() + CONFIG_LIMIT;
-    let bytes = loop {
-        if reader.is_finished() {
-            let captured = match reader.join() {
-                Ok(captured) => captured,
-                Err(_) => {
-                    stop(&mut child)?;
-                    return Err(Error::ConsentUnreadable);
-                }
-            };
-            let (bytes, exceeded) = match captured {
-                Ok(result) => result,
-                Err(_) => {
-                    stop(&mut child)?;
-                    return Err(Error::ConsentUnreadable);
-                }
-            };
-            if exceeded {
-                stop(&mut child)?;
-                return Err(Error::OutputTooLarge { phase: RemoteConnectPhase::Capability });
-            }
-            break bytes;
-        }
+    let mut bytes = Vec::with_capacity(OUTPUT_LIMIT);
+    loop {
         if Instant::now() >= deadline {
             stop(&mut child)?;
             return Err(Error::ConsentUnreadable);
         }
-        thread::sleep(POLL_INTERVAL);
-    };
+        match read_available(&mut stdout, &mut bytes) {
+            Ok(CaptureState::Complete) => break,
+            Ok(CaptureState::TooLarge) => {
+                return Err(capture::oversized_after_cleanup(stop(&mut child)));
+            }
+            Ok(CaptureState::Pending) => thread::sleep(POLL_INTERVAL),
+            Err(_) => {
+                stop(&mut child)?;
+                return Err(Error::ConsentUnreadable);
+            }
+        }
+    }
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -121,16 +119,6 @@ pub fn resolve_ssh_deployment_target(
     .and_then(|target| target.with_proxy_command(proxy_command))
     .and_then(|target| target.with_proxy_jump(proxy_jump))
     .map_err(|_| Error::ConsentUnreadable)
-}
-
-fn read_output(stdout: ChildStdout) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut bounded = stdout.take(OUTPUT_LIMIT as u64);
-    let mut bytes = Vec::with_capacity(OUTPUT_LIMIT);
-    bounded.read_to_end(&mut bytes)?;
-    let mut stdout = bounded.into_inner();
-    let mut extra = [0];
-    let exceeded = stdout.read(&mut extra)? != 0;
-    Ok((bytes, exceeded))
 }
 
 fn stop(child: &mut std::process::Child) -> Result<()> {

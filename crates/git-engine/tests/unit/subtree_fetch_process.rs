@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 
-use super::{fetch, run, transport_settings, FETCH_REF, STDERR_LIMIT};
+use super::{
+    fetch, run, transport_settings, FETCH_REF, PRIVATE_CONFIG_MODE, STDERR_LIMIT, TRANSPORT_CONFIG,
+};
 
 const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
@@ -18,6 +20,7 @@ const STDERR_OUTPUT_PREFIX: &str = "fixture-stderr:";
 const PROXY_REMOTE: &str = "http://gitvane.invalid/repository.git";
 const PROXY_BUDGET: Duration = Duration::from_secs(5);
 const PROXY_SERVER_BUDGET: Duration = Duration::from_secs(10);
+const SECRET_HEADER: &str = "Authorization: Bearer subtree-secret";
 
 fn program(directory: &Path, body: &str) -> PathBuf {
     let path = directory.join("fake-git");
@@ -239,6 +242,40 @@ fn transport_config_allowlist_excludes_hook_alias_and_url_rewrite() {
             || setting.starts_with("alias.fetch=")
             || setting.starts_with("url.http://hostile.invalid/.insteadOf=")
     }));
+}
+
+#[test]
+fn sensitive_transport_settings_reach_git_without_entering_process_arguments() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = program(
+        directory.path(),
+        "case \"$*\" in *subtree-secret*) exit 41;; esac\n\
+         test -f \"$GIT_CONFIG_GLOBAL\" || exit 42\n\
+         test \"$(git config --file \"$GIT_CONFIG_GLOBAL\" --get http.extraHeader)\" = \
+         'Authorization: Bearer subtree-secret' || exit 43\n\
+         test \"$(git config --file \"$GIT_CONFIG_GLOBAL\" --get core.hooksPath)\" = '' || exit 44\n",
+    );
+    let repository = Repository::init_bare(directory.path().join("source")).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("http.extraHeader", SECRET_HEADER).unwrap();
+    config.set_str("core.hooksPath", "/hostile/hooks").unwrap();
+    let transport = transport_settings(OPERATION, &repository).unwrap();
+
+    run(
+        OPERATION,
+        "vendor/source",
+        &script,
+        repository.path(),
+        "http://127.0.0.1/repo",
+        "main",
+        BUDGET,
+        &transport,
+    )
+    .unwrap();
+    let mode =
+        std::fs::metadata(repository.path().join(TRANSPORT_CONFIG)).unwrap().permissions().mode()
+            & 0o777;
+    assert_eq!(mode, PRIVATE_CONFIG_MODE);
 }
 
 #[test]

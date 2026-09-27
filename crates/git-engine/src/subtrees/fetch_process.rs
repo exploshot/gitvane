@@ -1,4 +1,5 @@
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
@@ -21,6 +22,8 @@ const READS_PER_POLL: usize = 8;
 // see NGG-455: a concurrent fork holding a write fd makes execve fail ETXTBSY.
 const SPAWN_ATTEMPTS: usize = 4;
 const TIMEOUT: &str = "subtree fetch exceeded its time budget";
+const TRANSPORT_CONFIG: &str = "gitvane-transport.config";
+const PRIVATE_CONFIG_MODE: u32 = 0o600;
 const CONFIGURATION: [&str; 10] = [
     "credential.helper=",
     "credential.interactive=false",
@@ -132,6 +135,49 @@ fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {
     Error::Git { operation, detail: detail.to_string() }
 }
 
+fn config_value(operation: &'static str, value: &str) -> Result<String, Error> {
+    if value.chars().any(char::is_control) {
+        return Err(fault(operation, "transport setting contains a control character"));
+    }
+    Ok(value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn write_transport_config(
+    operation: &'static str,
+    directory: &Path,
+    transport: &[String],
+) -> Result<std::path::PathBuf, Error> {
+    let path = directory.join(TRANSPORT_CONFIG);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_CONFIG_MODE)
+        .open(&path)
+        .map_err(|error| fault(operation, error))?;
+    for setting in transport {
+        let (name, value) = setting
+            .split_once('=')
+            .ok_or_else(|| fault(operation, "transport setting has no value"))?;
+        if !TransportKey::allowed(name) {
+            return Err(fault(operation, "transport setting is not allowed"));
+        }
+        let (section, key) = match name.strip_prefix("http.") {
+            Some(key) if !key.contains('.') => ("[http]".to_string(), key),
+            Some(scoped) => {
+                let (url, key) = scoped
+                    .rsplit_once('.')
+                    .ok_or_else(|| fault(operation, "transport setting has no key"))?;
+                (format!("[http \"{}\"]", config_value(operation, url)?), key)
+            }
+            None => return Err(fault(operation, "transport setting has no HTTP section")),
+        };
+        writeln!(file, "{section}\n\t{key} = \"{}\"", config_value(operation, value)?)
+            .map_err(|error| fault(operation, error))?;
+    }
+    file.flush().map_err(|error| fault(operation, error))?;
+    Ok(path)
+}
+
 fn run(
     operation: &'static str,
     prefix: &str,
@@ -144,6 +190,7 @@ fn run(
 ) -> Result<(), Error> {
     let executable_path = std::env::var_os("PATH")
         .ok_or_else(|| fault(operation, "PATH is unavailable for subtree fetch"))?;
+    let transport_config = write_transport_config(operation, directory, transport)?;
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -152,7 +199,7 @@ fn run(
         .env("XDG_CONFIG_HOME", directory)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", transport_config)
         .env("GIT_CONFIG_COUNT", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "/usr/bin/false")
@@ -160,9 +207,6 @@ fn run(
         .env("LC_ALL", "C");
     command.arg("--git-dir").arg(directory);
     for setting in CONFIGURATION {
-        command.arg("-c").arg(setting);
-    }
-    for setting in transport {
         command.arg("-c").arg(setting);
     }
     command

@@ -1150,10 +1150,12 @@ fn push_named_branch_with_checkpoint(
         environment,
         &remote_name,
         &session.url,
-        Some(&source_ref),
-        Some(local_oid),
-        &destination_ref,
-        advertised_oid,
+        pre_push_hook::PushRefs {
+            local_ref: Some(&source_ref),
+            local_oid: Some(local_oid),
+            remote_ref: &destination_ref,
+            remote_oid: advertised_oid,
+        },
     )?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
@@ -1333,10 +1335,12 @@ pub fn delete_remote_branch_with_checkpoint(
         environment,
         &remote_name,
         &session.url,
-        None,
-        None,
-        &branch_ref,
-        advertised_oid,
+        pre_push_hook::PushRefs {
+            local_ref: None,
+            local_oid: None,
+            remote_ref: &branch_ref,
+            remote_oid: advertised_oid,
+        },
     )?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);

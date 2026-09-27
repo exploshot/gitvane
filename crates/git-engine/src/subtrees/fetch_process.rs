@@ -111,7 +111,13 @@ pub(super) fn fetch(
     )
     .map_err(|error| git_err(operation, error))
     .and_then(|_| {
-        run(operation, prefix, Path::new(GIT), directory.path(), url, git_ref, budget, &transport)
+        run(
+            operation,
+            prefix,
+            Path::new(GIT),
+            directory.path(),
+            FetchOptions { url, git_ref, budget, transport: &transport },
+        )
     });
     if let Err(error) = outcome {
         return match directory.close() {
@@ -178,16 +184,21 @@ fn write_transport_config(
     Ok(path)
 }
 
+struct FetchOptions<'a> {
+    url: &'a str,
+    git_ref: &'a str,
+    budget: Duration,
+    transport: &'a [String],
+}
+
 fn run(
     operation: &'static str,
     prefix: &str,
     program: &Path,
     directory: &Path,
-    url: &str,
-    git_ref: &str,
-    budget: Duration,
-    transport: &[String],
+    options: FetchOptions<'_>,
 ) -> Result<(), Error> {
+    let FetchOptions { url, git_ref, budget, transport } = options;
     let executable_path = std::env::var_os("PATH")
         .ok_or_else(|| fault(operation, "PATH is unavailable for subtree fetch"))?;
     let transport_config = write_transport_config(operation, directory, transport)?;

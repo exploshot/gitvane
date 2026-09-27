@@ -1533,10 +1533,9 @@ fn read_matching_graph_parents(
                                 &mut relation_visits,
                             ) == Some(true)
                     })
-            }) {
-                if !cutoffs.contains(parent) {
-                    cutoffs.push(*parent);
-                }
+            }) && !cutoffs.contains(parent)
+            {
+                cutoffs.push(*parent);
             }
         }
         uncertain_roots.push(cutoffs.into_iter().collect::<HashSet<_>>());
@@ -1567,24 +1566,22 @@ fn read_matching_graph_parents(
                 let bit = bits.trailing_zeros() as usize;
                 let root_index = word_index * usize::BITS as usize + bit;
                 let root = roots[root_index];
-                if *matched {
-                    if uncertain_cutoffs.contains_key(&root) {
-                        exact.entry(root).or_insert(*oid);
-                        if shared_match {
-                            let winner = selected.get(&root).copied().flatten();
-                            let behind_winner = winner.is_some_and(|winner| {
-                                winner != *oid
-                                    && graph_record_reaches(
-                                        winner,
-                                        *oid,
-                                        &records,
-                                        &mut relations,
-                                        &mut relation_visits,
-                                    ) == Some(true)
-                            });
-                            if !behind_winner {
-                                shared.insert(root);
-                            }
+                if *matched && uncertain_cutoffs.contains_key(&root) {
+                    exact.entry(root).or_insert(*oid);
+                    if shared_match {
+                        let winner = selected.get(&root).copied().flatten();
+                        let behind_winner = winner.is_some_and(|winner| {
+                            winner != *oid
+                                && graph_record_reaches(
+                                    winner,
+                                    *oid,
+                                    &records,
+                                    &mut relations,
+                                    &mut relation_visits,
+                                ) == Some(true)
+                        });
+                        if !behind_winner {
+                            shared.insert(root);
                         }
                     }
                 }
@@ -1866,7 +1863,7 @@ fn first_shared_graph_parents(
             }
         }
         if let Some(candidate) = winner {
-            if !candidate_descendants.contains_key(&candidate) {
+            if let hash_map::Entry::Vacant(entry) = candidate_descendants.entry(candidate) {
                 let mut descendants = HashSet::new();
                 let mut pending_descendants = vec![candidate];
                 while let Some(descendant) = pending_descendants.pop() {
@@ -1877,7 +1874,7 @@ fn first_shared_graph_parents(
                         pending_descendants.extend(next);
                     }
                 }
-                candidate_descendants.insert(candidate, descendants);
+                entry.insert(descendants);
             }
             let descendants = candidate_descendants
                 .get(&candidate)

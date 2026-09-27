@@ -89,7 +89,10 @@ pub(crate) fn build_preview(
         validate_stack(&stack, repository)?;
         stacks.push(stack);
     }
-    let membership_choices = membership_choices(&stacks, existing_stacks);
+    let mut membership_choices = membership_choices(&stacks, existing_stacks);
+    membership_choices.retain(|choice| {
+        !outcome.unimportable.iter().any(|item| item.branch_name == choice.branch_name)
+    });
     Ok(StackImportPreview {
         snapshot,
         stacks,

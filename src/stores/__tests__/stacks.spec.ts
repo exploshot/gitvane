@@ -174,6 +174,77 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
+  it('NGG-927 orders restore points newest first with unknown dates last and stable ties', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: operation.id, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'restorable' as const },
+    }
+    const points = [
+      { ...point, operationId: 'a-old', writtenAtUnixMs: 100 },
+      { ...point, operationId: 'c-unknown', writtenAtUnixMs: null },
+      { ...point, operationId: 'z-new', writtenAtUnixMs: 300 },
+      { ...point, operationId: 'b-middle', writtenAtUnixMs: 200 },
+      { ...point, operationId: 'y-new', writtenAtUnixMs: 300 },
+    ]
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
+    const store = useStacksStore()
+    await store.loadRestorePoints(repoPath)
+    const loaded = store.stateFor(repoPath).restorePoints
+    expect(loaded).toHaveLength(5)
+    expect(loaded.map((entry) => entry.operationId))
+      .toEqual(['y-new', 'z-new', 'b-middle', 'a-old', 'c-unknown'])
+    expect(points[0].operationId).toBe('a-old')
+  })
+
+  it('NGG-925 keeps operation and undo results with their stack across selection changes', async () => {
+    const first = diamondStackFixture()
+    const second = linearStackFixture()
+    expect(first.id).not.toBe(second.id)
+    const operation = stackOperationFixture()
+    const other = stackOperationFixture({ id: FOREIGN_OPERATION_ID, stackId: second.id })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
+    const store = useStacksStore()
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).stacks).toHaveLength(2)
+    expect(await store.applyRestack(repoPath, first, diamondPreviewAllVerdicts())).toBe(true)
+    store.selectStack(repoPath, second.id)
+    expect(store.stateFor(repoPath).operation).toBeNull()
+    mockCommands.applyStackRestack.mockResolvedValue(ok(other))
+    expect(await store.applyRestack(repoPath, second, diamondPreviewAllVerdicts())).toBe(true)
+    store.selectStack(repoPath, first.id)
+    expect(store.stateFor(repoPath).operation).toEqual(operation)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, RESTORED_BRANCHES)))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
+    store.selectStack(repoPath, second.id)
+    expect(store.stateFor(repoPath).operation).toEqual(other)
+    expect(store.stateFor(repoPath).restore).toBeNull()
+    store.selectStack(repoPath, first.id)
+    expect(store.stateFor(repoPath).restore?.operationId).toBe(operation.id)
+  })
+
+  it('NGG-925 routes a pending restack result to its own stack after selection changes', async () => {
+    const first = diamondStackFixture()
+    const second = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    const operation = stackOperationFixture()
+    let complete!: (result: ReturnType<typeof ok<typeof operation>>) => void
+    mockCommands.applyStackRestack.mockReturnValue(new Promise((resolve) => { complete = resolve }))
+    const store = useStacksStore()
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).stacks).toHaveLength(2)
+    const pending = store.applyRestack(repoPath, first, diamondPreviewAllVerdicts())
+    store.selectStack(repoPath, second.id)
+    complete(ok(operation))
+    expect(await pending).toBe(true)
+    expect(store.stateFor(repoPath).operation).toBeNull()
+    store.selectStack(repoPath, first.id)
+    expect(store.stateFor(repoPath).operation).toEqual(operation)
+  })
+
   it('loads restore points independently of the selected stack and rejects malformed data', async () => {
     const operation = stackOperationFixture()
     const point = {

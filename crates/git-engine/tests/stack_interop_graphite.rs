@@ -729,3 +729,36 @@ fn graphite_ref_parent_and_child_names_are_validated_during_parsing() {
         }
     }
 }
+
+#[test]
+fn ngg_926_reoffer_preserves_rejected_existing_branches_without_membership_choices() {
+    let fixture = BareRemoteFixture::new("interop-graphite-reoffer-rejected");
+    write_tree(&fixture);
+    let request = request(&fixture, TOOL);
+    let first = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert_eq!(first.stacks.len(), 2);
+    let existing = confirm_foreign_stack_import(&request, &[], &first, &[], IMPORTED_AT_UNIX_MS)
+        .unwrap()
+        .imported_stacks;
+    assert_eq!(node_names(&existing[FAN_OUT_STACK]), [BRANCH_A, BRANCH_B]);
+    let connection = Connection::open(database_path(&fixture)).unwrap();
+    let updated = connection
+        .execute(
+            "UPDATE branch_metadata SET parent_branch_revision = NULL WHERE branch_name = ?1",
+            params![BRANCH_B],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+    drop(connection);
+
+    let preview = preview_foreign_stack_import(&request, &existing, PREVIEWED_AT_UNIX_MS).unwrap();
+    assert_eq!(preview.stacks.len(), 2);
+    assert_eq!(preview.unimportable.len(), first.unimportable.len() + updated);
+    assert!(preview.unimportable.iter().any(|item| item.branch_name == BRANCH_B));
+    assert!(preview.membership_choices.is_empty());
+    let plan =
+        confirm_foreign_stack_import(&request, &existing, &preview, &[], IMPORTED_AT_UNIX_MS)
+            .unwrap();
+    assert_eq!(plan.imported_stacks.len(), existing.len());
+    assert_eq!(node_names(&plan.imported_stacks[FAN_OUT_STACK]), [BRANCH_A, BRANCH_B]);
+}

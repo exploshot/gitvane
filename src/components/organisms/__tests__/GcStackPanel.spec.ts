@@ -41,6 +41,7 @@ import {
   graphiteImportPreviewFixture,
   graphiteSnapshotFixture,
   GRAPHITE_TOOL,
+  linearStackFixture,
   mergedDetectionFixture,
   NODE_A_SHA,
   NODE_B_SHA,
@@ -1739,6 +1740,42 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
     expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it('NGG-925 preserves skipped badges and scopes outcomes and Undo to the selected stack', async () => {
+    const operation = stackOperationFixture()
+    const root = operation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined) throw new Error('Missing skipped root fixture')
+    root.state = 'skipped'
+    root.resolution = null
+    if (root.action.kind !== 'refUpdate') throw new Error('Missing ref update')
+    root.action.newOid = root.action.expectedOid
+    const { wrapper, store } = await appliedRestack(operation)
+    const first = diamondStackFixture()
+    const second = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).stacks).toHaveLength(2)
+    const before = wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped'))
+    expect(before.length).toBeGreaterThan(0)
+    store.selectStack(repoPath, second.id)
+    await flushPromises()
+    expect(wrapper.find('[data-stack-operation-state]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    const clean = stackOperationFixture({ id: FOREIGN_OPERATION_ID, stackId: second.id })
+    mockCommands.applyStackRestack.mockResolvedValue(ok(clean))
+    expect(await store.applyRestack(repoPath, second, diamondPreviewAllVerdicts())).toBe(true)
+    await flushPromises()
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toBe(STACK_OPERATION_STATE_LABELS.completed)
+    store.selectStack(repoPath, first.id)
+    await flushPromises()
+    expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped'))).toEqual(before)
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, ['feature/b'])))
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.restoreStackBackup.mock.calls[0]?.[1]).toBe(operation.id)
   })
 
   it.each([false, true])('NGG-909 excludes replayed descendants after skip (carried owner: %s)', async (carriedOwner) => {

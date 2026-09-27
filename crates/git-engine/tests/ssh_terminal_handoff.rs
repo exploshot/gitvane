@@ -6,13 +6,20 @@ mod terminal_resume;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use git_engine::{
+    fetch_remote_with_checkpoint, CredentialRequest, CredentialSource, GitCredential,
+    GitEnvironmentPolicy, SshTransport,
+};
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+use shared_errors::Error;
+use shared_types::FetchRequest;
 use terminal_resume::{
     handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
     resume_terminal_stops, terminal_stops, ChildResume,
@@ -26,6 +33,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const INPUT: &[u8] = b"passphrase\n";
+const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
+const TEST_REMOTE: &str = "git@example.test:repository.git";
 static CONTINUE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn count_continue(_: libc::c_int) {
@@ -344,6 +353,114 @@ fn late_terminal_stop_child(root: &Path) {
     std::fs::write(root.join("late-completed"), "ready").unwrap();
 }
 
+struct InteractiveCredential;
+
+impl CredentialSource for InteractiveCredential {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unexpected libgit2 credential request")
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        true
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+fn drive_late_ssh_child(root: &Path) {
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+    let mut terminal = File::open("/dev/tty").unwrap();
+    std::fs::write(root.join("drive-late-pid"), std::process::id().to_string()).unwrap();
+    std::fs::write(root.join("drive-late-ready"), "ready").unwrap();
+    wait_for_file(&root.join("drive-late-read"));
+    let mut input = [0; INPUT.len()];
+    terminal.read_exact(&mut input).unwrap();
+    assert_eq!(input.as_slice(), INPUT);
+    std::fs::write(root.join("drive-late-completed"), "ready").unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn process_stopped(pid: i32) -> bool {
+    let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+    let bytes = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+        )
+    };
+    assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+    info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGTTIN as u32
+}
+
+#[cfg(target_os = "linux")]
+fn process_stopped(pid: i32) -> bool {
+    proc_state(pid) == "T"
+}
+
+fn drive_late_terminal_session(root: &Path) {
+    let repository = git2::Repository::init(root.join("repository")).unwrap();
+    repository.remote("origin", TEST_REMOTE).unwrap();
+    let script = root.join("drive-ssh");
+    let executable = std::env::current_exe().unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{STAGE_ENV}=drive-late-ssh exec '{}' --exact {TEST_NAME} --nocapture\n",
+            executable.display()
+        ),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&script, permissions).unwrap();
+    std::env::set_var("GIT_SSH_COMMAND", &script);
+    std::env::set_var("GIT_SSH_VARIANT", "ssh");
+    let terminal = File::open("/dev/tty").unwrap();
+    let own_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let triggered = std::cell::Cell::new(false);
+    let result = fetch_remote_with_checkpoint(
+        repository.workdir().unwrap().to_str().unwrap(),
+        &FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec![FETCH_REFSPEC.to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+        &InteractiveCredential,
+        &|_| {
+            let git_group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+            assert_ne!(git_group, -1);
+            if git_group == own_group || triggered.get() {
+                return Ok(());
+            }
+            wait_for_file(&root.join("drive-late-ready"));
+            let ssh_pid: i32 =
+                std::fs::read_to_string(root.join("drive-late-pid")).unwrap().parse().unwrap();
+            assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), own_group) }, 0);
+            std::fs::write(root.join("drive-late-read"), "ready").unwrap();
+            let deadline = Instant::now() + TIMEOUT;
+            while !process_stopped(ssh_pid) {
+                assert!(Instant::now() < deadline, "SSH did not stop on terminal read");
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git_group) }, 0);
+            triggered.set(true);
+            Ok(())
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(triggered.get());
+    assert!(result.is_err());
+    assert!(root.join("drive-late-completed").exists());
+    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, own_group);
+}
+
 fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) {
     let mut master = -1;
     let mut slave = -1;
@@ -427,6 +544,14 @@ fn ssh_grandchild_terminal_access_handoff() {
             late_terminal_stop_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
+        Ok("drive-late-session") => {
+            drive_late_terminal_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
+        Ok("drive-late-ssh") => {
+            drive_late_ssh_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
         Ok("terminal-access-session") => {
             terminal_access_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
@@ -480,13 +605,18 @@ fn late_terminal_access_stop_after_handoff_resumes() {
 }
 
 #[test]
+fn late_terminal_access_stop_during_drive_resumes() {
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "drive-late-session", "drive-late-ready", Some(INPUT));
+}
+
+#[test]
 fn terminal_access_stop_before_handoff_resumes_entire_group_once() {
     let temp = tempfile::tempdir().unwrap();
     run_pty_session(temp.path(), "terminal-access-session", "terminal-ready", Some(INPUT));
 }
 
-#[test]
-fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
+fn explicitly_stopped_grandchild_stays_stopped(signal: i32) {
     let temp = tempfile::tempdir().unwrap();
     let mut command = child_command("holder", temp.path());
     command.process_group(0);
@@ -494,7 +624,7 @@ fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
     let pid_file = temp.path().join("grandchild-pid");
     wait_for_file(&pid_file);
     let raw_pid: i32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
-    assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGSTOP) }, 0);
+    assert_eq!(unsafe { libc::kill(raw_pid, signal) }, 0);
     let deadline = Instant::now() + TIMEOUT;
     loop {
         #[cfg(target_os = "macos")]
@@ -510,14 +640,14 @@ fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
                 )
             };
             assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
-            info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGSTOP as u32
+            info.pbi_status == libc::SSTOP && info.pbi_xstatus == signal as u32
         };
         #[cfg(target_os = "linux")]
         let stopped = proc_state(raw_pid) == "T";
         if stopped {
             break;
         }
-        assert!(Instant::now() < deadline, "grandchild did not stop on SIGSTOP");
+        assert!(Instant::now() < deadline, "grandchild did not stop");
         std::thread::sleep(POLL_INTERVAL);
     }
     assert!(holder.try_wait().unwrap().is_none());
@@ -538,19 +668,23 @@ fn explicitly_stopped_grandchild_follows_platform_handoff_policy() {
         };
         assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
         assert_eq!(info.pbi_status, libc::SSTOP);
-        assert_eq!(info.pbi_xstatus, libc::SIGSTOP as u32);
+        assert_eq!(info.pbi_xstatus, signal as u32);
     }
     #[cfg(target_os = "linux")]
-    {
-        let deadline = Instant::now() + TIMEOUT;
-        while proc_state(raw_pid) == "T" {
-            assert!(Instant::now() < deadline, "grandchild stayed stopped");
-            std::thread::sleep(POLL_INTERVAL);
-        }
-    }
+    assert_eq!(proc_state(raw_pid), "T");
     assert_eq!(unsafe { libc::kill(raw_pid, libc::SIGCONT) }, 0);
     assert_eq!(unsafe { libc::kill(-(holder.id() as i32), libc::SIGKILL) }, 0);
     holder.wait().unwrap();
+}
+
+#[test]
+fn explicitly_sigstop_stopped_grandchild_stays_stopped() {
+    explicitly_stopped_grandchild_stays_stopped(libc::SIGSTOP);
+}
+
+#[test]
+fn explicitly_sigtstp_stopped_grandchild_stays_stopped() {
+    explicitly_stopped_grandchild_stays_stopped(libc::SIGTSTP);
 }
 
 #[cfg(target_os = "linux")]

@@ -12,6 +12,8 @@ const PROC_ROOT: &str = "/proc";
 const PROC_STAT: &str = "stat";
 #[cfg(target_os = "linux")]
 const PROC_STOPPED: &str = "T";
+#[cfg(target_os = "linux")]
+const PROC_EXIT_CODE_INDEX: usize = 49;
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
@@ -87,6 +89,7 @@ pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
 #[cfg(target_os = "linux")]
 fn stopped_group_member(group: Pid) -> Result<bool, Error> {
     let group_id = group.as_raw_nonzero().get();
+    let mut terminal_stop = false;
     for entry in std::fs::read_dir(PROC_ROOT).map_err(|_| transport_failed())? {
         let entry = entry.map_err(|_| transport_failed())?;
         let name = entry.file_name();
@@ -107,19 +110,28 @@ fn stopped_group_member(group: Pid) -> Result<bool, Error> {
             Err(_) => return Err(transport_failed()),
         };
         let (_, fields) = stat.rsplit_once(") ").ok_or_else(transport_failed)?;
-        let mut fields = fields.split_whitespace();
-        let state = fields.next().ok_or_else(transport_failed)?;
-        fields.next().ok_or_else(transport_failed)?;
+        let fields: Vec<_> = fields.split_whitespace().collect();
+        let state = fields.first().ok_or_else(transport_failed)?;
         let member_group = fields
-            .next()
+            .get(2)
             .ok_or_else(transport_failed)?
             .parse::<i32>()
             .map_err(|_| transport_failed())?;
-        if member_group == group_id && state == PROC_STOPPED {
-            return Ok(true);
+        if member_group != group_id || *state != PROC_STOPPED {
+            continue;
+        }
+        let stop_signal = fields
+            .get(PROC_EXIT_CODE_INDEX)
+            .ok_or_else(transport_failed)?
+            .parse::<i32>()
+            .map_err(|_| transport_failed())?;
+        if stop_signal == libc::SIGTTIN || stop_signal == libc::SIGTTOU {
+            terminal_stop = true;
+        } else {
+            return Ok(false);
         }
     }
-    Ok(false)
+    Ok(terminal_stop)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -177,12 +189,14 @@ pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
             if read != info_bytes || info.pbi_pid != raw_pid as u32 {
                 return Err(transport_failed());
             }
-            if info.pbi_pgid == group_id as u32
-                && info.pbi_status == libc::SSTOP
-                && (info.pbi_xstatus == libc::SIGTTIN as u32
-                    || info.pbi_xstatus == libc::SIGTTOU as u32)
-            {
-                stopped.push(member);
+            if info.pbi_pgid == group_id as u32 && info.pbi_status == libc::SSTOP {
+                if info.pbi_xstatus == libc::SIGTTIN as u32
+                    || info.pbi_xstatus == libc::SIGTTOU as u32
+                {
+                    stopped.push(member);
+                } else {
+                    return Ok(Vec::new());
+                }
             }
         }
         return Ok(stopped);

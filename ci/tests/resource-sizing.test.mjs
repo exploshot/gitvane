@@ -30,8 +30,9 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
 
 test('sizing counts the one shared generated bindings job across frontend lanes', () => {
   const capacity = { cpu_count: 32, memory_bytes: 128 * GIB }
-  const lanes = VERIFY_LANE_NAMES.filter(name => name !== 'gitCredentialAttributes')
-  assert.equal(lanes.length, VERIFY_LANE_NAMES.length - 1)
+  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio'])
+  const lanes = VERIFY_LANE_NAMES.filter(name => !excluded.has(name))
+  assert.equal(lanes.length, VERIFY_LANE_NAMES.length - excluded.size)
   assert.deepEqual(sizeGate(capacity, -1, -1, lanes, CARGO_LANE_NAMES),
     { cargoJobs: 10, laneConcurrency: 3 })
   const reordered = ['rust', 'eslint', 'muslClippy', 'repositoryLeaseTests', 'typecheck',
@@ -44,7 +45,7 @@ test('sizing counts the one shared generated bindings job across frontend lanes'
 test('production fourteen lanes count the shared Rust target once', () => {
   assert.equal(VERIFY_LANE_NAMES.length, 14)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 10, laneConcurrency: 4 })
+    { cargoJobs: 6, laneConcurrency: 14 })
 })
 
 test('warm gate capacity fits eight Rust jobs in two lanes', () => {

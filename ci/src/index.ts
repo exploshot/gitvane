@@ -72,7 +72,8 @@ const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
-const TAURI_WDIO_TARGET = 'x86_64-unknown-linux-gnu'
+const RUST_HOST_PREFIX = 'host: '
+const RUST_HOST_UNKNOWN = 'The engine Rust toolchain did not report a native host target'
 const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
@@ -1106,7 +1107,7 @@ export class Ci {
 
   @func()
   async tauriWdio(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const target = TAURI_WDIO_TARGET
+    const target = await this.nativeLinuxTauriTarget()
     const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
       'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
     const runtime = this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
@@ -1168,6 +1169,15 @@ export class Ci {
       .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
     await runtime.sync()
     return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  private async nativeLinuxTauriTarget(): Promise<string> {
+    const version = await dag.container().from(RUST_IMAGE).withExec(['rustc', '-vV']).stdout()
+    const host = version.split('\n').find(line => line.startsWith(RUST_HOST_PREFIX))
+    if (host === undefined) throw new Error(RUST_HOST_UNKNOWN)
+    const target = host.slice(RUST_HOST_PREFIX.length).trim()
+    this.requireLinuxTauriTarget(target)
+    return target
   }
 
   private requireLinuxTauriTarget(target: string): void {

@@ -28,13 +28,15 @@ const RENAME_CACHE_REPOSITORIES: usize = 32;
 
 type WorkdirRenameCache = HashMap<(String, String), HashMap<String, CachedRename>>;
 
+type FileStamp = (u64, i64, i64, i64, i64, i64);
+
 #[derive(Clone, PartialEq, Eq)]
 struct RenameStamp {
     config: Vec<Option<String>>,
-    index: Option<(u64, i64, i64, i64, i64, i64)>,
-    directory: Option<(u64, i64, i64, i64, i64, i64)>,
-    selected: Option<(u64, i64, i64, i64, i64, i64)>,
-    partner: Option<(u64, i64, i64, i64, i64, i64)>,
+    index: Option<FileStamp>,
+    directory: Option<FileStamp>,
+    selected: Option<FileStamp>,
+    partner: Option<FileStamp>,
 }
 
 #[derive(Clone)]
@@ -66,9 +68,7 @@ fn cache_rename_paths<'cache>(
     Ok(cache.entry(key).or_default())
 }
 
-fn rename_metadata(
-    path: &std::path::Path,
-) -> Result<Option<(u64, i64, i64, i64, i64, i64)>, Error> {
+fn rename_metadata(path: &std::path::Path) -> Result<Option<FileStamp>, Error> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some((
             metadata.len(),

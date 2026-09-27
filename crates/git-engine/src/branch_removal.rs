@@ -181,10 +181,9 @@ pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchR
         let reference = reference.map_err(|err| git_err(UNDO_OPERATION, err))?;
         let sequence = backup_sequence(&reference, &scope)?;
         let ref_name = resolved_ref_name(&reference)?;
-        let target = reference.target().ok_or_else(|| Error::GitRefNotFound {
-            operation: UNDO_OPERATION,
-            git_ref: ref_name,
-        })?;
+        let target = reference
+            .target()
+            .ok_or(Error::GitRefNotFound { operation: UNDO_OPERATION, git_ref: ref_name })?;
         let is_newer = match latest {
             Some((newest, _)) => sequence > newest,
             None => true,

@@ -11,6 +11,17 @@ export default [
     languageOptions: { sourceType: 'commonjs' },
   },
   {
+    files: ['tools/tauri-wdio/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        browser: 'readonly',
+        describe: 'readonly',
+        it: 'readonly',
+      },
+    },
+  },
+  {
     files: ['**/*.vue'],
     languageOptions: {
       parserOptions: {

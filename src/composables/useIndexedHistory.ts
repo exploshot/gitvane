@@ -27,6 +27,10 @@ export function physicalScroll(logical: number, count: number, viewport: number)
   const track = Math.max(0, Math.min(count * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT) - viewport)
   return extent === 0 ? 0 : Math.min(track, Math.max(0, logical) / extent * track)
 }
+export function anchoredPhysicalScroll(physical: number, previousCount: number, previousViewport: number, count: number, viewport: number): number {
+  const anchor = logicalScroll(physical, previousCount, previousViewport)
+  return physicalScroll(anchor, count, viewport)
+}
 export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, visibleCount = 60): void {
   for (const key of cache.keys()) {
     if (key < Math.max(0, center - INDEX_PREFETCH) || key >= center + visibleCount + INDEX_PREFETCH) cache.delete(key)

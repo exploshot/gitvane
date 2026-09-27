@@ -3,7 +3,6 @@ import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
-import { splitDiffRow } from '@/composables/useSplitDiff'
 import type { DiffContextGap } from '@/constants/diffContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
@@ -127,6 +126,15 @@ export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: rea
     if (newLineRange !== null) newLineLimit = Math.max(newLineLimit, newLineRange[1])
     yield { ...span, oldLineRange, newLineRange, oldLineLimit, newLineLimit }
   }
+}
+
+function splitDiffRow(
+  lines: readonly DiffLine[], oldStart: number | null, oldCount: number,
+  nextStart: number | null, nextCount: number, offset: number,
+): { old: DiffLine | null; next: DiffLine | null } {
+  const old = oldStart !== null && offset < oldCount ? lines[oldStart + offset]! : null
+  const next = nextStart !== null && offset < nextCount ? lines[nextStart + offset]! : null
+  return { old, next }
 }
 
 export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last: number): VisibleDiffRow[] {

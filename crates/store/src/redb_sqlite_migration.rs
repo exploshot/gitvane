@@ -41,7 +41,7 @@ const LEGACY_SCHEMA_VERSION: u32 = 11;
 const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
-const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
+pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 
 pub(crate) struct LegacyRow {
     pub(crate) table: &'static str,
@@ -506,7 +506,7 @@ fn legacy_table_names() -> [&'static str; LEGACY_DURABLE_TABLE_COUNT + 1] {
     ]
 }
 
-fn read_rows<F>(
+pub(crate) fn read_rows<F>(
     transaction: &WriteTransaction,
     table: TableDefinition<'static, &'static str, &'static [u8]>,
     destination: &'static str,

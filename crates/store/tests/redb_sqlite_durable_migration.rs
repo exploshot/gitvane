@@ -357,7 +357,7 @@ fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
 }
 
 #[test]
-fn legacy_import_stops_within_a_table_larger_than_the_channel_capacity() {
+fn mid_table_conflict_rolls_back_legacy_import() {
     const ROWS_BEYOND_RENDEZVOUS: usize = 16;
     const CONFLICT_ROW_INDEX: usize = ROWS_BEYOND_RENDEZVOUS / 2;
     let root = tempfile::tempdir().unwrap();

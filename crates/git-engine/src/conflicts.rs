@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use git2::{ErrorCode, IndexConflict, IndexEntry, Repository};
 use rustix::fs::{
     mkdirat, open, openat, renameat, statat, symlinkat, unlinkat, AtFlags, FileType, Mode, OFlags,
+    RawMode,
 };
 use rustix::io::dup;
 use shared_errors::Error;
@@ -31,13 +32,13 @@ const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
 const CONFLICT_DIVIDER: &[u8] = b"=======";
 const CONFLICT_END: &[u8] = b">>>>>>>";
 const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
-const CONFLICT_DIRECTORY_MODE: u32 = 0o777;
+const CONFLICT_DIRECTORY_MODE: RawMode = 0o777;
 const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
 const SYMLINK_MODE: u32 = 0o120000;
 const REGULAR_MODE: u32 = 0o100644;
 const EXECUTABLE_MODE: u32 = 0o100755;
-const REGULAR_PERMISSIONS: u32 = 0o644;
-const EXECUTABLE_PERMISSIONS: u32 = 0o755;
+const REGULAR_PERMISSIONS: RawMode = 0o644;
+const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
 const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {

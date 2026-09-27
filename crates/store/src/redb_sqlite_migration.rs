@@ -43,11 +43,17 @@ const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
 const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 
-struct LegacyRow {
-    table: &'static str,
-    security: bool,
-    key: String,
-    payload: Vec<u8>,
+pub(crate) struct LegacyRow {
+    pub(crate) table: &'static str,
+    pub(crate) security: bool,
+    pub(crate) key: String,
+    pub(crate) payload: Vec<u8>,
+}
+
+pub(crate) enum LegacyRowMessage {
+    Row(LegacyRow),
+    Failed(shared_errors::Error),
+    Complete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +63,7 @@ pub enum LegacyDurableMigration {
     AlreadyFinalized,
 }
 
-enum LegacySqlImport {
+pub(crate) enum LegacySqlImport {
     Imported { counts: BTreeMap<String, u64> },
     AlreadyImported,
 }
@@ -119,7 +125,11 @@ pub fn migrate_legacy_durable_state(
         let legacy_source = &legacy_write;
         let producer = scope.spawn(move || {
             if let Err(error) = stream_legacy_rows(legacy_source, &sender) {
-                sender.send(Err(error)).map_err(|_| {
+                sender.send(LegacyRowMessage::Failed(error)).map_err(|_| {
+                    migration_error("SQL import stopped before source streaming completed")
+                })?;
+            } else {
+                sender.send(LegacyRowMessage::Complete).map_err(|_| {
                     migration_error("SQL import stopped before source streaming completed")
                 })?;
             }
@@ -148,10 +158,10 @@ pub fn migrate_legacy_durable_state(
     })
 }
 
-fn import_legacy_rows(
+pub(crate) fn import_legacy_rows(
     connection: &mut SqliteConnection,
     source_path: &str,
-    receiver: Receiver<Result<LegacyRow>>,
+    receiver: Receiver<LegacyRowMessage>,
 ) -> Result<LegacySqlImport> {
     write_transaction(
         connection,
@@ -166,8 +176,15 @@ fn import_legacy_rows(
             if counts.len() != LEGACY_DURABLE_TABLE_COUNT {
                 return Err(migration_error("legacy durable table registry is incomplete"));
             }
-            for message in receiver {
-                let row = message?;
+            loop {
+                let row = match receiver.recv() {
+                    Ok(LegacyRowMessage::Row(row)) => row,
+                    Ok(LegacyRowMessage::Failed(error)) => return Err(error),
+                    Ok(LegacyRowMessage::Complete) => break,
+                    Err(_) => {
+                        return Err(migration_error("legacy row reader stopped unexpectedly"))
+                    }
+                };
                 if row.security {
                     durable_records::security_put_if_absent_or_same(
                         connection,
@@ -212,7 +229,7 @@ fn import_legacy_rows(
 
 fn stream_legacy_rows(
     transaction: &WriteTransaction,
-    sender: &SyncSender<Result<LegacyRow>>,
+    sender: &SyncSender<LegacyRowMessage>,
 ) -> Result<()> {
     read_rows(
         transaction,
@@ -495,7 +512,7 @@ fn read_rows<F>(
     destination: &'static str,
     security: bool,
     validate: F,
-    sender: &SyncSender<Result<LegacyRow>>,
+    sender: &SyncSender<LegacyRowMessage>,
 ) -> Result<()>
 where
     F: Fn(&str, &[u8]) -> Result<()>,
@@ -511,7 +528,7 @@ where
         }
         validate(key.value(), value.value())?;
         sender
-            .send(Ok(LegacyRow {
+            .send(LegacyRowMessage::Row(LegacyRow {
                 table: destination,
                 security,
                 key: key.value().to_owned(),

@@ -71,7 +71,7 @@ export const REMOTE_CLONE_COPY = {
 
 // see NGG-285: keyed by the typed RemoteCloneFailureCode carried on
 // IpcError.remoteClone, not the RemoteCloneRefusal Display text.
-export const REMOTE_CLONE_REFUSAL_COPY: Record<RemoteCloneFailureCode | 'embeddedCredentials', string> = {
+export const REMOTE_CLONE_REFUSAL_COPY: Record<RemoteCloneFailureCode, string> = {
   invalidSchemaVersion: 'This build of GitVane cannot start this clone request.',
   invalidUrl: 'Enter a valid, safe repository URL.',
   embeddedCredentials: 'Remove embedded credentials from the clone URL. Use host credentials instead.',

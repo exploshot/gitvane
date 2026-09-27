@@ -1,9 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
-import type { CloneProgressFrame } from '@/types/generated/bindings'
+import type { CloneProgressFrame, RemoteCloneFailureCode } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
@@ -28,6 +28,8 @@ const KNOWN_REFUSAL_CODES = [
   'stageRegressed',
   'jobCapacity',
   'terminalAlreadyDelivered',
+  'unknownJob',
+  'consentDeclined',
 ] as const
 
 function frame(overrides: Partial<CloneProgressFrame> = {}): CloneProgressFrame {
@@ -202,8 +204,12 @@ describe('useRemoteCloneStore applyProgressFrame terminal completions', () => {
 })
 
 describe('remoteCloneErrorMessage refusal mapping', () => {
+  it('uses the generated refusal code type without an added key union', () => {
+    expectTypeOf(REMOTE_CLONE_REFUSAL_COPY).toEqualTypeOf<Record<RemoteCloneFailureCode, string>>()
+  })
+
   it('maps every known RemoteCloneFailureCode to non-blank copy', () => {
-    expect(KNOWN_REFUSAL_CODES.length).toBe(9)
+    expect(KNOWN_REFUSAL_CODES.length).toBe(12)
     for (const code of KNOWN_REFUSAL_CODES) {
       expect(Object.hasOwn(REMOTE_CLONE_REFUSAL_COPY, code)).toBe(true)
       expect(remoteCloneErrorMessage(code, 'fallback message').length).toBeGreaterThan(0)

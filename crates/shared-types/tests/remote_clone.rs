@@ -603,10 +603,9 @@ fn clone_outcomes_carry_the_job_and_destination() -> TestResult {
     Ok(())
 }
 
-// see NGG-285: RemoteCloneFailure closes the typegen gap so a refusal
-// reaches the UI as a typed code, never a bare Display string.
 #[test]
 fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult {
+    const MINIMUM_REFUSAL_VARIANTS: usize = 12;
     use RemoteCloneFailureCode as Code;
     let cases = [
         (RemoteCloneRefusal::InvalidSchemaVersion, Code::InvalidSchemaVersion),
@@ -619,8 +618,23 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         (RemoteCloneRefusal::StageRegressed, Code::StageRegressed),
         (RemoteCloneRefusal::JobCapacity, Code::JobCapacity),
         (RemoteCloneRefusal::TerminalAlreadyDelivered, Code::TerminalAlreadyDelivered),
+        (RemoteCloneRefusal::UnknownJob, Code::UnknownJob),
+        (RemoteCloneRefusal::ConsentDeclined, Code::ConsentDeclined),
     ];
-    assert_eq!(cases.len(), 10);
+    let declared = syn::parse_file(include_str!("../../shared-errors/src/remote_clone.rs"))?
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "RemoteCloneRefusal" => Some(item.variants),
+            _ => None,
+        })
+        .ok_or("RemoteCloneRefusal enum is missing")?;
+    let variants: BTreeSet<String> =
+        declared.into_iter().map(|variant| variant.ident.to_string()).collect();
+    assert!(variants.len() >= MINIMUM_REFUSAL_VARIANTS);
+    let covered: BTreeSet<String> =
+        cases.iter().map(|(reason, _)| format!("{reason:?}")).collect();
+    assert_eq!(covered, variants);
     let mut public_values = Vec::new();
     for (reason, expected) in cases {
         let public = RemoteCloneFailure::from_reason(reason);
@@ -631,7 +645,7 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         assert_eq!(value["schemaVersion"], REMOTE_CLONE_SCHEMA_VERSION);
         public_values.push(value);
     }
-    assert_eq!(public_values.len(), 10);
+    assert_eq!(public_values.len(), variants.len());
     fn exported<T: specta::Type>() {}
     exported::<RemoteCloneFailure>();
     Ok(())

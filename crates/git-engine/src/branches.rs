@@ -441,7 +441,7 @@ fn collect_reachability(
                                     entry.insert(bases)
                                 }
                             };
-                            for &boundary in boundaries {
+                            for &boundary in boundaries.iter() {
                                 let boundary_mask = shared_bases
                                     .entry(boundary)
                                     .or_insert_with(|| vec![0_u64; word_count]);

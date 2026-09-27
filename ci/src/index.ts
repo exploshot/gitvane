@@ -74,7 +74,7 @@ const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
 const RUST_HOST_PREFIX = 'host: '
 const RUST_HOST_UNKNOWN = 'The engine Rust toolchain did not report a native host target'
-const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool']
+const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const RUST_TEST_USER = 'rust-test'
@@ -105,7 +105,7 @@ const DOC_TESTS = 'docs/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/Cargo.toml', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/check_desktop_binaries.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -507,7 +507,7 @@ export class Ci {
 
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
-      .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
+      .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
   }
 
   private checkedGeneratedTypes(source: Directory, cargoJobs: number): Container {
@@ -1117,13 +1117,14 @@ export class Ci {
     return this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
       .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
       .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
+      .withFile('/src/tools/ci/check_desktop_binaries.py', source.file('tools/ci/check_desktop_binaries.py'))
       .withWorkdir('/src/tools/tauri-wdio')
       .withExec(['apt-get', 'update'])
       .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_WDIO_PACKAGES.join(' ')} /bundle/*.deb`])
       .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); { dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$" || :; } > /tmp/bundle-binaries; grep -vx "/usr/bin/${TAURI_STRUCTURAL_HELPER}" /tmp/bundle-binaries > /tmp/app-binary || :; test "$(wc -l < /tmp/app-binary)" -eq 1 || { dpkg -L "$package" >&2; exit 1; }; export GITVANE_E2E_APP_BINARY="$(cat /tmp/app-binary)"; dbus-run-session -- xvfb-run -a node run.mjs`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; export GITVANE_E2E_APP_BINARY=/usr/bin/ngg; dbus-run-session -- xvfb-run -a node run.mjs`])
       .stdout()
   }
 
@@ -1163,13 +1164,14 @@ export class Ci {
       .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
       .withFile('/smoke/desktop_smoke.py', source.file(DESKTOP_SMOKE))
       .withFile('/smoke/tauri.conf.json', source.file(TAURI_CONFIG))
+      .withFile('/src/tools/ci/check_desktop_binaries.py', source.file('tools/ci/check_desktop_binaries.py'))
       .withExec(['apt-get', 'update'])
       .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_SMOKE_PACKAGES.join(' ')} /bundle/*.deb`])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
       .withExec(['sh', '-ec', `cd /bundle && sha256sum -c SHA256SUMS`])
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E '^/usr/bin/[^/]+$'); test "$#" -eq 1; ${smoke} "$1"`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; ${smoke} /usr/bin/ngg`])
       .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
     await runtime.sync()
     return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)

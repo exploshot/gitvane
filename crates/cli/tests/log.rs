@@ -27,6 +27,13 @@ const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 
+fn test_limits() -> git_engine::GraphPageLimits {
+    git_engine::GraphPageLimits {
+        max_parent_walk_time: None,
+        ..git_engine::GraphPageLimits::default()
+    }
+}
+
 #[test]
 fn default_log_includes_history_beyond_the_first_page() {
     let fixture = common::repository();
@@ -176,7 +183,7 @@ async fn complete_json_log_emits_the_first_page_before_reading_the_rest() {
 #[test]
 fn complete_log_continues_past_the_graph_node_budget() {
     let fixture = common::repository();
-    let cap = git_engine::GraphPageLimits::default().max_nodes;
+    let cap = test_limits().max_nodes;
     assert!(cap > DEFAULT_LOG_HISTORY_COMMITS);
     let reference = fixture.repo.head().unwrap().name().unwrap().to_owned();
     let mut importer = Command::new("git")
@@ -224,8 +231,7 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
     let hidden_refs =
         std::iter::repeat_n(hidden.to_string(), NEAR_CAP_GRAPH_HIDDEN_REFS).collect::<Vec<_>>();
     assert_eq!(hidden_refs.len(), NEAR_CAP_GRAPH_HIDDEN_REFS);
-    let store =
-        git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default()).unwrap();
+    let store = git_engine::GraphPageStore::new_portable(test_limits()).unwrap();
     let mut cursor = None;
     for (expected, summary) in [(second, "second visible"), (first, "first visible")] {
         let page = store
@@ -256,7 +262,7 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
             true,
             &hidden_refs,
             &git_engine::LogFilter::default(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
         )
         .unwrap();
         assert!(text.contains(summary));
@@ -826,7 +832,7 @@ fn a_non_numeric_limit_is_rejected_as_invalid_input() {
 #[test]
 fn a_limit_above_the_page_bound_is_rejected_as_invalid_input() {
     let fixture = common::repository();
-    let bound = git_engine::GraphPageLimits::default().max_page_nodes;
+    let bound = test_limits().max_page_nodes;
     let (exit, reply) = json_in(&fixture.path, ["log", "--limit", &(bound + 1).to_string()]);
     assert_eq!(exit, 2);
     assert_failure(&reply, "validation", "invalid_input");

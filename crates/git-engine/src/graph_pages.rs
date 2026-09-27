@@ -289,6 +289,7 @@ pub struct GraphPageLimits {
     pub max_response_bytes: usize,
     pub max_page_nodes: u32,
     pub max_age: Duration,
+    pub max_parent_walk_time: Option<Duration>,
 }
 
 impl Default for GraphPageLimits {
@@ -301,11 +302,37 @@ impl Default for GraphPageLimits {
             max_response_bytes: MAX_RESPONSE_BYTES,
             max_page_nodes: MAX_PAGE_NODES,
             max_age: MAX_AGE,
+            max_parent_walk_time: Some(MAX_GRAPH_PARENT_WALK_TIME),
         }
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GraphParentWalkOptions {
+    pub environment: crate::GitEnvironmentPolicy,
+    pub time_budget: Option<Duration>,
+}
+
+impl GraphParentWalkOptions {
+    fn deadline(self) -> Result<Option<Instant>, Error> {
+        self.time_budget
+            .map(|budget| {
+                Instant::now()
+                    .checked_add(budget)
+                    .ok_or_else(|| invalid("graph parent time budget exceeds clock range"))
+            })
+            .transpose()
+    }
+}
+
 impl GraphPageLimits {
+    pub fn parent_walk_options(
+        &self,
+        environment: crate::GitEnvironmentPolicy,
+    ) -> GraphParentWalkOptions {
+        GraphParentWalkOptions { environment, time_budget: self.max_parent_walk_time }
+    }
+
     fn validate(&self) -> Result<(), Error> {
         if self.max_nodes == 0
             || self.max_nodes > MAX_NODES
@@ -903,18 +930,10 @@ pub fn render_graph_page(
     oneline: bool,
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
 ) -> Result<String, Error> {
-    render_graph_page_with_details(
-        repo_path,
-        cursor,
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        environment,
-    )
-    .map(|rendered| rendered.text)
+    render_graph_page_with_details(repo_path, cursor, page, oneline, hidden_refs, filter, walk)
+        .map(|rendered| rendered.text)
 }
 
 pub fn render_graph_page_with_details(
@@ -924,7 +943,7 @@ pub fn render_graph_page_with_details(
     oneline: bool,
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
 ) -> Result<RenderedGraphPage, Error> {
     let mut selection_steps = 0;
     let repo = open_repository(repo_path)?;
@@ -951,11 +970,11 @@ pub fn render_graph_page_with_details(
         &parent_rows,
         hidden_refs,
         filter,
-        environment,
+        walk,
         &mut selection_steps,
     )?;
     let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-    let bodies = render_batched_log_bodies(&repo, &commits, oneline, environment)?;
+    let bodies = render_batched_log_bodies(&repo, &commits, oneline, walk.environment)?;
     for (index, ((node, parents), body)) in
         page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
     {
@@ -1008,7 +1027,7 @@ fn visible_graph_parents_batch(
     parent_rows: &[Vec<String>],
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
     selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
@@ -1017,9 +1036,16 @@ fn visible_graph_parents_batch(
     if let [row] = parent_rows {
         if let [parent] = row.as_slice() {
             let oid = crate::validation::validated_oid(parent)?;
-            let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
-            let selected =
-                exact_graph_parent(repo, oid, hidden_refs, &[], filter, deadline, environment)?;
+            let deadline = walk.deadline()?;
+            let selected = exact_graph_parent(
+                repo,
+                oid,
+                hidden_refs,
+                &[],
+                filter,
+                deadline,
+                walk.environment,
+            )?;
             return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
         }
     }
@@ -1036,14 +1062,8 @@ fn visible_graph_parents_batch(
         .iter()
         .map(|parent| crate::validation::validated_oid(parent))
         .collect::<Result<Vec<_>, _>>()?;
-    let selected = first_matching_graph_parents(
-        repo,
-        &roots,
-        hidden_refs,
-        filter,
-        environment,
-        selection_steps,
-    )?;
+    let selected =
+        first_matching_graph_parents(repo, &roots, hidden_refs, filter, walk, selection_steps)?;
     let mut result = Vec::with_capacity(parent_rows.len());
     for row in parent_rows {
         let mut visible = Vec::new();
@@ -1088,7 +1108,7 @@ fn first_matching_graph_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
     selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
     let mut seen = HashSet::new();
@@ -1099,7 +1119,7 @@ fn first_matching_graph_parents(
     let mut selected = HashMap::new();
     let mut deferred = roots.clone();
     if hidden_refs.is_empty() && filter.since.is_none() && filter.until.is_none() {
-        let (linear, merged) = first_matching_linear_parents(repo, &roots, filter, environment)?;
+        let (linear, merged) = first_matching_linear_parents(repo, &roots, filter, walk)?;
         selected = linear;
         deferred = merged;
     }
@@ -1113,7 +1133,7 @@ fn first_matching_graph_parents(
         &deferred,
         hidden_refs,
         filter,
-        environment,
+        walk,
         selection_steps,
     )?;
     selected.extend(merged);
@@ -1124,7 +1144,7 @@ fn first_matching_linear_parents(
     repo: &Repository,
     roots: &[Oid],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
 ) -> Result<LinearParentScan, Error> {
     let mut active = roots.iter().map(|root| (*root, *root)).collect::<HashMap<_, _>>();
     let mut selected = HashMap::new();
@@ -1193,13 +1213,7 @@ fn first_matching_linear_parents(
         let matches = if candidates.is_empty() {
             HashSet::new()
         } else {
-            graph_matching_oids(
-                repo,
-                &candidates,
-                filter,
-                Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,
-                environment,
-            )?
+            graph_matching_oids(repo, &candidates, filter, walk.deadline()?, walk.environment)?
         };
         let mut next = HashMap::new();
         for (root, nodes, following, at_merge, failure) in windows {
@@ -1236,7 +1250,7 @@ fn graph_matching_oids(
     repo: &Repository,
     candidates: &HashSet<Oid>,
     filter: &LogFilter,
-    deadline: Instant,
+    deadline: Option<Instant>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<HashSet<Oid>, Error> {
     let positive = candidates.iter().map(Oid::to_string).collect::<Vec<_>>();
@@ -1276,24 +1290,24 @@ fn first_matching_merged_parents(
     roots: &[Oid],
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
     selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
-    let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
+    let deadline = walk.deadline()?;
     let options = [
         WALK_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
         TOPO_ORDER_OPTION.to_owned(),
     ];
     let matching_command =
-        git_rev_list_command(repo, &options, parents, hidden_refs, filter, environment)?;
+        git_rev_list_command(repo, &options, parents, hidden_refs, filter, walk.environment)?;
     let ancestry_command = git_rev_list_command(
         repo,
         &options,
         parents,
         hidden_refs,
         &LogFilter::default(),
-        environment,
+        walk.environment,
     )?;
     let mut matching = GitLogStream::spawn(matching_command)?;
     let mut ancestry = match GitLogStream::spawn(ancestry_command) {
@@ -1331,7 +1345,7 @@ fn exact_graph_parent(
     hidden_refs: &[String],
     cutoffs: &[Oid],
     filter: &LogFilter,
-    deadline: Instant,
+    deadline: Option<Instant>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<Oid>, Error> {
     let options = [
@@ -1370,7 +1384,7 @@ fn read_matching_graph_parents(
     matching: &mut GitLogStream,
     ancestry: &mut GitLogStream,
     roots: &[Oid],
-    deadline: Instant,
+    deadline: Option<Instant>,
     selection_steps: &mut usize,
 ) -> Result<MatchingParentRead, Error> {
     let mut selected = HashMap::new();
@@ -1525,7 +1539,9 @@ fn read_matching_graph_parents(
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let (parents, matched) =
@@ -1563,7 +1579,9 @@ fn read_matching_graph_parents(
     }
     let mut dominated_masks = HashMap::<Oid, Vec<usize>>::new();
     for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let Some(mask) = root_masks.remove(oid) else {
@@ -1678,7 +1696,9 @@ fn read_matching_graph_parents(
         }
     }
     for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let Some(mask) = root_masks.remove(oid) else {
@@ -1743,7 +1763,7 @@ fn first_shared_graph_parents(
     records: &HashMap<Oid, (Vec<Oid>, bool)>,
     record_order: &[Oid],
     unique_matches: &HashMap<Oid, Option<Oid>>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     selection_steps: &mut usize,
 ) -> Result<MatchingParents, Error> {
     if shared.is_empty() {
@@ -1759,7 +1779,9 @@ fn first_shared_graph_parents(
     let mut shared_descendants = HashSet::<Oid>::new();
     let mut shared_entries = Vec::new();
     for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let Some(mask) = root_masks.remove(oid) else {
@@ -1785,7 +1807,9 @@ fn first_shared_graph_parents(
     let walk_roots = shared_entries.into_iter().chain(roots.iter().copied()).collect::<Vec<_>>();
     let mut incoming = HashMap::<Oid, usize>::new();
     for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let (parents, _) =
@@ -1798,7 +1822,9 @@ fn first_shared_graph_parents(
     }
     let mut linear_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let (parents, matched) =
@@ -1826,7 +1852,9 @@ fn first_shared_graph_parents(
     let mut aliases = HashMap::<Oid, Oid>::new();
     let mut selection_parents = HashMap::<Oid, Vec<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let (parents, matched) =
@@ -1866,7 +1894,9 @@ fn first_shared_graph_parents(
     }
     let mut visited = HashSet::new();
     while let Some((_, oid)) = scheduled.pop_first() {
-        if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         if !visited.insert(oid) {
@@ -1893,7 +1923,9 @@ fn first_shared_graph_parents(
     }
     let mut indegree = HashMap::<Oid, Vec<usize>>::new();
     for (index, (oid, parents)) in selection_parents.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
         }
         let Some(mask) = reachable.get(oid) else {
@@ -1948,7 +1980,9 @@ fn first_shared_graph_parents(
             let Some((_, oid)) = pending.pop_first() else {
                 return Err(invalid("filtered graph ancestry candidate remains blocked"));
             };
-            if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
+                && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
             if let Some(candidate) = suffix_matches.get(&oid) {
@@ -2305,7 +2339,14 @@ impl GitLogStream {
         Ok(read > 0)
     }
 
-    fn read_line_before(&mut self, buffer: &mut Vec<u8>, deadline: Instant) -> Result<bool, Error> {
+    fn read_line_before(
+        &mut self,
+        buffer: &mut Vec<u8>,
+        deadline: Option<Instant>,
+    ) -> Result<bool, Error> {
+        let Some(deadline) = deadline else {
+            return self.read_line(buffer);
+        };
         #[cfg(unix)]
         {
             buffer.clear();
@@ -4085,7 +4126,7 @@ impl GraphPageStore {
                 &parent_rows,
                 walk.hidden,
                 walk.filter,
-                walk.environment,
+                self.limits.parent_walk_options(walk.environment),
                 &mut selection_steps,
             )?;
             let next_graph_commit = match next_oid {

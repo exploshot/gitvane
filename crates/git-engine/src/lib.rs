@@ -111,8 +111,8 @@ pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     pin_requires_reserved_lane, render_graph_page, render_graph_page_with_details,
-    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
-    LogPageSelection, PinLaneWindow, RenderedGraphPage, StockLogOptions,
+    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions,
+    LogFilter, LogPageSelection, PinLaneWindow, RenderedGraphPage, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;

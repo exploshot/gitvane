@@ -24,6 +24,7 @@ fn trust_anchor_checks_paths_types_and_size() {
     let existing = root.path().join(KNOWN_HOSTS);
     std::fs::write(&existing, b"key").expect("known hosts");
     assert_eq!(ssh_capture::trusted_anchor(&missing), Ok(()));
+    assert_eq!(ssh_capture::trusted_anchor(&root.path().join(".ssh").join(KNOWN_HOSTS)), Ok(()));
     assert_eq!(ssh_capture::trusted_anchor(&existing), Ok(()));
     assert_eq!(ssh_capture::trusted_anchor(Path::new(ssh_capture::EMPTY_KNOWN_HOSTS)), Ok(()));
     assert_eq!(
@@ -93,6 +94,11 @@ fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
     let missing = shared.join(KNOWN_HOSTS);
     assert_eq!(
         ssh_capture::trusted_anchor(&missing).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_MISSING)
+    );
+    assert_eq!(
+        ssh_capture::trusted_anchor(&shared.join(".ssh").join(KNOWN_HOSTS))
+            .map_err(|refusal| refusal.reason),
         Err(ssh_capture::TRUST_MISSING)
     );
     std::fs::write(&missing, b"key").expect("known hosts");

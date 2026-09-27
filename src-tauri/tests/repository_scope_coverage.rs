@@ -721,6 +721,9 @@ const STACK_ENGINE_HELPERS: [&str; 5] = [
     "execute_submission_action",
 ];
 const PURE_ENGINE_TRANSFORMATIONS: [&str; 2] = ["reparent_onto_merged_upstream", "layout_commits"];
+const ENGINE_SOURCE_ROOT: &str = "../crates/git-engine/src";
+const INERT_ENGINE_VALUE_SOURCE: &str = "../crates/git-engine/src/git_environment.rs";
+const INERT_ENGINE_VALUES: [&str; 1] = ["GitEnvironmentPolicy"];
 const CORE_SOURCE_ROOT: &str = "../crates/gitvane-core/src";
 const CORE_CRATE: &str = "gitvane_core";
 const CORE_SELF: &str = "self";
@@ -1152,6 +1155,9 @@ impl<'ast> Visit<'ast> for EngineScan {
         {
             return;
         }
+        if names_inert_engine_value(&segments) {
+            return;
+        }
         let rooted_in_core = segments.first().is_some_and(|root| root == CORE_CRATE);
         if let Some(name) = segments.last() {
             let expanded = !rooted_in_core
@@ -1216,6 +1222,74 @@ impl<'ast> Visit<'ast> for EngineScan {
             }
         }
         syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+// see NGG-861
+fn names_inert_engine_value(segments: &[String]) -> bool {
+    match segments {
+        [root, name] | [root, name, _] => {
+            root == GIT_ENGINE && INERT_ENGINE_VALUES.contains(&name.as_str())
+        }
+        _ => false,
+    }
+}
+
+fn assert_inert_engine_values_are_fieldless_enums() {
+    let mut declared = BTreeSet::new();
+    for item in parse(INERT_ENGINE_VALUE_SOURCE).items {
+        let syn::Item::Enum(declaration) = item else { continue };
+        let name = declaration.ident.to_string();
+        if !INERT_ENGINE_VALUES.contains(&name.as_str()) {
+            continue;
+        }
+        assert!(
+            !declaration.variants.is_empty()
+                && declaration
+                    .variants
+                    .iter()
+                    .all(|variant| matches!(variant.fields, syn::Fields::Unit)),
+            "{name} is exempt from the {GIT_ENGINE} chokepoint audit only as a fieldless enum"
+        );
+        declared.insert(name);
+    }
+    let expected: BTreeSet<String> =
+        INERT_ENGINE_VALUES.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        declared, expected,
+        "every inert engine value is declared in {INERT_ENGINE_VALUE_SOURCE}"
+    );
+
+    let mut engine_sources = Vec::new();
+    collect_sources(ENGINE_SOURCE_ROOT, &mut engine_sources);
+    assert!(
+        engine_sources.contains(&INERT_ENGINE_VALUE_SOURCE.to_owned()),
+        "the {GIT_ENGINE} source scan lost {INERT_ENGINE_VALUE_SOURCE}"
+    );
+    for source in &engine_sources {
+        let mut impls = ImplOwners::default();
+        impls.visit_file(&parse(source));
+        let behaviour: Vec<&String> =
+            impls.owners.iter().filter(|owner| expected.contains(*owner)).collect();
+        assert!(
+            behaviour.is_empty(),
+            "{source} gives inert engine values {behaviour:?} behaviour; an impl block makes \
+             them an engine capability that must pass the chokepoint audit"
+        );
+    }
+}
+
+#[derive(Default)]
+struct ImplOwners {
+    owners: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for ImplOwners {
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if let Some(owner) = self_type_name(item) {
+            self.owners.push(owner);
+        }
+        syn::visit::visit_item_impl(self, item);
     }
 }
 
@@ -1304,7 +1378,8 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         if let syn::UseTree::Path(path) = &item.tree {
             if path.ident == GIT_ENGINE
                 && matches!(path.tree.as_ref(), syn::UseTree::Name(name)
-                    if name.ident == "StackOperationJournal")
+                    if name.ident == "StackOperationJournal"
+                        || INERT_ENGINE_VALUES.contains(&name.ident.to_string().as_str()))
             {
                 return;
             }
@@ -2425,6 +2500,7 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
 
 #[test]
 fn git_engine_is_named_only_inside_the_grant_chokepoint() {
+    assert_inert_engine_values_are_fieldless_enums();
     let universe = universe();
     let library = scan_library();
     let expected: BTreeSet<(String, String)> = ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT

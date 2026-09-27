@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use diesel::connection::{set_default_instrumentation, Instrumentation, InstrumentationEvent};
 use shared_types::{
@@ -14,18 +14,24 @@ const RANGE_QUERY: &str = "FROM affected_ranges";
 const ALIAS_QUERY: &str = "FROM aliases";
 const EXPECTED_QUERIES_PER_RELATION: usize = 1;
 
-static RANGE_QUERIES: AtomicUsize = AtomicUsize::new(0);
-static ALIAS_QUERIES: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static RANGE_QUERIES: Cell<usize> = const { Cell::new(0) };
+    static ALIAS_QUERIES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn increment(counter: &'static std::thread::LocalKey<Cell<usize>>) {
+    counter.with(|count| count.set(count.get() + 1));
+}
 
 fn count_queries() -> Option<Box<dyn Instrumentation>> {
     Some(Box::new(|event: InstrumentationEvent<'_>| {
         if let InstrumentationEvent::StartQuery { query, .. } = event {
             let sql = query.to_string();
             if sql.contains(RANGE_QUERY) {
-                RANGE_QUERIES.fetch_add(1, Ordering::Relaxed);
+                increment(&RANGE_QUERIES);
             }
             if sql.contains(ALIAS_QUERY) {
-                ALIAS_QUERIES.fetch_add(1, Ordering::Relaxed);
+                increment(&ALIAS_QUERIES);
             }
         }
     }))
@@ -85,8 +91,8 @@ fn lookup_batches_range_and_alias_reads_at_finding_limit() {
         )
         .expect("install corpus");
     store.update_pointer(&mut state, FETCHED_AT).expect("publish corpus");
-    RANGE_QUERIES.store(0, Ordering::Relaxed);
-    ALIAS_QUERIES.store(0, Ordering::Relaxed);
+    RANGE_QUERIES.set(0);
+    ALIAS_QUERIES.set(0);
     let actual = store
         .lookup(&mut state, Ecosystem::Npm, PACKAGE_NAME, FETCHED_AT)
         .expect("lookup findings");
@@ -95,6 +101,6 @@ fn lookup_batches_range_and_alias_reads_at_finding_limit() {
     }
     assert_eq!(actual.len(), MAX_ADVISORY_FINDINGS);
     assert_eq!(actual, expected.into_iter().map(|item| item.finding).collect::<Vec<_>>());
-    assert_eq!(RANGE_QUERIES.load(Ordering::Relaxed), EXPECTED_QUERIES_PER_RELATION);
-    assert_eq!(ALIAS_QUERIES.load(Ordering::Relaxed), EXPECTED_QUERIES_PER_RELATION);
+    assert_eq!(RANGE_QUERIES.get(), EXPECTED_QUERIES_PER_RELATION);
+    assert_eq!(ALIAS_QUERIES.get(), EXPECTED_QUERIES_PER_RELATION);
 }

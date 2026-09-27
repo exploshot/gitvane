@@ -650,6 +650,14 @@ fn report_unreadable_content_filter_config() {
         fixture.stage_gitmodules();
         fixture.stage_gitlink(ALPHA_PATH, alpha);
         fixture.commit_parent();
+        Repository::open(fixture.parent_path().join(ALPHA_PATH))
+            .unwrap()
+            .config()
+            .unwrap()
+            .open_level(ConfigLevel::Local)
+            .unwrap()
+            .remove(AUTOCRLF_KEY)
+            .unwrap();
 
         let global = tempfile::tempdir().unwrap();
         let mut config =

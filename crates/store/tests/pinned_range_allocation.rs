@@ -1,5 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
 
@@ -9,16 +9,22 @@ const EDGES_PER_CHILD: usize = 50;
 const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_READ_ALLOCATED_BYTES: usize = 200 * 1024 * 1024;
 
-static TRACK_ALLOCATIONS: AtomicBool = AtomicBool::new(false);
-static ALLOCATED_BYTES: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static TRACK_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATED_BYTES: Cell<usize> = const { Cell::new(0) };
+}
 
 struct TrackingAllocator;
 
+fn record_allocation(bytes: usize) {
+    if matches!(TRACK_ALLOCATIONS.try_with(Cell::get), Ok(true)) {
+        let _ = ALLOCATED_BYTES.try_with(|total| total.set(total.get().saturating_add(bytes)));
+    }
+}
+
 unsafe impl GlobalAlloc for TrackingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if TRACK_ALLOCATIONS.load(Ordering::Relaxed) {
-            ALLOCATED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        }
+        record_allocation(layout.size());
         unsafe { System.alloc(layout) }
     }
 
@@ -27,9 +33,7 @@ unsafe impl GlobalAlloc for TrackingAllocator {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if TRACK_ALLOCATIONS.load(Ordering::Relaxed) {
-            ALLOCATED_BYTES.fetch_add(new_size, Ordering::Relaxed);
-        }
+        record_allocation(new_size);
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -98,8 +102,8 @@ fn oversized_pinned_range_trims_without_repeated_full_range_allocations() {
     )
     .expect("pinned layout");
 
-    ALLOCATED_BYTES.store(0, Ordering::Relaxed);
-    TRACK_ALLOCATIONS.store(true, Ordering::Relaxed);
+    ALLOCATED_BYTES.set(0);
+    TRACK_ALLOCATIONS.set(true);
     let result = store::get_commit_range_with_pin(
         &db,
         "repo",
@@ -108,8 +112,8 @@ fn oversized_pinned_range_trims_without_repeated_full_range_allocations() {
         NODE_COUNT as u32,
         &nodes[0].sha,
     );
-    TRACK_ALLOCATIONS.store(false, Ordering::Relaxed);
-    let allocated = ALLOCATED_BYTES.load(Ordering::Relaxed);
+    TRACK_ALLOCATIONS.set(false);
+    let allocated = ALLOCATED_BYTES.get();
     let range = result.expect("pinned range");
     assert!(allocated < MAX_READ_ALLOCATED_BYTES, "allocated {allocated} bytes");
     assert!(!range.nodes.is_empty());

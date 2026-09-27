@@ -7,12 +7,22 @@ const ELEMENT_WAIT_MS = 15000
 const CONNECTION_WAIT_MS = 90000
 const FLOW_TIMEOUT_MS = 120000
 
+const tauriServiceOptions = {
+  appBinaryPath: binary,
+  driverProvider: 'embedded',
+  captureBackendLogs: true,
+}
+
 export const config = {
   runner: 'local',
   specs: [resolve('tests/repository.e2e.mjs')],
   maxInstances: SINGLE_APP_INSTANCE,
-  capabilities: [{ browserName: 'tauri', 'tauri:options': { application: binary } }],
-  services: [['@wdio/tauri-service', { appBinaryPath: binary, driverProvider: 'embedded' }]],
+  capabilities: [{
+    browserName: 'tauri',
+    'tauri:options': { application: binary },
+    'wdio:tauriServiceOptions': tauriServiceOptions,
+  }],
+  services: [['@wdio/tauri-service', tauriServiceOptions]],
   framework: 'mocha',
   reporters: ['spec'],
   logLevel: 'warn',

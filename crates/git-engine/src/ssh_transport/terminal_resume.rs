@@ -1,5 +1,5 @@
 use rustix::io::Errno;
-use rustix::process::{kill_process, kill_process_group};
+use rustix::process::kill_process_group;
 #[cfg(not(target_os = "macos"))]
 use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
@@ -23,13 +23,6 @@ pub(super) type TerminalStops = Vec<Pid>;
 #[cfg(not(target_os = "macos"))]
 pub(super) type TerminalStops = bool;
 
-fn continue_process(pid: Pid) -> Result<(), Error> {
-    match kill_process(pid, Signal::CONT) {
-        Ok(()) | Err(Errno::SRCH) => Ok(()),
-        Err(_) => Err(transport_failed()),
-    }
-}
-
 fn continue_group(pid: Pid) -> Result<(), Error> {
     match kill_process_group(pid, Signal::CONT) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
@@ -42,30 +35,11 @@ pub(super) fn handoff_process_group(
     resume: ChildResume,
     set_foreground: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let stops = match resume {
-        ChildResume::Always => {
-            let stops = terminal_stops(pid)?;
-            if has_terminal_stops(&stops) {
-                stops
-            } else {
-                continue_process(pid)?;
-                terminal_stops(pid)?
-            }
-        }
-        ChildResume::AfterTerminalAccessStop => terminal_stops(pid)?,
-    };
     set_foreground()?;
-    resume_terminal_stops(pid, stops)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn has_terminal_stops(stops: &TerminalStops) -> bool {
-    *stops
-}
-
-#[cfg(target_os = "macos")]
-fn has_terminal_stops(stops: &TerminalStops) -> bool {
-    !stops.is_empty()
+    match resume {
+        ChildResume::Always => continue_group(pid),
+        ChildResume::AfterTerminalAccessStop => resume_terminal_stops(pid, terminal_stops(pid)?),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

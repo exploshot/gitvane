@@ -185,7 +185,7 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
     }
     let current_uid = rustix::process::geteuid().as_raw();
     let writable_parent = match candidate.parent() {
-        Some(parent) => trusted_directory(parent, current_uid)?,
+        Some(parent) => trusted_parent(parent, current_uid)?,
         None => false,
     };
     let metadata = match std::fs::symlink_metadata(candidate) {
@@ -218,6 +218,16 @@ pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {
         return Err(TrustRefusal { reason: TRUST_TOO_LARGE });
     }
     Ok(())
+}
+
+fn trusted_parent(directory: &Path, current_uid: u32) -> Result<bool, TrustRefusal> {
+    match std::fs::symlink_metadata(directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match directory.parent() {
+            Some(parent) => trusted_parent(parent, current_uid),
+            None => Err(TrustRefusal { reason: TRUST_UNREADABLE }),
+        },
+        _ => trusted_directory(directory, current_uid),
+    }
 }
 
 fn trusted_directory(directory: &Path, current_uid: u32) -> Result<bool, TrustRefusal> {

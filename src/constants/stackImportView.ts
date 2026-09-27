@@ -3,4 +3,5 @@ export const STACK_IMPORT_VIEW_COPY = {
   membership: 'Membership',
   providerBinding: 'Parent / pull request hint',
   newBranch: 'New',
+  unowned: 'Not part of an incoming stack',
 } as const

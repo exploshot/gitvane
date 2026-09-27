@@ -6,7 +6,7 @@ import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
-import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture, stackPause } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn() }))
@@ -54,6 +54,83 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('stack panel review regressions', () => {
+  it('does not show another stack’s upstream merge warning in the selected stack', async () => {
+    const { state, stack, wrapper } = setup()
+    state.upstreamMergeBanner = {
+      stackId: 'other-stack', edge: { ...stack.edges[0]!, childBranch: 'other/child' },
+      newBaseBranch: 'main', parentTipOid: 'a'.repeat(40),
+      detection: { kind: 'merged', mergeKind: 'squash', matched: [] },
+    }
+    await flushPromises()
+    expect(wrapper.findAll('[data-branch]')).toHaveLength(stack.nodes.length + 1)
+    expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
+    state.upstreamMergeBanner = { ...state.upstreamMergeBanner, stackId: stack.id, edge: stack.edges[0]! }
+    await flushPromises()
+    expect(wrapper.get('[data-ui="stacks.upstream-merge-banner"]').text()).toContain(stack.edges[0]!.childBranch)
+  })
+
+  it('does not redirect a stale pause selection to another branch', async () => {
+    const { state, stacks, wrapper } = setup()
+    const continueNode = vi.spyOn(stacks, 'continueNode').mockResolvedValue(true)
+    stacks.recordOperation(repoPath, stackOperationFixture({ state: { kind: 'paused', pauses: [stackPause('feature/b'), stackPause('feature/c')] } }))
+    state.selectedPauseBranch = 'feature/c'
+    await flushPromises()
+    expect(wrapper.get('[data-stack-pause-details]').text()).toContain('feature/c')
+    if (state.operation?.state.kind !== 'paused') throw new Error('Missing paused operation')
+    state.operation.state.pauses = [stackPause('feature/b')]
+    await flushPromises()
+    expect(wrapper.get('[data-stack-operation-state="paused"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
+    expect(continueNode).not.toHaveBeenCalled()
+  })
+
+  it('groups excluded records without a unique imported ancestor outside both incoming trees', async () => {
+    const { state, wrapper } = setup()
+    const first = linearStackFixture({ id: 'incoming-one' })
+    const second = linearStackFixture({ id: 'incoming-two', nodes: [{ ...first.nodes[0]!, branchName: 'other/root' }], edges: [{ ...first.edges[0]!, childBranch: 'other/root' }] })
+    state.importDetection = { kind: 'importable', tool: 'graphite', preview: graphiteImportPreviewFixture({
+      stacks: [first, second], membershipChoices: [], unimportable: [
+        { branchName: 'unowned', parentBranch: 'missing-parent', reason: 'forkNotAncestor' },
+        { branchName: 'trunk-only', parentBranch: 'main', reason: 'forkNotAncestor' },
+        { branchName: 'owned', parentBranch: 'other/root', reason: 'forkNotAncestor' },
+      ],
+    }) }
+    await flushPromises()
+    expect(wrapper.get('[data-stack-import-mini]').text()).not.toContain('unowned')
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
+    const trees = review.findAll('[data-stack-import-tree]')
+    expect(trees).toHaveLength(2)
+    for (const tree of trees) {
+      expect(tree.text()).not.toContain('unowned')
+      expect(tree.text()).not.toContain('trunk-only')
+    }
+    expect(review.get('[data-stack-import-tree="incoming-two"]').text()).toContain('owned')
+    const unowned = review.get('[data-stack-import-unowned]')
+    expect(unowned.text()).toContain(STACK_IMPORT_VIEW_COPY.unowned)
+    expect(unowned.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
+    expect(unowned.text()).toContain('missing-parent')
+    if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')
+    const unownedText = unowned.text()
+    state.importDetection.preview.stacks.reverse()
+    await flushPromises()
+    expect(review.get('[data-stack-import-unowned]').text()).toBe(unownedText)
+    expect(review.get('[data-stack-import-tree="incoming-two"]').text()).toContain('owned')
+  })
+
+  it.each(['submit', 'import'] as const)('never offers restack mutations for a %s operation', async (kind) => {
+    const { stacks, wrapper } = setup()
+    stacks.recordOperation(repoPath, stackOperationFixture({ kind, state: { kind: 'completed' } }))
+    await flushPromises()
+    expect(wrapper.find('[data-stack-operation-state="completed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    stacks.recordOperation(repoPath, stackOperationFixture({ kind, state: { kind: 'failed', detail: 'failed' } }))
+    await flushPromises()
+    expect(wrapper.find('[data-stack-operation-state="failed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
+  })
+
   it('retains every operation when selecting an older recovery and switching stacks', async () => {
     const { stacks, state, stack, wrapper } = setup()
     const older = stackOperationFixture({ id: 'older', updatedAtUnixMs: 100 })

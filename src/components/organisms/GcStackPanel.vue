@@ -174,13 +174,15 @@ const nextSteps = computed(() => stack.value === null || state.value.preview ===
 
 const operation = computed(() => state.value.operation)
 const pauses = computed(() => stacks.pausesFor(operation.value))
-const selectedPause = computed(() => pauses.value.find((pause) => pause.branchName === state.value.selectedPauseBranch) ?? pauses.value[0] ?? null)
+const selectedPause = computed(() => state.value.selectedPauseBranch === null
+  ? pauses.value[0] ?? null
+  : pauses.value.find((pause) => pause.branchName === state.value.selectedPauseBranch) ?? null)
 watch(() => selectedPause.value?.branchName, () => { resolverOpen.value = false })
 const pausedBranches = computed(() => new Set(pauses.value.map((pause) => pause.branchName)))
-const canAbort = computed(() => operation.value !== null && STACK_ABORTABLE_OPERATION_STATES.includes(operation.value.state.kind))
+const canAbort = computed(() => operation.value?.kind === 'restack' && STACK_ABORTABLE_OPERATION_STATES.includes(operation.value.state.kind))
 const canCleanUp = computed(() => {
   const active = operation.value
-  return active !== null && active.state.kind === 'aborted'
+  return active?.kind === 'restack' && active.state.kind === 'aborted'
     && state.value.recoverableOperations.some((entry) => entry.id === active.id)
 })
 const restoredOperationId = computed(() => state.value.restore?.operationId ?? null)
@@ -190,7 +192,7 @@ const skipped = computed(() => operation.value === null
 const skippedRows = computed(() => operation.value?.stackId === stack.value?.id
   && restoredOperationId.value !== operation.value?.id && operation.value?.state.kind !== 'aborted'
   ? skipped.value.branches : new Set<string>())
-const canUndo = computed(() => operation.value !== null
+const canUndo = computed(() => operation.value?.kind === 'restack'
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
 const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy)
@@ -470,7 +472,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <p v-if="state.reconciliationErrors[stack.id]" role="alert" data-stack-reconciliation-error>{{ errorMessage(state.reconciliationErrors[stack.id]) }}</p>
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
-        <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
+        <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
           <p v-if="projectionError !== null" role="alert">{{ errorMessage(projectionError) }}</p>
           <GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">

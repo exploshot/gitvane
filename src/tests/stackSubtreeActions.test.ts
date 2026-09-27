@@ -1,4 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils'
+import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { STACK_COPY, STACK_REFUSAL_COPY } from '@/constants/stacks'
@@ -6,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
 import { useStacksStore } from '@/stores/stacks'
-import { diamondStackFixture, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, providerBinding, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { StackSubmissionPreview } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), previewStackRestack: vi.fn(), applyStackRestack: vi.fn(), previewStackSubmission: vi.fn(), confirmStackSubmission: vi.fn() }))
@@ -40,6 +41,80 @@ beforeEach(() => {
 })
 
 describe('subtree stack actions', () => {
+  it('does not invent a trunk parent for an orphan in the restack table', () => {
+    const orphaned = { ...stack, edges: stack.edges.filter((edge) => edge.childBranch !== rootBranch) }
+    const preview = { ...stackPreviewFixture(stack.id, [stackNodePreview(rootBranch, 'clean')]), rootBranch }
+    const wrapper = mount(GcStackRestackPreview, { props: {
+      stack: orphaned, preview, nextSteps: { pushBranches: [], retargetBranches: [] },
+      applying: false, blocked: false, branchTips: new Map(),
+    } })
+    const row = wrapper.get(`[data-stack-before="${rootBranch}"]`).element.closest('tr')
+    expect(row).not.toBeNull()
+    expect(row!.querySelectorAll('td')[1]!.textContent).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('does not label siblings unchanged in a subtree restack table', () => {
+    const preview = { ...stackPreviewFixture(stack.id, [stackNodePreview(rootBranch, 'clean'), stackNodePreview('feature/c', 'needsResolution')]), rootBranch }
+    const wrapper = mount(GcStackRestackPreview, { props: {
+      stack, preview, nextSteps: { pushBranches: [rootBranch, 'feature/c'], retargetBranches: [{ branchName: 'feature/c', targetBranch: 'main' }] },
+      applying: false, blocked: false, branchTips: new Map(),
+    } })
+    expect(wrapper.findAll('[data-stack-before]').map((row) => row.attributes('data-stack-before')))
+      .toEqual([rootBranch, 'feature/join', 'feature/d'])
+    expect(wrapper.find('[data-stack-before="feature/c"]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-preview-conflicts]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-verdict-count="needsResolution"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-stack-next-step]')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-next-step]').text()).toContain(rootBranch)
+    wrapper.unmount()
+  })
+
+  it('hides sibling warnings, chains, actions and leases from a subtree preview', async () => {
+    const preview = submissionPreview()
+    const sibling = 'feature/c'
+    preview.providerProjection.unprojectedEdges = [
+      { childBranch: sibling, parentBranch: 'feature/a', reason: 'fanOutSibling' },
+      { childBranch: rootBranch, parentBranch: 'main', reason: 'crossRepository' },
+    ]
+    preview.providerProjection.nativeChains = [
+      { bottomToTopBranches: [sibling] }, { bottomToTopBranches: ['feature/a', rootBranch] },
+    ]
+    preview.providerProjection.baseChains = preview.providerProjection.nativeChains
+    preview.plannedActions.push(
+      { kind: 'retargetBase', branchName: sibling, binding: providerBinding(102, 'main'), projectedBase: { branchName: sibling, targetBranch: 'main' } },
+      { kind: 'retargetBase', branchName: rootBranch, binding: providerBinding(101, 'main'), projectedBase: { branchName: rootBranch, targetBranch: 'main' } },
+      { kind: 'createNativeStack', projectedChain: { bottomToTopBranches: [sibling] }, bindings: [providerBinding(102, 'main')] },
+      { kind: 'createNativeStack', projectedChain: { bottomToTopBranches: [rootBranch, sibling] }, bindings: [providerBinding(101, 'main'), providerBinding(102, 'main')] },
+    )
+    preview.observedRemoteTips = preview.observedRemoteTips.map((entry) => entry.branchName === sibling
+      ? { branchName: sibling, tip: { kind: 'atOid', oid: 'sibling-only-tip' } } : entry)
+    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
+    expect(wrapper.get('[data-stack-unprojected-edges]').findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-native-chains]').findAll('p')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-base-chains]').findAll('p')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-submission-provider-actions]').findAll('li')).toHaveLength(1)
+    expect(wrapper.findAll('[data-stack-lease-branch]')).toHaveLength(1)
+    expect(wrapper.text()).toContain(rootBranch)
+    expect(wrapper.text()).not.toContain(sibling)
+    expect(wrapper.text()).not.toContain('feature/a')
+    expect(wrapper.text()).not.toContain('sibling-only-tip')
+    await wrapper.setProps({ preview: { ...preview, rootBranch: null } })
+    expect(wrapper.get('[data-stack-unprojected-edges]').findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.get('[data-stack-submission-provider-actions]').findAll('li')).toHaveLength(4)
+    expect(wrapper.text()).toContain(sibling)
+    wrapper.unmount()
+  })
+
+  it('keeps a planned lease fence distinct from the observed tip', () => {
+    const preview = submissionPreview()
+    preview.observedRemoteTips = [{ branchName: rootBranch, tip: { kind: 'atOid', oid: 'observed-tip' } }]
+    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
+    expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseAbsent)
+    expect(wrapper.get(`[data-stack-observed-branch="${rootBranch}"]`).text()).toBe('observed-tip')
+    wrapper.unmount()
+  })
+
   it.each([false, true])('renders the observed tip independently of a planned push (%s)', (hasPush) => {
     const preview = submissionPreview()
     const layer = preview.layersBottomToTop[0]
@@ -47,7 +122,7 @@ describe('subtree stack actions', () => {
       { branchName: 'feature/other', tip: { kind: 'absent' } },
       { branchName: layer.branchName, tip: { kind: 'atOid', oid: layer.tipOid } },
     ]
-    preview.plannedActions = hasPush ? preview.plannedActions : []
+    preview.plannedActions = hasPush ? [{ kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: layer.tipOid } }] : []
     const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
     expect(wrapper.findAll('[data-stack-lease-branch]')).toHaveLength(1)
     expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(layer.tipOid)
@@ -62,7 +137,7 @@ describe('subtree stack actions', () => {
     const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
     expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseAbsent)
     expect(wrapper.text()).not.toContain(STACK_COPY.submissionLeaseMissing)
-    await wrapper.setProps({ preview: { ...preview, observedRemoteTips: [] } })
+    await wrapper.setProps({ preview: { ...preview, plannedActions: [], observedRemoteTips: [] } })
     expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseMissing)
     expect(wrapper.get(`[data-stack-observed-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseMissing)
     wrapper.unmount()

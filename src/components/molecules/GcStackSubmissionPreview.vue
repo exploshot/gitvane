@@ -19,14 +19,25 @@ const props = defineProps<{
 
 defineEmits<{ confirm: []; cancel: [] }>()
 
-const providerActions = computed(() => props.preview?.plannedActions.filter((action) => action.kind !== 'leasePush') ?? [])
-
-const rejectedOverrides = computed(() => {
-  const preview = props.preview
-  if (preview === null) return []
-  const selected = new Set(preview.layersBottomToTop.map((layer) => layer.branchName))
-  return preview.providerProjection.rejectedOverrides.filter((override) => preview.rootBranch === null || selected.has(override.forkBranch))
-})
+const selectedBranches = computed(() => new Set(props.preview?.layersBottomToTop.map((layer) => layer.branchName)))
+function inScope(branchName: string): boolean {
+  return props.preview?.rootBranch === null || selectedBranches.value.has(branchName)
+}
+const providerActions = computed(() => props.preview?.plannedActions.filter((action) => {
+  switch (action.kind) {
+    case 'leasePush': return false
+    case 'createNativeStack': return action.projectedChain.bottomToTopBranches.length > 0 && action.projectedChain.bottomToTopBranches.every(inScope)
+    default: return inScope(action.branchName)
+  }
+}) ?? [])
+const nativeChains = computed(() => props.preview?.providerProjection.nativeChains
+  .map((chain) => chain.bottomToTopBranches.filter(inScope)).filter((chain) => chain.length > 0) ?? [])
+const baseChains = computed(() => props.preview?.providerProjection.baseChains
+  .map((chain) => chain.bottomToTopBranches.filter(inScope)).filter((chain) => chain.length > 0) ?? [])
+const unprojectedEdges = computed(() => props.preview?.providerProjection.unprojectedEdges
+  .filter((edge) => inScope(edge.childBranch)) ?? [])
+const rejectedOverrides = computed(() => props.preview?.providerProjection.rejectedOverrides
+  .filter((override) => inScope(override.forkBranch)) ?? [])
 
 function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
   if (tip === undefined) return STACK_COPY.submissionLeaseMissing
@@ -34,6 +45,8 @@ function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
 }
 
 function leaseFenceLabel(branchName: string): string {
+  const push = props.preview?.plannedActions.find((action) => action.kind === 'leasePush' && action.layer.branchName === branchName)
+  if (push?.kind === 'leasePush') return remoteTipLabel(push.leaseFence)
   const observed = props.preview?.observedRemoteTips.find((entry) => entry.branchName === branchName)
   return remoteTipLabel(observed?.tip)
 }
@@ -86,19 +99,19 @@ function inconsistentBindingLabel(binding: StackProviderBinding): string {
     </div>
     <section data-stack-provider-projection class="grid gap-gc-8 text-gc-12">
       <h4 class="font-semibold text-tx2">{{ STACK_MODE_COPY.projection }}</h4>
-      <div v-if="preview.providerProjection.nativeChains.length > 0" data-stack-native-chains>
+      <div v-if="nativeChains.length > 0" data-stack-native-chains>
         <span class="text-tx3">{{ STACK_MODE_COPY.nativeChains }}</span>
-        <p v-for="(chain, index) in preview.providerProjection.nativeChains" :key="index" class="font-mono text-tx">{{ chain.bottomToTopBranches.join(STACK_MODE_COPY.chainSeparator) }}</p>
+        <p v-for="(chain, index) in nativeChains" :key="index" class="font-mono text-tx">{{ chain.join(STACK_MODE_COPY.chainSeparator) }}</p>
       </div>
-      <div v-if="preview.providerProjection.baseChains.length > 0" data-stack-base-chains>
+      <div v-if="baseChains.length > 0" data-stack-base-chains>
         <span class="text-tx3">{{ STACK_MODE_COPY.baseChains }}</span>
-        <p v-for="(chain, index) in preview.providerProjection.baseChains" :key="index" class="font-mono text-tx">{{ chain.bottomToTopBranches.join(STACK_MODE_COPY.chainSeparator) }}</p>
+        <p v-for="(chain, index) in baseChains" :key="index" class="font-mono text-tx">{{ chain.join(STACK_MODE_COPY.chainSeparator) }}</p>
       </div>
-      <div v-if="preview.providerProjection.unprojectedEdges.length > 0" data-stack-unprojected-edges>
+      <div v-if="unprojectedEdges.length > 0" data-stack-unprojected-edges>
         <h4 class="text-amber">{{ STACK_MODE_COPY.unprojected }}</h4>
         <table class="w-full text-left">
           <thead class="text-tx3"><tr><th>{{ STACK_MODE_COPY.branch }}</th><th>{{ STACK_MODE_COPY.parent }}</th><th>{{ STACK_MODE_COPY.reason }}</th></tr></thead>
-          <tbody><tr v-for="(edge, index) in preview.providerProjection.unprojectedEdges" :key="index" class="border-t border-bd">
+          <tbody><tr v-for="(edge, index) in unprojectedEdges" :key="index" class="border-t border-bd">
             <td class="py-gc-6 font-mono">{{ edge.childBranch }}</td><td class="font-mono">{{ edge.parentBranch }}</td><td class="text-amber">{{ STACK_UNPROJECTED_LABELS[edge.reason] }}</td>
           </tr></tbody>
         </table>

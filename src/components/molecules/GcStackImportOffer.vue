@@ -47,25 +47,41 @@ const importableStackCount = computed(() => detection.value.kind === 'importable
       stack.nodes.some((node) => !alreadyImported(stack.id, node.branchName))).length
   : 0)
 
-const reviewGraphs = computed(() => {
-  if (detection.value.kind !== 'importable') return []
-  const { stacks: incoming, unimportable } = detection.value.preview
-  const owner = (branchName: string): string | undefined => {
-    const visited = new Set<string>()
-    let current: string | null = branchName
-    while (current !== null && !visited.has(current)) {
-      visited.add(current)
-      const stack = incoming.find((entry) => entry.trunkBranch === current || entry.nodes.some((node) => node.branchName === current))
-      if (stack !== undefined) return stack.id
-      current = unimportable.find((item) => item.branchName === current)?.parentBranch ?? null
-    }
-    return incoming[0]?.id
-  }
-  return incoming.map((stack) => ({ stack, excluded: unimportable.filter((item) => owner(item.branchName) === stack.id) }))
-})
-
 const unimportableRecords = computed(() => detection.value.kind === 'importable'
   ? [...new Map(detection.value.preview.unimportable.map((item) => [JSON.stringify([item.branchName, item.parentBranch, item.reason]), item])).values()] : [])
+
+const importOwnership = computed(() => {
+  if (detection.value.kind !== 'importable') return []
+  const incoming = detection.value.preview.stacks
+  return unimportableRecords.value.map((item) => {
+    const owners = new Set<string>()
+    const visited = new Set<string>()
+    const pending = [item.branchName]
+    if (item.parentBranch !== null) pending.push(item.parentBranch)
+    while (pending.length > 0) {
+      const current = pending.pop()
+      if (current === undefined || visited.has(current)) continue
+      visited.add(current)
+      const matches = incoming.filter((stack) => stack.nodes.some((node) => node.branchName === current))
+      if (matches.length > 0) {
+        matches.forEach((stack) => owners.add(stack.id))
+        continue
+      }
+      for (const ancestor of unimportableRecords.value) {
+        if (ancestor.branchName === current && ancestor.parentBranch !== null) pending.push(ancestor.parentBranch)
+      }
+    }
+    const [owner] = owners
+    return { item, owner: owners.size === 1 ? owner : undefined }
+  })
+})
+const reviewGraphs = computed(() => detection.value.kind === 'importable'
+  ? detection.value.preview.stacks.map((stack) => ({
+      stack, excluded: importOwnership.value.filter((entry) => entry.owner === stack.id).map((entry) => entry.item),
+    })) : [])
+const unownedRecords = computed(() => importOwnership.value.filter((entry) => entry.owner === undefined).map((entry) => entry.item))
+const ownedRecords = computed(() => importOwnership.value.filter((entry) => entry.owner !== undefined).map((entry) => entry.item))
+
 const bindingHints = computed(() => detection.value.kind === 'importable'
   ? [...new Map(detection.value.preview.bindingHints.map((hint) => [JSON.stringify([hint.branchName, hint.changeRequestNumber]), hint])).values()] : [])
 
@@ -192,13 +208,23 @@ function dismissHandoff(): void {
           </GcStackLaneGraph>
         </section>
 
+        <section v-if="unownedRecords.length > 0" data-stack-import-unowned>
+          <h4>{{ STACK_IMPORT_VIEW_COPY.unowned }}</h4>
+          <ul>
+            <li v-for="item in unownedRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
+              :data-stack-import-unimportable="item.branchName" :data-stack-import-unimportable-parent="item.parentBranch" class="stack-import-unimportable">
+              {{ item.branchName }} <span v-if="item.parentBranch !== null">{{ STACK_COPY.importParent(item.parentBranch, false) }}</span> — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}
+            </li>
+          </ul>
+        </section>
+
         <template v-if="detection.preview.unimportable.length > 0">
           <p data-stack-import-unimportable-count class="text-gc-12_5 text-tx2">
             {{ STACK_COPY.importPreviewUnimportable(detection.preview.unimportable.length) }}
           </p>
           <ul class="flex flex-col gap-gc-4">
             <li
-              v-for="item in unimportableRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
+              v-for="item in ownedRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
               :data-stack-import-unimportable="item.branchName" :data-stack-import-unimportable-parent="item.parentBranch" class="stack-import-unimportable"
             >
               {{ item.branchName }} <span v-if="item.parentBranch !== null">{{ STACK_COPY.importParent(item.parentBranch, false) }}</span> — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}

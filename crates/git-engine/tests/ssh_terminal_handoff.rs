@@ -76,6 +76,13 @@ fn wait_for_file(path: &Path) {
     }
 }
 
+fn publish_pid(root: &Path, name: &str, pid: u32) {
+    let destination = root.join(name);
+    let pending = destination.with_extension("pending");
+    std::fs::write(&pending, pid.to_string()).unwrap();
+    std::fs::rename(pending, destination).unwrap();
+}
+
 fn ssh_grandchild(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
     unsafe {
@@ -102,20 +109,16 @@ fn terminal_access_child(root: &Path) {
     };
     let mut grandchild = child_command("stopped-member", root).spawn().unwrap();
     wait_for_file(&root.join("member-ready"));
+    let member = Pid::from_raw(grandchild.id() as i32).unwrap();
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let mut status = 0;
-        let result = unsafe {
-            libc::waitpid(grandchild.id() as i32, &mut status, libc::WUNTRACED | libc::WNOHANG)
-        };
-        assert!(result >= 0);
-        if result == grandchild.id() as i32 {
-            assert!(libc::WIFSTOPPED(status));
-            assert_eq!(libc::WSTOPSIG(status), libc::SIGSTOP);
+        if let Some(status) = waitid(WaitId::Pid(member), options).unwrap() {
+            assert_eq!(status.stopping_signal(), Some(libc::SIGSTOP));
             break;
         }
         assert!(Instant::now() < deadline, "group member did not stop");
-        std::thread::sleep(POLL_INTERVAL);
+        std::thread::yield_now();
     }
     std::fs::write(root.join("terminal-ready"), "ready").unwrap();
     let mut terminal = File::open("/dev/tty").unwrap();
@@ -135,6 +138,7 @@ fn stopped_member(root: &Path) {
             count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
         )
     };
+    publish_pid(root, "member-pid", std::process::id());
     std::fs::write(root.join("member-ready"), "ready").unwrap();
     assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) }, 0);
     assert_eq!(observed_continue_count(), 1);
@@ -160,7 +164,12 @@ fn terminal_access_session(root: &Path) {
         assert!(Instant::now() < deadline, "child did not stop on terminal access");
         std::thread::sleep(POLL_INTERVAL);
     }
+    let member: i32 = std::fs::read_to_string(root.join("member-pid")).unwrap().parse().unwrap();
     handoff_process_group(pid, ChildResume::Always, || {
+        assert!(process_stopped(member, libc::SIGSTOP));
+        let stop = waitid(WaitId::Pid(pid), options).unwrap();
+        assert_eq!(stop.and_then(|status| status.stopping_signal()), Some(libc::SIGTTIN));
+        assert!(!root.join("member-resumed").exists());
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), child.id() as i32) }, 0);
         Ok(())
     })
@@ -186,7 +195,7 @@ fn terminal_access_session(root: &Path) {
 fn git_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
     let mut grandchild = child_command("ssh", root).spawn().unwrap();
-    std::fs::write(root.join("grandchild-pid"), grandchild.id().to_string()).unwrap();
+    publish_pid(root, "grandchild-pid", grandchild.id());
     let pid = Pid::from_raw(grandchild.id() as i32).unwrap();
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let deadline = Instant::now() + TIMEOUT;
@@ -394,7 +403,7 @@ fn drive_late_ssh_child(root: &Path) {
 }
 
 #[cfg(target_os = "macos")]
-fn process_stopped(pid: i32) -> bool {
+fn process_stopped(pid: i32, expected_signal: i32) -> bool {
     let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
     let bytes = unsafe {
         libc::proc_pidinfo(
@@ -406,17 +415,17 @@ fn process_stopped(pid: i32) -> bool {
         )
     };
     assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
-    info.pbi_status == libc::SSTOP && info.pbi_xstatus == libc::SIGTTIN as u32
+    info.pbi_status == libc::SSTOP && info.pbi_xstatus == expected_signal as u32
 }
 
 #[cfg(target_os = "linux")]
-fn process_stopped(pid: i32) -> bool {
+fn process_stopped(pid: i32, expected_signal: i32) -> bool {
     const STOP_SIGNAL_INDEX: usize = 49;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let mut fields = stat.rsplit_once(") ").unwrap().1.split_whitespace();
     let state = fields.next().unwrap();
     let signal: i32 = fields.nth(STOP_SIGNAL_INDEX - 1).unwrap().parse().unwrap();
-    state == "T" && signal == libc::SIGTTIN
+    state == "T" && signal == expected_signal
 }
 
 fn drive_late_terminal_session(root: &Path) {
@@ -464,7 +473,7 @@ fn drive_late_terminal_session(root: &Path) {
             assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, own_group);
             std::fs::write(root.join(DRIVE_LATE_READ), "ready").unwrap();
             let deadline = Instant::now() + TIMEOUT;
-            while !process_stopped(ssh_pid) {
+            while !process_stopped(ssh_pid, libc::SIGTTIN) {
                 assert!(Instant::now() < deadline, "SSH did not stop on late SIGTTIN");
                 std::thread::yield_now();
             }
@@ -626,7 +635,7 @@ fn ssh_grandchild_terminal_access_handoff() {
             let root = PathBuf::from(std::env::var(ROOT_ENV).unwrap());
             let mut grandchild = child_command("idle", &root).spawn().unwrap();
             wait_for_file(&root.join("idle"));
-            std::fs::write(root.join("grandchild-pid"), grandchild.id().to_string()).unwrap();
+            publish_pid(&root, "grandchild-pid", grandchild.id());
             grandchild.wait().unwrap();
             return;
         }

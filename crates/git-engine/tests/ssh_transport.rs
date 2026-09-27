@@ -2728,19 +2728,21 @@ fn background_tty_group_does_not_claim_the_foreground() {
 
 const JOB_CONTROL_STAGE: &str = "GITVANE_TEST_JOB_CONTROL_STAGE";
 const JOB_CONTROL_ROOT: &str = "GITVANE_TEST_JOB_CONTROL_ROOT";
-const JOB_CONTROL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
-const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const JOB_CONTROL_SSH_POLLS: u32 = 200;
-const JOB_CONTROL_SSH_POLL_SECONDS: &str = "0.05";
+const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const JOB_CONTROL_SUPERVISOR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+const JOB_CONTROL_FIFO_PERMISSIONS: libc::mode_t = 0o600;
 const JOB_CONTROL_SSH_RELEASE: &str = "ssh-release";
 const JOB_CONTROL_SHELL_FOREGROUND: &str = "shell-foreground";
 const JOB_CONTROL_DISPATCHED: &str = "ssh-dispatched";
+const JOB_CONTROL_RESUMING: &str = "worker-resuming";
+const JOB_CONTROL_RESUMED: &str = "worker-resumed";
+const JOB_CONTROL_SSH_RELEASED: &str = "ssh-released";
 
 fn wait_for_file(path: &Path) {
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
     while !path.exists() {
         assert!(std::time::Instant::now() < deadline, "missing {}", path.display());
-        std::thread::sleep(JOB_CONTROL_POLL);
+        std::thread::yield_now();
     }
 }
 
@@ -2753,7 +2755,7 @@ fn wait_for_foreground_handoff(terminal: &File, worker_group: i32) -> i32 {
             return group;
         }
         assert!(std::time::Instant::now() < deadline, "ssh never became the foreground group");
-        std::thread::sleep(JOB_CONTROL_POLL);
+        std::thread::yield_now();
     }
 }
 
@@ -2784,7 +2786,7 @@ fn wait_for_stop(pid: i32) {
             return;
         }
         assert!(std::time::Instant::now() < deadline, "worker did not stop");
-        std::thread::sleep(JOB_CONTROL_POLL);
+        std::thread::yield_now();
     }
 }
 
@@ -2799,9 +2801,10 @@ fn job_control_worker(root: &Path, background_prompt: bool) {
         format!("#!/bin/sh\nprintf ready > '{}'\nprintf 'Passphrase: ' > /dev/tty\nread answer < /dev/tty\n[ \"$answer\" = fixture-passphrase ] || exit 2\nexit 1\n", ready.display())
     } else {
         format!(
-            "#!/bin/sh\nprintf ready > '{}'\ni=0\nwhile [ ! -e '{}' ]; do\n  i=$((i + 1))\n  [ \"$i\" -le {JOB_CONTROL_SSH_POLLS} ] || exit 3\n  sleep {JOB_CONTROL_SSH_POLL_SECONDS}\ndone\nexit 1\n",
+            "#!/bin/sh\nprintf ready > '{}'\nread release < '{}' || exit 3\n[ \"$release\" = ready ] || exit 3\nprintf ready > '{}'\nexit 1\n",
             ready.display(),
-            root.join(JOB_CONTROL_SSH_RELEASE).display()
+            root.join(JOB_CONTROL_SSH_RELEASE).display(),
+            root.join(JOB_CONTROL_SSH_RELEASED).display()
         )
     };
     let ssh = script(&root.join("job-control-ssh"), &body);
@@ -2817,6 +2820,9 @@ fn job_control_worker(root: &Path, background_prompt: bool) {
         &|_| {
             if unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) } != worker_group {
                 std::fs::write(&dispatched, "ready").unwrap();
+                if root.join(JOB_CONTROL_RESUMING).exists() {
+                    std::fs::write(root.join(JOB_CONTROL_RESUMED), "ready").unwrap();
+                }
             }
             Ok(())
         },
@@ -2865,8 +2871,12 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
         assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, shell_group);
         assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), worker_group) }, 0);
-        std::fs::write(root.join(JOB_CONTROL_SSH_RELEASE), "ready").unwrap();
+        std::fs::write(root.join(JOB_CONTROL_RESUMING), "ready").unwrap();
         assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGCONT) }, 0);
+        wait_for_file(&root.join(JOB_CONTROL_RESUMED));
+        assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, ssh_group);
+        std::fs::write(root.join(JOB_CONTROL_SSH_RELEASE), "ready\n").unwrap();
+        wait_for_file(&root.join(JOB_CONTROL_SSH_RELEASED));
     }
     let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
     loop {
@@ -2874,12 +2884,28 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
             assert!(status.success(), "PTY worker failed: {status}");
             break;
         }
-        if std::time::Instant::now() >= deadline {
+        let mut stopped = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+        assert_eq!(
+            unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    worker.id() as libc::id_t,
+                    &mut stopped,
+                    libc::WSTOPPED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            },
+            0
+        );
+        let stop_signal =
+            if stopped.si_signo == 0 { None } else { Some(unsafe { stopped.si_status() }) };
+        if stop_signal.is_some() || std::time::Instant::now() >= deadline {
             assert_eq!(unsafe { libc::kill(-worker_group, libc::SIGKILL) }, 0);
             worker.wait().unwrap();
-            panic!("PTY worker did not finish");
+            panic!("PTY worker did not finish: stop={stop_signal:?}, foreground={}", unsafe {
+                libc::tcgetpgrp(terminal.as_raw_fd())
+            });
         }
-        std::thread::sleep(JOB_CONTROL_POLL);
+        std::thread::yield_now();
     }
     assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, worker_group);
     assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
@@ -2889,6 +2915,10 @@ fn job_control_pty(name: &str, background_prompt: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("child");
     std::fs::create_dir(&root).unwrap();
+    let release = root.join(JOB_CONTROL_SSH_RELEASE);
+    let release_path = std::ffi::CString::new(release.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(release_path.as_ptr(), JOB_CONTROL_FIFO_PERMISSIONS) }, 0);
+    let _release_guard = std::fs::OpenOptions::new().read(true).write(true).open(&release).unwrap();
     let mut master = -1;
     let mut slave = -1;
     assert_eq!(
@@ -2930,7 +2960,7 @@ fn job_control_pty(name: &str, background_prompt: bool) {
         wait_for_file(&root.join("send-passphrase"));
         terminal.write_all(b"fixture-passphrase\n").unwrap();
     }
-    let deadline = std::time::Instant::now() + JOB_CONTROL_TIMEOUT;
+    let deadline = std::time::Instant::now() + JOB_CONTROL_SUPERVISOR_TIMEOUT;
     loop {
         if let Some(status) = shell.try_wait().unwrap() {
             assert!(status.success(), "PTY shell failed: {status}\n{}", pty_output(&terminal));
@@ -2939,9 +2969,9 @@ fn job_control_pty(name: &str, background_prompt: bool) {
         if std::time::Instant::now() >= deadline {
             unsafe { libc::kill(-((shell.id()) as i32), libc::SIGKILL) };
             shell.wait().unwrap();
-            panic!("PTY shell did not finish");
+            panic!("PTY shell did not finish\n{}", pty_output(&terminal));
         }
-        std::thread::sleep(JOB_CONTROL_POLL);
+        std::thread::yield_now();
     }
 }
 

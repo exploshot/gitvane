@@ -1,6 +1,5 @@
 use rustix::io::Errno;
 use rustix::process::kill_process_group;
-#[cfg(not(target_os = "macos"))]
 use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
 use shared_errors::Error;
@@ -72,7 +71,13 @@ pub(super) fn handoff_process_group(
     set_foreground: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     if matches!(resume, ChildResume::Always) {
-        if has_terminal_stops(&terminal_stops(pid)?) {
+        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
+        let terminal_stop = matches!(
+            status.and_then(|status| status.stopping_signal()),
+            Some(libc::SIGTTIN | libc::SIGTTOU)
+        );
+        if terminal_stop || has_terminal_stops(&terminal_stops(pid)?) {
             set_foreground()?;
             return continue_group(pid);
         }

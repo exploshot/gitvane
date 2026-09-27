@@ -173,6 +173,7 @@ fn merge_creates_two_parent_commit_on_diverged_target() {
     assert_eq!(result.parent_id(0).expect("target parent"), main);
     assert_eq!(result.parent_id(1).expect("source parent"), fixture.feature);
     assert_eq!(moved_commits, 1);
+    assert_eq!(result.summary(), Some("Merge branch 'feature' into main"));
     assert_eq!(tip(&fixture.repository, MAIN), result.id());
 }
 
@@ -262,6 +263,7 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
     let commit =
         fixture.repository.find_commit(tip(&fixture.repository, MAIN)).expect("merged commit");
     assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.summary(), Some("Merge branch 'feature' into main"));
 }
 
 #[test]

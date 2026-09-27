@@ -39,7 +39,8 @@ const TEMP_PREFIX: &str = ".gitvane-integration-";
 const TEMP_NAME_PREFIX: &str = "gitvane-integration-";
 const MAX_MOVED_COMMIT_IDS: usize = 32;
 const MAX_MOVED_COMMIT_PAGE: u32 = 256;
-const MERGE_MESSAGE_PREFIX: &str = "Merge ";
+const MERGE_MESSAGE_PREFIX: &str = "Merge branch '";
+const MERGE_MESSAGE_SUFFIX: &str = "'";
 const MERGE_MESSAGE_INFIX: &str = " into ";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const SESSION_FILE: &str = "gitvane-branch-integration.json";
@@ -157,6 +158,14 @@ fn branch_name(value: &str) -> Result<&str, Error> {
         return Err(Error::Validation { reason: INVALID_LOCAL_BRANCH.to_owned() });
     }
     Ok(name)
+}
+
+fn merge_message(request: &BranchIntegrationRequest) -> Result<String, Error> {
+    Ok(format!(
+        "{MERGE_MESSAGE_PREFIX}{}{MERGE_MESSAGE_SUFFIX}{MERGE_MESSAGE_INFIX}{}",
+        branch_name(&request.source_ref)?,
+        branch_name(&request.target_ref)?
+    ))
 }
 
 fn tip(repo: &Repository, branch_ref: &str) -> Result<Oid, Error> {
@@ -909,10 +918,7 @@ fn merge(
     let tree_oid = index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))?;
     let tree = repo.find_tree(tree_oid).map_err(|error| git_err(OPERATION, error))?;
     let signature = repo.signature().map_err(|error| git_err(OPERATION, error))?;
-    let message = format!(
-        "{MERGE_MESSAGE_PREFIX}{}{MERGE_MESSAGE_INFIX}{}",
-        request.source_ref, request.target_ref
-    );
+    let message = merge_message(request)?;
     let moved_ids = source_commits(repo, source, target)?;
     let result = repo
         .commit(None, &signature, &signature, &message, &tree, &[&base, &head])
@@ -1165,10 +1171,7 @@ pub fn continue_branch_integration_merge(
     let base = worktree.find_commit(target).map_err(|error| git_err(OPERATION, error))?;
     let head = worktree.find_commit(source).map_err(|error| git_err(OPERATION, error))?;
     let signature = worktree.signature().map_err(|error| git_err(OPERATION, error))?;
-    let message = format!(
-        "{MERGE_MESSAGE_PREFIX}{}{MERGE_MESSAGE_INFIX}{}",
-        request.source_ref, request.target_ref
-    );
+    let message = merge_message(request)?;
     let result = worktree
         .commit(None, &signature, &signature, &message, &tree, &[&base, &head])
         .map_err(|error| git_err(OPERATION, error))?;

@@ -100,6 +100,8 @@ function contextActions(): ContextMenuAction[] {
   const worktree = props.worktrees[0]
   const remote = props.branch.kind === 'remoteBranch'
   const checkoutable = localBranchNameOf(props.branch) !== null
+  const current = repository.branches.find(branch => branch.kind === 'localBranch' && branch.isHead)
+  const integratable = !remote && props.branch.kind === 'localBranch' && current !== undefined && !props.branch.isHead && !integration.pending
   const initialActions: ContextMenuAction[] = remote ? [
     conditionalItem(checkoutable, 'checkout', labels.checkout(props.branch.fullName), unavailable.branchMutation),
     conditionalItem(checkoutable, 'create-worktree', labels.createWorktreeFrom(props.branch.fullName), unavailable.branchMutation),
@@ -107,6 +109,10 @@ function contextActions(): ContextMenuAction[] {
     ...resetActions(),
   ] : [
     menuItem('select', labels.selectCommit),
+    conditionalItem(props.branch.kind === 'localBranch' && !props.branch.isHead, 'checkout', labels.checkout(props.branch.name), unavailable.branchMutation),
+    conditionalItem(checkoutable, 'create-worktree', labels.createWorktreeFrom(props.branch.name), unavailable.branchMutation),
+    conditionalItem(integratable, 'merge-into-current', labels.mergeIntoCurrent, unavailable.branchMutation),
+    conditionalItem(integratable, 'rebase-current-onto', labels.rebaseCurrentOnto, unavailable.branchMutation),
     menuItem('copy', labels.copyBranchName),
     ...(worktree === undefined ? [] : [menuItem('open-worktree', labels.openWorktree)]),
     disabledItem('pull', labels.pull, unavailable.pullFromMenu),
@@ -164,6 +170,18 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'select') emit('select', props.branch.targetSha)
   else if (action === 'create-branch') emit('createBranch', props.branch.targetSha)
   else if (action === 'checkout') emit('checkoutBranch', props.branch.fullName)
+  else if (action === 'merge-into-current') {
+    const current = repository.branches.find(branch => branch.kind === 'localBranch' && branch.isHead)
+    if (props.branch.kind === 'localBranch' && current !== undefined && !props.branch.isHead) {
+      await integration.choose(props.branch, current.fullName, 'merge')
+    }
+  }
+  else if (action === 'rebase-current-onto') {
+    const current = repository.branches.find(branch => branch.kind === 'localBranch' && branch.isHead)
+    if (props.branch.kind === 'localBranch' && current !== undefined && !props.branch.isHead) {
+      await integration.choose(current, props.branch.fullName, 'rebase')
+    }
+  }
   else if (action === 'create-worktree' && worktreeBranch !== null) emit('createWorktree', worktreeBranch)
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)

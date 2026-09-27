@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
+import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -109,6 +110,45 @@ describe('branch integration recovery', () => {
   })
 })
 
+describe('branch integration copy', () => {
+  it('uses short branch names and singular commit counts', () => {
+    expect(BRANCH_INTEGRATION_COPY.title(source.fullName, main.fullName)).toBe('Integrate feature into main')
+    expect(BRANCH_INTEGRATION_COPY.moved(1)).toBe('1 commit will be integrated')
+    expect(BRANCH_INTEGRATION_COPY.applied('merge', 1, main.fullName))
+      .toBe('Merge completed on main; 1 commit integrated and a merge commit created.')
+    expect(BRANCH_INTEGRATION_COPY.applied('rebase', 1, source.fullName))
+      .toBe('Rebase completed on feature; 1 commit replayed.')
+  })
+
+  it('keeps the sequencer path out of the conflict announcement', async () => {
+    const path = '/repo/.git/worktrees/integration/ngg-rebase-sequencer-secret'
+    const integration = useBranchIntegrationStore()
+    integration.outcome = {
+      kind: 'conflicted', operation: 'rebase', worktreePath: path,
+      sourceWorktreePath: '/repo', paths: ['file.txt'], pause: null,
+    }
+    const dialog = mountDialog()
+    expect(dialog.get('[data-integration-conflict]').text()).not.toContain(path)
+    expect(dialog.get('[data-integration-conflict]').text()).toContain('Open conflict resolution')
+  })
+
+  it('shows short refs and keeps each operation label beside its radio', async () => {
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.start(source)
+    await integration.drop(main.fullName)
+    await flushPromises()
+    expect(dialog.getComponent(GcModal).props('title')).toBe('Integrate feature into main')
+    const options = dialog.findAll('[data-integration-option]')
+    expect(options.length).toBeGreaterThan(0)
+    for (const option of options) {
+      expect(option.classes()).toContain('gap-gc-8')
+      expect(option.classes()).not.toContain('gc-settings-row')
+      expect(option.get('input').element.parentElement).toBe(option.element)
+    }
+  })
+})
+
 describe('branch integration drag and drop', () => {
   it('does not highlight a checked-out target and explains a refused drop', async () => {
     useSettingsStore().settings.branchIntegration = { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: false }
@@ -174,14 +214,14 @@ describe('branch integration drag and drop', () => {
     await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
     await flushPromises()
     expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
-    expect(dialog.get('[data-integration-result]').text()).toContain('2 commits moved')
+    expect(dialog.get('[data-integration-result]').text()).toContain('2 commits integrated')
     expect(dialog.get('[data-integration-undo]').text()).toContain(`${main.fullName}@{1}`)
     expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(useBranchIntegrationStore().choice).toBeNull()
     await dialog.get('[data-integration-undo-action]').trigger('click')
     await flushPromises()
     expect(commands.undoBranchIntegration).toHaveBeenCalledWith('/repo', main.fullName, feature, base)
-    expect(dialog.get('[data-integration-undone]').text()).toContain(main.fullName)
+    expect(dialog.get('[data-integration-undone]').text()).toContain(main.name)
   })
   it('highlights only rebase-ready targets when the menu is off and rebase is the default', async () => {
     useSettingsStore().settings.branchIntegration = { defaultOperation: 'rebase', showChoiceMenu: false }

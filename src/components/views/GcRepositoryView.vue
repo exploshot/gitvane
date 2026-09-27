@@ -906,6 +906,7 @@ watch(tab, async value => {
         <GcConflictResolutionPanel :repo-path="integrationConflictPath ?? repoPath"
           :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
           :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
+          :rebase-request="branchIntegration.rebaseRequest"
           :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
       </div>
     </div>

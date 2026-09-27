@@ -118,7 +118,17 @@ describe('GcConflictResolutionPanel rendering', () => {
     const notice = wrapper.get('[data-conflict-case]')
     expect(notice.attributes('data-case')).toBe('addAdd')
     expect(notice.text()).toContain(CONFLICT_COPY.cases.addAdd)
-    expect(notice.text()).toContain(CONFLICT_COPY.absent.ancestor)
+    expect(notice.text()).toContain(CONFLICT_COPY.caseDetails.addAdd)
+    expect(notice.text()).not.toContain(CONFLICT_COPY.absent.ancestor)
+  })
+
+  it('describes a rebase with its source and target branches', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ rebaseRequest: {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase',
+    } })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.rebasing('feature', 'main'))
   })
 
   it('announces a modify/delete conflict and marks the incoming side deleted', async () => {

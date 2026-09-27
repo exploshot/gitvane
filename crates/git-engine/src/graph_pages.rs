@@ -30,7 +30,7 @@ use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 type MatchingParents = HashMap<Oid, Option<Oid>>;
 type LinearParentScan = (MatchingParents, Vec<Oid>);
-type MatchingParentRead = (MatchingParents, Vec<(Oid, Option<Oid>)>, bool, bool);
+type MatchingParentRead = (MatchingParents, Vec<(Oid, Option<Oid>)>, Vec<Oid>, bool, bool);
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -1263,12 +1263,18 @@ fn first_matching_merged_parents(
     };
     let selected = read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline);
     match selected {
-        Ok((mut selected, uncertain, matching_done, ancestry_done)) => {
+        Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
             let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
             matching_result?;
             ancestry_result?;
             selected.extend(uncertain);
+            for root in shared {
+                selected.insert(
+                    root,
+                    exact_graph_parent(repo, root, hidden_refs, &[], filter, deadline)?,
+                );
+            }
             Ok(selected)
         }
         Err(error) => {
@@ -1447,7 +1453,7 @@ fn read_matching_graph_parents(
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), next_match.is_none(), ancestry_done));
+        return Ok((selected, Vec::new(), Vec::new(), next_match.is_none(), ancestry_done));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1571,9 +1577,13 @@ fn read_matching_graph_parents(
         }
         uncertain_roots.push(cutoffs.into_iter().collect::<HashSet<_>>());
     }
+    let uncertain_cutoffs =
+        uncertain_ids.iter().copied().zip(uncertain_roots).collect::<HashMap<_, _>>();
+    let mask_words = roots.len().div_ceil(usize::BITS as usize);
     let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
     let mut exact = HashMap::new();
-    for (index, root) in uncertain_ids.iter().enumerate() {
+    let mut shared = HashSet::new();
+    for (index, root) in roots.iter().enumerate() {
         let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
         mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
     }
@@ -1586,23 +1596,29 @@ fn read_matching_graph_parents(
         };
         let (parents, matched) =
             records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        let shared_match = *matched && mask.iter().map(|word| word.count_ones()).sum::<u32>() > 1;
         for (word_index, word) in mask.iter().enumerate() {
             let mut bits = *word;
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
                 let root_index = word_index * usize::BITS as usize + bit;
-                let root = uncertain_ids[root_index];
-                if !exact.contains_key(&root) {
-                    if *matched {
-                        exact.insert(root, *oid);
-                    } else {
-                        for parent in parents {
-                            if !uncertain_roots[root_index].contains(parent) {
-                                let parent_mask = root_masks
-                                    .entry(*parent)
-                                    .or_insert_with(|| vec![0; mask_words]);
-                                parent_mask[word_index] |= 1 << bit;
-                            }
+                let root = roots[root_index];
+                if *matched {
+                    if uncertain_cutoffs.contains_key(&root) {
+                        exact.entry(root).or_insert(*oid);
+                        if shared_match {
+                            shared.insert(root);
+                        }
+                    }
+                } else {
+                    for parent in parents {
+                        if !uncertain_cutoffs
+                            .get(&root)
+                            .is_some_and(|cutoffs| cutoffs.contains(parent))
+                        {
+                            let parent_mask =
+                                root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                            parent_mask[word_index] |= 1 << bit;
                         }
                     }
                 }
@@ -1612,7 +1628,13 @@ fn read_matching_graph_parents(
     }
     let uncertain_roots =
         uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
-    Ok((selected, uncertain_roots, next_match.is_none(), ancestry_done))
+    Ok((
+        selected,
+        uncertain_roots,
+        shared.into_iter().collect(),
+        next_match.is_none(),
+        ancestry_done,
+    ))
 }
 
 fn graph_record_reaches(

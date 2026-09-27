@@ -74,6 +74,7 @@ const EQUAL_DATE_MERGES: usize = 9;
 const OVER_BUDGET_EQUAL_DATE_MERGES: usize = 65;
 const AMBIGUOUS_ROOT_PAGE_MULTIPLIER: u32 = 4;
 const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
+const DISTANT_SHARED_MATCH_CHAIN_LENGTH: usize = 20_000;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
@@ -4305,6 +4306,106 @@ fn distant_ambiguous_merge_parent_uses_its_own_topological_order() {
     )
     .unwrap();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn shared_match_respects_git_replacement_topology() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let first = fixture.commit_as(100, &[base], "first", ALICE);
+    let second = fixture.commit_as(1, &[base], "second", ALICE);
+    let merge = fixture.commit_as(101, &[first, base], "merge", BOB);
+    let replacement = fixture.commit_as(101, &[first, second], "replacement", BOB);
+    fixture.repo.reference(&format!("refs/replace/{merge}"), replacement, true, "test").unwrap();
+    let other = fixture.commit_as(2, &[second, first], "other", BOB);
+    let first_tip = fixture.commit_as(102, &[merge], "first tip", ALICE);
+    let other_tip = fixture.commit_as(3, &[other], "other tip", ALICE);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let positive = [first_tip.to_string(), other_tip.to_string()];
+    let mut page = streamed_page(&store, &fixture, &positive, &filter, true, None, 8);
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), positive.len());
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let winner = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    assert_eq!(winner, second.to_string());
+    let mut expected_page = page.clone();
+    let first_node =
+        expected_page.nodes.iter_mut().find(|node| node.sha == first_tip.to_string()).unwrap();
+    assert_eq!(first_node.parents, vec![merge.to_string()]);
+    first_node.parents = vec![winner];
+    let other_node =
+        expected_page.nodes.iter_mut().find(|node| node.sha == other_tip.to_string()).unwrap();
+    other_node.parents = vec![first.to_string()];
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn distant_shared_match_batch_does_not_restart_root_walks() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let shared_match = fixture.commit_as(1, &[base], "shared match", ALICE);
+    let mut distant = shared_match;
+    for index in 0..DISTANT_SHARED_MATCH_CHAIN_LENGTH {
+        distant = fixture.commit_as(index as i64 + 2, &[distant], "distant", BOB);
+    }
+    let mut tips = Vec::new();
+    for index in 0..OVER_BUDGET_EQUAL_DATE_MERGES {
+        let independent = fixture.commit_as(1, &[base], &format!("independent {index}"), ALICE);
+        let merge = fixture.commit_as(
+            DISTANT_SHARED_MATCH_CHAIN_LENGTH as i64 + 2,
+            &[independent, distant],
+            &format!("merge {index}"),
+            BOB,
+        );
+        tips.push(fixture.commit_as(
+            DISTANT_SHARED_MATCH_CHAIN_LENGTH as i64 + 3,
+            &[merge],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(tips.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        OVER_BUDGET_EQUAL_DATE_MERGES as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), positive.len());
+    let rendered =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    assert!(!rendered.is_empty());
 }
 
 #[test]

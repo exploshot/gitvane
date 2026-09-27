@@ -2,6 +2,7 @@ import { watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  REVIEW_CANVAS_CENTER_MOTION_MS,
   REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
@@ -214,6 +215,34 @@ describe('useReviewCanvasViewport', () => {
     expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
     resize(element, 800, 600)
     expect(viewport.offset.value).toEqual({ x: 200, y: 150 })
+  })
+
+  it('keeps smaller content centered after shrinking the viewport during animated centering', () => {
+    const contentSize = { width: 400, height: 300 }
+    const initialSize = { width: 1000, height: 800 }
+    const shrunkSize = { width: 800, height: 600 }
+    const expectedOffset = { x: 200, y: 150 }
+    let elapsed = 0
+    vi.stubGlobal('performance', { now: () => elapsed })
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }))
+    const viewport = useReviewCanvasViewport(() => contentSize)
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, initialSize.width, initialSize.height)
+    viewport.centerOn({ left: 0, top: 0, ...contentSize }, true, true)
+    expect(frames.size).toBe(1)
+
+    elapsed = REVIEW_CANVAS_CENTER_MOTION_MS / 2
+    flushFrames()
+    expect(frames.size).toBe(1)
+    resize(element, shrunkSize.width, shrunkSize.height)
+    expect(viewport.offset.value).toEqual(expectedOffset)
+
+    elapsed = REVIEW_CANVAS_CENTER_MOTION_MS
+    flushFrames()
+    flushFrames()
+    expect(viewport.offset.value).toEqual(expectedOffset)
+    expect(frames.size).toBe(0)
   })
 
   it('does not move the viewport when the target is already fully visible', () => {

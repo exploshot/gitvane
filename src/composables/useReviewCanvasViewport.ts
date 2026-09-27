@@ -291,6 +291,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0]
         if (entry === undefined) return
+        cancelCenterAnimation()
         elementWidth.value = entry.contentRect.width
         elementHeight.value = entry.contentRect.height
         offset.value = clampOffset(offset.value)

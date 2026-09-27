@@ -1,4 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils'
+import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { STACK_REFUSAL_COPY } from '@/constants/stacks'
 import { createPinia, setActivePinia } from 'pinia'
@@ -98,6 +99,22 @@ describe('subtree stack actions', () => {
     expect(rendered).not.toBeNull()
     await store.confirmSubmission(repoPath, rendered!)
     expect(mocks.confirmStackSubmission).toHaveBeenCalledWith({ repoPath, preview }, expect.any(Object))
+  })
+
+  it('scopes rejected override notices to the submitted forks and retains whole-stack notices', async () => {
+    const preview = submissionPreview()
+    preview.providerProjection.rejectedOverrides = [
+      { forkBranch: 'feature/c', nativeChildBranch: 'feature/outside', reason: 'childUnbound' },
+      { forkBranch: rootBranch, nativeChildBranch: 'feature/join', reason: 'childIsJoin' },
+    ]
+    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
+    const notices = wrapper.get('[data-stack-rejected-overrides]')
+    expect(notices.findAll('p')).toHaveLength(1)
+    expect(notices.text()).toContain(rootBranch)
+    expect(notices.text()).not.toContain('feature/c')
+    await wrapper.setProps({ preview: { ...preview, rootBranch: null } })
+    expect(wrapper.get('[data-stack-rejected-overrides]').findAll('p')).toHaveLength(2)
+    wrapper.unmount()
   })
 
   it('shows a typed unavailable ancestor base refusal for subtree submission', async () => {

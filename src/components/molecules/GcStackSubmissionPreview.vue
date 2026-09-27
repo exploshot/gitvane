@@ -21,6 +21,13 @@ defineEmits<{ confirm: []; cancel: [] }>()
 
 const providerActions = computed(() => props.preview?.plannedActions.filter((action) => action.kind !== 'leasePush') ?? [])
 
+const rejectedOverrides = computed(() => {
+  const preview = props.preview
+  if (preview === null) return []
+  const selected = new Set(preview.layersBottomToTop.map((layer) => layer.branchName))
+  return preview.providerProjection.rejectedOverrides.filter((override) => preview.rootBranch === null || selected.has(override.forkBranch))
+})
+
 function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
   if (tip === undefined) return STACK_COPY.submissionLeaseMissing
   return tip.kind === 'absent' ? STACK_COPY.submissionLeaseAbsent : tip.oid
@@ -96,9 +103,9 @@ function inconsistentBindingLabel(binding: StackProviderBinding): string {
           </tr></tbody>
         </table>
       </div>
-      <div v-if="preview.providerProjection.rejectedOverrides.length > 0" data-stack-rejected-overrides>
+      <div v-if="rejectedOverrides.length > 0" data-stack-rejected-overrides>
         <h4 class="text-amber">{{ STACK_MODE_COPY.rejectedOverrides }}</h4>
-        <p v-for="(override, index) in preview.providerProjection.rejectedOverrides" :key="index">
+        <p v-for="(override, index) in rejectedOverrides" :key="index">
           <span class="font-mono">{{ override.forkBranch }}{{ STACK_MODE_COPY.chainSeparator }}{{ override.nativeChildBranch }}</span>
           <span class="text-amber"> · {{ STACK_OVERRIDE_REJECTION_LABELS[override.reason] }}</span>
         </p>

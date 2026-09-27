@@ -41,7 +41,12 @@ pub fn plan_stack_subtree_submission(
     root_branch: Option<&str>,
 ) -> Result<StackSubmissionPreview, Error> {
     let selected = stack_subtree_branches(validated, root_branch)?;
-    if let Some(reason) = sync.rejections.first() {
+    if let Some(reason) = sync.rejections.iter().find(|reason| match reason {
+        StackRejection::NativeChainOverrideIneligible { fork_branch, .. } => {
+            root_branch.is_none() || selected.contains(fork_branch)
+        }
+        _ => true,
+    }) {
         return Err(rejected(reason.clone()));
     }
     let remote_name = validated_remote_name(remote_name)?;
@@ -134,7 +139,6 @@ pub fn verify_submission_preview_is_current(
         || find_remote(&repo, &preview.remote_name).is_err()
         || *projection != preview.provider_projection
         || projection.stack_id != stack.id
-        || !current_sync.rejections.is_empty()
     {
         return Err(stale(validated));
     }

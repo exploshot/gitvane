@@ -3,9 +3,10 @@ use crate::common;
 use common::bare_remote::BareRemoteFixture;
 use git2::Oid;
 use git_engine::{
-    plan_stack_submission, plan_stack_subtree_submission, validate_stack,
-    verify_submission_preview_is_current, ChangeRequestKey, CommitAncestry, ProviderRepositoryKey,
-    StackProviderSyncPlan, StackProviderSyncStep, ValidatedStack,
+    diff_against_observed, plan_stack_submission, plan_stack_subtree_submission,
+    project_for_providers, validate_stack, verify_submission_preview_is_current, ChangeRequestKey,
+    CommitAncestry, ObservedProviderState, ProviderRepositoryKey, StackProviderSyncPlan,
+    StackProviderSyncStep, ValidatedStack,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
@@ -694,4 +695,154 @@ fn subtree_submission_excludes_a_fork_sibling() {
     assert!(
         matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == B)
     );
+}
+
+fn rejected_sibling_override_stack(identity: &str) -> Stack {
+    let mut stack = candidate(identity);
+    stack.edges[2].parent_branch = A.to_string();
+    let mut child = node("stack/d", PR_UNBOUND);
+    child.provider_binding = None;
+    stack.edges.push(StackEdge {
+        child_branch: child.branch_name.clone(),
+        parent_branch: C.to_string(),
+        fork_oid: oid(PR_C as u8),
+        primary: true,
+    });
+    stack.native_chain_overrides.push(shared_types::StackNativeChainOverride {
+        fork_branch: C.to_string(),
+        native_child_branch: child.branch_name.clone(),
+    });
+    stack.nodes.push(child);
+    stack
+}
+
+fn rejected_override_plan(
+    stack: &ValidatedStack,
+) -> (StackProviderProjection, StackProviderSyncPlan) {
+    let projection = project_for_providers(stack);
+    assert_eq!(projection.rejected_overrides.len(), 1);
+    let sync = diff_against_observed(
+        stack,
+        &projection,
+        &ObservedProviderState {
+            change_requests: projection
+                .change_request_bases
+                .iter()
+                .map(|base| {
+                    let node = stack
+                        .ordered_nodes()
+                        .iter()
+                        .find(|node| node.branch_name == base.branch_name)
+                        .unwrap();
+                    let binding = node.provider_binding.as_ref().unwrap();
+                    git_engine::ObservedChangeRequest {
+                        key: key(binding.change_request_number),
+                        target_branch: base.target_branch.clone(),
+                        from_fork: false,
+                    }
+                })
+                .collect(),
+            native_stack_repositories: vec![git_engine::ObservedNativeStackRepository {
+                repository: repository(),
+                support: git_engine::ObservedNativeStackSupport::Unavailable,
+            }],
+        },
+    )
+    .unwrap();
+    assert_eq!(sync.rejections.len(), 1);
+    (projection, sync)
+}
+
+#[test]
+fn subtree_preview_ignores_invalid_sibling_override_but_rejects_inside_and_whole_stack() {
+    let stack = validate_stack(&rejected_sibling_override_stack(REPOSITORY_IDENTITY), &AllAncestry)
+        .unwrap();
+    let (projection, sync) = rejected_override_plan(&stack);
+    let observations: Vec<_> = stack
+        .ordered_nodes()
+        .iter()
+        .map(|node| StackSubmissionObservedTip {
+            branch_name: node.branch_name.clone(),
+            tip: StackSubmissionRemoteTip::Absent,
+        })
+        .collect();
+    let preview =
+        plan_stack_subtree_submission(&stack, &projection, &sync, REMOTE, &observations, Some(B))
+            .unwrap();
+    assert_eq!(preview.layers_bottom_to_top.len(), 1);
+    assert_eq!(preview.layers_bottom_to_top[0].branch_name, B);
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == B)
+    );
+    assert!(preview.provider_sync_steps.is_empty());
+    for scope in [Some(C), None] {
+        assert!(matches!(
+            plan_stack_subtree_submission(&stack, &projection, &sync, REMOTE, &observations, scope),
+            Err(Error::Stack { reason: StackRejection::NativeChainOverrideIneligible { fork_branch, .. } }) if fork_branch == C
+        ));
+    }
+}
+
+#[test]
+fn subtree_confirmation_ignores_invalid_sibling_override_but_rejects_inside_and_whole_stack() {
+    let fixture = BareRemoteFixture::new("submission-subtree-override");
+    let repo_path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let identity =
+        git_engine::repository_identity(repo_path).unwrap().to_str().unwrap().to_string();
+    let root = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let mut candidate = rejected_sibling_override_stack(&identity);
+    for node in &mut candidate.nodes {
+        node.tip_oid = root.to_string();
+        if let Some(binding) = &mut node.provider_binding {
+            binding.last_seen_head_oid = root.to_string();
+        }
+        fixture
+            .local
+            .reference(&format!("{HEADS_PREFIX}{}", node.branch_name), root, true, REFLOG_MESSAGE)
+            .unwrap();
+    }
+    let stack = validate_stack(&candidate, &AllAncestry).unwrap();
+    let (projection, current_sync) = rejected_override_plan(&stack);
+    let observations: Vec<_> = stack
+        .ordered_nodes()
+        .iter()
+        .map(|node| StackSubmissionObservedTip {
+            branch_name: node.branch_name.clone(),
+            tip: StackSubmissionRemoteTip::Absent,
+        })
+        .collect();
+    let mut unchecked_sync = current_sync.clone();
+    unchecked_sync.rejections.clear();
+    for scope in [Some(B), Some(C), None] {
+        let preview = plan_stack_subtree_submission(
+            &stack,
+            &projection,
+            &unchecked_sync,
+            REMOTE,
+            &observations,
+            scope,
+        )
+        .unwrap();
+        let result = verify_submission_preview_is_current(
+            repo_path,
+            &stack,
+            &projection,
+            &current_sync,
+            &preview,
+            REMOTE,
+        );
+        if scope == Some(B) {
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(preview.planned_actions.len(), 1);
+            assert!(
+                matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == B)
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+            ));
+        }
+    }
 }

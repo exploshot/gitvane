@@ -185,6 +185,38 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
 
+  it('keeps the newly opened host when an earlier preparation finishes last', async () => {
+    let finishFirst: (value: unknown) => void = () => { throw new Error('missing first preparation') }
+    commands.prepareRemoteDeploymentConsent.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await nextTick()
+    const nextTarget = { ...TARGET, host: 'next-host' }
+    const nextRequest = { ...REQUEST, host: nextTarget.host }
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({ status: 'ok', data: nextRequest })
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true, target: nextTarget })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(nextTarget.host)
+    finishFirst({ status: 'ok', data: REQUEST })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(nextTarget.host)
+  })
+
+  it('does not approve after declining while a grant is pending', async () => {
+    let finishGrant: (value: unknown) => void = () => { throw new Error('missing grant') }
+    commands.grantRemoteDeploymentConsent.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve }))
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledOnce()
+    await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    await wrapper.setProps({ open: false })
+    finishGrant({ status: 'ok', data: { ...REQUEST, grantedAtUnixSeconds: 1_700_000_000 } })
+    await flushPromises()
+    expect(wrapper.emitted('decline')).toHaveLength(1)
+    expect(wrapper.emitted('approve')).toBeUndefined()
+  })
+
   it('shows and grants the resolved SSH proxy route', async () => {
     const proxyCommand = 'ssh -W %h:%p gateway-a'
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({

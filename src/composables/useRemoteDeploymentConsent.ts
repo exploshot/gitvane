@@ -21,21 +21,25 @@ export function useRemoteDeploymentConsent() {
 
   const revokingKey = ref<string | null>(null)
   const staleKey = ref<string | null>(null)
+  let prepareGeneration = 0
 
   async function prepare(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentRequest | null> {
+    const generation = ++prepareGeneration
     preparing.value = true
     prepareError.value = null
     request.value = null
     try {
       const result = await commands.prepareRemoteDeploymentConsent(target)
+      if (generation !== prepareGeneration) return null
       if (result.status === 'error') { prepareError.value = result.error; return null }
       request.value = result.data
       return result.data
     } catch (reason: unknown) {
+      if (generation !== prepareGeneration) return null
       prepareError.value = worktreeError(reason)
       return null
     } finally {
-      preparing.value = false
+      if (generation === prepareGeneration) preparing.value = false
     }
   }
 

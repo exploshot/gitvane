@@ -15,6 +15,7 @@ const emit = defineEmits<{ approve: []; decline: [] }>()
 
 const { preparing, request, prepareError, prepare, granting, grantError, grant } = useRemoteDeploymentConsent()
 const digestFeedback = ref<Record<string, 'idle' | 'copied' | 'failed'>>({})
+let approvalGeneration = 0
 
 const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.title)
 const cleanupText = computed(() => request.value === null
@@ -23,9 +24,10 @@ const cleanupText = computed(() => request.value === null
 const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
 
-watch(() => props.open, async (isOpen) => {
+watch(() => [props.open, props.target] as const, async ([isOpen, target]) => {
+  approvalGeneration += 1
   digestFeedback.value = {}
-  if (isOpen && props.target !== null) await prepare(props.target)
+  if (isOpen && target !== null) await prepare(target)
 }, { immediate: true })
 
 async function retryPrepare(): Promise<void> {
@@ -42,11 +44,13 @@ async function copyDigest(sha256: string): Promise<void> {
 }
 
 function onDecline(): void {
+  approvalGeneration += 1
   emit('decline')
 }
 
 async function onApprove(): Promise<void> {
   if (request.value === null) return
+  const generation = approvalGeneration
   const target: RemoteDeploymentTarget & { proxyCommand?: string | null; proxyJump?: string | null } = {
     schemaVersion: request.value.schemaVersion,
     host: request.value.host,
@@ -56,7 +60,7 @@ async function onApprove(): Promise<void> {
     ...(proxyJump.value === null ? {} : { proxyJump: proxyJump.value }),
   }
   const granted = await grant(target)
-  if (granted === null) return
+  if (granted === null || generation !== approvalGeneration || !props.open) return
   emit('approve')
 }
 </script>

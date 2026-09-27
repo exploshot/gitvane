@@ -1378,6 +1378,7 @@ fn read_matching_graph_parents(
         let selected = roots.iter().copied().map(|root| (root, None)).collect();
         return Ok((selected, Vec::new(), HashMap::new(), true, false));
     }
+    let mut advance_match = false;
     let mut ancestry_done = false;
     for root in roots {
         let mut stack = vec![(*root, None)];
@@ -1390,6 +1391,14 @@ fn read_matching_graph_parents(
                     ancestry_done = true;
                     break;
                 }
+                if advance_match {
+                    next_match = if matching.read_line_before(&mut matching_line, deadline)? {
+                        Some(parse_walk_record(&matching_line)?.0)
+                    } else {
+                        None
+                    };
+                    advance_match = false;
+                }
                 let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
                 let matched = next_match == Some(record_oid);
                 if matched {
@@ -1397,11 +1406,7 @@ fn read_matching_graph_parents(
                     if matching_order.insert(record_oid, order).is_some() {
                         return Err(invalid("filtered graph match appears more than once"));
                     }
-                    next_match = if matching.read_line_before(&mut matching_line, deadline)? {
-                        Some(parse_walk_record(&matching_line)?.0)
-                    } else {
-                        None
-                    };
+                    advance_match = true;
                 }
                 records.insert(record_oid, (parents, matched));
                 record_times.insert(record_oid, record_time);
@@ -1485,7 +1490,13 @@ fn read_matching_graph_parents(
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), HashMap::new(), next_match.is_none(), ancestry_done));
+        return Ok((
+            selected,
+            Vec::new(),
+            HashMap::new(),
+            next_match.is_none() && !advance_match,
+            ancestry_done,
+        ));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1676,7 +1687,7 @@ fn read_matching_graph_parents(
         deadline,
         selection_steps,
     )?;
-    Ok((selected, uncertain_roots, shared, next_match.is_none(), ancestry_done))
+    Ok((selected, uncertain_roots, shared, next_match.is_none() && !advance_match, ancestry_done))
 }
 
 fn first_shared_graph_parents(

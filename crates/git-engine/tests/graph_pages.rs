@@ -85,6 +85,7 @@ const SHARED_UNCACHED_MERGE_COUNT: usize = 1;
 const MAX_SHARED_UNCACHED_VISITS_PER_ROOT: usize = 6;
 const LAZY_MATCH_HISTORY_LENGTH: usize = 2_048;
 const MAX_LAZY_MATCH_RECORDS: usize = LAZY_MATCH_HISTORY_LENGTH / 2;
+const LAST_EARLY_MATCH_COUNT: usize = 2;
 const SHARED_INDEPENDENT_BRANCHES: usize = 128;
 const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
@@ -6071,6 +6072,125 @@ fn lazy_filtered_merge_parent_worker() {
     let record_count = std::fs::read_to_string(&counts).unwrap().lines().count();
     assert!(record_count > 0);
     assert!(record_count <= MAX_LAZY_MATCH_RECORDS, "read {record_count} matching records");
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_merge_parent_lookup_stops_at_last_early_match() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::last_early_filtered_merge_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_LAST_EARLY_MATCH_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn last_early_filtered_merge_parent_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_LAST_EARLY_MATCH_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut old = fixture.commit_as(1, &[], "old", BOB);
+    for index in 1..LAZY_MATCH_HISTORY_LENGTH {
+        old = fixture.commit_as(index as i64 + 1, &[old], "old", BOB);
+    }
+    let left = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 1, &[old], "left", ALICE);
+    let right = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 1, &[old], "right", ALICE);
+    let tip = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 2, &[left, right], "tip", ALICE);
+    fixture.tip("refs/heads/main", tip);
+    let filter = LogFilter {
+        author: Some(ALICE.to_owned()),
+        since: Some("1970-01-01 00:00:00 +0000".to_owned()),
+        ..LogFilter::default()
+    };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(&store, &fixture, &[tip.to_string()], &filter, true, None, 2);
+    page.nodes.retain(|node| node.sha == tip.to_string());
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].parents.len(), LAST_EARLY_MATCH_COUNT);
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("matching-records");
+    let script = format!(
+        r#"#!/bin/sh
+case " $* " in
+  *" --author=Alice "*)
+    case " $* " in
+      *" --format=%H %ct %P "*)
+    "$GV_REAL_GIT" "$@" | {{
+      seen=0
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+        printf '1\n' >> "$GV_COUNT_FILE"
+        seen=$((seen + 1))
+        if [ "$seen" -eq {LAST_EARLY_MATCH_COUNT} ]; then
+          printf 'invalid filtered tail\n'
+          break
+        fi
+      done
+    }}
+    exit $?
+        ;;
+    esac
+    ;;
+esac
+exec "$GV_REAL_GIT" "$@"
+"#
+    );
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    let record_count = std::fs::read_to_string(&counts).unwrap().lines().count();
+    assert_eq!(record_count, LAST_EARLY_MATCH_COUNT);
 }
 
 #[cfg(unix)]

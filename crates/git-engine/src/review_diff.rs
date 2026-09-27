@@ -24,6 +24,8 @@ pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = MAX_REVIEW_DIFF_FILES;
 const DUPLICATE_CURRENT_PATH_REASON: &str = "review diff contains duplicate current paths";
 const PREVIOUS_PATH_MISMATCH_REASON: &str =
     "review diff previous path does not match the selected file";
+const INVALID_REVIEW_PATH_REASON: &str =
+    "review diff path must be nonempty and contain no NUL bytes";
 const SELECTED_FILE_ABSENT_DETAIL: &str = "review diff traversal omitted the selected file";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +155,13 @@ pub fn checked_review_file_diff(
     expected_previous_path: Option<&str>,
 ) -> Result<Option<DiffFile>, Error> {
     let repository = open_repository(repo_path)?;
-    let diff = review_tree_to_tree_diff(&repository, base_oid, head_oid)?;
+    let diff = review_file_tree_to_tree_diff(
+        &repository,
+        base_oid,
+        head_oid,
+        path,
+        expected_previous_path,
+    )?;
     let target = path.as_bytes();
     if !single_delta_matches_current_path(&diff, target)? {
         return Ok(None);
@@ -295,6 +303,34 @@ pub fn exact_tree_to_tree_review_evidence(
     let repository = open_repository(repo_path)?;
     let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
     collect_review_diff_files(&diff, ReviewDiffRetention::AllFiles)
+}
+
+fn review_file_tree_to_tree_diff<'repository>(
+    repository: &'repository Repository,
+    old_sha: &str,
+    new_sha: &str,
+    path: &str,
+    previous_path: Option<&str>,
+) -> Result<Diff<'repository>, Error> {
+    let old_tree = resolve_tree(repository, old_sha)?;
+    let new_tree = resolve_tree(repository, new_sha)?;
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true).show_binary(true);
+    for candidate in std::iter::once(path).chain(previous_path) {
+        if candidate.is_empty() || candidate.as_bytes().contains(&0) {
+            return Err(Error::Validation { reason: INVALID_REVIEW_PATH_REASON.to_string() });
+        }
+        options.pathspec(candidate);
+    }
+    let mut diff = repository
+        .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
+        .map_err(|error| git_err("review_file_diff_tree_to_tree", error))?;
+    if previous_path.is_some() {
+        let mut find = review_similarity_options();
+        diff.find_similar(Some(&mut find))
+            .map_err(|error| git_err("review_file_diff_find_similar", error))?;
+    }
+    Ok(diff)
 }
 
 fn review_tree_to_tree_diff<'repository>(

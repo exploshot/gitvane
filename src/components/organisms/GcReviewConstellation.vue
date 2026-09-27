@@ -52,6 +52,7 @@ import {
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
+import type { ReviewFileDiffState } from '@/stores/reviewAnalysis'
 import type {
   DiffFile,
   ProviderReviewComment,
@@ -93,9 +94,7 @@ const props = withDefaults(defineProps<{
   error?: string | null
   canRecover?: boolean
   recovering?: boolean
-  nodeDiff?: DiffFile | null
-  nodeDiffLoading?: boolean
-  nodeDiffError?: string | null
+  fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
   reviewTabId?: string | null
   baseOid?: string | null
   headOid?: string | null
@@ -112,9 +111,7 @@ const props = withDefaults(defineProps<{
   error: null,
   canRecover: false,
   recovering: false,
-  nodeDiff: null,
-  nodeDiffLoading: false,
-  nodeDiffError: null,
+  fileDiffs: () => ({}),
   reviewTabId: null,
   baseOid: null,
   headOid: null,
@@ -138,7 +135,6 @@ defineSlots<{ detail?(): unknown }>()
 
 const expandedCardIds = ref<readonly string[]>([])
 const anchorIndexes = ref<ReadonlyMap<string, number>>(new Map())
-const retainedDiffs = ref<ReadonlyMap<string, DiffFile>>(new Map())
 const stepIndex = ref(0)
 const announcement = ref('')
 const sourceFileIds = ref<readonly string[]>([])
@@ -401,9 +397,7 @@ function isExpanded(nodeId: string): boolean {
 }
 
 function diffFor(fileId: string): DiffFile | null {
-  const path = pathByFileId.value.get(fileId)
-  if (path === undefined) return null
-  return retainedDiffs.value.get(path) ?? null
+  return props.fileDiffs[fileId]?.diff ?? null
 }
 
 function hasLongDiff(diff: DiffFile | null): boolean {
@@ -702,13 +696,6 @@ function toggleExpandCurrent(): void {
   toggleExpanded(id)
 }
 
-watch(() => props.nodeDiff, (diff) => {
-  if (diff === null) return
-  const path = diff.newPath ?? diff.oldPath
-  if (path === null) return
-  retainedDiffs.value = new Map(retainedDiffs.value).set(path, diff)
-}, { immediate: true })
-
 function focusMeasuredCanvas(stackFocus: boolean): void {
   if (!measured.value) return
   if (stackFocus) {
@@ -727,7 +714,6 @@ watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density
   announcement.value = ''
   expandedCardIds.value = []
   anchorIndexes.value = new Map()
-  retainedDiffs.value = new Map()
   const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
   stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
   if (!measured.value) {
@@ -983,14 +969,14 @@ defineExpose({
                     data-review-canvas-diff
                   >
                     <p
-                      v-if="nodeDiffError"
+                      v-if="fileDiffs[placed.card.fileId]?.error"
                       role="alert"
                       class="review-canvas-node-diff-error"
                     >
-                      {{ nodeDiffError }}
+                      {{ fileDiffs[placed.card.fileId]?.error }}
                     </p>
                     <p
-                      v-else-if="nodeDiffLoading && diffFor(placed.card.fileId) === null"
+                      v-else-if="fileDiffs[placed.card.fileId]?.loading && diffFor(placed.card.fileId) === null"
                       role="status"
                     >
                       {{ nodeCopy.diffLoading }}

@@ -223,3 +223,58 @@ fn selection_still_refuses_a_previous_path_that_the_diff_does_not_carry() {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+const ISOLATED_CARD_PATH: &str = "card[1].txt";
+const UNRELATED_SUBTREE: &str = "src/scale";
+const LOOSE_OBJECT_PREFIX_LENGTH: usize = 2;
+const CARD_DIFF_BUDGET: Duration = Duration::from_millis(80);
+const SMALL_CARD_LINE_LIMIT: usize = 400;
+
+#[test]
+fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
+    let fixture = fixture();
+    let (base_oid, head_oid, unrelated_objects) = {
+        let repository = Repository::open(fixture.directory.path()).expect("open repository");
+        write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "before\n");
+        let base_oid = commit(&repository, "card base");
+        for index in 0..SCALE_FILE_COUNT {
+            write_file(fixture.directory.path(), &scale_path(index), &scale_content(index, false));
+        }
+        write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "after\n");
+        let head_oid = commit(&repository, "card head");
+        let unrelated_objects = [&base_oid, &head_oid].map(|oid| {
+            let tree = repository
+                .find_commit(git2::Oid::from_str(oid).expect("commit oid"))
+                .expect("find commit")
+                .tree()
+                .expect("commit tree");
+            let entry = tree.get_path(Path::new(UNRELATED_SUBTREE)).expect("unrelated subtree");
+            let subtree = repository.find_tree(entry.id()).expect("find unrelated subtree");
+            assert!(subtree.len() >= MIN_SCALE_FILES);
+            let name = entry.id().to_string();
+            let (prefix, suffix) = name.split_at(LOOSE_OBJECT_PREFIX_LENGTH);
+            repository.path().join("objects").join(prefix).join(suffix)
+        });
+        (base_oid, head_oid, unrelated_objects)
+    };
+    for object in unrelated_objects {
+        assert!(object.is_file());
+        fs::remove_file(object).expect("make unrelated subtree inaccessible");
+    }
+    let started = Instant::now();
+    let diff = checked_review_file_diff(
+        fixture.repo_path(),
+        &base_oid,
+        &head_oid,
+        ISOLATED_CARD_PATH,
+        None,
+    )
+    .expect("card must not read unrelated subtrees")
+    .expect("selected card diff");
+    let elapsed = started.elapsed();
+    assert_eq!(diff.new_path.as_deref(), Some(ISOLATED_CARD_PATH));
+    let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
+    assert!(lines > 0 && lines < SMALL_CARD_LINE_LIMIT);
+    assert!(elapsed <= CARD_DIFF_BUDGET, "small card took {elapsed:?}");
+    assert!(exact_tree_to_tree_review_evidence(fixture.repo_path(), &base_oid, &head_oid).is_err());
+}

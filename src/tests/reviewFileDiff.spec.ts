@@ -15,7 +15,6 @@ vi.mock('@/api/reviewAnalysis', () => ({
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
-const stepCount = 64
 
 function anchor(fileId: string, lineStart = 1): ReviewAnchor {
   return {
@@ -60,27 +59,26 @@ beforeEach(() => {
   api.getReviewFileDiff.mockReset()
 })
 
-describe('NGG-939 review card request coalescing', () => {
-  it('keeps one IPC active and submits only the latest of more than 32 pending cards', async () => {
+describe('NGG-939 review card request supersession', () => {
+  it('resolves the latest card while an earlier request remains pending', async () => {
     const first = deferred<DiffFile>()
     const latest = deferred<DiffFile>()
     api.getReviewFileDiff.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
     const store = activate()
-    const requests = [store.selectAnchor(anchor('first'), 'first')]
-    for (let index = 0; index < stepCount; index += 1) {
-      requests.push(store.selectAnchor(anchor(`step-${index}`), `step-${index}`))
-    }
-    expect(requests).toHaveLength(stepCount + 1)
-    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
-    expect(store.active.fileDiffs[`step-${stepCount - 1}`]?.loading).toBe(true)
-    expect(store.active.fileDiffs['step-0']?.loading).toBe(false)
-    first.resolve(diff('first'))
-    await vi.waitFor(() => expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2))
-    expect(api.getReviewFileDiff.mock.calls[1]?.[1]).toBe(`step-${stepCount - 1}`)
-    latest.resolve(diff(`step-${stepCount - 1}`))
-    await Promise.all(requests)
-    expect(store.selectedDiff?.newPath).toBe(`step-${stepCount - 1}.ts`)
+    const firstSelection = store.selectAnchor(anchor('first'), 'first')
+    const latestSelection = store.selectAnchor(anchor('latest'), 'latest')
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2)
+    expect(api.getReviewFileDiff.mock.calls[1]?.[1]).toBe('latest')
+    expect(store.active.fileDiffs.first?.loading).toBe(false)
+    expect(store.active.fileDiffs.latest?.loading).toBe(true)
+    latest.resolve(diff('latest'))
+    await latestSelection
+    expect(store.selectedDiff?.newPath).toBe('latest.ts')
     expect(store.diffLoading).toBe(false)
+    first.resolve(diff('first'))
+    await firstSelection
+    expect(store.active.fileDiffs.first?.diff).toBeNull()
+    expect(store.selectedDiff?.newPath).toBe('latest.ts')
   })
 
   it('reuses an in-flight file across anchors and its loaded diff on subsequent steps', async () => {
@@ -98,7 +96,7 @@ describe('NGG-939 review card request coalescing', () => {
     expect(store.selectedDiff?.newPath).toBe('same.ts')
   })
 
-  it('retains file errors and loading separately and continues after a superseded failure', async () => {
+  it('discards superseded errors and keeps the latest card loading independently', async () => {
     const first = deferred<DiffFile>()
     const second = deferred<DiffFile>()
     api.getReviewFileDiff.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -106,9 +104,10 @@ describe('NGG-939 review card request coalescing', () => {
     const firstSelection = store.selectAnchor(anchor('first'), 'first')
     const secondSelection = store.selectAnchor(anchor('second'), 'second')
     expect(store.active.fileDiffs.second?.loading).toBe(true)
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2)
     first.reject(new Error('first file failed'))
-    await vi.waitFor(() => expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2))
-    expect(store.active.fileDiffs.first?.error).toContain('first file failed')
+    await firstSelection
+    expect(store.active.fileDiffs.first?.error).toBeNull()
     expect(store.active.fileDiffs.first?.loading).toBe(false)
     expect(store.active.fileDiffs.second?.loading).toBe(true)
     expect(store.active.fileDiffs.second?.error).toBeNull()
@@ -118,32 +117,44 @@ describe('NGG-939 review card request coalescing', () => {
     expect(store.active.fileDiffs.second?.diff?.newPath).toBe('second.ts')
   })
 
-  it('drops queued cards when their review scope changes', async () => {
+  it('discards pending results when their review scope changes', async () => {
     const pending = deferred<DiffFile>()
     api.getReviewFileDiff.mockReturnValue(pending.promise)
     const store = activate()
+    const oldRecord = store.active
     const first = store.selectAnchor(anchor('first'), 'first')
-    const queued = store.selectAnchor(anchor('queued'), 'queued')
     activate('3'.repeat(40))
+    expect(oldRecord.fileDiffs.first?.loading).toBe(false)
     pending.resolve(diff('first'))
-    await Promise.all([first, queued])
-    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    await first
+    expect(oldRecord.fileDiffs.first?.diff).toBeNull()
     expect(store.selectedDiff).toBeNull()
     expect(store.active.fileDiffs).toEqual({})
   })
 
-  it('returns to the active file without submitting the superseded pending card', async () => {
-    const pending = deferred<DiffFile>()
-    api.getReviewFileDiff.mockReturnValue(pending.promise)
+  it('starts a fresh request when returning to a superseded file', async () => {
+    const first = deferred<DiffFile>()
+    const abandoned = deferred<DiffFile>()
+    const returned = deferred<DiffFile>()
+    api.getReviewFileDiff.mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(abandoned.promise).mockReturnValueOnce(returned.promise)
     const store = activate()
-    const first = store.selectAnchor(anchor('first'), 'first')
-    const abandoned = store.selectAnchor(anchor('abandoned'), 'abandoned')
-    const returned = store.selectAnchor(anchor('first', 2), 'first')
-    pending.resolve(diff('first'))
-    await Promise.all([first, abandoned, returned])
-    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    const firstSelection = store.selectAnchor(anchor('first'), 'first')
+    const abandonedSelection = store.selectAnchor(anchor('abandoned'), 'abandoned')
+    const returnedSelection = store.selectAnchor(anchor('first', 2), 'first')
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(3)
+    first.resolve(diff('stale'))
+    await firstSelection
+    expect(store.active.fileDiffs.first?.loading).toBe(true)
+    expect(store.active.fileDiffs.first?.diff).toBeNull()
+    returned.resolve(diff('first'))
+    await returnedSelection
     expect(store.selectedDiff?.newPath).toBe('first.ts')
     expect(store.selectedAnchor?.lineStart).toBe(2)
+    abandoned.resolve(diff('abandoned'))
+    await abandonedSelection
+    expect(store.active.fileDiffs.abandoned?.diff).toBeNull()
+    expect(store.selectedDiff?.newPath).toBe('first.ts')
   })
 
   it('validates the anchor scope before reusing a cached file', async () => {

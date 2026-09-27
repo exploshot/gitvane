@@ -170,14 +170,21 @@ function emptyRecord(): ReviewAnalysisRecord {
 }
 
 const densityWrites = new WeakMap<object, Promise<void>>()
-const diffRequests = new WeakMap<object, Promise<void>>()
-const pendingDiffs = new WeakMap<object, ReviewFileDiffState>()
+interface ReviewDiffRequest {
+  scopeKey: string
+  fileId: string
+  token: { generation: number }
+  state: ReviewFileDiffState
+  promise: Promise<void>
+}
+
+const diffRequests = new WeakMap<object, ReviewDiffRequest>()
 
 function clearPendingDiff(store: object): void {
-  const pending = pendingDiffs.get(store)
+  const pending = diffRequests.get(store)
   if (pending === undefined) return
-  pending.loading = false
-  pendingDiffs.delete(store)
+  pending.state.loading = false
+  diffRequests.delete(store)
 }
 
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
@@ -355,15 +362,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.active
       const analysis = record.analysis
       if (analysis === null) return
-      clearPendingDiff(this)
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
       const generation = ++this.diffGeneration
+      const previous = diffRequests.get(this)
+      const reusable = previous !== undefined && previous.scopeKey === scopeKey && previous.fileId === fileId
+      if (!reusable) clearPendingDiff(this)
       this.selectedAnchor = anchor
       this.selectedDiff = null
       this.diffLoading = true
       this.diffError = null
       if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
+        clearPendingDiff(this)
         this.diffLoading = false
         this.diffError = REVIEW_ANALYSIS_COPY.anchorScopeMismatch
         return
@@ -381,26 +391,20 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         publish()
         return
       }
-      const previous = diffRequests.get(this)
-      if (previous !== undefined) {
-        if (cached === undefined || !cached.loading) {
-          record.fileDiffs[fileId] = { diff: null, loading: true, error: null }
-          pendingDiffs.set(this, record.fileDiffs[fileId])
-        }
-        await previous
-        if (generation !== this.diffGeneration || this.activeScopeKey !== scopeKey) return
-        pendingDiffs.delete(this)
-        const completed = record.fileDiffs[fileId]
-        if (completed !== undefined && (completed.diff !== null || completed.error !== null)) {
-          publish()
-          return
-        }
+      if (reusable) {
+        previous.token.generation = generation
+        await previous.promise
+        publish()
+        return
       }
       record.fileDiffs[fileId] = { diff: null, loading: true, error: null }
       const state = record.fileDiffs[fileId]
+      const token = { generation }
+      const isCurrent = (): boolean => token.generation === this.diffGeneration && this.activeScopeKey === scopeKey
       const request = async (): Promise<void> => {
         try {
           const diff = await getReviewFileDiff(scope, fileId)
+          if (!isCurrent()) return
           if (diff === null) {
             state.error = REVIEW_ANALYSIS_COPY.anchorDiffMissing
             return
@@ -414,16 +418,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
           state.diff = diff
         } catch (reason: unknown) {
-          state.error = reviewAnalysisMessage(reason).message
+          if (isCurrent()) state.error = reviewAnalysisMessage(reason).message
         } finally {
           state.loading = false
           publish()
         }
       }
       const pending = request()
-      diffRequests.set(this, pending)
+      const entry = { scopeKey, fileId, token, state, promise: pending }
+      diffRequests.set(this, entry)
       await pending
-      if (diffRequests.get(this) === pending) diffRequests.delete(this)
+      if (diffRequests.get(this) === entry) diffRequests.delete(this)
     },
   },
 })

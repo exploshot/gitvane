@@ -34,6 +34,7 @@ const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,i
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
+const RATE_LIMIT_RETRY_SECONDS: u64 = 17;
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
@@ -165,6 +166,9 @@ impl Server {
                         "Location: https://{host}:{}/stolen\r\n",
                         address.port()
                     ));
+                }
+                if reply.status == 429 {
+                    headers.push_str(&format!("Retry-After: {RATE_LIMIT_RETRY_SECONDS}\r\n"));
                 }
                 if reply.chunked {
                     headers.push_str("Transfer-Encoding: chunked\r\n\r\n");
@@ -318,7 +322,9 @@ async fn actual_client_preserves_typed_status_outcomes() {
             429 => assert!(matches!(
                 outcome,
                 TrackerIssueOutcome::Unavailable {
-                    reason: TrackerUnavailableReason::RateLimited,
+                    reason: TrackerUnavailableReason::RateLimited {
+                        retry_after_seconds: RATE_LIMIT_RETRY_SECONDS,
+                    },
                     ..
                 }
             )),
@@ -487,6 +493,19 @@ async fn assigned_open_list_reports_network_failure_without_exposing_a_page() {
         TrackerIssueFetch::Failed(TrackerIssueListFailure::Network)
     ));
     assert!(server.captured().is_empty());
+}
+
+#[tokio::test]
+async fn assigned_open_list_retains_rate_limit_cooldown() {
+    let server = Server::new(vec![Reply::json(429, json!({}))]);
+    let result = server.client(true).assigned_open_issues("NGG", 0).await.unwrap();
+    assert!(matches!(
+        result,
+        TrackerIssueFetch::Failed(TrackerIssueListFailure::RateLimited {
+            retry_after_seconds: RATE_LIMIT_RETRY_SECONDS
+        })
+    ));
+    assert_eq!(server.captured().len(), 1);
 }
 
 fn metadata_with_icon() -> serde_json::Value {

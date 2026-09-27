@@ -97,6 +97,7 @@ define_error_codes! {
     Error::HunkIdInvalid => "hunk_id_invalid", InvalidInput,
     Error::HunkIdStale { .. } => "hunk_id_stale", Conflict,
     Error::RateLimited { .. } => "rate_limited", Transport,
+    Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,

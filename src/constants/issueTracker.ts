@@ -21,7 +21,7 @@ export const ISSUE_INTAKE_COPY = {
   stale: 'Offline or unavailable. Showing a saved snapshot from',
   signInRequired: 'Sign in to YouTrack to load assigned issues.',
   permissionDenied: 'This account cannot read assigned issues in this project.',
-  network: 'YouTrack is offline or unreachable.', rateLimited: 'YouTrack is rate limiting requests.',
+  network: 'YouTrack is offline or unreachable.', rateLimited: 'YouTrack is rate limiting requests.', retrySeconds: 'seconds.',
   invalidResponse: 'YouTrack returned an invalid issue list.',
   connectionUnavailable: 'YouTrack could not load assigned issues.',
   startFailed: 'Could not create the issue branch.', started: 'Issue branch created.',

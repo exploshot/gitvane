@@ -18,6 +18,7 @@ pub use config::{
 pub use parser::parse_issue_preview;
 
 use crate::contract::auth::ApiToken;
+use crate::issue_retry_after;
 use crate::wire;
 use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
 use serde_json::Value;
@@ -116,7 +117,9 @@ impl TrackerClient {
             StatusCode::OK => None,
             StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
             StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
-            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited),
+            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
+                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+            }),
             _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
         };
         if let Some(reason) = failure {
@@ -212,7 +215,12 @@ impl TrackerClient {
                 })
             }
             StatusCode::TOO_MANY_REQUESTS => {
-                return Ok(self.unavailable(issue_id, TrackerUnavailableReason::RateLimited))
+                return Ok(self.unavailable(
+                    issue_id,
+                    TrackerUnavailableReason::RateLimited {
+                        retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+                    },
+                ))
             }
             StatusCode::OK => {}
             _ => {

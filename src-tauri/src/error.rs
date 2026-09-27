@@ -54,6 +54,8 @@ pub enum IpcErrorCode {
     Store,
     Migration,
     Provider,
+    #[serde(rename = "youtrack_rate_limited")]
+    YouTrackRateLimited,
     Agent,
     Ipc,
     Validation,
@@ -167,6 +169,7 @@ define_ipc_error_codes! {
     shared_errors::Error::HunkIdInvalid => Validation,
     shared_errors::Error::HunkIdStale { .. } => Conflict,
     shared_errors::Error::RateLimited { .. } => Provider,
+    shared_errors::Error::YouTrackRateLimited { .. } => YouTrackRateLimited,
     shared_errors::Error::ProviderResponse { .. } => Provider,
     shared_errors::Error::Provider { .. } => Provider,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,

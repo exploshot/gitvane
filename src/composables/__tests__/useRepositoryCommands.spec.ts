@@ -4,6 +4,7 @@ import { effectScope, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
@@ -26,6 +27,31 @@ beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks() })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.restoreAllMocks() })
 
 describe('repository commands', () => {
+  it('expires successful feedback without reviving it on unrelated refreshes', async () => {
+    vi.useFakeTimers()
+    try {
+      const { actions, repository } = setup()
+      mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+      expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+      await nextTick()
+      expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+      await vi.advanceTimersByTimeAsync(TOAST_SUCCESS_MS)
+      expect(actions.notice.value).toBeNull()
+      repository.refreshRevision += 1
+      await nextTick()
+      expect(actions.notice.value).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('clears previous success feedback when an unrelated refresh completes', async () => {
+    const { actions, repository } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+    repository.refreshRevision += 1
+    await nextTick()
+    expect(actions.notice.value).toBeNull()
+  })
+
   it('records explicit author identity, serializes competing commands and refreshes after commit', async () => {
     const { actions, repository, refresh } = setup()
     let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void

@@ -16,7 +16,7 @@ export const BRANCH_INTEGRATION_COPY = {
   fastForward: 'Fast-forward',
   merge: 'Merge',
   rebase: 'Rebase onto',
-  fastForwardUnavailable: 'Target is not a strict ancestor of the dragged branch.',
+  fastForwardUnavailable: (source: string, target: string) => `Fast-forward is not possible: ${integrationBranchName(target)} is not a strict ancestor of ${integrationBranchName(source)}.`,
   sourceMoved: 'The source branch changed after the drag began. Start the drag again.',
   targetUnavailable: 'This branch cannot accept the drop.',
   previewFailed: 'Could not inspect branch targets.',

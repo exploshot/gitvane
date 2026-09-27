@@ -29,6 +29,8 @@ export const CONFLICT_COPY = {
   loading: 'Loading merge conflicts…',
   errorHeading: 'Unable to load merge conflicts',
   empty: 'No merge conflicts in this repository.',
+  readyRebase: 'All conflicts resolved. Continue rebase to finish.',
+  readyMerge: 'All conflicts resolved. Complete merge to finish.',
   invalid: 'The merge conflict response is invalid.',
   noRepository: 'Open a repository before resolving conflicts.',
   unknownPath: 'That conflicted path is no longer in the merge. Reload the conflicts.',

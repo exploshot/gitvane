@@ -896,9 +896,9 @@ watch(tab, async value => {
         </div>
         <div v-else-if="branchIntegration.rebaseRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
           <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.rebaseResolution }}</span>
-          <button type="button" class="gc-settings-button" data-integration-continue-rebase
+          <GcButton variant="primary" data-integration-continue-rebase
             :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
-            @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</button>
+            @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</GcButton>
           <button type="button" class="gc-settings-button" data-integration-abort-rebase :disabled="branchIntegration.pending"
             @click="abortIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.abortRebase }}</button>
           <span v-if="branchIntegration.error" role="alert" class="text-gc-12 text-red">{{ branchIntegration.error }}</span>

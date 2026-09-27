@@ -24,11 +24,12 @@ function label(operation: BranchIntegrationOperation): string {
 }
 
 function reason(operation: BranchIntegrationOperation): string | null {
-  const candidate = integration.choice?.candidate
-  if (candidate === undefined) return null
+  const choice = integration.choice
+  if (choice === null) return null
+  const candidate = choice.candidate
   if (operation === 'rebase') return candidate.rebaseReason === null ? null : branchIntegrationReason(candidate.rebaseReason)
   if (candidate.blockedReason !== null) return branchIntegrationReason(candidate.blockedReason)
-  if (operation === 'fastForward' && !candidate.fastForward) return copy.fastForwardUnavailable
+  if (operation === 'fastForward' && !candidate.fastForward) return copy.fastForwardUnavailable(choice.preview.sourceRef, candidate.targetRef)
   return null
 }
 
@@ -57,7 +58,7 @@ function close(): void {
         <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="flex items-center gap-gc-8 px-gc-8 py-gc-6" :data-integration-option="operation">
           <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
           <span>{{ label(operation) }}</span>
-          <span v-if="reason(operation) !== null" class="text-red" data-integration-disabled-reason>{{ reason(operation) }}</span>
+          <span v-if="reason(operation) !== null" :class="operation === 'fastForward' && integration.choice.candidate.blockedReason === null ? 'text-tx2' : 'text-red'" data-integration-disabled-reason>{{ reason(operation) }}</span>
         </label>
       </div>
       <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>

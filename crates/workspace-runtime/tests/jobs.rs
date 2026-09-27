@@ -1222,3 +1222,108 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
     assert!(matches!(context.checkpoint(), Err(Error::JobCancelled { .. })));
     assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Cancelled { .. }));
 }
+
+#[tokio::test]
+async fn superseding_reads_reclaims_queued_capacity_before_replacement_registration() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 2, ..SchedulerLimits::default() }).unwrap();
+    let repository = PathBuf::from("superseded-queued-repository");
+    let (held, started, release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::HeavyRead,
+        repository.to_str().unwrap(),
+        "unrelated-occupant",
+    );
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let old_id = job(SUPERSEDED_QUERY);
+    let mut old = Box::pin(scheduler.run(
+        GitOperationKind::HeavyRead,
+        Some(repository),
+        Some(old_id.clone()),
+        |_| -> Result<(), Error> { panic!("superseded queued read executed") },
+    ));
+    assert_pending(old.as_mut()).await;
+    let replacement = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    scheduler.supersede_reads(&replacement).unwrap();
+    assert!(matches!(
+        scheduler.poll(&old_id).unwrap().phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::SupersededByNewerRequest,
+            point: JobCancellationPoint::BeforeExecution,
+        }
+    ));
+    scheduler.run_read_async(replacement, |_| async { Ok(()) }).await.unwrap();
+    assert!(matches!(old.await, Err(Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn superseding_reads_cancels_running_async_read_but_keeps_equal_or_newer_requests() {
+    let scheduler = GitScheduler::default();
+    let old_id = job(SUPERSEDED_QUERY);
+    let mut old = Box::pin(scheduler.run_read_async(old_id.clone(), |_| async {
+        std::future::pending::<Result<(), Error>>().await
+    }));
+    assert_pending(old.as_mut()).await;
+    let mut stale = old_id.clone();
+    stale.sequence -= 1;
+    scheduler.supersede_reads(&stale).unwrap();
+    scheduler.supersede_reads(&old_id).unwrap();
+    assert_eq!(scheduler.poll(&old_id).unwrap().phase, JobPhase::Running);
+    scheduler
+        .supersede_reads(&JobId {
+            query_key: SUPERSEDED_QUERY.to_owned(),
+            sequence: NEWER_SEQUENCE,
+        })
+        .unwrap();
+    assert!(matches!(
+        tokio::time::timeout(DEADLINE, old).await.unwrap(),
+        Err(Error::JobCancelled { .. })
+    ));
+}
+
+#[tokio::test]
+async fn superseding_reads_preserves_queued_and_running_mutations() {
+    let kinds = [GitOperationKind::Mutation, GitOperationKind::TransportMutation];
+    assert_eq!(kinds.len(), 2);
+    for kind in kinds {
+        let scheduler = GitScheduler::default();
+        let id = job(SUPERSEDED_QUERY);
+        let (held, started, release) =
+            hold_read_as(scheduler.clone(), kind, "mutation-repository", id.clone());
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        let queued_id = job("queued-mutation");
+        let mut queued = Box::pin(scheduler.run(
+            kind,
+            Some(PathBuf::from("mutation-repository")),
+            Some(queued_id.clone()),
+            |_| Ok(()),
+        ));
+        assert_pending(queued.as_mut()).await;
+        for previous in [&id, &queued_id] {
+            scheduler
+                .supersede_reads(&JobId {
+                    query_key: previous.query_key.clone(),
+                    sequence: NEWER_SEQUENCE,
+                })
+                .unwrap();
+        }
+        assert_eq!(scheduler.poll(&id).unwrap().phase, JobPhase::Running);
+        assert_eq!(scheduler.poll(&queued_id).unwrap().phase, JobPhase::Queued);
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+        tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap();
+    }
+}
+
+#[test]
+fn superseding_reads_rejects_invalid_identity_and_shutdown() {
+    let scheduler = GitScheduler::default();
+    assert!(matches!(
+        scheduler.supersede_reads(&JobId { query_key: String::new(), sequence: NEWER_SEQUENCE }),
+        Err(Error::Validation { .. })
+    ));
+    scheduler.shutdown().unwrap();
+    assert!(matches!(scheduler.supersede_reads(&job(SUPERSEDED_QUERY)), Err(Error::Ipc { .. })));
+}

@@ -1242,7 +1242,8 @@ fn all_leased_repositories_refuse_budget_until_a_lease_is_released() {
 
 #[test]
 fn card_read_does_not_scan_repository_disk_usage() {
-    let fixture = Fixture::new();
+    const BASE_FILES: usize = 1983;
+    let fixture = Fixture::with_base_files(BASE_FILES);
     let lease = ensure(
         &fixture.root,
         &fixture.request,
@@ -1308,4 +1309,75 @@ fn managed_read_checks_cancellation_after_acquiring_root_lock() {
     assert_eq!(reason::<()>(result), Rejection::Interrupted);
     assert_eq!(checks.load(Ordering::SeqCst), 2);
     assert!(managed_review_root_lock_available(&fixture.root).unwrap());
+}
+
+#[test]
+fn card_read_refuses_repository_that_grew_past_disk_budget() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let oversized = fs::File::create(lease.path().join("objects/pack/oversized.pack")).unwrap();
+    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
+}
+
+#[test]
+fn card_read_refuses_in_place_growth_without_directory_change() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let oversized = fs::File::create(lease.path().join("objects/pack/extra.data")).unwrap();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    let pack = lease.path().join("objects/pack");
+    let before = fs::metadata(&pack).unwrap().modified().unwrap();
+    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    assert_eq!(fs::metadata(&pack).unwrap().modified().unwrap(), before);
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
+}
+
+#[test]
+fn card_read_refuses_missing_commit_with_pinned_refs() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let pack = lease.path().join("objects/pack");
+    let files: Vec<_> = fs::read_dir(&pack).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert!(files.len() >= 2);
+    for file in files {
+        fs::remove_file(file).unwrap();
+    }
+    let repo = Repository::open_bare(lease.path()).unwrap();
+    let references: Vec<_> = repo
+        .references_glob("refs/gitvane/review/*/*/*")
+        .unwrap()
+        .map(|reference| reference.unwrap().target().unwrap())
+        .collect();
+    assert!(references.contains(&fixture.request.base));
+    assert!(references.contains(&fixture.request.head));
+    assert!(repo.find_commit(fixture.request.head).is_err());
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::MissingCommit
+    );
 }

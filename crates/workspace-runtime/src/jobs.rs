@@ -332,6 +332,30 @@ impl GitScheduler {
         self.poll(&request.job)
     }
 
+    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
+        validate_job(job)?;
+        let state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        for (id, record) in &state.records {
+            if id.query_key == job.query_key
+                && id.sequence < job.sequence
+                && !matches!(
+                    record.kind,
+                    GitOperationKind::Mutation | GitOperationKind::TransportMutation
+                )
+            {
+                request_cancellation(
+                    record,
+                    JobCancellationReason::SupersededByNewerRequest,
+                    RunningMutationPolicy::Leave,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn cancel_queued_mutation(&self, job: &JobId) -> Result<MutationCancellation, Error> {
         let record = self.record(job)?;
         if record.kind != GitOperationKind::Mutation {

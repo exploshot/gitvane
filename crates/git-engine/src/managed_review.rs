@@ -1,4 +1,5 @@
 mod storage;
+mod usage_cache;
 
 use std::{
     cell::Cell,
@@ -692,9 +693,8 @@ fn prepare(
     };
     let _repository_lock = repository_lock;
     let repo = open_or_init(&directory, &path, request)?;
-    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
+    let _activity = storage::activity_lease(&directory)?;
+    usage_cache::measure(&path, &directory)?;
     if pinned(&repo, request)? {
         verify_pair(&repo, request, control)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
@@ -740,9 +740,7 @@ fn prepare(
         install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
         verify_pair(&repo, request, control)?;
         pin(&repo, request)?;
-        if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-            return Err(budget(Budget::DiskBytes));
-        }
+        usage_cache::measure(&path, &directory)?;
         Ok(())
     })();
     drop(staged);
@@ -841,10 +839,16 @@ pub fn with_managed_review_repository_controlled<T>(
     if !pinned(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
+    for oid in [request.base, request.head] {
+        control.check()?;
+        repo.find_commit(oid).map_err(|_| refused(Rejection::MissingCommit))?;
+    }
+    usage_cache::check(&path, &directory)?;
     control.check()?;
     let result = operation(&path)?;
     if successful_analysis {
         storage::mark_analysis(&directory)?;
+        usage_cache::measure(&path, &directory)?;
     }
     Ok(result)
 }

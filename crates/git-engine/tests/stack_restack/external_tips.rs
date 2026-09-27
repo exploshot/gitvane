@@ -1,7 +1,5 @@
 use super::*;
 
-const MOVED_BRANCH_REASON: &str =
-    "stack branch moved outside GitVane; refresh the stack before restacking";
 const LINEAR_NODE_COUNT: usize = 3;
 const TREE_NODE_COUNT: usize = 4;
 
@@ -29,9 +27,16 @@ fn externally_advanced_parent(name: &str, forked: bool) -> Scenario {
 }
 
 pub(super) fn assert_refresh_required(error: Error, branch_name: &str) {
-    match error {
-        Error::Validation { reason } => {
-            assert_eq!(reason, format!("{MOVED_BRANCH_REASON}: {branch_name}"));
+    match stack_rejection(error) {
+        StackRejection::ExpectedTipMismatch {
+            branch_name: observed_branch,
+            expected_oid,
+            observed_oid,
+        } => {
+            assert_eq!(observed_branch, branch_name);
+            assert!(!expected_oid.is_empty());
+            assert!(!observed_oid.is_empty());
+            assert_ne!(expected_oid, observed_oid);
         }
         other => panic!("expected a stack refresh diagnostic: {other:?}"),
     }

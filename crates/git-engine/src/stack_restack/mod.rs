@@ -69,8 +69,6 @@ const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a diff
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
 const PROVISIONAL_REF_MISSING: &str = "a deferred restack branch has no matching provisional ref";
 const DROPPED_CAPTURE_LOST: &str = "restack dropped entity capture was lost";
-const STACK_BRANCH_MOVED: &str =
-    "stack branch moved outside GitVane; refresh the stack before restacking";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestackDroppedEntity {
@@ -1878,11 +1876,7 @@ fn verified_tips(
 ) -> Result<BTreeMap<String, Oid>, Error> {
     let tips = recorded_tips(validated)?;
     for (branch_name, recorded) in &tips {
-        if branch_tip(repository, branch_name)? != *recorded {
-            return Err(Error::Validation {
-                reason: format!("{STACK_BRANCH_MOVED}: {branch_name}"),
-            });
-        }
+        require_tip(repository, branch_name, *recorded)?;
     }
     Ok(tips)
 }

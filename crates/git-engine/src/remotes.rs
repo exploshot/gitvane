@@ -647,7 +647,7 @@ fn fetch_remote_inner(
         }
         Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
     };
-    let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
+    let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags, environment)?;
     let prune = request.prune || configured_fetch_prune(&repo, &remote_name, environment)?;
     let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
         ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
@@ -903,18 +903,27 @@ fn fetch_tag_policy(
     repo: &Repository,
     remote_name: &str,
     follow_tags: bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<AutotagOption, Error> {
     if !follow_tags {
         return Ok(AutotagOption::None);
     }
-    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
     let key = format!("remote.{remote_name}{TAG_OPT_SUFFIX}");
-    match config.get_string(&key) {
-        Ok(value) if value == TAG_OPT_ALL => Ok(AutotagOption::All),
-        Ok(value) if value == TAG_OPT_NONE => Ok(AutotagOption::None),
-        Ok(_) => Err(Error::Validation { reason: INVALID_TAG_OPT.to_owned() }),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(AutotagOption::Auto),
-        Err(error) => Err(git_err(OP_FETCH, error)),
+    let value = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        caller_fetch_values(repo, &key, environment)?.into_iter().last()
+    } else {
+        let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+        match config.get_string(&key) {
+            Ok(value) => Some(value),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OP_FETCH, error)),
+        }
+    };
+    match value {
+        Some(value) if value == TAG_OPT_ALL => Ok(AutotagOption::All),
+        Some(value) if value == TAG_OPT_NONE => Ok(AutotagOption::None),
+        Some(_) => Err(Error::Validation { reason: INVALID_TAG_OPT.to_owned() }),
+        None => Ok(AutotagOption::Auto),
     }
 }
 
@@ -1060,14 +1069,16 @@ fn push_named_branch_with_checkpoint(
         if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
-    let mut remote = find_remote(&repo, &remote_name)?;
-    let configured_url = push_url(&remote)?.to_owned();
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller
-        || ssh_transport::is_ssh(&configured_url)?
-    {
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
         ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
     } else {
-        configured_url.clone()
+        let remote = find_remote(&repo, &remote_name)?;
+        let configured_url = push_url(&remote)?;
+        if ssh_transport::is_ssh(configured_url)? {
+            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
+        } else {
+            configured_url.to_owned()
+        }
     };
     if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::push(
@@ -1085,11 +1096,12 @@ fn push_named_branch_with_checkpoint(
             source,
         );
     }
-    if effective_url != configured_url {
-        remote = repo
-            .remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    }
+    let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        repo.remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?
+    } else {
+        find_remote(&repo, &remote_name)?
+    };
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &destination_ref, &session)?;
     source.authenticated();

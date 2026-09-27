@@ -18,6 +18,65 @@ const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
 const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
+const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
+
+#[test]
+fn caller_pull_upstream_and_refspec_match_stock_git() {
+    const TEST: &str = "caller_pull_upstream_and_refspec_match_stock_git";
+    const SIDE_REF: &str = "refs/heads/side";
+    const SIDE_TRACKING: &str = "refs/remotes/caller/side";
+    const SIDE_REFSPEC: &str = "+refs/heads/side:refs/remotes/caller/side";
+    if std::env::var_os(CALLER_PULL_UPSTREAM_CASE).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CALLER_PULL_UPSTREAM_CASE, "1")
+            .env("GIT_CONFIG_COUNT", "4")
+            .env("GIT_CONFIG_KEY_0", "branch.main.remote")
+            .env("GIT_CONFIG_VALUE_0", "caller")
+            .env("GIT_CONFIG_KEY_1", "branch.main.merge")
+            .env("GIT_CONFIG_VALUE_1", SIDE_REF)
+            .env("GIT_CONFIG_KEY_2", "remote.caller.url")
+            .env("GIT_CONFIG_VALUE_2", "placeholder")
+            .env("GIT_CONFIG_KEY_3", "remote.caller.fetch")
+            .env("GIT_CONFIG_VALUE_3", SIDE_REFSPEC)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-pull-upstream");
+    std::env::set_var("GIT_CONFIG_VALUE_2", fixture.remote.path());
+    let stock_path = fixture.root().join("stock-pull-upstream");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let advanced = fixture.advance_remote();
+    fixture.remote.reference(SIDE_REF, advanced, true, "fixture").unwrap();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["pull", "--ff-only"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(outcome.remote_name.as_deref(), Some("caller"));
+    assert_eq!(
+        fixture.local.refname_to_id(MAIN_REF).unwrap(),
+        stock.refname_to_id(MAIN_REF).unwrap()
+    );
+    assert_eq!(
+        fixture.local.refname_to_id(SIDE_TRACKING).unwrap(),
+        stock.refname_to_id(SIDE_TRACKING).unwrap()
+    );
+}
 
 #[test]
 fn caller_pull_rebase_merges_selects_rebase_like_git() {
@@ -1209,14 +1268,44 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
 fn pull_remote_name_reads_the_configured_upstream_remote_or_none() {
     let fixture = BareRemoteFixture::new("pull-remote-name");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap().as_deref(), Some("origin"));
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap()
+        .as_deref(),
+        Some("origin")
+    );
     let origin_url = fixture.local.find_remote("origin").unwrap().url().unwrap().to_owned();
     fixture.local.remote("mirror", &origin_url).unwrap();
     fixture.local.config().unwrap().set_str("branch.main.remote", "mirror").unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap().as_deref(), Some("mirror"));
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap()
+        .as_deref(),
+        Some("mirror")
+    );
     fixture.local.set_head_detached(before).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap(), None);
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
+        None
+    );
     fixture.local.set_head(MAIN_REF).unwrap();
     fixture.local.find_branch("main", git2::BranchType::Local).unwrap().set_upstream(None).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap(), None);
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
+        None
+    );
 }

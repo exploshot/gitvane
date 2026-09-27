@@ -91,6 +91,95 @@ const CALLER_REFSPEC: &str = "+refs/heads/side:refs/remotes/origin/side";
 const CALLER_TRACKING: &str = "refs/remotes/origin/side";
 const CALLER_SIDE: &str = "refs/heads/side";
 
+#[test]
+fn caller_no_tags_matches_stock_git() {
+    const TEST: &str = "caller_no_tags_matches_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.origin.tagOpt", "--no-tags".into())]);
+        return;
+    }
+    assert_caller_tag_policy_matches_stock_git("caller-no-tags", false);
+}
+
+#[test]
+fn caller_all_tags_matches_stock_git() {
+    const TEST: &str = "caller_all_tags_matches_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.origin.tagOpt", "--tags".into())]);
+        return;
+    }
+    assert_caller_tag_policy_matches_stock_git("caller-all-tags", true);
+}
+
+fn assert_caller_tag_policy_matches_stock_git(name: &str, expected_tag: bool) {
+    const TAG_REF: &str = "refs/tags/caller-release";
+    const TAG_NAME: &str = "caller-release";
+    const TAG_MESSAGE: &str = "release";
+    let fixture = BareRemoteFixture::new(name);
+    let stock_path = fixture.root().join("stock-tags");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let advanced = fixture.advance_remote();
+    let tagged_oid = if expected_tag {
+        let tree = fixture.remote.find_commit(advanced).unwrap().tree().unwrap();
+        fixture
+            .remote
+            .commit(None, &test_signature(), &test_signature(), TAG_MESSAGE, &tree, &[])
+            .unwrap()
+    } else {
+        advanced
+    };
+    let object = fixture.remote.find_object(tagged_oid, None).unwrap();
+    fixture.remote.tag(TAG_NAME, &object, &test_signature(), TAG_MESSAGE, false).unwrap();
+    let stock_output =
+        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let refspecs = git_engine::configured_fetch_refspecs(
+        repo_path(&fixture),
+        ORIGIN,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    fetch_remote(
+        repo_path(&fixture),
+        &FetchRequest { refspecs, download_tags: true, ..fetch_request() },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(stock.find_reference(TAG_REF).is_ok(), expected_tag);
+    assert_eq!(fixture.local.find_reference(TAG_REF).is_ok(), expected_tag);
+}
+
+#[test]
+fn caller_only_remote_pushes_like_stock_git() {
+    const TEST: &str = "caller_only_remote_pushes_like_stock_git";
+    const CALLER: &str = "caller";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.caller.url", "placeholder".into())]);
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-only-push");
+    let target_path = fixture.root().join("caller-push.git");
+    let target = git2::Repository::init_bare(&target_path).unwrap();
+    std::env::set_var("GIT_CONFIG_VALUE_0", &target_path);
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path(&fixture))
+        .args(["push", CALLER, "main:main"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let pushed = push_branch(
+        repo_path(&fixture),
+        &PushRequest { remote_name: CALLER.into(), branch_name: MAIN_BRANCH.into(), force: false },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(pushed.local_oid, target.refname_to_id(MAIN_REF).unwrap().to_string());
+}
+
 fn caller_fetch_child(test: &str, values: &[(&str, String)]) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", test, "--nocapture"]);

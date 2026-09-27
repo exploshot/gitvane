@@ -12,7 +12,7 @@ use crate::{
     native_rebase::{abort_native_rebase, run_native_rebase, run_native_rebase_autostash},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
-    remotes::fetch_remote_cancellable,
+    remotes::{configured_fetch_refspecs, fetch_remote_cancellable},
     repository::{git_err, open_repository},
 };
 
@@ -22,6 +22,8 @@ const INVALID_UTF8: &str = "pull reference is not UTF-8";
 const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
 const PULL_REBASE_CONFIG: &str = "pull.rebase";
 const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
+const BRANCH_REMOTE_CONFIG_SUFFIX: &str = ".remote";
+const BRANCH_MERGE_CONFIG_SUFFIX: &str = ".merge";
 const PULL_FF_CONFIG: &str = "pull.ff";
 const FF_ONLY: &str = "only";
 const REBASE_MERGES: &str = "merges";
@@ -92,17 +94,50 @@ pub fn configured_pull_policy(
     }
 }
 
-pub fn pull_remote_name(repo_path: &str) -> Result<Option<String>, Error> {
+pub fn pull_remote_name(
+    repo_path: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|err| git_err(PULL, err))?;
     if !head.is_branch() {
         return Ok(None);
     }
     let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?;
+    if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        let branch = branch_ref
+            .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+            .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+        return configured_pull_value(
+            &repo,
+            &format!("branch.{branch}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
+            environment,
+        );
+    }
     match repo.branch_upstream_remote(branch_ref) {
         Ok(remote) => Ok(Some(remote.as_str().map_err(|_| validation(INVALID_UTF8))?.to_owned())),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
         Err(err) => Err(git_err(PULL, err)),
+    }
+}
+
+fn tracking_from_refspec(refspec: &str, merge_ref: &str) -> Option<String> {
+    let spec = match refspec.strip_prefix('+') {
+        Some(spec) => spec,
+        None => refspec,
+    };
+    let (source, destination) = spec.split_once(':')?;
+    if source.starts_with('^') || destination.is_empty() {
+        return None;
+    }
+    match source.split_once('*') {
+        Some((prefix, suffix)) => {
+            let middle = merge_ref.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            let (destination_prefix, destination_suffix) = destination.split_once('*')?;
+            Some(format!("{destination_prefix}{middle}{destination_suffix}"))
+        }
+        None if source == merge_ref => Some(destination.to_owned()),
+        None => None,
     }
 }
 
@@ -165,19 +200,37 @@ fn pull_branch_with_conflict_policy(
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    let remote_name = match repo.branch_upstream_remote(&branch_ref) {
-        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+    let (remote_name, merge_ref) = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        let remote = configured_pull_value(
+            &repo,
+            &format!("branch.{branch_name}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
+            environment,
+        )?;
+        let merge = configured_pull_value(
+            &repo,
+            &format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}"),
+            environment,
+        )?;
+        match (remote, merge) {
+            (Some(remote), Some(merge)) => (remote, merge),
+            _ => return Ok(refused(outcome, PullRefusalReason::MissingUpstream)),
         }
-        Err(err) => return Err(git_err(PULL, err)),
-    };
-    let merge_ref = match repo.branch_upstream_merge(&branch_ref) {
-        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
-        }
-        Err(err) => return Err(git_err(PULL, err)),
+    } else {
+        let remote = match repo.branch_upstream_remote(&branch_ref) {
+            Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+            }
+            Err(err) => return Err(git_err(PULL, err)),
+        };
+        let merge = match repo.branch_upstream_merge(&branch_ref) {
+            Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+            }
+            Err(err) => return Err(git_err(PULL, err)),
+        };
+        (remote, merge)
     };
     if remote_name == "."
         || !merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
@@ -185,23 +238,14 @@ fn pull_branch_with_conflict_policy(
     {
         return Err(validation(INVALID_UPSTREAM));
     }
-    let remote = repo.find_remote(&remote_name).map_err(|err| git_err(PULL, err))?;
-    let tracking = remote
-        .refspecs()
-        .filter(|spec| spec.direction() == git2::Direction::Fetch)
-        .find(|spec| spec.src_matches(&merge_ref))
-        .ok_or_else(|| validation(INVALID_UPSTREAM))?
-        .transform(&merge_ref)
-        .map_err(|err| git_err(PULL, err))?;
-    let tracking = tracking.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string();
+    let refspecs = configured_fetch_refspecs(repo_path, &remote_name, environment)?;
+    let tracking = refspecs
+        .iter()
+        .find_map(|spec| tracking_from_refspec(spec, &merge_ref))
+        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
     if !tracking.starts_with(REMOTE_BRANCH_REF_PREFIX) {
         return Err(validation(INVALID_UPSTREAM));
     }
-    let refspecs = remote
-        .refspecs()
-        .filter(|spec| spec.direction() == git2::Direction::Fetch)
-        .map(|spec| spec.str().map(str::to_owned).map_err(|err| git_err(PULL, err)))
-        .collect::<Result<Vec<_>, _>>()?;
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };

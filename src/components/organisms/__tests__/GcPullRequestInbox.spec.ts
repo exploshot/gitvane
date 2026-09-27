@@ -326,6 +326,39 @@ describe('GcPullRequestInbox', () => {
     expect(button.attributes('disabled')).toBeUndefined()
   })
 
+  it('keeps a new filter name when an earlier save resolves', async () => {
+    let resolveSave!: (value: unknown) => void
+    mockCommands.upsertSavedPrInboxFilter.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    const wrapper = await mountInbox()
+    const name = wrapper.get('[data-ui="pr-inbox.filter-name"]')
+    await name.setValue('Earlier')
+    await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledTimes(1)
+
+    await name.setValue('Next')
+    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    await flushPromises()
+
+    expect((name.element as HTMLInputElement).value).toBe('Next')
+  })
+
+  it('keeps the filter name when selection changes before its save resolves', async () => {
+    let resolveSave!: (value: unknown) => void
+    mockCommands.upsertSavedPrInboxFilter.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    const wrapper = await mountInbox()
+    const name = wrapper.get('[data-ui="pr-inbox.filter-name"]')
+    await name.setValue('Earlier')
+    await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[data-bucket="reviewRequested"]').trigger('click')
+    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    await flushPromises()
+
+    expect((name.element as HTMLInputElement).value).toBe('Earlier')
+    expect(wrapper.get('[data-bucket="reviewRequested"]').attributes('aria-selected')).toBe('true')
+  })
+
   it('mounts from the cache without forcing a provider sweep', async () => {
     const first = await mountInbox()
     first.unmount()

@@ -115,8 +115,17 @@ function selectSaved(event: Event): void {
 }
 
 async function saveFilter(): Promise<void> {
-  await store.saveFilter(filterName.value)
-  if (store.error === null) filterName.value = ''
+  const name = filterName.value
+  const selectionRevision = store.selectionRevision
+  const saving = store.saveFilter(name)
+  const saveRevision = store.saveRevision
+  await saving
+  if (
+    store.error === null &&
+    store.selectionRevision === selectionRevision &&
+    store.saveRevision === saveRevision &&
+    filterName.value === name
+  ) filterName.value = ''
 }
 </script>
 

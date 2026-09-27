@@ -123,17 +123,22 @@ async function commandAlertText() {
   return elementText('.command-panel [role="alert"]')
 }
 async function waitForCommandOutcome(condition, staleAlert) {
-  await browser.waitUntil(async () => {
-    const alert = await commandAlertText()
-    if (alert !== null && alert !== staleAlert) throw new Error(`command refused: ${alert}`)
-    return condition()
-  })
+  let feedback = { status: null, alert: null }
+  try {
+    await browser.waitUntil(async () => {
+      feedback = await browser.execute(() => ({
+        status: document.querySelector('.command-panel [role="status"]')?.textContent ?? null,
+        alert: document.querySelector('.command-panel [role="alert"]')?.textContent ?? null,
+      }))
+      if (feedback.alert !== null && feedback.alert !== staleAlert) throw new Error(`command refused: ${feedback.alert}`)
+      return condition(feedback)
+    })
+  } catch (error) {
+    throw new Error(`${error.message}; last command status=${JSON.stringify(feedback.status)}; alert=${JSON.stringify(feedback.alert)}`, { cause: error })
+  }
 }
 async function waitForCommandStatus(expected, staleAlert) {
-  await waitForCommandOutcome(async () => {
-    const status = await elementText('.command-panel [role="status"]')
-    return status !== null && status.includes(expected)
-  }, staleAlert)
+  await waitForCommandOutcome(({ status }) => status !== null && status.includes(expected), staleAlert)
 }
 async function describeRegion(selector) {
   return browser.execute((query) => {

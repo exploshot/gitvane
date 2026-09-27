@@ -46,12 +46,12 @@ export function useRepositoryCommands() {
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   watch(notice, (message, _previous, onCleanup) => {
-    if (message === null) return
+    if (message === null || pullOutcome.value?.status === 'refused') return
     const timer = setTimeout(() => { notice.value = null }, TOAST_SUCCESS_MS)
     onCleanup(() => clearTimeout(timer))
   })
   watch(() => repository.refreshRevision, () => {
-    notice.value = null
+    if (pullOutcome.value?.status !== 'refused') notice.value = null
     if (error.value === copy.refreshFailed) error.value = null
   }, { flush: 'sync' })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })

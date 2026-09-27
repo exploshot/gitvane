@@ -191,6 +191,6 @@ function dismissHandoff(): void {
     <p class="min-w-0 flex-1 text-gc-12 text-red">
       {{ STACK_COPY.importDetectionFailed }} {{ stackRefusalMessage(state.importDetectionError) }}
     </p>
-    <GcButton data-stack-retry-import-detection :disabled="state.importBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
+    <GcButton data-stack-retry-import-detection :disabled="state.importBusy || state.importDetectionBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
   </div>
 </template>

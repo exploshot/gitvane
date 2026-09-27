@@ -3,8 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
+import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
-import { useStacksStore } from '@/stores/stacks'
+import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { graphiteImportPreviewFixture, GRAPHITE_TOOL } from '@/tests/support/stackFixtures'
 
 const mockPreviewStackImport = vi.hoisted(() => vi.fn())
@@ -14,8 +15,19 @@ enableAutoUnmount(afterEach)
 
 const REPO_PATH = '/qa/import-offers'
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
 describe('foreign stack import offer priority', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     setActivePinia(createPinia())
     mockPreviewStackImport.mockReset()
   })
@@ -65,6 +77,94 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
     expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
     expect(state.showHandoffNotice).toBe(true)
+  })
+
+  describe.each(['offer', 'error'] as const)('NGG-914 latest retry returns %s', (latestResult) => {
+    it.each(['offer', 'failed', 'rejected'] as const)(
+      'ignores an older %s completion after the newer retry',
+      async (olderResult) => {
+        const store = useStacksStore()
+        const state = store.repoState(REPO_PATH)
+        state.importDetectionError = { code: 'ipc', message: 'retry needed' }
+        const older = deferred<ForeignStackProbeResult[]>()
+        const newer = deferred<ForeignStackProbeResult[]>()
+        const detect = vi.spyOn(ipcForeignStackSource, 'detect')
+          .mockReturnValueOnce(older.promise)
+          .mockReturnValueOnce(newer.promise)
+        const preview = graphiteImportPreviewFixture()
+        expect(preview.stacks.length).toBeGreaterThan(0)
+        const latestOffer = { kind: 'importable' as const, tool: GRAPHITE_TOOL, preview }
+        const latestError = { code: 'ipc', message: 'latest scan failed' }
+        const olderError = { code: 'ipc', message: 'older scan failed' }
+        const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+        await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+        expect(detect).toHaveBeenCalledTimes(1)
+        const latestScan = store.detectImportable(REPO_PATH)
+        expect(detect).toHaveBeenCalledTimes(2)
+        if (latestResult === 'offer') newer.resolve([latestOffer])
+        else newer.reject(latestError)
+        await latestScan
+        await flushPromises()
+
+        expect(state.importDetection).toEqual(latestResult === 'offer' ? latestOffer : { kind: 'none' })
+        expect(state.importDetectionError).toEqual(latestResult === 'offer' ? null : latestError)
+        expect(state.importDetectionBusy).toBe(false)
+        if (olderResult === 'rejected') older.reject(olderError)
+        else if (olderResult === 'failed') older.resolve([{ kind: 'failed', tool: GRAPHITE_TOOL, error: olderError }])
+        else older.resolve([{
+          ...latestOffer,
+          preview: { ...preview, snapshot: { ...preview.snapshot, digest: 'older-snapshot' } },
+        }, { kind: 'busy', tool: 'ghStack', detail: 'older tool busy' }])
+        await flushPromises()
+
+        expect(state.importDetection).toEqual(latestResult === 'offer' ? latestOffer : { kind: 'none' })
+        expect(state.importDetectionError).toEqual(latestResult === 'offer' ? null : latestError)
+        expect(state.pendingImports).toEqual([])
+        expect(state.importDetectionBusy).toBe(false)
+        expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(latestResult === 'offer')
+        expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(latestResult === 'error')
+        if (latestResult === 'error') {
+          expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain(latestError.message)
+          expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
+        }
+      },
+    )
+  })
+
+  it('NGG-914 keeps retry disabled until the latest scan settles and isolates repositories', async () => {
+    const store = useStacksStore()
+    const state = store.repoState(REPO_PATH)
+    state.importDetectionError = { code: 'ipc', message: 'retry needed' }
+    const older = deferred<ForeignStackProbeResult[]>()
+    const newer = deferred<ForeignStackProbeResult[]>()
+    const detect = vi.spyOn(ipcForeignStackSource, 'detect')
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise)
+      .mockResolvedValueOnce([])
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
+    await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+    expect(detect).toHaveBeenCalledTimes(1)
+    const latestScan = store.detectImportable(REPO_PATH)
+    await store.detectImportable(`${REPO_PATH}/other`)
+    expect(detect).toHaveBeenCalledTimes(3)
+    expect(store.stateFor(`${REPO_PATH}/other`).importDetectionBusy).toBe(false)
+    older.reject({ code: 'ipc', message: 'stale failure' })
+    await flushPromises()
+
+    expect(state.importDetectionBusy).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
+    expect(state.importDetectionError?.message).toBe('retry needed')
+    newer.reject({ code: 'ipc', message: 'latest failure' })
+    await latestScan
+    await flushPromises()
+
+    expect(state.importDetectionBusy).toBe(false)
+    expect(state.importDetectionError?.message).toBe('latest failure')
+    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
   })
 
   it.each(['rejected', 'error', 'malformed'] as const)(

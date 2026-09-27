@@ -134,6 +134,7 @@ interface StackRepoState {
 
   importDetection: ForeignStackDetection
   importDetectionError: IpcError | null
+  importDetectionBusy: boolean
   importDismissed: boolean
   dismissedImports: Partial<Record<ForeignStackTool, string | null>>
   pendingImports: ForeignStackDetection[]
@@ -165,6 +166,7 @@ function initialRepoState(): StackRepoState {
     upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImports: {}, pendingImports: [],
     importReoffered: false, importBusy: false, importError: null, importDetectionError: null,
+    importDetectionBusy: false,
     showHandoffNotice: false, handoffTool: null, unverifiedImportHintCount: 0,
     verificationIssues: [],
   }
@@ -307,6 +309,7 @@ interface StackStoreState {
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
   submissionGenerations: Record<string, number>
+  importDetectionGenerations: Record<string, number>
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
@@ -336,7 +339,10 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 export const useStacksStore = defineStore('stacks', {
-  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {}, submissionGenerations: {} }),
+  state: (): StackStoreState => ({
+    repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {},
+    submissionGenerations: {}, importDetectionGenerations: {},
+  }),
   getters: {
     stateFor(state) {
       return (repoPath: string | null): StackRepoState => (repoPath === null ? initialRepoState() : state.repos[repoPath] ?? initialRepoState())
@@ -901,36 +907,41 @@ export const useStacksStore = defineStore('stacks', {
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
-      state.importDetectionError = null
-      let detections: ForeignStackProbeResult[]
+      const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
+      this.importDetectionGenerations[repoPath] = generation
+      state.importDetectionBusy = true
       try {
-        detections = await source.detect(repoPath)
+        const detections = await source.detect(repoPath)
+        if (this.importDetectionGenerations[repoPath] !== generation) return
+        state.importDetectionError = null
+        const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => {
+          if (detection.kind !== 'failed') return true
+          if (state.importDetectionError === null) state.importDetectionError = detection.error
+          return false
+        })
+        state.pendingImports = successfulDetections.filter((detection) => {
+          if (detection.kind === 'none') return false
+          const snapshot = detection.kind === 'importable' ? detection.preview.snapshot
+            : detection.kind === 'nothingImportable' ? detection.snapshot : null
+          if (snapshot !== null && state.stacks.some((stack) =>
+            stack.provenance.kind === 'imported' &&
+            stack.provenance.record.snapshot.tool === snapshot.tool &&
+            stack.provenance.record.snapshot.location === snapshot.location &&
+            stack.provenance.record.snapshot.digest === snapshot.digest,
+          )) return false
+          return !(detection.tool in state.dismissedImports) ||
+            state.dismissedImports[detection.tool] !== foreignDetectionDigest(detection)
+        })
+        state.pendingImports.sort((left, right) => Number(right.kind === 'importable') - Number(left.kind === 'importable'))
+        this.advanceImportOffer(repoPath)
       } catch (reason: unknown) {
+        if (this.importDetectionGenerations[repoPath] !== generation) return
         state.pendingImports = []
         this.advanceImportOffer(repoPath)
         state.importDetectionError = toIpcError(reason, STACK_COPY.ipcFailed)
-        return
+      } finally {
+        if (this.importDetectionGenerations[repoPath] === generation) state.importDetectionBusy = false
       }
-      const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => {
-        if (detection.kind !== 'failed') return true
-        if (state.importDetectionError === null) state.importDetectionError = detection.error
-        return false
-      })
-      state.pendingImports = successfulDetections.filter((detection) => {
-        if (detection.kind === 'none') return false
-        const snapshot = detection.kind === 'importable' ? detection.preview.snapshot
-          : detection.kind === 'nothingImportable' ? detection.snapshot : null
-        if (snapshot !== null && state.stacks.some((stack) =>
-          stack.provenance.kind === 'imported' &&
-          stack.provenance.record.snapshot.tool === snapshot.tool &&
-          stack.provenance.record.snapshot.location === snapshot.location &&
-          stack.provenance.record.snapshot.digest === snapshot.digest,
-        )) return false
-        return !(detection.tool in state.dismissedImports) ||
-          state.dismissedImports[detection.tool] !== foreignDetectionDigest(detection)
-      })
-      state.pendingImports.sort((left, right) => Number(right.kind === 'importable') - Number(left.kind === 'importable'))
-      this.advanceImportOffer(repoPath)
     },
     advanceImportOffer(repoPath: string): void {
       const state = this.repoState(repoPath)

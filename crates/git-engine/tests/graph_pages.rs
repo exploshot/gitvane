@@ -77,6 +77,7 @@ const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
 const DISTANT_SHARED_MATCH_CHAIN_LENGTH: usize = 20_000;
 const SHARED_MERGE_CHAIN_LENGTH: usize = 10_000;
 const SHARED_MERGE_ROOTS: usize = 128;
+const SHARED_MERGE_DISTINCT_MATCHES: usize = 2;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
@@ -4539,20 +4540,30 @@ fn distant_shared_match_batch_does_not_restart_root_walks() {
 
 #[test]
 fn shared_merge_ancestry_is_resolved_once_for_many_roots() {
-    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(true);
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(true, false);
 }
 
 #[test]
 fn shared_merge_ancestry_is_resolved_with_unique_parent_first() {
-    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false);
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false, false);
 }
 
-fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_first: bool) {
+#[test]
+fn shared_merge_ancestry_with_distinct_matches_and_pending_sides_matches_stock_git() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false, true);
+}
+
+fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(
+    shared_parent_first: bool,
+    distinct_matches: bool,
+) {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "shared match", ALICE);
     let mut shared = base;
     for index in 0..SHARED_MERGE_CHAIN_LENGTH {
-        let side = fixture.commit_as(index as i64 + 1, &[shared], "side", BOB);
+        let author =
+            if distinct_matches && index < SHARED_MERGE_DISTINCT_MATCHES { ALICE } else { BOB };
+        let side = fixture.commit_as(index as i64 + 1, &[shared], "side", author);
         shared = fixture.commit_as(index as i64 + 1, &[shared, side], "shared merge", BOB);
     }
     let mut tips = Vec::new();

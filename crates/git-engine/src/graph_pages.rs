@@ -1772,6 +1772,39 @@ fn first_shared_graph_parents(
         return Ok(HashMap::new());
     }
     let roots = shared.iter().copied().collect::<Vec<_>>();
+    let mask_words = roots.len().div_ceil(usize::BITS as usize);
+    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
+    for (index, root) in roots.iter().enumerate() {
+        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
+        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+    }
+    let mut shared_descendants = HashSet::new();
+    let mut shared_entries = Vec::new();
+    for (index, oid) in record_order.iter().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let Some(mask) = root_masks.remove(oid) else {
+            continue;
+        };
+        let (parents, _) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        if mask.iter().map(|word| word.count_ones()).sum::<u32>() > 1 {
+            if !shared_descendants.contains(oid) && !shared.contains(oid) {
+                shared_entries.push(*oid);
+            }
+            shared_descendants.extend(parents);
+        }
+        for parent in parents {
+            if records.contains_key(parent) {
+                let inherited = root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                for (target, source) in inherited.iter_mut().zip(&mask) {
+                    *target |= source;
+                }
+            }
+        }
+    }
+    let walk_roots = shared_entries.into_iter().chain(roots.iter().copied()).collect::<Vec<_>>();
     let mut incoming = HashMap::<Oid, usize>::new();
     for (index, oid) in record_order.iter().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
@@ -1808,7 +1841,7 @@ fn first_shared_graph_parents(
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
-    for roots in roots.chunks(usize::BITS as usize) {
+    for roots in walk_roots.chunks(usize::BITS as usize) {
         let mask_words = roots.len().div_ceil(usize::BITS as usize);
         let mut reachable = HashMap::<Oid, Vec<usize>>::new();
         for (index, root) in roots.iter().enumerate() {
@@ -1879,7 +1912,20 @@ fn first_shared_graph_parents(
                     .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
                 if pending.is_empty() {
                     suffixes.push(oid);
-                    if let Some(candidate) = suffix_matches.get(&oid) {
+                }
+                if let Some(candidate) = suffix_matches.get(&oid) {
+                    let blocked = candidate.is_some_and(|candidate| {
+                        pending.iter().any(|other| {
+                            graph_record_reaches(
+                                *other,
+                                candidate,
+                                records,
+                                &mut relations,
+                                &mut relation_visits,
+                            ) != Some(false)
+                        })
+                    });
+                    if !blocked && (candidate.is_some() || pending.is_empty()) {
                         winner = *candidate;
                         break;
                     }
@@ -1922,10 +1968,11 @@ fn first_shared_graph_parents(
             for suffix in suffixes {
                 suffix_matches.insert(suffix, winner);
             }
+            suffix_matches.insert(*root, winner);
             selected.insert(*root, winner);
         }
     }
-    Ok(selected)
+    Ok(selected.into_iter().filter(|(root, _)| shared.contains(root)).collect())
 }
 
 fn graph_record_reaches(

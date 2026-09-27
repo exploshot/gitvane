@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
+import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
@@ -234,6 +235,7 @@ describe('foreign stack import offer priority', () => {
     const state = useStacksStore().repoState(REPO_PATH)
     const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
     expect(preview.stacks).toHaveLength(2)
+    preview.stacks[0] = diamondStackFixture({ id: preview.stacks[0]!.id })
     const retained = preview.stacks[0]!
     expect(retained.nodes.length).toBeGreaterThan(1)
     expect(preview.stacks[1]!.nodes.length).toBeGreaterThan(0)
@@ -293,4 +295,71 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-open-import-preview]').exists()).toBe(true)
   })
+
+  it('NGG-933 uses the recorded trees in the offer and import review', async () => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    const preview = graphiteImportPreviewFixture({ stacks: [diamondStackFixture()] })
+    expect(preview.stacks).toHaveLength(1)
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    expect(wrapper.get('[data-stack-import-mini]').findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    expect(wrapper.getComponent(GcStackLaneGraph).props('stack')).toEqual(preview.stacks[0])
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    expect(wrapper.find('[data-stack-import-mini]').exists()).toBe(false)
+    expect(wrapper.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    expect(wrapper.getComponent(GcStackLaneGraph).props('unimportableBranches')).toEqual(
+      preview.unimportable.map((item) => item.branchName),
+    )
+    expect(wrapper.findAll('[data-stack-import-node]')).toHaveLength(preview.stacks[0]!.nodes.length)
+    expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
+  })
+
+  it('NGG-933 submits the selected existing or imported membership through the store', async () => {
+    const store = useStacksStore()
+    const state = store.repoState(REPO_PATH)
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.membershipChoices).toHaveLength(1)
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const confirm = vi.spyOn(store, 'confirmImport').mockResolvedValue(true)
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await wrapper.get('[data-stack-import-membership-option="feature/a:existing"]').setValue(true)
+    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledWith(REPO_PATH, preview, GRAPHITE_TOOL, [
+      { ...preview.membershipChoices[0], keep: 'existing' },
+    ])
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+  })
+
+
+  it('NGG-933 moves review into the centre surface and reports cancellation', async () => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview: graphiteImportPreviewFixture() }
+    const target = document.createElement('div')
+    target.id = 'stack-import-test-target'
+    document.body.append(target)
+    const wrapper = mount(GcStackImportOffer, {
+      props: { repoPath: REPO_PATH, reviewTarget: '#stack-import-test-target' },
+    })
+    try {
+      await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+      expect(wrapper.emitted('review')).toEqual([[true]])
+      expect(target.querySelector('[data-ui="stacks.import-preview"]')).not.toBeNull()
+      expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+      const cancel = target.querySelector<HTMLButtonElement>('[data-stack-cancel-import-preview]')
+      expect(cancel).not.toBeNull()
+      cancel!.click()
+      await flushPromises()
+      expect(wrapper.emitted('review')).toEqual([[true], [false]])
+      expect(target.querySelector('[data-ui="stacks.import-preview"]')).toBeNull()
+    } finally {
+      wrapper.unmount()
+      target.remove()
+    }
+  })
+
 })

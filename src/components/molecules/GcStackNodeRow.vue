@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { STACK_OUTCOME_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import {
@@ -21,6 +22,7 @@ import {
 } from '@/constants/stacks'
 import type { StackJoinGate } from '@/constants/stacks'
 import type {
+  StackNodeOutcome,
   StackMergeBaseCollapse,
   StackNavigationJoin,
   StackNodePreviewVerdict,
@@ -29,6 +31,9 @@ import type {
 } from '@/types/generated/bindings'
 
 const props = defineProps<{
+  stateLabel?: string
+  compact?: boolean
+  outcome?: StackNodeOutcome['kind'] | null
   branchName: string
   verdict: StackNodePreviewVerdict | null
   skipped?: boolean
@@ -77,15 +82,15 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
 </script>
 
 <template>
-  <li
+  <component :is="compact ? 'div' : 'li'"
     :data-stack-node="branchName"
     :data-stack-depth="depth"
-    :style="depth === undefined ? undefined : { marginInlineStart: `${depth * STACK_NODE_INDENT_PX}px` }"
+    :style="compact || depth === undefined ? undefined : { marginInlineStart: `${depth * STACK_NODE_INDENT_PX}px` }"
     :data-stack-paused="String(paused === true)"
     class="flex items-center gap-gc-8 rounded-gc-6 px-gc-8 py-gc-6"
     :class="paused === true ? 'border border-amber bg-running' : 'border border-transparent'"
   >
-    <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">
+    <span :class="compact ? 'sr-only' : 'min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx'">
       {{ branchName }}
       <span v-if="parentBranches !== undefined" data-stack-parent class="block text-gc-11_5 text-tx3">{{ STACK_COPY.parentBranches(parentBranches) }}</span>
     </span>
@@ -117,6 +122,8 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
       :title="joinExplanation"
     />
     <GcStatusPill v-if="!historical && skipped" :data-stack-skipped="branchName" tone="running" :label="STACK_COPY.skippedBranch" />
-    <GcStatusPill v-else-if="!historical" data-stack-current-state :tone="verdict === null ? 'neutral' : STACK_NODE_VERDICT_TONES[verdict]" :label="verdict === null ? STACK_COPY.nodeNotChecked : STACK_NODE_VERDICT_LABELS[verdict]" />
-  </li>
+    <GcStatusPill v-else-if="!historical && stateLabel !== undefined" data-stack-current-state tone="neutral" :label="stateLabel" />
+    <span v-else-if="!historical && verdict === null && outcome" data-stack-current-state :data-stack-outcome="outcome" class="rounded-full border px-gc-6 text-gc-11_5" :style="{ color: STACK_OUTCOME_COLORS[outcome] }">{{ STACK_OUTCOME_LABELS[outcome] }}</span>
+    <GcStatusPill v-else-if="!historical" :style="verdict === null ? undefined : { color: STACK_VERDICT_COLORS[verdict] }" data-stack-current-state :tone="verdict === null ? 'neutral' : STACK_NODE_VERDICT_TONES[verdict]" :label="verdict === null ? STACK_COPY.nodeNotChecked : STACK_NODE_VERDICT_LABELS[verdict]" />
+  </component>
 </template>

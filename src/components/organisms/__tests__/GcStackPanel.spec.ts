@@ -31,6 +31,7 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
+import { STACK_OUTCOME_LABELS, STACK_VIEW_COPY } from '@/constants/stackView'
 import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
@@ -285,7 +286,7 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
   seedBranches(pinia, tips)
   const wrapper = mount(GcStackPanel, {
     props: { repoPath },
-    global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true } },
+    global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
   return { wrapper, store: useStacksStore(pinia) }
 }
@@ -1895,7 +1896,7 @@ describe('stack QA regressions', () => {
     expect(mockCommands.confirmStackImport).not.toHaveBeenCalled()
   })
 
-  it('NGG-907 nests tree descendants before siblings and names every parent', async () => {
+  it('NGG-933 places primary children above parents and names every parent', async () => {
     const stack = diamondStackFixture({
       nodes: ['t/a', 't/b1', 't/b2', 't/c'].map((name) => stackNode(name, NODE_A_SHA)),
       edges: [stackEdge('t/a', 'main', TRUNK_SHA), stackEdge('t/b1', 't/a', NODE_A_SHA),
@@ -1906,10 +1907,10 @@ describe('stack QA regressions', () => {
     await flushPromises()
     const rows = stackRows(wrapper)
     expect(rows).toHaveLength(4)
-    expect(rows.map((row) => row.props('branchName'))).toEqual(['t/a', 't/b1', 't/c', 't/b2'])
-    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['0', '1', '2', '1'])
+    expect(rows.map((row) => row.props('branchName'))).toEqual(['t/c', 't/b1', 't/b2', 't/a'])
+    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['2', '1', '1', '0'])
     expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual(
-      ['main', 't/a', 't/b1', 't/a'].map(STACK_COPY.parentBranches),
+      ['t/b1', 't/a', 't/a', 'main'].map(STACK_COPY.parentBranches),
     )
   })
 
@@ -1922,11 +1923,11 @@ describe('stack QA regressions', () => {
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(stack.nodes.length)
     expect(rows.map((row) => row.props('branchName'))).toEqual([
-      'feature/a', 'feature/b', 'feature/join', 'feature/d', 'feature/c',
+      'feature/d', 'feature/join', 'feature/b', 'feature/c', 'feature/a',
     ])
-    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['0', '1', '2', '3', '1'])
+    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['3', '2', '1', '1', '0'])
     expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual([
-      'main', 'feature/a', 'feature/b, feature/c', 'feature/join', 'feature/a',
+      'feature/join', 'feature/b, feature/c', 'feature/a', 'feature/a', 'main',
     ].map(STACK_COPY.parentBranches))
   })
 
@@ -1961,7 +1962,7 @@ describe('stack QA regressions', () => {
     await flushPromises()
     const rows = stackRows(wrapper)
     expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+    for (const row of rows) expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
     expect(store.stateFor(repoPath).preview).toBeNull()
   })
 
@@ -1971,15 +1972,83 @@ describe('stack QA regressions', () => {
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
       for (const row of rows) {
-        expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+        expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
         expect(row.find('[data-stack-resolution-tier]').exists()).toBe(false)
       }
       store.repoState(repoPath).restore = stackBackupRestoreFixture(operation.id, ['feature/b'])
       await flushPromises()
       expect(stackRows(wrapper)).toHaveLength(rows.length)
       for (const row of stackRows(wrapper)) {
-        expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+        expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
       }
     },
   )
+  it('NGG-933 keeps six restore points collapsed beside the graph', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const points = Array.from({ length: 6 }, (_, index) => ({
+      operationId: `restore-${index}`, stackId: stack.id,
+      branches: [{ branchName: 'feature/a', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: index, status: { kind: 'restorable' },
+    }))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-stack-restore-point]')
+    expect(rows).toHaveLength(points.length)
+    expect(rows.map((row) => row.attributes('data-stack-restore-point'))).toEqual([...points].reverse().map((point) => point.operationId))
+    for (const row of rows) {
+      expect(row.element.tagName).toBe('DETAILS')
+      expect(row.attributes('open')).toBeUndefined()
+    }
+    expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
+    expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
+  })
+
+  it('NGG-933 walks branch details in primary parent order', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain('feature/a')
+    expect(wrapper.get('[data-stack-walk-prev]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-stack-walk-next]').trigger('click')
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain(STACK_VIEW_COPY.walk(2, diamondStackFixture().nodes.length))
+    await wrapper.get('[data-stack-walk-prev]').trigger('click')
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain(STACK_VIEW_COPY.walk(1, diamondStackFixture().nodes.length))
+  })
+
+  it('NGG-933 exposes pause context and opens its conflict resolver on demand', async () => {
+    const pause = stackPause('feature/c', { blockedDescendants: ['feature/join'] })
+    const { wrapper } = await appliedRestack(pausedStackOperationFixture([pause]))
+    const context = wrapper.get('[data-stack-pause-details]')
+    expect(context.text()).toContain(pause.worktreePath)
+    expect(context.text()).toContain(pause.conflictedPaths[0])
+    expect(context.text()).toContain(pause.blockedDescendants[0])
+    expect(wrapper.find('gc-conflict-resolution-panel-stub').exists()).toBe(false)
+    await wrapper.get('[data-stack-open-resolver]').trigger('click')
+    expect(wrapper.get('gc-conflict-resolution-panel-stub').attributes('repo-path')).toBe(pause.worktreePath)
+  })
+
+  it('NGG-933 switches preview modes without showing competing apply actions', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(true)
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(false)
+    await wrapper.get('[data-stack-cancel-restack]').trigger('click')
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+  })
+
 })

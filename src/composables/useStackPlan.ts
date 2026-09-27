@@ -276,7 +276,7 @@ export function isStackImportPreview(value: unknown): value is StackImportPrevie
     Array.isArray(value.bindingHints) && Array.isArray(value.frozenBranches)
 }
 
-export function orderStackNodes(stack: Stack): StackNode[] {
+export function orderStackNodes(stack: Pick<Stack, 'nodes' | 'edges'>): StackNode[] {
   const nodeByBranch = new Map(stack.nodes.map((node) => [node.branchName, node]))
   const incoming = new Map<string, number>()
   const children = new Map<string, string[]>()

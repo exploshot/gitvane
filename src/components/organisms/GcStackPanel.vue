@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
+import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
+import { STACK_VIEW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -21,6 +23,8 @@ import {
   STACK_ANCHOR_VERDICT_EXPLAINERS,
   STACK_COPY,
   STACK_LIST_LABEL,
+  STACK_JOIN_GATE_LABELS,
+  STACK_JOIN_GATE_TONES,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
@@ -30,7 +34,7 @@ import {
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
-import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -44,6 +48,68 @@ const confirmingCheckoutRefresh = ref(false)
 const confirmingRestorePointId = ref<string | null>(null)
 const confirmingRestorePointRefreshId = ref<string | null>(null)
 
+const selectedBranch = ref<string | null>(null)
+const importReview = ref(false)
+const previewDismissed = ref(false)
+const resolverOpen = ref(false)
+const showRestackPreview = computed(() => state.value.preview !== null && !previewDismissed.value && state.value.submissionPreview === null && state.value.submissionPreviewState !== 'loading')
+const previewBusy = computed(() => state.value.previewState === 'loading' || state.value.submissionPreviewState === 'loading')
+const selectedNode = computed(() => stack.value?.nodes.find((node) => node.branchName === selectedBranch.value) ?? null)
+const selectedEdges = computed(() => stack.value?.edges.filter((edge) => edge.childBranch === selectedBranch.value) ?? [])
+const selectedSubtreeSize = computed(() => stack.value === null ? null : computeStackLaneLayout(stack.value).rows.find((row) => row.branchName === selectedBranch.value)?.descendantCount ?? null)
+const selectedJoin = computed(() => selectedBranch.value === null ? null : nodeJoin(selectedBranch.value))
+const selectedGate = computed(() => selectedJoin.value === null ? null : selectedJoin.value.gateOpen ? 'open' : 'blocked')
+const selectedChildren = computed(() => stack.value?.edges.filter((edge) => edge.primary && edge.parentBranch === selectedBranch.value).map((edge) => edge.childBranch) ?? [])
+const walkPosition = computed(() => orderedNodes.value.findIndex((node) => node.branchName === selectedBranch.value))
+const restorePoints = computed(() => [...state.value.restorePoints].sort((a, b) => {
+  if (a.writtenAtUnixMs === null) return b.writtenAtUnixMs === null ? 0 : 1
+  if (b.writtenAtUnixMs === null) return -1
+  return b.writtenAtUnixMs - a.writtenAtUnixMs
+}))
+const timeline = computed(() => {
+  const entries = new Map<string, StackOperation>()
+  for (const entry of [...Object.values(state.value.operationsByStack), ...state.value.incompleteOperations, ...state.value.recoverableOperations]) {
+    const known = entries.get(entry.id)
+    if (known === undefined || entry.updatedAtUnixMs > known.updatedAtUnixMs) entries.set(entry.id, entry)
+  }
+  if (operation.value !== null) entries.set(operation.value.id, operation.value)
+  return [...entries.values()].sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
+})
+const modeLabel = computed(() => state.value.submissionPreview !== null ? STACK_VIEW_COPY.submission
+  : showRestackPreview.value ? STACK_VIEW_COPY.restack
+    : pauses.value.length > 0 ? STACK_VIEW_COPY.paused
+      : state.value.upstreamMergeBanner?.stackId === stack.value?.id ? STACK_VIEW_COPY.merged : STACK_VIEW_COPY.overview)
+
+
+function walkBranch(offset: number): void {
+  const node = orderedNodes.value[walkPosition.value + offset]
+  if (node !== undefined) selectedBranch.value = node.branchName
+}
+
+function shapeLabel(candidate: Stack): string {
+  const parents = new Set<string>()
+  for (const edge of candidate.edges.filter((edge) => edge.primary)) {
+    if (parents.has(edge.parentBranch)) return STACK_VIEW_COPY.tree
+    parents.add(edge.parentBranch)
+  }
+  return candidate.edges.some((edge) => !edge.primary) ? STACK_VIEW_COPY.tree : STACK_VIEW_COPY.linear
+}
+
+function nodeOutcome(branchName: string): StackNodeOutcome['kind'] | null {
+  if (pauses.value.some((pause) => pause.branchName === branchName && pause.reason === 'conflict')) return 'conflicted'
+  if (nodeJoin(branchName)?.gateOpen === false) return 'joinBlocked'
+  const merged = state.value.upstreamMergeBanner
+  if (merged?.stackId === stack.value?.id && merged.edge.childBranch === branchName && merged.detection.kind === 'merged') return 'parentMerged'
+  return null
+}
+
+const nodeColors = computed(() => Object.fromEntries(orderedNodes.value.flatMap((node) => {
+  const outcome = nodeOutcome(node.branchName)
+  if (outcome !== null) return [[node.branchName, STACK_OUTCOME_COLORS[outcome]]]
+  const verdict = showRestackPreview.value ? nodeVerdict(node.branchName) : null
+  return verdict === null ? [] : [[node.branchName, STACK_VERDICT_COLORS[verdict]]]
+})))
+
 const branchTips = computed<ReadonlyMap<string, string>>(() =>
   new Map(repository.localBranches.map((branch) => [branch.name, branch.targetSha])))
 
@@ -52,6 +118,7 @@ async function continueUpstreamMergeScan(): Promise<void> {
 }
 
 watch(() => props.repoPath, async (repoPath) => {
+  importReview.value = false
   if (repoPath === null) {
     showRecoveries.value = false
     return
@@ -69,6 +136,13 @@ watch(() => stack.value?.id ?? null, async (stackId) => {
 }, { immediate: true })
 
 const orderedNodes = computed(() => stack.value === null ? [] : orderStackTreeNodes(stack.value))
+watch(() => stack.value?.id, () => {
+  selectedBranch.value = orderedNodes.value[0]?.branchName ?? null
+  previewDismissed.value = false
+  resolverOpen.value = false
+}, { immediate: true, flush: 'post' })
+watch(() => state.value.preview, () => { previewDismissed.value = false })
+
 const nextSteps = computed(() => stack.value === null || state.value.preview === null
   ? { pushBranches: [], retargetBranches: [] }
   : computeStackNextSteps(stack.value, state.value.preview))
@@ -76,6 +150,7 @@ const nextSteps = computed(() => stack.value === null || state.value.preview ===
 const operation = computed(() => state.value.operation)
 const pauses = computed(() => stacks.pausesFor(operation.value))
 const selectedPause = computed(() => pauses.value.find((pause) => pause.branchName === state.value.selectedPauseBranch) ?? pauses.value[0] ?? null)
+watch(() => selectedPause.value?.branchName, () => { resolverOpen.value = false })
 const pausedBranches = computed(() => new Set(pauses.value.map((pause) => pause.branchName)))
 const canAbort = computed(() => operation.value !== null && STACK_ABORTABLE_OPERATION_STATES.includes(operation.value.state.kind))
 const canCleanUp = computed(() => {
@@ -173,6 +248,11 @@ function nodeJoin(branchName: string): StackNavigationJoin | null {
 }
 
 function operationLabel(candidate: StackOperation): string {
+  if (candidate.kind !== 'restack') {
+    const label = candidate.steps.some((step) => step.state === 'uncertain')
+      ? STACK_STEP_LABELS.uncertain : STACK_ACTIVITY_STATE_LABELS[candidate.state.kind]
+    return `${STACK_ACTIVITY_LABELS[candidate.kind]} · ${label}`
+  }
   if (candidate.state.kind === 'paused') {
     const branchName = candidate.state.pauses[0]?.branchName ?? ''
     return branchName === '' ? STACK_OPERATION_STATE_LABELS.paused : STACK_COPY.operationPaused(branchName)
@@ -188,13 +268,29 @@ function errorMessage(error: IpcError | null): string | null {
   return error === null ? null : stackRefusalMessage(error)
 }
 
+function selectRecovery(entry: StackOperation): void {
+  if (props.repoPath === null) return
+  importReview.value = false
+  stacks.selectRecovery(props.repoPath, entry)
+}
+
+async function prepareTimelineUndo(entry: StackOperation): Promise<void> {
+  if (props.repoPath === null || mutationBusy.value) return
+  selectRecovery(entry)
+  await nextTick()
+  if (operation.value?.id === entry.id && canUndo.value) confirmingUndo.value = true
+}
+
 async function selectStack(stackId: string): Promise<void> {
   if (props.repoPath === null) return
+  importReview.value = false
   stacks.selectStack(props.repoPath, stackId)
 }
 
 async function buildPreview(): Promise<void> {
   if (props.repoPath === null || stack.value === null) return
+  stacks.cancelSubmissionPreview(props.repoPath)
+  previewDismissed.value = false
   await stacks.previewRestack(props.repoPath, stack.value)
 }
 
@@ -205,6 +301,7 @@ async function applyRestack(): Promise<void> {
 
 async function previewSubmission(): Promise<void> {
   if (props.repoPath === null || stack.value === null) return
+  previewDismissed.value = true
   await stacks.previewSubmission(props.repoPath, stack.value)
 }
 
@@ -270,15 +367,253 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 </script>
 
 <template>
-  <section :aria-label="STACK_COPY.heading" class="flex min-h-0 min-w-0 flex-1 flex-col">
-    <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
-    <GcStackRecoveryBanner :repo-path="repoPath" @review="showRecoveries = true" />
-    <GcStackImportOffer :repo-path="repoPath" />
-    <div class="min-h-0 flex-1 overflow-y-auto px-gc-18 py-gc-16">
-      <GcCard class="flex flex-col gap-gc-12 p-gc-16">
-        <h2 class="text-gc-15 font-semibold text-tx">{{ STACK_COPY.heading }}</h2>
-        <p v-if="repoPath === null" class="text-gc-13 text-tx2">{{ STACK_COPY.idle }}</p>
-        <template v-else>
+  <section :aria-label="STACK_COPY.heading" class="sp-shell">
+    <aside class="sp-rail">
+      <h2>{{ STACK_COPY.heading }}</h2>
+            <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-4">
+              <button
+                v-for="candidate in state.stacks" :key="candidate.id" type="button"
+                :data-stack-id="candidate.id" :aria-pressed="candidate.id === stack?.id"
+                class="flex flex-col items-start gap-gc-4 rounded-gc-6 border px-gc-10 py-gc-6 text-left text-gc-12_5"
+                :class="candidate.id === stack?.id ? 'border-ac bg-acbg text-tx' : 'border-bd text-tx2'"
+                @click="selectStack(candidate.id)"
+              >
+                <span class="truncate font-mono">
+                  {{ stackRootLabel(candidate) }}
+                  <span data-stack-trunk class="block text-gc-11_5 text-tx3">{{ STACK_COPY.trunkBranch(candidate.trunkBranch) }}</span>
+                </span>
+                <span class="shrink-0 text-tx3">{{ shapeLabel(candidate) }} · {{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span>
+                <GcStatusPill v-if="state.operationsByStack[candidate.id]" :tone="STACK_OPERATION_STATE_TONES[state.operationsByStack[candidate.id].state.kind]" :label="operationLabel(state.operationsByStack[candidate.id])" />
+              </button>
+            </nav>
+
+      <GcStackRecoveryBanner :repo-path="repoPath" @review="showRecoveries = true" />
+            <div v-if="showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+              <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
+              <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
+                {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
+              </p>
+              <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
+                <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
+                <button
+                  v-for="entry in group.operations" :key="entry.id"
+                  type="button" :data-stack-recovery-operation="entry.id"
+                  class="text-left text-gc-12 text-tx2 hover:text-tx"
+                  :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)"
+                  @click="selectRecovery(entry)"
+                >
+                  {{ entry.stackId }} — {{ operationLabel(entry) }}
+                </button>
+              </div>
+            </div>
+    </aside>
+    <main class="sp-main">
+      <div id="stack-import-review" />
+      <div v-show="!importReview">
+      <p v-if="repoPath === null">{{ STACK_COPY.idle }}</p>
+          <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>
+          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
+            {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
+          </p>
+          <GcEmptyState
+            v-else-if="state.stacks.length === 0" icon="branch"
+            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
+            data-stack-empty
+          />
+
+      <template v-if="stack !== null">
+        <header class="sp-title"><h2>{{ stackRootLabel(stack) }}</h2><div class="sp-tools">
+          <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
+          <GcStatusPill tone="neutral" :label="shapeLabel(stack)" /><GcStatusPill tone="neutral" :label="modeLabel" />
+        </div><div class="sp-tools">
+              <GcButton
+                data-stack-build-preview :disabled="previewBusy || mutationBusy"
+                @click="buildPreview"
+              >
+                {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : skippedRows.size > 0 ? STACK_COPY.retrySkipped : STACK_COPY.buildPreview }}
+              </GcButton>
+              <GcButton
+                data-stack-submission-preview-open
+                :disabled="previewBusy || mutationBusy"
+                @click="previewSubmission"
+              >
+                {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
+              </GcButton>
+          <GcButton :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
+        </div></header>
+        <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
+
+          <GcStackLaneGraph :stack="stack" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
+            <template #state="{ row }">
+              <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
+                :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"
+                :parent-branches="stack.edges.filter((edge) => edge.childBranch === row.branchName).map((edge) => edge.parentBranch).join(', ')"
+                :paused="pausedBranches.has(row.branchName)" :skipped="skippedRows.has(row.branchName)"
+                :frozen="stack.frozenBranches?.includes(row.branchName) === true"
+                :merge-base-collapse="nodeMergeBaseCollapse(row.branchName)" :join="nodeJoin(row.branchName)" />
+            </template>
+            <template #details="{ row }">
+              <span v-if="row.parentBranch" class="block truncate text-tx3" :title="stack.edges.find((edge) => edge.primary && edge.childBranch === row.branchName)?.forkOid">{{ row.parentBranch }} · {{ stack.edges.find((edge) => edge.primary && edge.childBranch === row.branchName)?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }}</span>
+              <span v-if="row.node?.providerBinding" class="sp-binding">{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ row.node.providerBinding.state }} → {{ row.node.providerBinding.targetBranch }}</span>
+            </template>
+          </GcStackLaneGraph>
+              <p v-if="state.joinNavigationError" role="alert" data-stack-join-error class="text-gc-12 text-red">
+                {{ STACK_COPY.joinNavigationFailed }} {{ errorMessage(state.joinNavigationError) }}
+              </p>
+
+              <p v-if="state.previewError" role="alert" data-stack-preview-error class="text-gc-12 text-red">
+                {{ errorMessage(state.previewError) }}
+              </p>
+
+              <GcStackRestackPreview
+                v-if="state.preview !== null && showRestackPreview" :stack="stack" :preview="state.preview"
+                :next-steps="nextSteps" :applying="state.applyBusy" :blocked="mutationBusy" :branch-tips="branchTips"
+                @apply="applyRestack" @cancel="previewDismissed = true"
+              />
+              <p v-if="state.applyError" role="alert" data-stack-apply-error class="text-gc-12 text-red">
+                {{ STACK_COPY.applyFailed }} {{ errorMessage(state.applyError) }}
+              </p>
+
+              <p v-if="state.submissionPreviewError" role="alert" data-stack-submission-preview-error class="text-gc-12 text-red">
+                {{ STACK_COPY.submissionPreviewFailed }} {{ errorMessage(state.submissionPreviewError) }}
+              </p>
+              <p v-if="state.submissionError" role="alert" data-stack-submission-error class="text-gc-12 text-red">
+                {{ errorMessage(state.submissionError) }}
+              </p>
+              <GcStackSubmissionPreview
+                v-if="state.submissionPreview !== null || state.submissionReceipt !== null"
+                :preview="state.submissionPreview" :receipt="state.submissionReceipt" :busy="state.submissionBusy"
+                @confirm="confirmSubmission" @cancel="cancelSubmissionPreview"
+              />
+      </template>
+            <div v-if="operation !== null && restoredOperationId !== operation.id && !showRestackPreview && state.submissionPreview === null" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+              <details v-if="stack !== null && operation.stackId === stack.id" data-stack-operation-history>
+                <summary class="text-gc-12 text-tx2">{{ STACK_COPY.operationHistory }}</summary>
+                <ol>
+                  <GcStackNodeRow
+                    v-for="node in orderedNodes" :key="node.branchName"
+                    :branch-name="node.branchName" :verdict="null" historical
+                    :resolution-tier="nodeResolutionTier(node.branchName)"
+                    :resolution-detail="nodeResolutionDetail(node.branchName)"
+                  />
+                </ol>
+              </details>
+              <table v-if="operation.steps.length > 0" data-stack-step-table class="sp-table">
+                <caption>{{ STACK_VIEW_COPY.steps }}</caption>
+                <thead><tr><th>{{ STACK_VIEW_COPY.step }}</th><th>{{ STACK_VIEW_COPY.branch }}</th><th>{{ STACK_VIEW_COPY.action }}</th><th>{{ STACK_VIEW_COPY.state }}</th></tr></thead>
+                <tbody><tr v-for="step in operation.steps" :key="step.ordinal"><td>{{ step.ordinal + 1 }}</td><td>{{ step.branchName }}</td><td>{{ STACK_ACTION_LABELS[step.action.kind] }}</td><td>{{ STACK_STEP_LABELS[step.state] }}</td></tr></tbody>
+              </table>
+              <GcStatusPill
+                :data-stack-operation-state="operation.state.kind"
+                :tone="operation.state.kind === 'completed' && skipped.roots.length > 0 ? 'running' : STACK_OPERATION_STATE_TONES[operation.state.kind]"
+                :label="operationLabel(operation)"
+              />
+              <template v-if="operation.state.kind === 'paused' && selectedPause !== null">
+                <nav v-if="pauses.length > 1" class="flex flex-wrap gap-gc-4">
+                  <button
+                    v-for="pause in pauses" :key="pause.branchName" type="button"
+                    :data-stack-select-pause="pause.branchName"
+                    class="rounded-gc-6 border px-gc-8 py-gc-4 text-gc-11_5"
+                    :class="pause.branchName === selectedPause.branchName ? 'border-ac text-tx' : 'border-bd text-tx2'"
+                    @click="repoPath !== null && stacks.selectPause(repoPath, pause.branchName)"
+                  >{{ pause.branchName }}</button>
+                </nav>
+                <section
+                  v-if="pausedAnchorDecline !== null && pausedAnchorExplanation !== null"
+                  :data-stack-pause-anchor-decline="pausedAnchorDecline"
+                  class="flex flex-col gap-gc-4 rounded-gc-6 border border-amber p-gc-8"
+                >
+                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.anchorDeclineHeading }}</h4>
+                  <p class="text-gc-11_5 text-tx2">{{ pausedAnchorExplanation }}</p>
+                  <p data-stack-pause-anchor-next-step class="text-gc-11_5 text-tx2">{{ pausedAnchorNextStep }}</p>
+                  <GcButton
+                    v-if="pausedAnchorReparentLabel !== null" data-stack-pause-reparent-upstream-merge
+                    :disabled="state.upstreamMergeReparentBusy || mutationBusy" @click="reparentPausedBranch"
+                  >{{ state.upstreamMergeReparentBusy ? STACK_COPY.upstreamMergeReparenting : pausedAnchorReparentLabel }}</GcButton>
+                </section>
+                <section v-if="selectedPause.divergedPaths.length > 0" data-stack-diverged class="rounded-gc-6 border border-amber p-gc-8">
+                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.divergedHeading }}</h4>
+                  <p class="text-gc-11_5 text-tx2">{{ STACK_COPY.divergedExplainer }}</p>
+                  <ul class="mt-gc-4 flex flex-col gap-gc-2">
+                    <li v-for="path in selectedPause.divergedPaths" :key="path" class="font-mono text-gc-11_5 text-tx2">{{ path }}</li>
+                  </ul>
+                </section>
+                <div data-stack-pause-details class="sp-pause">
+                  <strong>{{ selectedPause.branchName }}</strong>
+                  <p>{{ STACK_VIEW_COPY.worktree }}: <code>{{ selectedPause.worktreePath }}</code></p>
+                  <h4>{{ STACK_VIEW_COPY.conflicts }}</h4>
+                  <ul><li v-for="path in selectedPause.conflictedPaths" :key="path">{{ path }}</li></ul>
+                  <h4>{{ STACK_VIEW_COPY.blocked }}</h4>
+                  <ul><li v-for="branch in selectedPause.blockedDescendants" :key="branch">{{ branch }}</li></ul>
+                  <GcButton data-stack-open-resolver :aria-expanded="resolverOpen" @click="resolverOpen = !resolverOpen">{{ STACK_VIEW_COPY.resolver }}</GcButton>
+                </div>
+                <GcConflictResolutionPanel v-if="resolverOpen" :repo-path="selectedPause.worktreePath" />
+                <div class="flex gap-gc-8">
+                  <GcButton data-stack-continue :disabled="state.operationBusy" variant="primary" @click="continueNode(selectedPause.branchName)">{{ STACK_COPY.continue }}</GcButton>
+                  <GcButton data-stack-skip :disabled="state.operationBusy" @click="skipNode(selectedPause.branchName)">{{ STACK_COPY.skip }}</GcButton>
+                </div>
+              </template>
+              <GcButton v-if="canAbort" data-stack-abort :disabled="state.operationBusy" @click="abortOperation">
+                {{ state.operationBusy ? STACK_COPY.aborting : STACK_COPY.abort }}
+              </GcButton>
+              <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
+                {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
+              </GcButton>
+              <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
+                {{ errorMessage(state.operationError) }}
+              </p>
+
+              <template v-if="canUndo">
+                <GcButton
+                  v-if="!confirmingUndo" data-stack-undo :disabled="mutationBusy"
+                  @click="confirmingUndo = true"
+                >{{ STACK_COPY.undo }}</GcButton>
+                <div v-else data-ui="stacks.undo-confirm" class="flex flex-col gap-gc-6">
+                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
+                  <div class="flex gap-gc-8">
+                    <GcButton data-stack-undo-confirm variant="primary" :disabled="mutationBusy" @click="undoRestack">
+                      {{ state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm }}
+                    </GcButton>
+                    <GcButton data-stack-undo-cancel :disabled="mutationBusy" @click="confirmingUndo = false">
+                      {{ STACK_COPY.undoCancel }}
+                    </GcButton>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+      </div>
+    </main>
+    <aside class="sp-inspector">
+
+        <section class="sp-detail" data-stack-selected-detail>
+          <h3>{{ STACK_VIEW_COPY.details }}</h3>
+          <template v-if="selectedNode !== null">
+            <strong class="font-mono">{{ selectedNode.branchName }}</strong>
+            <GcStatusPill v-if="selectedGate !== null" :tone="STACK_JOIN_GATE_TONES[selectedGate]" :label="STACK_JOIN_GATE_LABELS[selectedGate]" />
+            <dl>
+              <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd>{{ edge.parentBranch }}</dd><dt>{{ STACK_VIEW_COPY.fork }}</dt><dd :title="edge.forkOid">{{ edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd></template>
+              <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd :title="selectedNode.tipOid">{{ selectedNode.tipOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd>
+              <dt>{{ STACK_VIEW_COPY.children }}</dt><dd>{{ selectedChildren.join(', ') }}</dd>
+              <dt>{{ STACK_VIEW_COPY.subtree }}</dt><dd>{{ selectedSubtreeSize }}</dd>
+              <template v-if="selectedNode.providerBinding"><dt>{{ STACK_VIEW_COPY.pullRequest }}</dt><dd>{{ selectedNode.providerBinding.provider }} #{{ selectedNode.providerBinding.changeRequestNumber }} · {{ selectedNode.providerBinding.state }}</dd><dt>{{ STACK_VIEW_COPY.base }}</dt><dd>{{ selectedNode.providerBinding.targetBranch }}</dd></template>
+            </dl>
+            <p>{{ STACK_VIEW_COPY.walk(walkPosition + 1, orderedNodes.length) }}</p>
+            <div class="sp-tools"><GcButton data-stack-walk-prev :disabled="walkPosition <= 0" @click="walkBranch(-1)">{{ STACK_VIEW_COPY.previous }}</GcButton><GcButton data-stack-walk-next :disabled="walkPosition >= orderedNodes.length - 1" @click="walkBranch(1)">{{ STACK_VIEW_COPY.next }}</GcButton></div>
+          </template>
+          <p v-else>{{ STACK_VIEW_COPY.noSelection }}</p>
+        </section>
+        <section class="sp-detail" data-stack-timeline>
+          <h3>{{ STACK_VIEW_COPY.timeline }}</h3>
+          <ol class="sp-timeline">
+            <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
+              <button type="button" :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)" @click="selectRecovery(entry)">{{ operationLabel(entry) }}</button>
+              <p>{{ entry.stackId }}</p>
+              <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
+              <time>{{ new Date(entry.updatedAtUnixMs).toLocaleString(UI_LOCALE) }}</time>
+            </li>
+          </ol>
+        </section>
           <p v-if="restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
             {{ restoredNotice }}
           </p>
@@ -316,8 +651,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
-            <div v-for="point in state.restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
-              <p data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 font-semibold text-tx">{{ STACK_COPY.restorePointTitle(point.branches.map((branch) => branch.branchName).join(', ') || STACK_COPY.restorePointUnknownStack, point.branches.length) }}</p>
+            <details v-for="point in restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
+              <summary data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 font-semibold text-tx">{{ STACK_COPY.restorePointTitle(point.branches.map((branch) => branch.branchName).join(', ') || STACK_COPY.restorePointUnknownStack, point.branches.length) }}<span v-if="point.status.kind === 'refused'" class="block font-normal text-tx2">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span></summary>
               <p v-if="point.writtenAtUnixMs !== null" class="text-gc-12 text-tx2">
                 {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString(UI_LOCALE)) }}
               </p>
@@ -354,195 +689,33 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   </div>
                 </div>
               </template>
-            </div>
+            </details>
           </div>
-          <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>
-          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
-            {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
-          </p>
-          <GcEmptyState
-            v-else-if="state.stacks.length === 0" icon="branch"
-            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
-            data-stack-empty
-          />
-          <template v-else>
-            <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-4">
-              <button
-                v-for="candidate in state.stacks" :key="candidate.id" type="button"
-                :data-stack-id="candidate.id" :aria-pressed="candidate.id === stack?.id"
-                class="flex items-center justify-between rounded-gc-6 border px-gc-10 py-gc-6 text-left text-gc-12_5"
-                :class="candidate.id === stack?.id ? 'border-ac bg-acbg text-tx' : 'border-bd text-tx2'"
-                @click="selectStack(candidate.id)"
-              >
-                <span class="truncate font-mono">
-                  {{ stackRootLabel(candidate) }}
-                  <span data-stack-trunk class="block text-gc-11_5 text-tx3">{{ STACK_COPY.trunkBranch(candidate.trunkBranch) }}</span>
-                </span>
-                <span class="shrink-0 text-tx3">{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span>
-              </button>
-            </nav>
-
-            <template v-if="stack !== null">
-              <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
-              <ol class="flex flex-col gap-gc-4">
-                <GcStackNodeRow
-                  v-for="node in orderedNodes" :key="node.branchName"
-                  :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
-                  :depth="stackNodeDepth(stack, node.branchName)"
-                  :parent-branches="stack.edges.filter((edge) => edge.childBranch === node.branchName).map((edge) => edge.parentBranch).join(', ')"
-                  :paused="pausedBranches.has(node.branchName)"
-                  :skipped="skippedRows.has(node.branchName)"
-                  :frozen="stack.frozenBranches?.includes(node.branchName) === true"
-                  :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
-                  :join="nodeJoin(node.branchName)"
-                />
-              </ol>
-              <p v-if="state.joinNavigationError" role="alert" data-stack-join-error class="text-gc-12 text-red">
-                {{ STACK_COPY.joinNavigationFailed }} {{ errorMessage(state.joinNavigationError) }}
-              </p>
-
-              <GcButton
-                data-stack-build-preview :disabled="state.previewState === 'loading' || mutationBusy"
-                @click="buildPreview"
-              >
-                {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : skippedRows.size > 0 ? STACK_COPY.retrySkipped : STACK_COPY.buildPreview }}
-              </GcButton>
-              <p v-if="state.previewError" role="alert" data-stack-preview-error class="text-gc-12 text-red">
-                {{ errorMessage(state.previewError) }}
-              </p>
-
-              <GcStackRestackPreview
-                v-if="state.preview !== null" :stack="stack" :preview="state.preview"
-                :next-steps="nextSteps" :applying="state.applyBusy" :blocked="mutationBusy" :branch-tips="branchTips"
-                @apply="applyRestack"
-              />
-              <p v-if="state.applyError" role="alert" data-stack-apply-error class="text-gc-12 text-red">
-                {{ STACK_COPY.applyFailed }} {{ errorMessage(state.applyError) }}
-              </p>
-
-              <GcButton
-                data-stack-submission-preview-open
-                :disabled="state.submissionPreviewState === 'loading' || state.submissionBusy || mutationBusy"
-                @click="previewSubmission"
-              >
-                {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
-              </GcButton>
-              <p v-if="state.submissionPreviewError" role="alert" data-stack-submission-preview-error class="text-gc-12 text-red">
-                {{ STACK_COPY.submissionPreviewFailed }} {{ errorMessage(state.submissionPreviewError) }}
-              </p>
-              <p v-if="state.submissionError" role="alert" data-stack-submission-error class="text-gc-12 text-red">
-                {{ errorMessage(state.submissionError) }}
-              </p>
-              <GcStackSubmissionPreview
-                v-if="state.submissionPreview !== null || state.submissionReceipt !== null"
-                :preview="state.submissionPreview" :receipt="state.submissionReceipt" :busy="state.submissionBusy"
-                @confirm="confirmSubmission" @cancel="cancelSubmissionPreview"
-              />
-            </template>
-
-            <div v-if="operation !== null && restoredOperationId !== operation.id" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
-              <details v-if="stack !== null && operation.stackId === stack.id" data-stack-operation-history>
-                <summary class="text-gc-12 text-tx2">{{ STACK_COPY.operationHistory }}</summary>
-                <ol>
-                  <GcStackNodeRow
-                    v-for="node in orderedNodes" :key="node.branchName"
-                    :branch-name="node.branchName" :verdict="null" historical
-                    :resolution-tier="nodeResolutionTier(node.branchName)"
-                    :resolution-detail="nodeResolutionDetail(node.branchName)"
-                  />
-                </ol>
-              </details>
-              <GcStatusPill
-                :data-stack-operation-state="operation.state.kind"
-                :tone="operation.state.kind === 'completed' && skipped.roots.length > 0 ? 'running' : STACK_OPERATION_STATE_TONES[operation.state.kind]"
-                :label="operationLabel(operation)"
-              />
-              <template v-if="operation.state.kind === 'paused' && selectedPause !== null">
-                <nav v-if="pauses.length > 1" class="flex flex-wrap gap-gc-4">
-                  <button
-                    v-for="pause in pauses" :key="pause.branchName" type="button"
-                    :data-stack-select-pause="pause.branchName"
-                    class="rounded-gc-6 border px-gc-8 py-gc-4 text-gc-11_5"
-                    :class="pause.branchName === selectedPause.branchName ? 'border-ac text-tx' : 'border-bd text-tx2'"
-                    @click="repoPath !== null && stacks.selectPause(repoPath, pause.branchName)"
-                  >{{ pause.branchName }}</button>
-                </nav>
-                <section
-                  v-if="pausedAnchorDecline !== null && pausedAnchorExplanation !== null"
-                  :data-stack-pause-anchor-decline="pausedAnchorDecline"
-                  class="flex flex-col gap-gc-4 rounded-gc-6 border border-amber p-gc-8"
-                >
-                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.anchorDeclineHeading }}</h4>
-                  <p class="text-gc-11_5 text-tx2">{{ pausedAnchorExplanation }}</p>
-                  <p data-stack-pause-anchor-next-step class="text-gc-11_5 text-tx2">{{ pausedAnchorNextStep }}</p>
-                  <GcButton
-                    v-if="pausedAnchorReparentLabel !== null" data-stack-pause-reparent-upstream-merge
-                    :disabled="state.upstreamMergeReparentBusy || mutationBusy" @click="reparentPausedBranch"
-                  >{{ state.upstreamMergeReparentBusy ? STACK_COPY.upstreamMergeReparenting : pausedAnchorReparentLabel }}</GcButton>
-                </section>
-                <section v-if="selectedPause.divergedPaths.length > 0" data-stack-diverged class="rounded-gc-6 border border-amber p-gc-8">
-                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.divergedHeading }}</h4>
-                  <p class="text-gc-11_5 text-tx2">{{ STACK_COPY.divergedExplainer }}</p>
-                  <ul class="mt-gc-4 flex flex-col gap-gc-2">
-                    <li v-for="path in selectedPause.divergedPaths" :key="path" class="font-mono text-gc-11_5 text-tx2">{{ path }}</li>
-                  </ul>
-                </section>
-                <GcConflictResolutionPanel :repo-path="selectedPause.worktreePath" />
-                <div class="flex gap-gc-8">
-                  <GcButton data-stack-continue :disabled="state.operationBusy" variant="primary" @click="continueNode(selectedPause.branchName)">{{ STACK_COPY.continue }}</GcButton>
-                  <GcButton data-stack-skip :disabled="state.operationBusy" @click="skipNode(selectedPause.branchName)">{{ STACK_COPY.skip }}</GcButton>
-                </div>
-              </template>
-              <GcButton v-if="canAbort" data-stack-abort :disabled="state.operationBusy" @click="abortOperation">
-                {{ state.operationBusy ? STACK_COPY.aborting : STACK_COPY.abort }}
-              </GcButton>
-              <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
-                {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
-              </GcButton>
-              <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
-                {{ errorMessage(state.operationError) }}
-              </p>
-
-              <template v-if="canUndo">
-                <GcButton
-                  v-if="!confirmingUndo" data-stack-undo :disabled="mutationBusy"
-                  @click="confirmingUndo = true"
-                >{{ STACK_COPY.undo }}</GcButton>
-                <div v-else data-ui="stacks.undo-confirm" class="flex flex-col gap-gc-6">
-                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
-                  <div class="flex gap-gc-8">
-                    <GcButton data-stack-undo-confirm variant="primary" :disabled="mutationBusy" @click="undoRestack">
-                      {{ state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm }}
-                    </GcButton>
-                    <GcButton data-stack-undo-cancel :disabled="mutationBusy" @click="confirmingUndo = false">
-                      {{ STACK_COPY.undoCancel }}
-                    </GcButton>
-                  </div>
-                </div>
-              </template>
-            </div>
-
-            <div v-if="showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
-              <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
-              <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
-                {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
-              </p>
-              <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
-                <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
-                <button
-                  v-for="entry in group.operations" :key="entry.id"
-                  type="button" :data-stack-recovery-operation="entry.id"
-                  class="text-left text-gc-12 text-tx2 hover:text-tx"
-                  :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)"
-                  @click="repoPath !== null && stacks.selectRecovery(repoPath, entry)"
-                >
-                  {{ entry.stackId }} — {{ operationLabel(entry) }}
-                </button>
-              </div>
-            </div>
-          </template>
-        </template>
-      </GcCard>
-    </div>
+    </aside>
+    <div class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
   </section>
 </template>
+
+<style scoped>
+.sp-shell { display: grid; grid-template-columns: 210px minmax(0, 1fr) 280px; grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; min-width: 0; font-size: 12px; }
+.sp-rail, .sp-main, .sp-inspector { min-width: 0; overflow: auto; padding: 14px; }
+.sp-rail { grid-column: 1; grid-row: 1; border-right: 1px solid var(--gc-bd); }
+.sp-main { grid-column: 2; grid-row: 1 / span 2; }
+.sp-inspector { grid-column: 3; grid-row: 1 / span 2; border-left: 1px solid var(--gc-bd); }
+.sp-import { grid-column: 1; grid-row: 2; max-height: 260px; overflow: auto; background: var(--gc-panel); }
+.sp-title { padding-bottom: 12px; }
+.sp-title h2 { font-size: 16px; font-weight: 600; }
+.sp-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sp-detail { border-bottom: 1px solid var(--gc-bd); padding-bottom: 14px; margin-bottom: 14px; }
+.sp-detail h3, .sp-rail h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 12px; }
+.sp-detail dl { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 6px; margin: 12px 0; }
+.sp-detail dd, .sp-binding { overflow-wrap: anywhere; }
+.sp-detail dt, .sp-timeline time { color: var(--gc-tx3); }
+.sp-timeline li { border-left: 1px solid var(--gc-bd); padding: 0 0 14px 12px; }
+.sp-timeline button { text-align: left; color: var(--gc-ac2); }
+.sp-table { width: 100%; text-align: left; border-collapse: collapse; }
+.sp-table th, .sp-table td { padding: 8px 6px; border-bottom: 1px solid var(--gc-bd); }
+.sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
+.sp-pause h4 { margin-top: 8px; }
+@media (max-width: 1050px) { .sp-shell { grid-template-columns: 180px minmax(0, 1fr); } .sp-main { grid-row: 1; } .sp-inspector { grid-column: 2; grid-row: 2; max-height: 250px; } }
+</style>

@@ -1,0 +1,134 @@
+import type { Stack, StackNode } from '@/types/generated/bindings'
+import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
+import { orderStackNodes } from '@/composables/useStackPlan'
+
+export interface StackLaneRow {
+  branchName: string
+  node: StackNode | null
+  parentBranch: string | null
+  step: number | null
+  lane: number
+  row: number
+  descendantCount: number
+  collapsed: boolean
+}
+
+export interface StackLaneEdge {
+  childBranch: string
+  parentBranch: string
+  childRow: number
+  parentRow: number
+  childLane: number
+  parentLane: number
+  lane: number
+  primary: boolean
+}
+
+export interface StackLaneLayout {
+  rows: StackLaneRow[]
+  edges: StackLaneEdge[]
+  laneCount: number
+}
+
+export function computeStackLaneLayout(
+  stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch'>,
+  collapsedBranches: ReadonlySet<string> = new Set(),
+): StackLaneLayout {
+  const nodes = new Map(stack.nodes.map((node) => [node.branchName, node]))
+  const children = new Map<string, string[]>()
+  const parents = new Map<string, string>()
+  for (const edge of stack.edges.filter((edge) => edge.primary)) {
+    if (parents.has(edge.childBranch)) throw new Error(STACK_GRAPH_COPY.multipleParents)
+    parents.set(edge.childBranch, edge.parentBranch)
+    const siblings = children.get(edge.parentBranch) ?? []
+    siblings.push(edge.childBranch)
+    children.set(edge.parentBranch, siblings)
+  }
+  const orphanRoots = stack.nodes.filter((node) => {
+    const parent = parents.get(node.branchName)
+    return node.branchName !== stack.trunkBranch && parent !== stack.trunkBranch &&
+      (parent === undefined || !nodes.has(parent))
+  }).map((node) => node.branchName)
+  const visited = new Set<string>()
+  const active = new Set<string>()
+  const steps = new Map(orderStackNodes(stack).filter((node) => node.branchName !== stack.trunkBranch)
+    .map((node, index) => [node.branchName, index + 1]))
+  const descendants = new Map<string, number>()
+  const visible: string[] = []
+  function walk(branchName: string, hidden: boolean): number {
+    if (active.has(branchName)) throw new Error(STACK_GRAPH_COPY.cycle)
+    if (visited.has(branchName)) return 0
+    if (branchName !== stack.trunkBranch && !nodes.has(branchName)) throw new Error(STACK_GRAPH_COPY.missingBranch)
+    active.add(branchName)
+    visited.add(branchName)
+    let count = 0
+    for (const child of children.get(branchName) ?? []) {
+      count += 1 + walk(child, hidden || collapsedBranches.has(branchName))
+    }
+    descendants.set(branchName, count)
+    if (!hidden) visible.push(branchName)
+    active.delete(branchName)
+    return count
+  }
+  walk(stack.trunkBranch, false)
+  visible.splice(visible.indexOf(stack.trunkBranch), 1)
+  orphanRoots.forEach((branchName) => walk(branchName, false))
+  visible.push(stack.trunkBranch)
+  if (stack.nodes.some((node) => !visited.has(node.branchName))) throw new Error(STACK_GRAPH_COPY.cycle)
+  const rows: StackLaneRow[] = visible.map((branchName, row) => ({
+    branchName,
+    node: nodes.get(branchName) ?? null,
+    parentBranch: parents.get(branchName) ?? null,
+    step: steps.get(branchName) ?? null,
+    row,
+    lane: 0,
+    descendantCount: descendants.get(branchName) ?? 0,
+    collapsed: collapsedBranches.has(branchName),
+  }))
+  const rowByBranch = new Map(rows.map((row) => [row.branchName, row]))
+  const busy: [number, number][][] = []
+  function reserve(lane: number, start: number, end: number): number {
+    const intervals = busy[lane] ?? []
+    intervals.push([Math.min(start, end), Math.max(start, end)])
+    busy[lane] = intervals
+    return lane
+  }
+  function lowest(from: number, start: number, end: number): number {
+    const lo = Math.min(start, end)
+    const hi = Math.max(start, end)
+    let lane = from
+    while ((busy[lane] ?? []).some(([a, b]) => a <= hi && lo <= b)) lane += 1
+    return reserve(lane, lo, hi)
+  }
+  function place(branchName: string): void {
+    const parent = rowByBranch.get(branchName)
+    if (parent === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
+    const visibleChildren = (children.get(branchName) ?? [])
+      .map((child) => rowByBranch.get(child)).filter((row): row is StackLaneRow => row !== undefined)
+    visibleChildren.forEach((child, index) => {
+      child.lane = index === 0 ? reserve(parent.lane, child.row, parent.row)
+        : lowest(STACK_GRAPH.firstForkLane, child.row, parent.row)
+    })
+    visibleChildren.forEach((child) => place(child.branchName))
+  }
+  reserve(0, rows.length - 1, rows.length - 1)
+  place(stack.trunkBranch)
+  for (const branchName of orphanRoots) {
+    const root = rowByBranch.get(branchName)
+    if (root === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
+    root.lane = lowest(STACK_GRAPH.firstForkLane, root.row - (root.collapsed ? 0 : root.descendantCount), root.row)
+    place(branchName)
+  }
+  const edges: StackLaneEdge[] = []
+  for (const edge of stack.edges) {
+    const child = rowByBranch.get(edge.childBranch)
+    const parent = rowByBranch.get(edge.parentBranch)
+    if (child === undefined || parent === undefined) continue
+    const lane = edge.primary ? child.lane
+      : lowest(Math.max(child.lane, parent.lane) + 1, child.row, parent.row)
+    edges.push({ childBranch: child.branchName, parentBranch: parent.branchName,
+      childRow: child.row, parentRow: parent.row, childLane: child.lane,
+      parentLane: parent.lane, lane, primary: edge.primary })
+  }
+  return { rows, edges, laneCount: busy.length }
+}

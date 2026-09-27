@@ -17,6 +17,7 @@ import {
   verdictForBranch,
 } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES, stackPreviewHasGraph } from '@/composables/useStackPreviewGraph'
+import { STACK_MODE_COPY } from '@/constants/stackModes'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_SHORT_OID_LENGTH } from '@/constants/stacks'
 import type { Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
 
@@ -29,7 +30,7 @@ const props = defineProps<{
   branchTips: ReadonlyMap<string, string>
 }>()
 
-defineEmits<{ apply: [] }>()
+defineEmits<{ apply: []; cancel: [] }>()
 
 function shortOid(oid: string): string {
   return oid.slice(0, STACK_SHORT_OID_LENGTH)
@@ -43,6 +44,7 @@ function afterOidLabel(branchName: string, beforeOid: string, proposedOid: strin
 
 interface PreviewRow {
   branchName: string
+  parentBranch: string
   verdict: StackNodePreviewVerdict
   beforeOid: string
   afterOid: string
@@ -55,6 +57,7 @@ const rows = computed<PreviewRow[]>(() => orderStackNodes(props.stack).map((node
   const proposedOid = ref?.proposedOid ?? null
   return {
     branchName: node.branchName,
+    parentBranch: props.stack.edges.find((edge) => edge.childBranch === node.branchName && edge.primary)?.parentBranch ?? props.stack.trunkBranch,
     verdict: verdictForBranch(props.preview, node.branchName),
     beforeOid: shortOid(beforeOid),
     afterOid: afterOidLabel(node.branchName, beforeOid, proposedOid),
@@ -89,8 +92,8 @@ const hasGraph = computed(() => stackPreviewHasGraph(props.preview))
     <p v-if="hasConflicts" role="status" data-stack-preview-conflicts class="text-gc-12 text-amber">
       {{ STACK_COPY.previewConflicts }}
     </p>
-    <section v-if="hasGraph" data-stack-preview-graphs :aria-label="STACK_COPY.previewGraphHeading" class="flex flex-col gap-gc-6">
-      <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewGraphHeading }}</h3>
+    <details v-if="hasGraph" data-stack-preview-graphs :aria-label="STACK_COPY.previewGraphHeading" class="flex flex-col gap-gc-6">
+      <summary class="cursor-pointer text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewGraphHeading }}</summary>
       <div class="grid min-w-0 grid-cols-1 items-start gap-gc-16 lg:grid-cols-2">
         <GcStackPreviewGraph v-for="side in STACK_GRAPH_SIDES" :key="side" :preview="preview" :side="side" />
       </div>
@@ -98,32 +101,34 @@ const hasGraph = computed(() => stackPreviewHasGraph(props.preview))
         <li data-stack-graph-legend="unresolved">{{ STACK_COPY.previewGraphUnresolvedLegend }}</li>
         <li data-stack-graph-legend="join">{{ STACK_COPY.previewGraphJoinLegend }}</li>
       </ul>
-    </section>
+    </details>
     <p v-if="rows.length === 0" class="text-gc-13 text-tx2">{{ STACK_COPY.previewEmpty }}</p>
-    <div v-else class="grid grid-cols-2 gap-gc-16">
-      <div class="flex flex-col gap-gc-6">
-        <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewBefore }}</h3>
-        <ol class="flex flex-col gap-gc-4">
-          <li
-            v-for="row in rows" :key="row.branchName"
-            :data-stack-before="row.branchName"
-            class="flex items-center gap-gc-8 rounded-gc-6 border border-bd px-gc-8 py-gc-6 font-mono text-gc-12_5 text-tx2"
-          >
-            <span class="min-w-0 flex-1 truncate">{{ row.branchName }}</span>
-            <span class="shrink-0 text-tx3">{{ row.beforeOid }}</span>
-          </li>
-        </ol>
-      </div>
-      <div class="flex flex-col gap-gc-6">
-        <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewAfter }}</h3>
-        <ol class="flex flex-col gap-gc-4">
-          <GcStackNodeRow
-            v-for="row in rows" :key="row.branchName"
-            :branch-name="row.branchName" :verdict="row.verdict" :trailing-oid="row.afterOid"
-            :merge-base-collapse="row.mergeBaseCollapse"
-          />
-        </ol>
-      </div>
+    <div v-else class="overflow-x-auto rounded-gc-6 border border-bd">
+      <table class="w-full text-left text-gc-12">
+        <thead class="bg-bg2 text-tx3">
+          <tr>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.step }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.parent }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_COPY.previewBefore }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.branch }} · {{ STACK_MODE_COPY.verdict }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, index) in rows" :key="row.branchName" class="border-t border-bd">
+            <td class="px-gc-8 py-gc-6 text-tx3">{{ index + 1 }}</td>
+            <td class="px-gc-8 py-gc-6 font-mono text-tx2">{{ row.parentBranch }}</td>
+            <td :data-stack-before="row.branchName" class="px-gc-8 py-gc-6 font-mono text-tx3">{{ row.beforeOid }}</td>
+            <td class="px-gc-4 py-gc-4">
+              <ol>
+                <GcStackNodeRow
+                  :branch-name="row.branchName" :verdict="row.verdict" :trailing-oid="row.afterOid"
+                  :merge-base-collapse="row.mergeBaseCollapse"
+                />
+              </ol>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
     <div class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">
       <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewNextSteps }}</h3>
@@ -137,11 +142,14 @@ const hasGraph = computed(() => stackPreviewHasGraph(props.preview))
         </li>
       </ul>
     </div>
-    <GcButton
-      data-stack-apply-restack variant="primary" :disabled="applying || blocked || rows.length === 0"
-      @click="$emit('apply')"
-    >
-      {{ applying ? STACK_COPY.applying : STACK_COPY.applyPreview }}
-    </GcButton>
+    <div class="flex gap-gc-8">
+      <GcButton
+        data-stack-apply-restack variant="primary" :disabled="applying || blocked || rows.length === 0"
+        @click="$emit('apply')"
+      >
+        {{ applying ? STACK_COPY.applying : STACK_COPY.applyPreview }}
+      </GcButton>
+      <GcButton data-stack-cancel-restack :disabled="applying" @click="$emit('cancel')">{{ STACK_MODE_COPY.cancel }}</GcButton>
+    </div>
   </section>
 </template>

@@ -645,6 +645,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <button type="button" :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)" @click="selectRecovery(entry)">{{ operationLabel(entry) }}</button>
               <p>{{ entry.stackId }}</p>
+              <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
               <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
               <time>{{ new Date(entry.updatedAtUnixMs).toLocaleString(UI_LOCALE) }}</time>
             </li>

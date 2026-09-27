@@ -792,6 +792,26 @@ export const useStacksStore = defineStore('stacks', {
           }
           return left.operationId.localeCompare(right.operationId)
         })
+        const operations: StackOperation[] = []
+        for (const operationId of new Set(result.data.map((point) => point.operationId))) {
+          const operation = await commands.getStackOperation(repoPath, operationId)
+          if (operation.status === 'error') {
+            state.restorePointError = operation.error
+            state.restorePointLoadState = 'error'
+            return
+          }
+          if (!isStackOperation(operation.data) || operation.data.id !== operationId
+            || result.data.some((point) => point.operationId === operationId
+              && point.stackId !== null && point.stackId !== operation.data.stackId)) {
+            state.restorePointError = malformedPayloadError()
+            state.restorePointLoadState = 'error'
+            return
+          }
+          if (operation.data.kind === 'restack' && operation.data.state.kind === 'completed') {
+            operations.push(operation.data)
+          }
+        }
+        this.rememberOperations(repoPath, operations)
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)

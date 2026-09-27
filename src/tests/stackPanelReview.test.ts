@@ -5,11 +5,11 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
-import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
+import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS, STACK_VIEW_COPY } from '@/constants/stackView'
 import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture, stackPause } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn(), listStacksForRepository: vi.fn(), listStackRestorePoints: vi.fn(), getStackOperation: vi.fn() }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -26,18 +26,21 @@ const outcomes: StackNodeOutcome[] = [
   { kind: 'joinBlocked', unmergedSecondaryParents: ['feature/c'] },
 ]
 
-function setup() {
+function setup(restart = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const stacks = useStacksStore()
   for (const action of ['load', 'loadRecoveries', 'loadRestorePoints', 'detectImportable', 'checkUpstreamMerges', 'loadJoinNavigation', 'reconcile'] as const) {
+    if (restart && ['load', 'loadRecoveries', 'loadRestorePoints'].includes(action)) continue
     vi.spyOn(stacks, action).mockResolvedValue(undefined)
   }
   const stack = diamondStackFixture()
   const state = stacks.repoState(repoPath)
-  state.stacks = [stack]
-  state.selectedStackId = stack.id
-  state.loadState = 'ready'
+  if (!restart) {
+    state.stacks = [stack]
+    state.selectedStackId = stack.id
+    state.loadState = 'ready'
+  }
   const wrapper = mount(GcStackPanel, { attachTo: document.body, props: { repoPath }, global: { plugins: [pinia] } })
   return { stacks, state, stack, wrapper }
 }
@@ -54,6 +57,68 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('stack panel review regressions', () => {
+  it('rebuilds a fresh repository timeline from IPC with completed restack Undo', async () => {
+    const completed = stackOperationFixture({ id: 'completed', updatedAtUnixMs: 100 })
+    const running = stackOperationFixture({ id: 'running', state: { kind: 'running' }, updatedAtUnixMs: 200 })
+    const uncertain = stackOperationFixture({ id: 'uncertain', kind: 'submit', state: { kind: 'failed', detail: 'Delivery unknown' }, updatedAtUnixMs: 300 })
+    uncertain.steps[0]!.state = 'uncertain'
+    const point = { operationId: completed.id, stackId: completed.stackId, branches: [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }], writtenAtUnixMs: 100, status: { kind: 'restorable' } }
+    mocks.listStacksForRepository.mockResolvedValue({ status: 'ok', data: [diamondStackFixture()] })
+    mocks.listIncompleteStackOperations.mockResolvedValue({ status: 'ok', data: [running, uncertain] })
+    mocks.listRecoverableStackOperations.mockResolvedValue({ status: 'ok', data: [uncertain, running] })
+    mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: [point] })
+    mocks.getStackOperation.mockResolvedValue({ status: 'ok', data: completed })
+    const { wrapper, stacks } = setup(true)
+    await flushPromises()
+    const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
+    expect(ids()).toEqual(['uncertain', 'running', 'completed'])
+    expect(mocks.getStackOperation).toHaveBeenCalledWith(repoPath, completed.id)
+    const entry = wrapper.get('[data-stack-timeline-operation="completed"]')
+    expect(entry.text()).toContain('Undo')
+    await entry.findAll('button')[1]!.trigger('click')
+    expect(stacks.stateFor(repoPath).operation?.id).toBe(completed.id)
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    await stacks.loadRecoveries(repoPath)
+    await stacks.loadRestorePoints(repoPath)
+    await flushPromises()
+    expect(ids()).toEqual(['uncertain', 'running', 'completed'])
+  })
+
+  it.each([
+    { status: 'error', error: { code: 'ipc', message: 'Journal unavailable' } },
+    { status: 'ok', data: null },
+    { status: 'ok', data: stackOperationFixture({ id: 'wrong-operation' }) },
+    { status: 'ok', data: stackOperationFixture({ id: 'saved', stackId: 'wrong-stack' }) },
+  ])('surfaces a failed restore-point journal lookup %#', async (result) => {
+    const { stacks, state } = setup()
+    await flushPromises()
+    vi.mocked(stacks.loadRestorePoints).mockRestore()
+    mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: [{
+      operationId: 'saved', stackId: diamondStackFixture().id,
+      branches: [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }],
+      writtenAtUnixMs: 100, status: { kind: 'restorable' },
+    }] })
+    mocks.getStackOperation.mockResolvedValue(result)
+    await stacks.loadRestorePoints(repoPath)
+    expect(mocks.getStackOperation).toHaveBeenCalledWith(repoPath, 'saved')
+    expect(state.restorePointLoadState).toBe('error')
+    expect(state.restorePointError).not.toBeNull()
+    expect(state.operationsByStack).toEqual({})
+  })
+
+  it('shows uncertain submission guidance without offering Recover', async () => {
+    const { stacks, wrapper } = setup()
+    const operation = stackOperationFixture({ kind: 'submit', state: { kind: 'failed', detail: 'Delivery unknown' } })
+    operation.steps[0]!.state = 'uncertain'
+    stacks.recordOperation(repoPath, operation)
+    await flushPromises()
+    const entries = wrapper.findAll('[data-stack-timeline-operation]')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]!.text()).toContain('Submission · Uncertain')
+    expect(entries[0]!.text()).toContain(STACK_VIEW_COPY.uncertainSubmissionGuidance)
+    expect(entries[0]!.findAll('button').map((button) => button.text())).toEqual(['Submission · Uncertain'])
+  })
+
   it('does not show another stack’s upstream merge warning in the selected stack', async () => {
     const { state, stack, wrapper } = setup()
     state.upstreamMergeBanner = {

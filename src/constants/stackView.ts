@@ -16,6 +16,7 @@ export const STACK_VIEW_COPY = {
   subtreeScope: (branch: string) => `Subtree rooted at ${branch}`,
   layer: (depth: number) => `Layer ${depth}`,
   timeline: 'Operations and restore points',
+  uncertainSubmissionGuidance: 'Check remote branches and pull requests before retrying. Delivery has not been confirmed.',
   parent: 'Parent',
   fork: 'Fork point',
   tip: 'Tip',

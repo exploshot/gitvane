@@ -104,6 +104,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, MAX_STATS_PATHS};
+pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     pin_requires_reserved_lane, render_graph_page, render_stock_log, GraphPageLimits,
@@ -205,7 +206,6 @@ pub use submodules::{
     update_submodule_to_recorded_commit,
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
-pub use git_environment::GitEnvironmentPolicy;
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use validation::is_canonical_oid;
 pub use watch_paths::{

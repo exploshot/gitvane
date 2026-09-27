@@ -42,6 +42,7 @@ const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-
 const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable'
 const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
+const TAURI_APP_BINARY = 'ngg'
 const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
 const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
@@ -1123,7 +1124,7 @@ export class Ci {
       .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); { dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$" || :; } > /tmp/bundle-binaries; grep -vx "/usr/bin/${TAURI_STRUCTURAL_HELPER}" /tmp/bundle-binaries > /tmp/app-binary || :; test "$(wc -l < /tmp/app-binary)" -eq 1 || { dpkg -L "$package" >&2; exit 1; }; export GITVANE_E2E_APP_BINARY="$(cat /tmp/app-binary)"; dbus-run-session -- xvfb-run -a node run.mjs`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); { dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$" || :; } > /tmp/bundle-binaries; grep -x "/usr/bin/${TAURI_APP_BINARY}" /tmp/bundle-binaries > /tmp/app-binary || :; test "$(wc -l < /tmp/app-binary)" -eq 1 || { dpkg -L "$package" >&2; exit 1; }; export GITVANE_E2E_APP_BINARY="$(cat /tmp/app-binary)"; dbus-run-session -- xvfb-run -a node run.mjs`])
       .stdout()
   }
 

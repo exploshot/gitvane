@@ -269,6 +269,7 @@ fn symlink_root_refuses_fast_forward(fixture_name: &str, root_index: usize) {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &RefusingCredentials,
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     match outcome {
         Err(Error::Rebase { .. }) => {}

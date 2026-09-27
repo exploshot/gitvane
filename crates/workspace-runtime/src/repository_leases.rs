@@ -4,7 +4,9 @@ use agents::{
     RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
     RepositoryLeasePermit, RepositoryLeaseStatus,
 };
-use rustix::fs::{flock, fstat, open, openat, renameat, FileType, FlockOperation, Mode, OFlags};
+use rustix::fs::{
+    flock, fstat, open, openat, renameat, unlinkat, AtFlags, FileType, FlockOperation, Mode, OFlags,
+};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -117,10 +119,19 @@ pub enum RepositoryLeaseTestPhase {
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
     RepositoryLockAcquired,
+    BeforeRotationRegularCheck,
+    BeforeRotationFileId,
+    BeforeRotationControlId,
+    BeforeRotationSlotWrite,
+    BeforeRotationFileSync,
+    BeforeRotationRename,
 }
 #[cfg(feature = "lease-test-support")]
 pub trait RepositoryLeaseTestHook: Send + Sync {
     fn reached(&self, phase: RepositoryLeaseTestPhase);
+    fn rotation_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
+        None
+    }
     fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
         None
     }
@@ -254,6 +265,14 @@ impl RepositoryLocalLeaseBackend {
     fn phase(&self, phase: RepositoryLeaseTestPhase) {
         if let Some(hook) = &self.hook {
             hook.reached(phase);
+        }
+    }
+    #[cfg(feature = "lease-test-support")]
+    fn rotation_checkpoint(&self, phase: RepositoryLeaseTestPhase) -> LeaseResult<()> {
+        self.phase(phase);
+        match self.hook.as_ref().and_then(|hook| hook.rotation_failure(phase)) {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     }
 }
@@ -687,20 +706,43 @@ fn rotate_broken_lock(
     )
     .map_err(io)?
     .into();
-    regular(&file)?;
-    let mut replacement = file;
-    let replacement_id = id(&replacement)?;
-    let next = LockState {
-        format: LOCK_FORMAT,
-        version: LOCK_FORMAT,
-        sequence: 1,
-        instance: lock_state.instance.clone(),
-        lock: replacement_id,
-        stage: Stage::Established(id(control)?),
+    let prepared = (|| -> LeaseResult<Id> {
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRegularCheck)?;
+        regular(&file)?;
+        let mut replacement = file;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileId)?;
+        let replacement_id = id(&replacement)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationControlId)?;
+        let control_id = id(control)?;
+        let next = LockState {
+            format: LOCK_FORMAT,
+            version: LOCK_FORMAT,
+            sequence: 1,
+            instance: lock_state.instance.clone(),
+            lock: replacement_id,
+            stage: Stage::Established(control_id),
+        };
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationSlotWrite)?;
+        put(&mut replacement, 0, LOCK_SLOT, &next)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileSync)?;
+        replacement.sync_all().map_err(state)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRename)?;
+        renameat(&*backend.directory, temporary.as_str(), &*backend.directory, LOCK).map_err(io)?;
+        Ok(replacement_id)
+    })();
+    let replacement_id = match prepared {
+        Ok(replacement_id) => replacement_id,
+        Err(error) => {
+            unlinkat(&*backend.directory, temporary.as_str(), AtFlags::empty()).map_err(io)?;
+            return Err(error);
+        }
     };
-    put(&mut replacement, 0, LOCK_SLOT, &next)?;
-    replacement.sync_all().map_err(state)?;
-    renameat(&*backend.directory, temporary.as_str(), &*backend.directory, LOCK).map_err(io)?;
     backend.directory.sync_all().map_err(state)?;
     put(
         control,

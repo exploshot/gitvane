@@ -130,7 +130,12 @@ fn checkout_commit_runs_configured_post_checkout_hook_after_detaching_head() {
         .expect("config")
         .set_str("core.hooksPath", "hooks")
         .expect("relative hooks path");
-    checkout_commit(fixture.path(), &fixture.first.to_string()).expect("checkout");
+    checkout_commit(
+        fixture.path(),
+        &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checkout");
     assert_eq!(
         std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
         format!("{}|{}|1|true", fixture.second, fixture.first)
@@ -153,8 +158,12 @@ fn checkout_commit_reports_failed_hook_after_updating_head() {
         .expect("config")
         .set_str("core.hooksPath", "hooks")
         .expect("relative hooks path");
-    let error = checkout_commit(fixture.path(), &fixture.first.to_string())
-        .expect_err("failed hook must be reported");
+    let error = checkout_commit(
+        fixture.path(),
+        &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("failed hook must be reported");
     assert!(matches!(error, Error::Worktree { .. }));
     assert_eq!(
         std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
@@ -182,8 +191,12 @@ fn checkout_branch_runs_post_checkout_hook_with_attached_head() {
         .expect("config")
         .set_str("core.hooksPath", "hooks")
         .expect("relative hooks path");
-    checkout_branch(fixture.path(), &CheckoutRequest { target: CHECKOUT_BRANCH.to_owned() })
-        .expect("branch checkout");
+    checkout_branch(
+        fixture.path(),
+        &CheckoutRequest { target: CHECKOUT_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("branch checkout");
     assert_eq!(
         std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
         format!("{}|{}|1|{CHECKOUT_BRANCH}", fixture.second, fixture.first)
@@ -195,9 +208,14 @@ fn checkout_branch_runs_post_checkout_hook_with_attached_head() {
 fn failed_partial_worktree_add_removes_filter_created_content() {
     let fixture = Fixture::new();
     let commit = failing_filtered_commit(&fixture, false);
-    let error =
-        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
-            .expect_err("required smudge filter must fail");
+    let error = add_detached_worktree(
+        fixture.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        &commit.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("required smudge filter must fail");
     assert!(fixture.root.path().join(FILTER_MARKER).exists());
     assert!(matches!(error, Error::Worktree { .. }));
     assert!(!fixture.root.path().join(WORKTREE_PATH).join(PARTIAL_FILE).exists());
@@ -211,9 +229,14 @@ fn failed_partial_worktree_add_removes_filter_created_content() {
 fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
     let fixture = Fixture::new();
     let commit = failing_filtered_commit(&fixture, true);
-    let error =
-        add_detached_worktree(fixture.path(), WORKTREE_NAME, WORKTREE_PATH, &commit.to_string())
-            .expect_err("required smudge filter must fail");
+    let error = add_detached_worktree(
+        fixture.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        &commit.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("required smudge filter must fail");
     assert!(fixture.root.path().join(FILTER_MARKER).exists());
     match error {
         Error::WorktreeRollbackFailed { original, rollback_detail } => {
@@ -228,7 +251,12 @@ fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
 fn checkout_arbitrary_commit_detaches_head_without_moving_branch() {
     let fixture = Fixture::new();
     let branch = fixture.repo.head().expect("HEAD").name().expect("branch ref").to_string();
-    let outcome = checkout_commit(fixture.path(), &fixture.first.to_string()).expect("checkout");
+    let outcome = checkout_commit(
+        fixture.path(),
+        &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checkout");
     assert_eq!(outcome.head_oid.as_deref(), Some(fixture.first.to_string().as_str()));
     assert_eq!(outcome.branch_name, None);
     assert!(fixture.repo.head_detached().expect("detached state"));
@@ -241,7 +269,12 @@ fn checkout_commit_ignores_a_branch_named_like_the_oid() {
     let fixture = Fixture::new();
     let second = fixture.repo.find_commit(fixture.second).expect("second commit");
     fixture.repo.branch(&fixture.first.to_string(), &second, false).expect("OID-shaped branch");
-    let outcome = checkout_commit(fixture.path(), &fixture.first.to_string()).expect("checkout");
+    let outcome = checkout_commit(
+        fixture.path(),
+        &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checkout");
     assert_eq!(outcome.branch_name, None);
     assert_eq!(outcome.head_oid.as_deref(), Some(fixture.first.to_string().as_str()));
     assert!(fixture.repo.head_detached().expect("detached state"));
@@ -256,8 +289,12 @@ fn checkout_commit_ignores_a_branch_named_like_the_oid() {
 fn dirty_checkout_refuses_without_changing_head_or_bytes() {
     let fixture = Fixture::new();
     std::fs::write(fixture.root.path().join(FILE), DIRTY).expect("dirty file");
-    let error = checkout_commit(fixture.path(), &fixture.first.to_string())
-        .expect_err("dirty checkout must refuse");
+    let error = checkout_commit(
+        fixture.path(),
+        &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("dirty checkout must refuse");
     assert!(matches!(error, Error::Git { operation: "checkout_refused", .. }));
     assert!(!fixture.repo.head_detached().expect("attached state"));
     assert_eq!(fixture.repo.head().expect("HEAD").target(), Some(fixture.second));
@@ -272,6 +309,7 @@ fn arbitrary_commit_worktree_is_detached_and_creates_no_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("detached worktree");
     assert_eq!(state.worktree.head_oid.as_deref(), Some(fixture.first.to_string().as_str()));
@@ -313,6 +351,7 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &overlong_commit.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checkout must reject an overlong filename");
     assert!(matches!(error, Error::Git { .. }));
@@ -333,6 +372,7 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("same-name retry must succeed");
     assert_eq!(retry.worktree.branch_name, None);
@@ -353,6 +393,7 @@ fn preexisting_worktree_target_is_preserved() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("existing target must be refused");
     assert!(matches!(error, Error::Worktree { .. }));
@@ -379,6 +420,7 @@ fn preexisting_worktree_admin_directory_is_preserved() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("existing admin must be refused");
     assert!(matches!(error, Error::Worktree { .. }));

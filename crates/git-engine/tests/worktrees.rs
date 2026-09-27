@@ -174,6 +174,7 @@ fn add_list_and_get_state_report_the_created_worktree() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
 
@@ -215,6 +216,7 @@ fn list_worktrees_orders_main_first_then_linked_worktrees_alphabetically_by_bran
         ORDER_FIRST_WORKTREE_NAME,
         ORDER_FIRST_WORKTREE_PATH,
         ORDER_FIRST_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("first worktree must be created");
     git_engine::add_worktree(
@@ -222,6 +224,7 @@ fn list_worktrees_orders_main_first_then_linked_worktrees_alphabetically_by_bran
         ORDER_SECOND_WORKTREE_NAME,
         ORDER_SECOND_WORKTREE_PATH,
         ORDER_SECOND_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("second worktree must be created");
 
@@ -254,6 +257,7 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
 
@@ -278,6 +282,7 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     let linked_path = worktree_path(&fixture, FEATURE_WORKTREE_PATH);
@@ -342,6 +347,7 @@ fn remove_worktree_still_refuses_a_locked_worktree_with_force() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     git_engine::set_worktree_lock(
@@ -372,6 +378,7 @@ fn remove_worktree_double_force_overrides_a_locked_worktree_like_git() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     git_engine::set_worktree_lock(
@@ -428,6 +435,7 @@ fn list_worktrees_from_linked_worktree_includes_main_worktree() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
 
@@ -477,6 +485,7 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
         PRUNABLE_WORKTREE_NAME,
         PRUNABLE_WORKTREE_PATH,
         PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
@@ -509,6 +518,7 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     let paths = vec![
@@ -554,6 +564,7 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
         ORDER_FIRST_WORKTREE_NAME,
         ORDER_FIRST_WORKTREE_PATH,
         ORDER_FIRST_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("first worktree must be created");
     let second = git_engine::add_worktree(
@@ -561,6 +572,7 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
         ORDER_SECOND_WORKTREE_NAME,
         ORDER_SECOND_WORKTREE_PATH,
         ORDER_SECOND_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("second worktree must be created");
     let paths = vec![first.worktree.path.clone(), second.worktree.path.clone()];
@@ -584,6 +596,7 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
         PRUNABLE_WORKTREE_NAME,
         PRUNABLE_WORKTREE_PATH,
         PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     assert!(!added.worktree.prunable, "a freshly added worktree must not be prunable");
@@ -615,6 +628,7 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         FEATURE_WORKTREE_NAME,
         "../escape",
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("traversal must be rejected");
     assert!(matches!(traversal, Error::Worktree { .. }));
@@ -624,6 +638,7 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         FEATURE_WORKTREE_NAME,
         "/private/tmp/escape",
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("absolute escape must be rejected");
     assert!(matches!(absolute, Error::Worktree { .. }));
@@ -649,6 +664,7 @@ fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
         &relative,
         FEATURE_BRANCH,
         git_engine::WorktreePlacement::ContainedInRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("contained placement must reject siblings");
     assert!(matches!(contained, Error::Worktree { .. }));
@@ -659,6 +675,7 @@ fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
         &relative,
         FEATURE_BRANCH,
         git_engine::WorktreePlacement::UserChosenPath,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("user chosen sibling must be accepted");
     assert_eq!(added.worktree.path, sibling.to_str().expect("UTF-8"));
@@ -696,6 +713,7 @@ fn user_chosen_parent_component_resolves_after_directory_symlink() {
         "alias/../linked",
         FEATURE_BRANCH,
         git_engine::WorktreePlacement::UserChosenPath,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must resolve through the symlink before its parent component");
     assert_eq!(added.worktree.path, expected_path.to_str().expect("UTF-8 target"));
@@ -712,6 +730,7 @@ fn user_chosen_control_character_path_has_an_accurate_error() {
         "a\u{0007}b",
         FEATURE_BRANCH,
         git_engine::WorktreePlacement::UserChosenPath,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("control character path must fail");
     assert!(
@@ -728,6 +747,7 @@ fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("first worktree must be created");
     let empty = fixture.path.join("second-empty");
@@ -738,13 +758,20 @@ fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
         FEATURE_WORKTREE_NAME,
         "second-empty",
         branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("duplicate worktree name must fail");
     assert!(matches!(error, Error::Worktree { .. }));
     assert!(empty.is_dir());
     assert!(fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
-    git_engine::add_worktree(repo_path(&fixture), "second-worktree", "second-empty", branch)
-        .expect("retry with a free name must succeed");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        "second-worktree",
+        "second-empty",
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("retry with a free name must succeed");
 }
 
 #[test]
@@ -756,6 +783,7 @@ fn worktree_add_creates_missing_parent_directories() {
         FEATURE_WORKTREE_NAME,
         "nested/deeper/linked",
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("nested worktree add must succeed");
     assert_eq!(added.worktree.path, target.to_str().expect("UTF-8 target"));
@@ -795,6 +823,7 @@ fn failed_worktree_add_rolls_back_parents_branch_and_admin_files() {
         FEATURE_WORKTREE_NAME,
         target.strip_prefix(&fixture.path).expect("relative target").to_str().expect("UTF-8"),
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checkout of overlong tree entry must fail after branch creation");
     assert!(matches!(error, Error::Git { .. }));
@@ -817,6 +846,7 @@ fn failed_worktree_add_restores_an_existing_empty_target() {
         FEATURE_WORKTREE_NAME,
         "empty-target",
         &current_branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checked-out branch must fail");
     assert!(matches!(
@@ -831,8 +861,14 @@ fn failed_worktree_add_restores_an_existing_empty_target() {
 #[test]
 fn control_character_worktree_name_has_an_invalid_name_error() {
     let fixture = build_fixture("invalid-control-name");
-    let error = git_engine::add_worktree(repo_path(&fixture), "\u{0007}", "linked", FEATURE_BRANCH)
-        .expect_err("control character name must fail");
+    let error = git_engine::add_worktree(
+        repo_path(&fixture),
+        "\u{0007}",
+        "linked",
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("control character name must fail");
     assert!(
         matches!(error, Error::Worktree { operation: "add", detail } if detail == "worktree name is invalid")
     );
@@ -855,6 +891,7 @@ fn user_chosen_absolute_alias_remains_addressable() {
         alias_text,
         FEATURE_BRANCH,
         git_engine::WorktreePlacement::UserChosenPath,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("absolute alias add");
     assert_eq!(added.worktree.path, target.to_str().expect("UTF-8 target"));
@@ -881,6 +918,7 @@ fn worktree_paths_reject_symlink_escapes() {
         FEATURE_WORKTREE_NAME,
         &format!("{ESCAPE_LINK}/child"),
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("symlink escape must be rejected");
     assert!(matches!(err, Error::Worktree { .. }));
@@ -915,6 +953,7 @@ fn worktree_paths_reject_a_dangling_symlink() {
         FEATURE_WORKTREE_NAME,
         DANGLING_LINK,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("a dangling symlink must be refused by path validation");
     match added {
@@ -976,6 +1015,7 @@ fn worktree_names_reject_paths_and_control_characters() {
             name,
             FEATURE_WORKTREE_PATH,
             FEATURE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect_err("invalid worktree name must be rejected");
         assert!(matches!(err, Error::Worktree { .. }));
@@ -990,6 +1030,7 @@ fn add_worktree_rejects_malformed_branch_reference_name() {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         "feature..invalid",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("malformed branch reference name must be rejected");
     assert!(matches!(err, Error::Worktree { operation: "add", .. }));

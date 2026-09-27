@@ -288,8 +288,12 @@ fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
     plan.steps[FOURTH_STEP_POSITION].action = RebaseAction::Reword;
     plan.steps[FOURTH_STEP_POSITION].message = Some("rewritten fourth".to_string());
 
-    let execution = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
-        .expect("durable rebase execution must succeed");
+    let execution = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("durable rebase execution must succeed");
     assert_eq!(execution.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT);
     assert_ne!(execution.sequencer_head_oid, fixture.head.to_string());
     let durable_oid =
@@ -319,8 +323,12 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
     let edit_commit_oid = plan.steps[FIRST_STEP_POSITION].commit_oid.clone();
     plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
 
-    let paused = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
-        .expect("edit action must pause the rebase");
+    let paused = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("edit action must pause the rebase");
     assert_eq!(paused.applied_step_count, 1, "only the edit step may be applied before pause");
     let pause = paused.pause.expect("edit action must return a continuation pause");
     assert_eq!(pause.edit_commit_oid, edit_commit_oid, "pause must identify the edited commit");
@@ -341,8 +349,12 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
     write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
     stage_file(&sequencer, "edited.txt");
 
-    let completed = git_engine::continue_rebase_plan(fixture_path(&fixture), pause.clone())
-        .expect("continuation must replay the remaining steps");
+    let completed = git_engine::continue_rebase_plan(
+        fixture_path(&fixture),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("continuation must replay the remaining steps");
     assert!(completed.pause.is_none(), "completed continuation must not retain a pause");
     assert_eq!(
         completed.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT,
@@ -378,8 +390,12 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     plan.steps.insert(FIRST_STEP_POSITION, upstream_step);
     plan.steps.insert(SECOND_STEP_POSITION, topic_step);
 
-    let error = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
-        .expect_err("reordered conflicting commit must report conflict state");
+    let error = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("reordered conflicting commit must report conflict state");
     match error {
         Error::RebaseConflict { commit_oid, paths, sequencer_path } => {
             assert_eq!(commit_oid, conflicting_oid, "conflict must identify the applied commit");

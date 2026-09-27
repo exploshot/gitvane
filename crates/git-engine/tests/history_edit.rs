@@ -198,6 +198,7 @@ fn reword_replaces_the_message_and_rewrites_descendants() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[2]).to_string(),
             message: REWORDED.to_string(),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(execution.pause.is_none());
@@ -231,6 +232,7 @@ fn drop_removes_exactly_one_commit_and_preserves_the_rest() {
     git_engine::apply_history_edit(
         fixture.path(),
         &HistoryEdit::Drop { commit_oid: fixture.oid_of(LINEAR_MESSAGES[2]).to_string() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -258,6 +260,7 @@ fn move_older_swaps_the_commit_with_its_preceding_neighbour() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[3]).to_string(),
             direction: CommitMoveDirection::Older,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -287,6 +290,7 @@ fn move_newer_swaps_the_commit_with_its_following_neighbour() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[2]).to_string(),
             direction: CommitMoveDirection::Newer,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -316,6 +320,7 @@ fn move_older_refuses_the_oldest_commit_and_its_immediate_successor() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[0]).to_string(),
             direction: CommitMoveDirection::Older,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(refusal_detail(root).contains(OLDEST_REFUSAL));
@@ -326,6 +331,7 @@ fn move_older_refuses_the_oldest_commit_and_its_immediate_successor() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[1]).to_string(),
             direction: CommitMoveDirection::Older,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(refusal_detail(successor).contains(ROOT_REFUSAL));
@@ -344,6 +350,7 @@ fn move_newer_refuses_the_newest_commit() {
             commit_oid: fixture.oid_of(LINEAR_MESSAGES[4]).to_string(),
             direction: CommitMoveDirection::Newer,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -368,6 +375,7 @@ fn move_refuses_when_the_neighbour_is_a_merge_commit() {
             commit_oid: fixture.oid_of(AFTER_MERGE_MESSAGE).to_string(),
             direction: CommitMoveDirection::Older,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -385,6 +393,7 @@ fn a_commit_outside_the_rewritable_range_is_refused() {
     let error = git_engine::apply_history_edit(
         fixture.path(),
         &HistoryEdit::Drop { commit_oid: unreachable.to_string() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 

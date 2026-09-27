@@ -10,6 +10,7 @@ use shared_types::{
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
@@ -475,6 +476,7 @@ pub async fn execute_read(
     path: PathBuf,
     operation: ReadOperation,
     job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
 ) -> Result<ReadResult, Error> {
     operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
@@ -496,7 +498,9 @@ pub async fn execute_read(
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             authority.admission.with_binding(|| {
-                dispatch_read(path, operation, &services, &authority, &|| context.checkpoint())
+                dispatch_read(path, operation, &services, &authority, environment, &|| {
+                    context.checkpoint()
+                })
             })
         })
         .await
@@ -508,6 +512,7 @@ pub async fn execute_admitted_read<F>(
     services: ReadServices,
     operation: ReadOperation,
     job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
     checkpoint: F,
 ) -> Result<ReadResult, Error>
 where
@@ -522,7 +527,7 @@ where
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(path, operation, &services, &authority, &|| {
+                dispatch_read(path, operation, &services, &authority, environment, &|| {
                     checkpoint()?;
                     context.checkpoint()
                 })
@@ -551,6 +556,7 @@ fn dispatch_read(
     operation: ReadOperation,
     services: &ReadServices,
     authority: &ReadAuthority,
+    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
@@ -600,14 +606,15 @@ fn dispatch_read(
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::RemoteShow { name } => {
-            git_engine::show_remote(path, &name).map(ReadResult::RemoteShow)
+            git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
-            git_engine::configured_fetch_refspecs(path, &remote_name)
+            git_engine::configured_fetch_refspecs(path, &remote_name, environment)
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path).map(ReadResult::ConfiguredPullPolicy)
+            git_engine::configured_pull_policy(path, environment)
+                .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
@@ -688,7 +695,7 @@ fn dispatch_read(
         }
 
         ReadOperation::CommitIdentity {} => {
-            git_engine::get_commit_identity(path).map(ReadResult::CommitIdentity)
+            git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
         }
         ReadOperation::CommitPatch { commit_oid } => {
             git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
@@ -708,7 +715,7 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }
@@ -756,14 +763,23 @@ fn dispatch_read(
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
-            graph_page(path, &request, pages, checkpoint).map(ReadResult::GraphPage)
+            graph_page(path, &request, pages, environment, checkpoint).map(ReadResult::GraphPage)
         }
         ReadOperation::LogPage { request, positive_refs, filter, graph, oneline } => {
             let pages = services
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
-            let page = log_page(path, &request, &positive_refs, &filter, graph, pages, checkpoint)?;
+            let page = log_page(
+                path,
+                &request,
+                &positive_refs,
+                &filter,
+                graph,
+                pages,
+                environment,
+                checkpoint,
+            )?;
             let text = if graph {
                 let hidden = request
                     .seed_filter
@@ -776,6 +792,7 @@ fn dispatch_read(
                     oneline,
                     hidden,
                     &filter,
+                    environment,
                 )?)
             } else if oneline {
                 let hidden = request
@@ -816,6 +833,7 @@ fn dispatch_read(
                         render_refs,
                         hidden,
                         &filter,
+                        environment,
                     )?)
                 }
             } else {
@@ -830,6 +848,7 @@ fn graph_page(
     path: &str,
     request: &GraphPageRequest,
     pages: &Mutex<git_engine::GraphPageStore>,
+    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     let mut worker = {
@@ -837,13 +856,14 @@ fn graph_page(
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
         pages.detached_desktop_graph_store(request)?
     };
-    let page = worker.desktop_graph_page(path, request, checkpoint)?;
+    let page = worker.desktop_graph_page(path, request, environment, checkpoint)?;
     let mut pages =
         pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
     pages.publish_desktop_graph_page(worker, request, &page)?;
     Ok(page)
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn log_page(
     path: &str,
     request: &GraphPageRequest,
@@ -851,12 +871,21 @@ fn log_page(
     filter: &git_engine::LogFilter,
     graph: bool,
     pages: &Mutex<git_engine::GraphPageStore>,
+    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     if graph {
         let portable =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
-        return portable.streamed_log_page(path, request, positive_refs, filter, true, checkpoint);
+        return portable.streamed_log_page(
+            path,
+            request,
+            positive_refs,
+            filter,
+            true,
+            environment,
+            checkpoint,
+        );
     }
     {
         let pages =
@@ -868,6 +897,7 @@ fn log_page(
                 positive_refs,
                 filter,
                 graph,
+                environment,
                 checkpoint,
             );
         }
@@ -879,6 +909,7 @@ fn log_page(
             request.limit,
             request.seed_filter.as_ref(),
             git_engine::LogPageSelection { positive_refs, filter, graph },
+            environment,
             checkpoint,
         )?;
         let mut pages =
@@ -887,7 +918,7 @@ fn log_page(
     } else {
         let mut pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.log_page(path, request, positive_refs, filter, graph)
+        pages.log_page(path, request, positive_refs, filter, graph, environment)
     }
 }
 

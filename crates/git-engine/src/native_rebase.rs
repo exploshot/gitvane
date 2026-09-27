@@ -9,7 +9,7 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
-    git_environment::scrub_repository_location,
+    git_environment::{select_repository_location, GitEnvironmentPolicy},
     rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     validation::validated_oid,
@@ -45,16 +45,18 @@ pub fn run_native_rebase(
     repo_path: &str,
     upstream_oid: &str,
     expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
-    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, false)
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, false, environment)
 }
 
 pub(crate) fn run_native_rebase_autostash(
     repo_path: &str,
     upstream_oid: &str,
     expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
-    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, true)
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, true, environment)
 }
 
 fn run_native_rebase_with_autostash(
@@ -62,6 +64,7 @@ fn run_native_rebase_with_autostash(
     upstream_oid: &str,
     expected_head_oid: &str,
     autostash: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let upstream = validated_oid(upstream_oid)?;
     let expected_head = validated_oid(expected_head_oid)?;
@@ -89,11 +92,11 @@ fn run_native_rebase_with_autostash(
     }
     ensure_no_active_rebase_in(&repo)?;
     let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
-    match run(&repo, repo_path, upstream_oid, autostash) {
+    match run(&repo, repo_path, upstream_oid, autostash, environment) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
             if native_rebase_state(&repo) {
-                abort_native_rebase(repo_path)?;
+                abort_native_rebase(repo_path, environment)?;
             }
             return Err(error);
         }
@@ -189,24 +192,33 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
     index.write().map_err(|error| rebase_error(error.to_string()))
 }
 
-pub fn continue_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
+pub fn continue_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, CONTINUE_FLAG, false)?;
+    run(&repo, repo_path, CONTINUE_FLAG, false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
-pub fn skip_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
+pub fn skip_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, SKIP_FLAG, false)?;
+    run(&repo, repo_path, SKIP_FLAG, false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
-pub fn abort_native_rebase(repo_path: &str) -> Result<CommitOutcome, Error> {
+pub fn abort_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, ABORT_FLAG, false)?;
+    run(&repo, repo_path, ABORT_FLAG, false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -232,8 +244,14 @@ pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
     )
 }
 
-fn run(repo: &Repository, repo_path: &str, argument: &str, autostash: bool) -> Result<(), Error> {
-    let mut command = git_command(repo)?;
+fn run(
+    repo: &Repository,
+    repo_path: &str,
+    argument: &str,
+    autostash: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = git_command(repo, environment)?;
     command.arg(REBASE_COMMAND);
     if autostash {
         command.arg(AUTOSTASH_FLAG);
@@ -267,12 +285,12 @@ fn run(repo: &Repository, repo_path: &str, argument: &str, autostash: bool) -> R
     Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
 }
 
-fn git_command(repo: &Repository) -> Result<Command, Error> {
+fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
     command
         .arg(DIRECTORY_FLAG)
         .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);
-    scrub_repository_location(&mut command, repo)?;
+    select_repository_location(&mut command, repo, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     Ok(command)

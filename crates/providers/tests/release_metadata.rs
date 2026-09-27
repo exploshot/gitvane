@@ -129,14 +129,46 @@ async fn oversized_public_name_never_reaches_transport() {
 }
 
 use providers::release::{
-    RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest,
-    ReleaseResponse, MAX_RELEASE_RESPONSE_BYTES, RELEASE_USER_AGENT,
+    release_retry_delay_seconds, RegistryReleaseTransport, ReleaseBody, ReleaseHttp,
+    ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse, MAX_RELEASE_RESPONSE_BYTES,
+    RELEASE_USER_AGENT,
 };
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_types::dependency_insights::ReleaseState;
 use std::collections::VecDeque;
 use std::sync::Arc;
+
+const FALLBACK_RETRY_SECONDS: u64 = 60;
+const MIN_RETRY_SECONDS: u64 = 1;
+const MAX_RETRY_SECONDS: u64 = 86_400;
+
+#[test]
+fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
+    let missing = HeaderMap::new();
+    assert_eq!(
+        release_retry_delay_seconds(Ecosystem::CratesIo, &missing),
+        (None, FALLBACK_RETRY_SECONDS)
+    );
+    let mut malformed = HeaderMap::new();
+    malformed.insert(RETRY_AFTER, HeaderValue::from_static("not a date or seconds"));
+    assert_eq!(
+        release_retry_delay_seconds(Ecosystem::Npm, &malformed),
+        (None, FALLBACK_RETRY_SECONDS)
+    );
+    let mut immediate = HeaderMap::new();
+    immediate.insert(RETRY_AFTER, HeaderValue::from_static("0"));
+    assert_eq!(
+        release_retry_delay_seconds(Ecosystem::CratesIo, &immediate),
+        (Some(0), MIN_RETRY_SECONDS)
+    );
+    let mut excessive = HeaderMap::new();
+    excessive.insert(RETRY_AFTER, HeaderValue::from_static("999999"));
+    assert_eq!(
+        release_retry_delay_seconds(Ecosystem::Npm, &excessive),
+        (Some(999_999), MAX_RETRY_SECONDS)
+    );
+}
 
 #[derive(Clone)]
 struct FakeHttp {

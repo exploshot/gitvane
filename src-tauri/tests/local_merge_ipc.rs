@@ -73,6 +73,7 @@ fn unresolved_threads_from_the_ipc_gate_block_merge() {
         REPOSITORY_PATH,
         &request(),
         &LocalMergeGate { checks: LocalCheckVerdict::Green, unresolved_threads: 1 },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("gate refusal");
     assert_eq!(outcome, EngineOutcome::Refused(EngineRefusal::UnresolvedThreads { count: 1 }));
@@ -89,6 +90,7 @@ fn red_checks_from_the_ipc_gate_block_merge() {
             checks: LocalCheckVerdict::Red { failed: failed.clone() },
             unresolved_threads: 0,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("gate refusal");
     assert_eq!(outcome, EngineOutcome::Refused(EngineRefusal::ChecksRed { failed }));
@@ -100,6 +102,7 @@ fn green_checks_and_zero_threads_pass_the_ipc_gate() {
         REPOSITORY_PATH,
         &request(),
         &LocalMergeGate { checks: LocalCheckVerdict::Green, unresolved_threads: 0 },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("missing repository must be reached after the gate passes");
     assert!(matches!(

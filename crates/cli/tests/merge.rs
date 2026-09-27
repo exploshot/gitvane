@@ -14,6 +14,73 @@ const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const STRUCTURAL_PATH: &str = "sample.rs";
 const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+#[cfg(unix)]
+const SCRIPT_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+
+#[cfg(unix)]
+fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::PathBuf) {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
+    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+    let hooks = fixture.temp.path().join("caller-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("pre-merge-commit");
+    let mut body = hook.as_os_str().to_os_string();
+    body.push(".body");
+    std::fs::write(
+        body,
+        "#!/bin/sh\nprintf '%s\\n' \"$GIT_CONFIG_COUNT\" >> \"$GITVANE_HOOK_TRACE\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
+    let trace = fixture.temp.path().join("merge-hook-trace");
+    drop(config);
+    drop(base);
+    (fixture, hooks, trace)
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_honours_caller_hooks_and_config_like_git() {
+    let (stock_fixture, stock_hooks, stock_trace) = merge_hook_fixture();
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&stock_fixture.path)
+        .args(["merge", "--no-ff", "-m", "caller merge", THEIRS])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &stock_hooks)
+        .env("GITVANE_HOOK_TRACE", &stock_trace)
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let (gv_fixture, gv_hooks, gv_trace) = merge_hook_fixture();
+    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&gv_fixture.path)
+        .args(["merge", "start", THEIRS, "--no-ff", "-m", "caller merge"])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &gv_hooks)
+        .env("GITVANE_HOOK_TRACE", &gv_trace)
+        .output()
+        .unwrap();
+    assert!(gv.status.success(), "{}", String::from_utf8_lossy(&gv.stderr));
+    assert_eq!(
+        std::fs::read_to_string(gv_trace).unwrap(),
+        std::fs::read_to_string(stock_trace).unwrap()
+    );
+    assert_eq!(gv_fixture.repo.head().unwrap().peel_to_commit().unwrap().parent_count(), 2);
+}
 
 fn structural_source(side: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

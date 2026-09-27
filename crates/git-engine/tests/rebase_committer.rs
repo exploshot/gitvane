@@ -103,8 +103,12 @@ fn replay_committer_matches_git_rebase_with_local_user_config() {
     assert_eq!(plan.steps.len(), EXPECTED_REPLAY_STEPS, "expected one replay step");
 
     let before = current_timestamp();
-    let execution =
-        git_engine::execute_rebase_plan(gitvane.path_str(), plan).expect("GitVane rebase");
+    let execution = git_engine::execute_rebase_plan(
+        gitvane.path_str(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("GitVane rebase");
     let output = Command::new("git")
         .arg("-C")
         .arg(git.path())
@@ -176,8 +180,12 @@ fn replay_committer_honors_environment_overrides() {
         )
         .expect("child rebase plan");
         assert_eq!(plan.steps.len(), EXPECTED_REPLAY_STEPS);
-        git_engine::execute_rebase_plan(path.to_str().expect("child path must be UTF-8"), plan)
-            .expect("child GitVane rebase");
+        git_engine::execute_rebase_plan(
+            path.to_str().expect("child path must be UTF-8"),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("child GitVane rebase");
         return;
     }
 

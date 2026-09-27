@@ -50,6 +50,8 @@ class MacosAppBundleTests(unittest.TestCase):
         helper = contents / 'MacOS/gitvane-structural-helper'
         self.assertEqual(helper.read_bytes(), b'helper fixture')
         self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(sorted(path.name for path in (contents / 'MacOS').iterdir()),
+                         ['gitvane-structural-helper', 'ngg'])
         self.assertEqual((contents / 'Resources/icon.icns').read_bytes(), b'icns fixture')
         self.assertEqual((contents / 'PkgInfo').read_text(), 'APPL????')
         plist = plistlib.loads((contents / 'Info.plist').read_bytes())

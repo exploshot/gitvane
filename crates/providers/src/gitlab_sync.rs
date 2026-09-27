@@ -20,7 +20,7 @@ use crate::gitlab::{gitlab_merge_requests_query, GitlabAdapter, GITLAB_QUERY_STA
 use crate::transport::pagination::PageCursor;
 use crate::wire;
 
-pub const MAX_GITLAB_PAGE: u32 = 10_000;
+pub const MAX_GITLAB_PAGE: u32 = crate::transport::pagination::MAX_PROVIDER_PAGE_NUMBER;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
 const DUPLICATE_PULL_REQUEST: &str =

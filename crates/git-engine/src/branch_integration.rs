@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -118,12 +117,7 @@ fn write_session(repo: &Repository, request: &BranchIntegrationRequest) -> Resul
     let bytes =
         serde_json::to_vec(&SessionMarker { version: SESSION_VERSION, request: request.clone() })
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(session_path(repo))
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    file.write_all(&bytes)
+    crate::atomic_write::publish(&session_path(repo), &bytes, true)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
@@ -742,6 +736,7 @@ pub fn continue_branch_integration_rebase(
     source_worktree_path: &str,
     request: &BranchIntegrationRequest,
     pause: RebasePause,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if request.operation != BranchIntegrationOperation::Rebase {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
@@ -752,7 +747,7 @@ pub fn continue_branch_integration_rebase(
     let target = validated_oid(&request.expected_target_oid)?;
     let name =
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
-    let execution = match continue_rebase_plan(source_worktree_path, pause.clone()) {
+    let execution = match continue_rebase_plan(source_worktree_path, pause.clone(), environment) {
         Ok(execution) => execution,
         Err(Error::RebaseConflict { sequencer_path, paths, .. }) => {
             let recoveries = list_rebase_recoveries(source_worktree_path)?;
@@ -933,6 +928,7 @@ fn rebase(
     source: Oid,
     target: Oid,
     moved: u32,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if moved == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -962,8 +958,13 @@ fn rebase(
         let source_repo = open_repository(&source_path)?;
         write_session(&source_repo, request)?;
         marked = true;
-        let execution =
-            execute_rebase_with_reflog(&source_path, &request.source_ref, plan, REFLOG_MESSAGE)?;
+        let execution = execute_rebase_with_reflog(
+            &source_path,
+            &request.source_ref,
+            plan,
+            REFLOG_MESSAGE,
+            environment,
+        )?;
         if let Some(pause) = execution.pause {
             let sequencer = crate::repository::open_repository_worktree(
                 Path::new(&pause.sequencer_path),
@@ -998,6 +999,7 @@ fn rebase(
 pub fn integrate_branches(
     repo_path: &str,
     request: &BranchIntegrationRequest,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let repo = open_repository(repo_path)?;
     current_path(&repo)?;
@@ -1009,9 +1011,15 @@ pub fn integrate_branches(
         BranchIntegrationOperation::Merge => {
             merge(&repo, repo_path, request, source, target, candidate.source_commit_count)
         }
-        BranchIntegrationOperation::Rebase => {
-            rebase(&repo, repo_path, request, source, target, candidate.source_commit_count)
-        }
+        BranchIntegrationOperation::Rebase => rebase(
+            &repo,
+            repo_path,
+            request,
+            source,
+            target,
+            candidate.source_commit_count,
+            environment,
+        ),
     }
 }
 

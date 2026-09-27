@@ -25,6 +25,9 @@ const UNSTAGED_CONTENT: &str = "unstaged content\n";
 const FIRST_PARENT: usize = 0;
 const HOOK_STDOUT: &str = "hook stdout marker";
 const HOOK_STDERR: &str = "hook stderr marker";
+const HOOK_FAILURE_STDOUT: &str = "pre-commit stdout failure reason";
+const HOOK_FAILURE_STDERR: &str = "pre-commit stderr failure reason";
+const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
 
 fn request() -> CommitRequest {
     CommitRequest {
@@ -131,6 +134,33 @@ fn successful_commit_returns_hook_output_on_stderr_like_git() {
     let stderr = outcome.stderr.unwrap();
     assert!(!stdout.contains(HOOK_STDOUT), "{stdout:?}");
     assert!(stderr.contains(&format!("{HOOK_STDOUT}\n{HOOK_STDERR}\n")), "{stderr:?}");
+}
+
+#[test]
+fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
+    let fixture = BareRemoteFixture::new("commit-hook-stdout-failure");
+    let repo = &fixture.local;
+    let hook = repo.path().join("hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{HOOK_FAILURE_STDOUT}'\nprintf '%s\\n' '{}'\nprintf '%s\\n' '{HOOK_FAILURE_STDERR}' >&2\nexit 1\n",
+            "x".repeat(OVERSIZED_HOOK_STDOUT_CHARS)
+        ),
+    )
+        .expect("hook writable");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+        .expect("hook executable");
+    stage(repo, LOCAL_CONTENT);
+
+    let error = create_commit(repo_path(repo), &request()).expect_err("hook refuses commit");
+    match error {
+        Error::Commit { detail } => {
+            assert!(detail.contains(HOOK_FAILURE_STDOUT), "{detail}");
+            assert!(detail.contains(HOOK_FAILURE_STDERR), "{detail}");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 #[test]

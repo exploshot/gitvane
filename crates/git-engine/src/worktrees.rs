@@ -19,7 +19,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    git_environment::scrub_repository_location_without_selection,
+    git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::get_repository_status,
@@ -93,7 +93,6 @@ const HEAD_REVISION: &str = "HEAD";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
-const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
@@ -177,6 +176,7 @@ pub fn add_worktree(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     add_worktree_with_placement(
         repo_path,
@@ -184,6 +184,7 @@ pub fn add_worktree(
         worktree_path,
         branch_name,
         WorktreePlacement::ContainedInRepository,
+        environment,
     )
 }
 
@@ -193,6 +194,7 @@ pub fn add_worktree_with_placement(
     worktree_path: &str,
     branch_name: &str,
     placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     add_worktree_with_placement_internal(
         repo_path,
@@ -201,6 +203,7 @@ pub fn add_worktree_with_placement(
         branch_name,
         placement,
         true,
+        environment,
     )
 }
 
@@ -211,6 +214,7 @@ fn add_worktree_with_placement_internal(
     branch_name: &str,
     placement: WorktreePlacement,
     run_hook: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
@@ -274,11 +278,11 @@ fn add_worktree_with_placement_internal(
         }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir) {
+    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment) {
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
-        run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid)?;
+        run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
@@ -293,6 +297,7 @@ pub fn add_worktree_from_start(
     worktree_path: &str,
     branch_name: &str,
     start_point: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     add_worktree_from_start_with_placement(
         repo_path,
@@ -301,6 +306,7 @@ pub fn add_worktree_from_start(
         branch_name,
         start_point,
         WorktreePlacement::ContainedInRepository,
+        environment,
     )
 }
 
@@ -311,6 +317,7 @@ pub fn add_worktree_from_start_with_placement(
     branch_name: &str,
     start_point: &str,
     placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     validate_worktree_name(name)?;
@@ -321,7 +328,14 @@ pub fn add_worktree_from_start_with_placement(
     // a worktree add is never blocked by an unrelated in-progress operation in
     // the current checkout (a merge/rebase/cherry-pick has no bearing here).
     create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
-    match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
+    match add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        environment,
+    ) {
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(
             err,
@@ -335,6 +349,7 @@ pub fn add_worktree_at_revision(
     name: &str,
     worktree_path: &str,
     start_point: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     add_worktree_at_revision_with_placement(
         repo_path,
@@ -342,6 +357,7 @@ pub fn add_worktree_at_revision(
         worktree_path,
         start_point,
         WorktreePlacement::ContainedInRepository,
+        environment,
     )
 }
 
@@ -350,6 +366,7 @@ pub fn add_detached_worktree(
     name: &str,
     worktree_path: &str,
     commit_oid: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let oid = validated_oid(commit_oid)?;
     let repo = open_repository(repo_path)?;
@@ -360,6 +377,7 @@ pub fn add_detached_worktree(
         worktree_path,
         oid,
         WorktreePlacement::ContainedInRepository,
+        environment,
     )
 }
 
@@ -372,6 +390,7 @@ pub fn add_worktree_at_revision_with_placement(
     worktree_path: &str,
     start_point: &str,
     placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let start_is_branch_name =
@@ -385,6 +404,7 @@ pub fn add_worktree_at_revision_with_placement(
                     worktree_path,
                     start_point,
                     placement,
+                    environment,
                 )
             }
             Err(err) if err.code() == ErrorCode::NotFound => {}
@@ -404,6 +424,7 @@ pub fn add_worktree_at_revision_with_placement(
                 worktree_path,
                 commit_oid,
                 placement,
+                environment,
             )
         }
         Err(resolution_err) => {
@@ -420,6 +441,7 @@ pub fn add_worktree_at_revision_with_placement(
                         start_point,
                         tracking,
                         placement,
+                        environment,
                     );
                 }
             }
@@ -502,6 +524,7 @@ fn checkout_default_remote(repo: &Repository) -> Result<Option<String>, Error> {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn add_worktree_from_tracking_branch(
     repo_path: &str,
     repo: &Repository,
@@ -510,6 +533,7 @@ fn add_worktree_from_tracking_branch(
     branch_name: &str,
     (tracking, upstream): (Branch<'_>, String),
     placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
@@ -523,7 +547,14 @@ fn add_worktree_from_tracking_branch(
         let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
         return Err(with_rollback(original, cleanup));
     }
-    match add_worktree_with_placement(repo_path, name, worktree_path, branch_name, placement) {
+    match add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        environment,
+    ) {
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(
             err,
@@ -539,6 +570,7 @@ fn add_worktree_detached_at_revision(
     worktree_path: &str,
     commit_oid: Oid,
     placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     // NGG-590: validate before creating anything, so a refused add leaves no
     // temporary branch or ref behind.
@@ -555,6 +587,7 @@ fn add_worktree_detached_at_revision(
         &temp_branch_name,
         placement,
         false,
+        environment,
     ) {
         Ok(state) => state,
         Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
@@ -566,13 +599,28 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    run_post_checkout_hook(Path::new(&state.worktree.path), &git_dir, Oid::ZERO_SHA1, commit_oid)?;
+    run_post_checkout_hook(
+        Path::new(&state.worktree.path),
+        &git_dir,
+        Oid::ZERO_SHA1,
+        commit_oid,
+        environment,
+    )?;
     get_worktree_state(repo_path, &state.worktree.path)
 }
 
-fn checkout_worktree_with_git(path: &Path, git_dir: &Path) -> Result<(), Error> {
-    run_worktree_git_command(path, git_dir, &[READ_TREE, HEAD_REVISION])?;
-    run_worktree_git_command(path, git_dir, &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE])
+fn checkout_worktree_with_git(
+    path: &Path,
+    git_dir: &Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    run_worktree_git_command(path, git_dir, &[READ_TREE, HEAD_REVISION], environment)?;
+    run_worktree_git_command(
+        path,
+        git_dir,
+        &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE],
+        environment,
+    )
 }
 
 pub(crate) fn run_post_checkout_hook(
@@ -580,16 +628,13 @@ pub(crate) fn run_post_checkout_hook(
     git_dir: &Path,
     old_oid: Oid,
     new_oid: Oid,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
-    let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
-    let hooks_directory = match config.get_path(HOOKS_PATH_CONFIG) {
-        Ok(configured) if configured.is_absolute() => configured,
-        Ok(configured) => path.join(configured),
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            repo.commondir().join(DEFAULT_HOOK_DIRECTORY)
-        }
-        Err(err) => return Err(git_err(ADD_OPERATION, err)),
+    let hooks_directory = match crate::git_environment::configured_hooks_path(&repo, environment)? {
+        Some(configured) if configured.is_absolute() => configured,
+        Some(configured) => path.join(configured),
+        None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
     };
     let hook = hooks_directory.join(POST_CHECKOUT_HOOK);
     #[cfg(unix)]
@@ -614,16 +659,21 @@ pub(crate) fn run_post_checkout_hook(
         .arg(BRANCH_CHECKOUT_FLAG)
         .current_dir(path)
         .stdin(Stdio::null());
-    scrub_repository_location_without_selection(&mut command);
+    select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
     git_command_output(output)
 }
 
-fn run_worktree_git_command(path: &Path, git_dir: &Path, args: &[&str]) -> Result<(), Error> {
+fn run_worktree_git_command(
+    path: &Path,
+    git_dir: &Path,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
-    scrub_repository_location_without_selection(&mut command);
+    select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
     let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
     git_command_output(output)

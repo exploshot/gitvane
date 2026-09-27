@@ -51,6 +51,44 @@ fn graph() -> Vec<CommitNode> {
     }]
 }
 
+#[test]
+fn cache_schema_rejects_values_without_a_byte_index() {
+    for table in [store::COMMIT_GRAPH_CACHE_TABLE, store::COMMIT_NODE_CACHE_TABLE] {
+        for missing_total in [false, true] {
+            let directory = FixtureDirectory::new();
+            let path = directory.path().join("state.redb");
+            let database = store::open_or_create(&path).unwrap();
+            let transaction = database.begin_write().unwrap();
+            transaction
+                .open_table(table)
+                .unwrap()
+                .insert(b"legacy".as_slice(), b"payload".as_slice())
+                .unwrap();
+            assert_eq!(
+                transaction.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap().len().unwrap(),
+                0
+            );
+            assert_eq!(
+                transaction.open_table(store::CACHE_TOTAL_BYTES_TABLE).unwrap().len().unwrap(),
+                1
+            );
+            if missing_total {
+                transaction
+                    .open_table(store::CACHE_TOTAL_BYTES_TABLE)
+                    .unwrap()
+                    .remove(b"".as_slice())
+                    .unwrap();
+            }
+            transaction.commit().unwrap();
+            drop(database);
+            assert!(matches!(
+                store::open_or_create(&path),
+                Err(Error::Store { operation: "retention_index_missing", .. })
+            ));
+        }
+    }
+}
+
 fn operations(read: &store::CommitGraphRead) -> Vec<&str> {
     assert!(!read.nodes.is_empty());
     assert!(!read.diagnostics.is_empty());

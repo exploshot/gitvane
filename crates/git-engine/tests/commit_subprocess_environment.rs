@@ -640,8 +640,14 @@ fn merge_uses_repository_identity_and_current_dates() {
     commit(&repository, "side");
     repository.set_head(&base_ref).expect("main head");
     repository.checkout_head(Some(CheckoutBuilder::new().force())).expect("main checkout");
-    let outcome =
-        start_merge(directory.path().to_str().expect("path"), "side", true, None).expect("merge");
+    let outcome = start_merge(
+        directory.path().to_str().expect("path"),
+        "side",
+        true,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("merge");
     assert_configured_commit(
         &repository,
         Oid::from_str(&outcome.head_oid).expect("merge oid"),
@@ -664,6 +670,7 @@ fn revert_uses_repository_identity_and_current_dates() {
     let result = revert_commit(
         directory.path().to_str().expect("path"),
         &RevertRequest { commit_oid: target.to_string(), mainline_parent_index: None },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("revert");
     assert_configured_commit(
@@ -692,6 +699,7 @@ fn native_rebase_uses_repository_committer_and_current_date() {
         directory.path().to_str().expect("path"),
         &upstream.to_string(),
         &topic.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("native rebase");
     let replayed = repository.head().expect("head").target().expect("replayed oid");

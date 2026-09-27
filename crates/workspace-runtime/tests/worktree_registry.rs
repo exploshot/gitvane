@@ -51,6 +51,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
                 path.clone(),
                 $op,
                 None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
         };
@@ -155,6 +156,7 @@ async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
                 path.clone(),
                 $op,
                 None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
         };
@@ -219,6 +221,7 @@ async fn linked_checkout_worktree_state_read_grants_the_registered_main_checkout
         linked.clone(),
         ReadOperation::WorktreeState { worktree_path: main.to_str().unwrap().to_owned() },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -255,6 +258,7 @@ async fn batch_worktree_state_read_grants_registered_linked_checkouts() {
         main.clone(),
         ReadOperation::WorktreeStates { paths },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -288,6 +292,7 @@ async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
         path.clone(),
         ReadOperation::Submodules {},
         Some(JobId { query_key: "list-submodules".into(), sequence: 1 }),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -302,6 +307,7 @@ async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
         path,
         ReadOperation::SubmoduleInspection { submodule_path: "child".into() },
         Some(JobId { query_key: "inspect-submodule".into(), sequence: 1 }),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

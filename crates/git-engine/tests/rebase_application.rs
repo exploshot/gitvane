@@ -50,7 +50,14 @@ impl Fixture {
     fn pause(&self) -> RebasePause {
         let mut plan = self.plan.clone();
         plan.steps[0].action = RebaseAction::Edit;
-        git_engine::execute_rebase_plan(self.path(), plan).unwrap().pause.unwrap()
+        git_engine::execute_rebase_plan(
+            self.path(),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap()
+        .pause
+        .unwrap()
     }
 
     fn snapshot(&self) -> (Oid, Oid, Vec<u8>) {
@@ -150,7 +157,12 @@ fn completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
     plan.steps.last_mut().unwrap().action = RebaseAction::Drop;
-    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_complete(&fixture, &execution, "three\n");
 }
 
@@ -160,7 +172,12 @@ fn moved_source_tip_refusal_preserves_branch_index_and_worktree() {
     let pause = fixture.pause();
     commit(&fixture.repository, "concurrent", "concurrent\n");
     let snapshot = fixture.snapshot();
-    let error = git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    let error = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(
         matches!(error, Error::Rebase { detail, .. } if detail.contains("source branch or tip changed"))
     );
@@ -176,7 +193,12 @@ fn dirty_worktree_refusal_preserves_unstaged_and_staged_edits() {
     stage(&fixture.repository, "file.txt", "staged\n");
     fs::write(fixture.directory.path().join("file.txt"), "unstaged\n").unwrap();
     let snapshot = fixture.snapshot();
-    let error = git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    let error = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("local changes")));
     assert_eq!(fixture.snapshot(), snapshot);
     git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
@@ -187,7 +209,12 @@ fn detached_head_is_explicitly_refused() {
     let fixture = Fixture::new();
     fixture.repository.set_head_detached(Oid::from_str(&fixture.plan.head_oid).unwrap()).unwrap();
     let snapshot = fixture.snapshot();
-    let error = git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()).unwrap_err();
+    let error = git_engine::execute_rebase_plan(
+        fixture.path(),
+        fixture.plan.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("detached HEAD")));
     assert_eq!(fixture.snapshot(), snapshot);
 }
@@ -197,7 +224,12 @@ fn conflict_resumes_in_another_process_and_completes_remaining_steps() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Drop;
-    let error = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap_err();
+    let error = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     let pause = resolve(error, "two\n");
     let output_directory = tempfile::tempdir().unwrap();
     let output = output_directory.path().join("continued.json");
@@ -221,7 +253,12 @@ fn restart_continuation_worker() {
         return;
     };
     let pause = serde_json::from_str(&std::env::var("NGG_REBASE_TEST_PAUSE").unwrap()).unwrap();
-    let execution = git_engine::continue_rebase_plan(&source, pause).unwrap();
+    let execution = git_engine::continue_rebase_plan(
+        &source,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     fs::write(
         std::env::var("NGG_REBASE_TEST_OUTPUT").unwrap(),
         serde_json::to_vec(&execution).unwrap(),
@@ -234,15 +271,32 @@ fn repeated_conflicts_checkpoint_each_new_step() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Drop;
-    let first =
-        resolve(git_engine::execute_rebase_plan(fixture.path(), plan).unwrap_err(), "custom\n");
+    let first = resolve(
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+        "custom\n",
+    );
     let second = resolve(
-        git_engine::continue_rebase_plan(fixture.path(), first.clone()).unwrap_err(),
+        git_engine::continue_rebase_plan(
+            fixture.path(),
+            first.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
         "three\n",
     );
     assert!(second.next_step_index > first.next_step_index);
     assert_ne!(second.edit_commit_oid, first.edit_commit_oid);
-    let execution = git_engine::continue_rebase_plan(fixture.path(), second).unwrap();
+    let execution = git_engine::continue_rebase_plan(
+        fixture.path(),
+        second,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_complete(&fixture, &execution, "four\n");
 }
 
@@ -252,14 +306,31 @@ fn conflicted_edit_pauses_before_replaying_remaining_steps() {
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Drop;
     plan.steps[1].action = RebaseAction::Edit;
-    let pause =
-        resolve(git_engine::execute_rebase_plan(fixture.path(), plan).unwrap_err(), "two\n");
-    let edited = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let pause = resolve(
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+        "two\n",
+    );
+    let edited = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let pause = edited.pause.unwrap();
     let repository = Repository::open(&pause.sequencer_path).unwrap();
     stage(&repository, "edited.txt", "edit retained\n");
     drop(repository);
-    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_complete(&fixture, &completed, "four\n");
     assert_eq!(
         fs::read_to_string(fixture.directory.path().join("edited.txt")).unwrap(),
@@ -277,7 +348,12 @@ fn checkout_failure_rolls_back_publication_and_retries() {
     let snapshot = fixture.snapshot();
     let lock = fixture.repository.path().join("index.lock");
     fs::write(&lock, "injected checkout failure").unwrap();
-    git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert_eq!(fixture.repository.head().unwrap().target().unwrap(), snapshot.0);
     assert!(Path::new(&pause.sequencer_path).is_dir());
     let state: serde_json::Value = serde_json::from_slice(
@@ -294,7 +370,12 @@ fn checkout_failure_rolls_back_publication_and_retries() {
     }
     fs::remove_file(lock).unwrap();
     let retry = session_pause(Path::new(&pause.sequencer_path));
-    let completed = git_engine::continue_rebase_plan(fixture.path(), retry).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        fixture.path(),
+        retry,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_complete(&fixture, &completed, "four\n");
 }
 
@@ -309,7 +390,12 @@ fn paused_rebase_checkout_collision_remains_abortable() {
     fs::write(&collider, "untracked\n").unwrap();
     let snapshot = fixture.snapshot();
 
-    let error = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap_err();
+    let error = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("edited.txt")));
     assert_eq!(fixture.snapshot(), snapshot);
@@ -349,7 +435,12 @@ fn interrupted_original_recovery_ref_does_not_skip_collision_preflight() {
     fs::write(&collider, "untracked\n").unwrap();
     let snapshot = fixture.snapshot();
 
-    let error = git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    let error = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("edited.txt")));
     assert_eq!(fixture.snapshot(), snapshot);
@@ -377,7 +468,12 @@ fn failure_after_object_copy_preserves_source_and_retains_result() {
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     fs::write(&lock, "injected recovery reference failure").unwrap();
     let snapshot = fixture.snapshot();
-    git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert_eq!(fixture.snapshot(), snapshot);
     let state: serde_json::Value = serde_json::from_slice(
         &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),
@@ -390,6 +486,7 @@ fn failure_after_object_copy_preserves_source_and_retains_result() {
     let completed = git_engine::continue_rebase_plan(
         fixture.path(),
         session_pause(Path::new(&pause.sequencer_path)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, result);
@@ -410,7 +507,12 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
     fs::remove_file(&log_path).unwrap();
     fs::create_dir(&log_path).unwrap();
     fs::write(log_path.join("blocker"), "injected ref publication failure").unwrap();
-    git_engine::continue_rebase_plan(fixture.path(), pause.clone()).unwrap_err();
+    git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert_eq!(fixture.repository.head().unwrap().target(), Some(old));
     let state: serde_json::Value = serde_json::from_slice(
         &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),
@@ -426,7 +528,12 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
     );
     fs::remove_dir_all(&log_path).unwrap();
     fs::write(log_path, log).unwrap();
-    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(completed.sequencer_head_oid, head);
     assert_complete(&fixture, &completed, "four\n");
 }

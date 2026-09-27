@@ -31,7 +31,11 @@ const NEWEST_COMMIT_DETAIL: &str = "the commit is already the newest on the bran
 const MISSING_STEP_DETAIL: &str = "the derived rebase plan does not contain the commit";
 const EMPTY_MESSAGE_DETAIL: &str = "a reword requires a non-empty replacement message";
 
-pub fn apply_history_edit(repo_path: &str, edit: &HistoryEdit) -> Result<RebaseExecution, Error> {
+pub fn apply_history_edit(
+    repo_path: &str,
+    edit: &HistoryEdit,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
     let repository = open_repository(repo_path)?;
     let target = validated_oid(edit_commit_oid(edit))?;
     let head = attached_head_commit(&repository, HISTORY_EDIT)?
@@ -39,7 +43,7 @@ pub fn apply_history_edit(repo_path: &str, edit: &HistoryEdit) -> Result<RebaseE
     require_rewritable(&repository, head, target)?;
     let base = rewrite_base(&repository, edit, target)?;
     let plan = build_rebase_plan(repo_path, &base.to_string(), &head.to_string())?;
-    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?)
+    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?, environment)
 }
 
 pub fn preview_drop_commit(

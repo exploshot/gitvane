@@ -2,6 +2,8 @@
 mod admitted_reopen_structure;
 #[path = "../anchor_source.rs"]
 mod anchor_source;
+#[path = "../atomic_publication_contract.rs"]
+mod atomic_publication_contract;
 #[path = "../bare_remote_fixture.rs"]
 mod bare_remote_fixture;
 #[path = "../batched_revision_reader.rs"]

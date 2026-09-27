@@ -108,6 +108,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
         path.clone(),
         ReadOperation::CommitIdentity {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -126,6 +127,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
             },
         },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

@@ -474,6 +474,11 @@ mod platform {
             return Err(discard(&found.parent, &temporary, path, failure));
         }
         checkpoint(PublicationPoint::AfterRename);
+        std::fs::File::from(
+            found.parent.try_clone().map_err(|error| io(WRITE_OPERATION, path, error))?,
+        )
+        .sync_all()
+        .map_err(|error| published(path, &error.to_string()))?;
         let identity =
             confirm(&found.parent, name.as_os_str(), &descriptor, &request.content, path)?;
         Ok(WorkingFileSave {

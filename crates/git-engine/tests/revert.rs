@@ -152,7 +152,12 @@ fn revert_of_a_plain_commit_records_the_inverse_and_advances_head() {
     let (alpha, beta) = linear_history(&fixture);
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
 
-    let outcome = revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE)).unwrap();
+    let outcome = revert_commit(
+        &repo_path(&fixture),
+        &request(alpha, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     let head = repo.head().unwrap().target().unwrap();
@@ -173,7 +178,12 @@ fn revert_of_a_merge_commit_with_the_first_mainline_index_restores_the_first_par
     let alpha_tree = fixture.local.find_commit(alpha).unwrap().tree_id();
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
 
-    revert_commit(&repo_path(&fixture), &request(merge, FIRST_MAINLINE)).unwrap();
+    revert_commit(
+        &repo_path(&fixture),
+        &request(merge, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     let commit = repo.head().unwrap().peel_to_commit().unwrap();
@@ -190,7 +200,12 @@ fn revert_of_a_merge_commit_with_the_second_mainline_index_restores_the_second_p
     let beta_tree = fixture.local.find_commit(beta).unwrap().tree_id();
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
 
-    revert_commit(&repo_path(&fixture), &request(merge, SECOND_MAINLINE)).unwrap();
+    revert_commit(
+        &repo_path(&fixture),
+        &request(merge, SECOND_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     let commit = repo.head().unwrap().peel_to_commit().unwrap();
@@ -207,7 +222,11 @@ fn revert_refuses_a_mainline_index_that_names_no_parent() {
     let head_before = fixture.local.head().unwrap().target().unwrap();
 
     for index in [ZERO_MAINLINE, BEYOND_MAINLINE] {
-        let result = revert_commit(&repo_path(&fixture), &request(merge, index));
+        let result = revert_commit(
+            &repo_path(&fixture),
+            &request(merge, index),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
         match result {
             Err(Error::RevertMainlineInvalid {
                 commit_oid,
@@ -232,7 +251,11 @@ fn explicit_max_mainline_is_invalid_even_for_a_merge() {
     let fixture = fixture("revert-mainline-max");
     let (_, _, merge) = merge_history(&fixture);
     let head_before = fixture.local.head().unwrap().target().unwrap();
-    let result = revert_commit(&repo_path(&fixture), &request(merge, u32::MAX));
+    let result = revert_commit(
+        &repo_path(&fixture),
+        &request(merge, u32::MAX),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
     assert!(matches!(
         result,
         Err(Error::RevertMainlineInvalid { mainline_parent_index: u32::MAX, .. })
@@ -248,7 +271,11 @@ fn revert_reports_conflicting_paths_and_leaves_head_unchanged() {
     let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
     let workdir = repo.workdir().unwrap().to_path_buf();
 
-    let result = revert_commit(&repo_path(&fixture), &request(left, FIRST_MAINLINE));
+    let result = revert_commit(
+        &repo_path(&fixture),
+        &request(left, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     match result {
         Err(Error::RevertConflict { commit_oid, paths }) => {
@@ -273,7 +300,7 @@ fn revert_reports_conflicting_paths_and_leaves_head_unchanged() {
     for marker in ["<<<<<<<", "=======", ">>>>>>>"] {
         assert!(content.contains(marker), "{content}");
     }
-    abort_revert(&repo_path(&fixture)).unwrap();
+    abort_revert(&repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     let repo = reopen(&fixture);
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
     assert_eq!(repo.head().unwrap().target().unwrap(), right);
@@ -287,8 +314,11 @@ fn gui_revert_conflict_aborts_and_reports_typed_conflict() {
     let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
     let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
 
-    let result =
-        revert_commit_aborting_conflicts(&repo_path(&fixture), &request(left, FIRST_MAINLINE));
+    let result = revert_commit_aborting_conflicts(
+        &repo_path(&fixture),
+        &request(left, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     match result {
         Err(Error::RevertConflict { paths, .. }) => {
@@ -314,10 +344,17 @@ fn conflicted_revert_continues_after_staging_the_resolution() {
     let left = advance(repo, TRACKED_FILE, CONFLICTING_LEFT, MESSAGE_LEFT);
     let right = advance(repo, TRACKED_FILE, CONFLICTING_RIGHT, MESSAGE_RIGHT);
 
-    let error = revert_commit(&repo_path(&fixture), &request(left, FIRST_MAINLINE)).unwrap_err();
+    let error = revert_commit(
+        &repo_path(&fixture),
+        &request(left, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::RevertConflict { .. }));
     stage(repo, TRACKED_FILE, CONTENT_A);
-    let outcome = continue_revert(&repo_path(&fixture)).unwrap();
+    let outcome =
+        continue_revert(&repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .unwrap();
 
     let repo = reopen(&fixture);
     let head = repo.head().unwrap().peel_to_commit().unwrap();
@@ -340,7 +377,11 @@ fn missing_identity_refuses_revert_before_changing_checkout() {
     let before = snapshot(workdir);
     assert!(before.len() >= 2);
 
-    let result = revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE));
+    let result = revert_commit(
+        &repo_path(&fixture),
+        &request(alpha, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
     let repo = reopen(&fixture);
@@ -367,9 +408,17 @@ fn failing_prepare_commit_msg_hook_preserves_tracked_edits_for_cli_and_gui_rever
         let workdir = fixture.local.workdir().unwrap();
 
         let result = if gui {
-            revert_commit_aborting_conflicts(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE))
+            revert_commit_aborting_conflicts(
+                &repo_path(&fixture),
+                &request(alpha, FIRST_MAINLINE),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
         } else {
-            revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE))
+            revert_commit(
+                &repo_path(&fixture),
+                &request(alpha, FIRST_MAINLINE),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
         };
 
         assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
@@ -382,8 +431,14 @@ fn failing_prepare_commit_msg_hook_preserves_tracked_edits_for_cli_and_gui_rever
 #[test]
 fn revert_controls_without_an_active_revert_return_validation() {
     let fixture = fixture("revert-no-active-operation");
-    assert!(matches!(continue_revert(&repo_path(&fixture)), Err(Error::Validation { .. })));
-    assert!(matches!(abort_revert(&repo_path(&fixture)), Err(Error::Validation { .. })));
+    assert!(matches!(
+        continue_revert(&repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        abort_revert(&repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::Validation { .. })
+    ));
 }
 
 #[test]
@@ -392,7 +447,11 @@ fn revert_refuses_a_dirty_worktree() {
     let (alpha, beta) = linear_history(&fixture);
     fixture.dirty_worktree();
 
-    let result = revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE));
+    let result = revert_commit(
+        &repo_path(&fixture),
+        &request(alpha, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
     let repo = reopen(&fixture);
@@ -422,7 +481,12 @@ fn revert_commit_consequence_agrees_with_the_revert_it_previews() {
 
     let before = snapshot(&workdir);
     assert!(before.len() > SINGLE_ENTRY);
-    revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE)).unwrap();
+    revert_commit(
+        &repo_path(&fixture),
+        &request(alpha, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let after = snapshot(&workdir);
     let changed = changed_paths(&before, &after);
     assert!(!changed.is_empty());
@@ -444,6 +508,10 @@ fn revert_commit_consequence_reports_the_dirty_worktree_that_refuses_the_revert(
         .blockers
         .iter()
         .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree)));
-    let result = revert_commit(&repo_path(&fixture), &request(alpha, FIRST_MAINLINE));
+    let result = revert_commit(
+        &repo_path(&fixture),
+        &request(alpha, FIRST_MAINLINE),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
     assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
 }

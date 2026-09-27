@@ -345,6 +345,18 @@ async fn a_cursor_beyond_the_page_cap_is_refused_without_a_request() {
 }
 
 #[tokio::test]
+async fn a_next_link_beyond_the_page_cap_is_refused_before_emitting_a_cursor() {
+    let scope = cloud_scope();
+    let beyond = MAX_PR_INBOX_PAGES_PER_BUCKET + 1;
+    let next = format!("{AUTHORED_URL}&page={beyond}");
+    let transport = ScriptedTransport::new(vec![ok_with_next(json!([]), &next)]);
+    let adapter = adapter(&scope, transport.clone());
+
+    assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn a_cursor_for_another_bucket_is_refused_without_a_request() {
     let scope = cloud_scope();
     let transport = ScriptedTransport::new(vec![]);

@@ -61,6 +61,29 @@ const BATCHED_GRAPH_CHAIN_LENGTH: usize = 600;
 const BATCHED_GRAPH_PAGE_LIMIT: u32 = 256;
 const MAX_BATCHED_GRAPH_GIT_PROCESSES: usize = 24;
 const MAX_BATCHED_GRAPH_ANCESTRY_QUERIES: usize = 12;
+const FILTERED_PARENT_CHAIN_LENGTH: usize = 41;
+const BOUNDED_FILTERED_CHAIN_LENGTH: usize = 5_000;
+const BOUNDED_FILTERED_PAGE_LIMIT: u32 = 8;
+const MAX_BOUNDED_FILTERED_RECORDS: usize = BOUNDED_FILTERED_CHAIN_LENGTH / 3;
+const CONVERGED_FILTERED_PARENTS: usize = 64;
+const CONVERGED_FILTERED_CHAIN: usize = 256;
+const UNMATCHED_SHARED_ROOTS: usize = 12;
+const DELAYED_GRAPH_BRANCH_LENGTH: usize = 512;
+const MAX_DELAYED_GRAPH_PARENT_RECORDS: usize = 64;
+const EQUAL_DATE_MERGES: usize = 9;
+const OVER_BUDGET_EQUAL_DATE_MERGES: usize = 65;
+const AMBIGUOUS_ROOT_PAGE_MULTIPLIER: u32 = 4;
+const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
+const DISTANT_SHARED_MATCH_CHAIN_LENGTH: usize = 20_000;
+const SHARED_MERGE_CHAIN_LENGTH: usize = 10_000;
+const SHARED_MERGE_ROOTS: usize = 128;
+const SHARED_MERGE_DISTINCT_MATCHES: usize = 2;
+const SHARED_INDEPENDENT_BRANCHES: usize = 128;
+const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
+const DISTANT_MERGE_INTERVAL: usize = 1_024;
+const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
+const DISTANT_FILTERED_BRANCHES: usize = 2;
+const SLOW_GRAPH_PARENT_SECONDS: u64 = 10;
 const RANDOM_GRAPH_HISTORY_COUNT: usize = 366;
 const RANDOM_GRAPH_COMMITS: usize = 12;
 const RANDOM_GRAPH_FIRST_SEED: u64 = 1;
@@ -114,7 +137,13 @@ impl Fixture {
         commits
     }
     fn session(&self, limits: GraphPageLimits) -> GraphPageSession {
-        GraphPageSession::capture(self.path(), limits, || Ok(())).unwrap()
+        GraphPageSession::capture(
+            self.path(),
+            limits,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap()
     }
 }
 
@@ -257,6 +286,7 @@ fn collect_pages(
                     cursor: Some(cursor),
                     limit,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
     }
@@ -275,6 +305,7 @@ fn log_graph_order_parses_rev_list_oid_lines() {
         1,
         None,
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -294,6 +325,7 @@ fn log_graph_order_parses_rev_list_oid_lines() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(page_shas(&second), vec![commits[0].to_string()]);
@@ -317,6 +349,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -344,6 +377,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                     cursor: Some(cursor),
                     limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -371,6 +405,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -392,6 +427,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
                     cursor: Some(cursor),
                     limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -466,6 +502,7 @@ fn desktop_graph_deep_pin_count_worker() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -496,6 +533,7 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -738,6 +776,7 @@ fn pinned_branch_on_first_page_lookahead_counts_loaded_commits() {
                 cursor: None,
                 limit: PIN_WALK_WINDOW as u32,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -828,6 +867,7 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
                 cursor: None,
                 limit: PAGE_WINDOW as u32,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -860,6 +900,7 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
             .desktop_graph_page(
                 fixture.path(),
                 &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -890,6 +931,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -905,6 +947,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -935,6 +978,7 @@ fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_lookahead() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -974,6 +1018,7 @@ fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -990,6 +1035,7 @@ fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
                     cursor: Some(next),
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1025,6 +1071,7 @@ fn desktop_graph_duplicate_tips_do_not_exclude_a_loaded_pin() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1059,6 +1106,7 @@ fn desktop_graph_pins_an_uppercase_full_oid() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1073,6 +1121,7 @@ fn desktop_graph_pins_an_uppercase_full_oid() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1099,6 +1148,7 @@ fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1136,6 +1186,7 @@ fn desktop_graph_does_not_reserve_a_deep_branch_pin_beyond_the_node_window() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1172,6 +1223,7 @@ fn desktop_graph_does_not_reserve_a_lane_for_a_pin_outside_the_selected_history(
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1202,6 +1254,7 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
             .desktop_graph_page(
                 fixture.path(),
                 &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1220,6 +1273,7 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
                 cursor: first_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .is_err());
@@ -1233,6 +1287,7 @@ fn desktop_graph_returns_an_empty_page_for_an_unborn_repository() {
         .desktop_graph_page(
             fixture.path(),
             &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: 1 },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1268,6 +1323,7 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
         &[tip.to_string()],
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(
         matches!(result, Err(Error::Validation { reason }) if reason.contains("response budget"))
@@ -1308,6 +1364,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             filter: &LogFilter::default(),
             graph: false,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1328,6 +1385,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             &positive_refs,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -1354,6 +1412,7 @@ fn log_with_only_hidden_refs_does_not_walk_excluded_ancestry() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || {
             checkpoints += 1;
             Ok(())
@@ -1403,6 +1462,7 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1434,6 +1494,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1447,8 +1508,16 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         limit: 1,
     };
     let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
-    let resumed =
-        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default(), false).unwrap();
+    let resumed = fresh
+        .log_page(
+            fixture.path(),
+            &request,
+            &positive,
+            &LogFilter::default(),
+            false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
     assert_eq!(resumed.nodes.len(), 1);
     assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
 
@@ -1462,6 +1531,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1469,7 +1539,14 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
     let mut fresh = GraphPageStore::new_portable(limits).unwrap();
     assert!(matches!(
-        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default(), false),
+        fresh.log_page(
+            fixture.path(),
+            &request,
+            &redundant_positive,
+            &LogFilter::default(),
+            false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        ),
         Err(Error::GraphCursorRejected { .. })
     ));
 }
@@ -1499,6 +1576,7 @@ fn portable_cursor_rejects_a_recomputed_public_checksum() {
     let result = store.page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
 }
@@ -1567,7 +1645,10 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
         cursor: Some(cursor.clone()),
         limit: 1,
     };
-    assert!(matches!(store.page(other.path(), &request), Err(Error::GraphCursorRejected { .. })));
+    assert!(matches!(
+        store.page(other.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::GraphCursorRejected { .. })
+    ));
     let mut tampered = cursor.clone();
     tampered.position = "0000000000000002-0000000000000000".to_string();
     assert!(matches!(
@@ -1578,7 +1659,8 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(tampered),
                 limit: 1
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1592,7 +1674,8 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(malformed),
                 limit: 1
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1604,18 +1687,23 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(cursor),
                 limit: 0
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         )
         .is_err());
     store.insert(fixture.session(limits), 1).unwrap();
-    assert!(matches!(store.page(fixture.path(), &request), Err(Error::GraphCursorRejected { .. })));
+    assert!(matches!(
+        store.page(fixture.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::GraphCursorRejected { .. })
+    ));
     let expired_limits = GraphPageLimits { max_age: Duration::ZERO, ..GraphPageLimits::default() };
     let mut expired = GraphPageStore::new(expired_limits.clone()).unwrap();
     let cursor = expired.insert(fixture.session(expired_limits), 1).unwrap().next_cursor;
     assert!(matches!(
         expired.page(
             fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 }
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1654,6 +1742,7 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
                     cursor: Some(cursor),
                     limit: 5,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
     }
@@ -1682,6 +1771,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
                 cursor: first.next_cursor.clone(),
                 limit: WIDE_GRAPH_PAGE_NODES,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), WIDE_GRAPH_PAGE_NODES as usize);
@@ -1711,6 +1801,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
                 cursor: first.next_cursor,
                 limit: WIDE_GRAPH_PAGE_NODES,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert!(!second.nodes.is_empty());
@@ -1752,6 +1843,7 @@ fn streamed_log_limits_retained_nodes_before_materializing_the_window() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1774,6 +1866,7 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1797,6 +1890,7 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1817,6 +1911,7 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1909,6 +2004,7 @@ fn page_log(
                     &case.positive,
                     &case.filter,
                     graph,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
                 .unwrap()
@@ -1919,12 +2015,22 @@ fn page_log(
                 limit,
                 request.seed_filter.as_ref(),
                 LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
             store.insert(session, limit).unwrap()
         } else {
-            store.log_page(fixture.path(), &request, &case.positive, &case.filter, graph).unwrap()
+            store
+                .log_page(
+                    fixture.path(),
+                    &request,
+                    &case.positive,
+                    &case.filter,
+                    graph,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
+                .unwrap()
         };
         assert!(!page.nodes.is_empty());
         assert!(page.nodes.len() <= limit as usize);
@@ -1948,6 +2054,7 @@ fn page_log(
                     oneline,
                     &case.hidden,
                     &case.filter,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )
                 .unwrap()
             } else {
@@ -1962,6 +2069,7 @@ fn page_log(
                     render_refs,
                     &case.hidden,
                     &case.filter,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )
                 .unwrap()
             };
@@ -2080,6 +2188,7 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let rest = render_stock_log(
@@ -2088,6 +2197,7 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let expected = git_log_output(
@@ -2113,6 +2223,7 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -2130,6 +2241,7 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap_err();
@@ -2149,6 +2261,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -2181,6 +2294,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
         &positive,
         &LogFilter::default(),
         false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
@@ -2230,6 +2344,7 @@ fn streamed_page(
             positive,
             filter,
             graph,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap()
@@ -2590,6 +2705,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
                 &positive,
                 &LogFilter::default(),
                 false,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
                     Ok(())
@@ -2650,6 +2766,7 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
                 &positive,
                 &LogFilter::default(),
                 false,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
                     Ok(())
@@ -2678,6 +2795,7 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2756,6 +2874,7 @@ fn root_walk_over_the_commit_budget_uses_replay() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2811,6 +2930,7 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2887,6 +3007,7 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -3074,6 +3195,7 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
         1,
         None,
         Some(&pinned),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -3090,9 +3212,15 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
         cursor: Some(cursor.clone()),
         limit: 1,
     };
-    assert!(store.page(fixture.path(), &wrong).is_err());
+    assert!(store
+        .page(fixture.path(), &wrong, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .is_err());
     let next = store
-        .page(fixture.path(), &GraphPageRequest { pinned_sha: Some(pinned.clone()), ..wrong })
+        .page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: Some(pinned.clone()), ..wrong },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
         .unwrap();
     assert!(!next.nodes.is_empty());
     assert_eq!(next.nodes[0].sha, pinned);
@@ -3151,17 +3279,22 @@ fn cancellation_stops_capture_before_returning_a_session() {
     let fixture = Fixture::new();
     fixture.chain(300);
     let mut checkpoints = 0;
-    let result = GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || {
-        checkpoints += 1;
-        if checkpoints == 3 {
-            return Err(Error::JobCancelled {
-                query_key: "graph".to_string(),
-                sequence: 1,
-                reason: "requested".to_string(),
-            });
-        }
-        Ok(())
-    });
+    let result = GraphPageSession::capture(
+        fixture.path(),
+        GraphPageLimits::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || {
+            checkpoints += 1;
+            if checkpoints == 3 {
+                return Err(Error::JobCancelled {
+                    query_key: "graph".to_string(),
+                    sequence: 1,
+                    reason: "requested".to_string(),
+                });
+            }
+            Ok(())
+        },
+    );
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert_eq!(checkpoints, 3);
 }
@@ -3198,6 +3331,7 @@ fn invalid_first_page_limits_reject_before_opening_or_capturing_history() {
             GraphPageLimits::default(),
             page_limit,
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -3217,9 +3351,13 @@ fn missing_parent_is_an_error_unless_the_commit_is_a_recorded_shallow_boundary()
     assert_eq!(fixture.repo.references().unwrap().count(), 1);
     assert!(!fixture.repo.is_shallow());
     assert!(git_engine::get_commit_graph(fixture.path()).is_err());
-    assert!(
-        GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())).is_err()
-    );
+    assert!(GraphPageSession::capture(
+        fixture.path(),
+        GraphPageLimits::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(())
+    )
+    .is_err());
 }
 
 #[test]
@@ -3268,6 +3406,7 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
         fixture.path(),
         limits.clone(),
         Some(&filter),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -3284,7 +3423,8 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
                 cursor: Some(cursor.clone()),
                 seed_filter: None,
                 limit: 3
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -3297,6 +3437,7 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
                 seed_filter: Some(filter),
                 limit: 3,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(rest.nodes.len() + first.nodes.len(), chain.len());
@@ -3449,6 +3590,7 @@ fn case_page(
         &case.positive,
         &case.filter,
         graph,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
 }
@@ -3680,6 +3822,7 @@ fn assert_filtered_graph_matches_stock_git(fixture: &Fixture, case: &LogCase) {
         false,
         &case.hidden,
         &case.filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(text, git_log_output(fixture, &["--no-decorate", "--graph", "--topo-order"], case));
@@ -3866,6 +4009,1810 @@ fn counted_filtered_graph_page_worker() {
             fixture.path(),
             &GraphPageRequest {
                 pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: OVER_BUDGET_EQUAL_DATE_MERGES as u32,
+            },
+            &positive,
+            &filter,
+            true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &node.parents[0],
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn matching_descendant_from_another_root_preserves_filtered_parent() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(65, &[], "base", BOB);
+    let shared = fixture.commit_as(98, &[base], "shared", BOB);
+    let left = fixture.commit_as(63, &[shared], "left", ALICE);
+    let right_base = fixture.commit_as(95, &[shared], "right base", BOB);
+    let right = fixture.commit_as(56, &[right_base], "right", BOB);
+    let first_match = fixture.commit_as(1, &[left, right_base], "first match", ALICE);
+    let other_match = fixture.commit_as(59, &[right], "other match", ALICE);
+    let first_root =
+        fixture.commit_as(82, &[right_base, other_match, first_match], "first root", BOB);
+    let descendant = fixture.commit_as(99, &[first_match], "matching descendant", ALICE);
+    let second_root = fixture.commit_as(11, &[shared, descendant], "second root", BOB);
+    let first_tip = fixture.commit_as(83, &[first_root], "first tip", ALICE);
+    let second_tip = fixture.commit_as(12, &[second_root], "second tip", ALICE);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let positive = [first_tip.to_string(), second_tip.to_string()];
+    let page = streamed_page(&store, &fixture, &positive, &filter, true, None, 8);
+    assert!(page.nodes.len() > positive.len());
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        let mut visible = Vec::new();
+        for parent in &node.parents {
+            let output = Command::new("git")
+                .args([
+                    "-C",
+                    fixture.path(),
+                    "rev-list",
+                    "--max-count=1",
+                    "--topo-order",
+                    "--author=Alice",
+                    parent,
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let selected = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+            if !selected.is_empty() && !visible.contains(&selected) {
+                visible.push(selected);
+            }
+        }
+        node.parents = visible;
+    }
+    let first_expected =
+        expected_page.nodes.iter().find(|node| node.sha == first_tip.to_string()).unwrap();
+    assert_eq!(first_expected.parents, vec![first_match.to_string()]);
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_match_merge_page_uses_bounded_git_queries() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_merge_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_AMBIGUOUS_MERGE_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_merge_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_AMBIGUOUS_MERGE_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let shared_match = fixture.commit_as(1, &[base], "shared match", ALICE);
+    let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    for index in 0..OVER_BUDGET_EQUAL_DATE_MERGES {
+        let second = fixture.commit_as(1, &[base], &format!("second {index}"), ALICE);
+        let merge = fixture.commit_as(2, &[shared_match, second], &format!("merge {index}"), BOB);
+        merges.push(merge);
+        tips.push(fixture.commit_as(3, &[merge], &format!("tip {index}"), ALICE));
+    }
+    assert_eq!(tips.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        OVER_BUDGET_EQUAL_DATE_MERGES as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    assert_eq!(merges.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        let parent = node.parents.first().unwrap();
+        assert!(merges.iter().any(|merge| parent == &merge.to_string()));
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                parent,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("queries");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  rev-list) printf '1\\n' >> \"$GV_COUNT_FILE\" ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(text, expected);
+    let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
+    assert!(queries > 0);
+    assert!(queries <= MAX_BATCHED_GRAPH_ANCESTRY_QUERIES, "started {queries} ancestry queries");
+}
+
+#[test]
+fn distant_merge_parent_matches_stock_git_beyond_the_first_batch() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "matching base", ALICE);
+    let mut previous = base;
+    let mut merged_ancestors = 0;
+    for index in 0..DISTANT_MERGE_CHAIN_LENGTH {
+        let parents = if index.is_multiple_of(DISTANT_MERGE_INTERVAL) {
+            let side = fixture.commit_as(index as i64 + 1, &[base], "side ancestry", BOB);
+            merged_ancestors += 1;
+            vec![previous, side]
+        } else {
+            vec![previous]
+        };
+        previous = fixture.commit_as(index as i64 + 1, &parents, "distant", BOB);
+    }
+    assert!(merged_ancestors > 1);
+    let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    for index in 0..DISTANT_FILTERED_BRANCHES {
+        let side = fixture.commit_as(1, &[base], &format!("side {index}"), BOB);
+        let merge = fixture.commit_as(
+            DISTANT_MERGE_CHAIN_LENGTH as i64 + 1,
+            &[previous, side],
+            &format!("merge {index}"),
+            BOB,
+        );
+        let tip = fixture.commit_as(
+            DISTANT_MERGE_CHAIN_LENGTH as i64 + 2,
+            &[merge],
+            &format!("tip {index}"),
+            ALICE,
+        );
+        merges.push(merge);
+        tips.push(tip);
+    }
+    assert_eq!(tips.len(), DISTANT_FILTERED_BRANCHES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        DISTANT_FILTERED_BRANCHES as u32,
+    );
+    assert_eq!(page.nodes.len(), DISTANT_FILTERED_BRANCHES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        assert!(merges.iter().any(|merge| node.parents[0] == merge.to_string()));
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &node.parents[0],
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let selected = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(selected.trim(), base.to_string());
+        node.parents = vec![selected.trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn distant_ambiguous_merge_parent_uses_its_own_topological_order() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(65, &[], "base", BOB);
+    let shared = fixture.commit_as(98, &[base], "shared", BOB);
+    let left = fixture.commit_as(63, &[shared], "left", ALICE);
+    let right_base = fixture.commit_as(95, &[shared], "right base", BOB);
+    let right = fixture.commit_as(56, &[right_base], "right", BOB);
+    let first_match = fixture.commit_as(1, &[left, right_base], "first match", ALICE);
+    let other_match = fixture.commit_as(59, &[right], "other match", ALICE);
+    let mut distant = first_match;
+    for index in 0..DISTANT_MERGE_CHAIN_LENGTH {
+        distant = fixture.commit_as(index as i64 + 100, &[distant], "distant", BOB);
+    }
+    let first_root = fixture.commit_as(82, &[right_base, other_match, distant], "first root", BOB);
+    let second_root = fixture.commit_as(11, &[shared, first_match], "second root", BOB);
+    let first_tip = fixture.commit_as(83, &[first_root], "first tip", ALICE);
+    let second_tip = fixture.commit_as(12, &[second_root], "second tip", ALICE);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let positive = [first_tip.to_string(), second_tip.to_string()];
+    let page = streamed_page(&store, &fixture, &positive, &filter, true, None, 8);
+    assert!(page.nodes.len() > positive.len());
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        let mut visible = Vec::new();
+        for parent in &node.parents {
+            let output = Command::new("git")
+                .args([
+                    "-C",
+                    fixture.path(),
+                    "rev-list",
+                    "--max-count=1",
+                    "--topo-order",
+                    "--author=Alice",
+                    parent,
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let selected = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+            if !selected.is_empty() && !visible.contains(&selected) {
+                visible.push(selected);
+            }
+        }
+        node.parents = visible;
+    }
+    let first_expected =
+        expected_page.nodes.iter().find(|node| node.sha == first_tip.to_string()).unwrap();
+    assert_eq!(first_expected.parents, vec![first_match.to_string()]);
+    assert_ne!(first_match, other_match);
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn shared_match_respects_git_replacement_topology() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let first = fixture.commit_as(100, &[base], "first", ALICE);
+    let second = fixture.commit_as(1, &[base], "second", ALICE);
+    let merge = fixture.commit_as(101, &[first, base], "merge", BOB);
+    let replacement = fixture.commit_as(101, &[first, second], "replacement", BOB);
+    fixture.repo.reference(&format!("refs/replace/{merge}"), replacement, true, "test").unwrap();
+    let other = fixture.commit_as(2, &[second, first], "other", BOB);
+    let first_tip = fixture.commit_as(102, &[merge], "first tip", ALICE);
+    let other_tip = fixture.commit_as(3, &[other], "other tip", ALICE);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let positive = [first_tip.to_string(), other_tip.to_string()];
+    let mut page = streamed_page(&store, &fixture, &positive, &filter, true, None, 8);
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), positive.len());
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let winner = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    assert_eq!(winner, second.to_string());
+    let mut expected_page = page.clone();
+    let first_node =
+        expected_page.nodes.iter_mut().find(|node| node.sha == first_tip.to_string()).unwrap();
+    assert_eq!(first_node.parents, vec![merge.to_string()]);
+    first_node.parents = vec![winner];
+    let other_node =
+        expected_page.nodes.iter_mut().find(|node| node.sha == other_tip.to_string()).unwrap();
+    other_node.parents = vec![first.to_string()];
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn distant_shared_match_batch_does_not_restart_root_walks() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let shared_match = fixture.commit_as(1, &[base], "shared match", ALICE);
+    let mut distant = shared_match;
+    for index in 0..DISTANT_SHARED_MATCH_CHAIN_LENGTH {
+        distant = fixture.commit_as(index as i64 + 2, &[distant], "distant", BOB);
+    }
+    let mut tips = Vec::new();
+    for index in 0..OVER_BUDGET_EQUAL_DATE_MERGES {
+        let independent = fixture.commit_as(1, &[base], &format!("independent {index}"), ALICE);
+        let merge = fixture.commit_as(
+            DISTANT_SHARED_MATCH_CHAIN_LENGTH as i64 + 2,
+            &[independent, distant],
+            &format!("merge {index}"),
+            BOB,
+        );
+        tips.push(fixture.commit_as(
+            DISTANT_SHARED_MATCH_CHAIN_LENGTH as i64 + 3,
+            &[merge],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(tips.len(), OVER_BUDGET_EQUAL_DATE_MERGES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        OVER_BUDGET_EQUAL_DATE_MERGES as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), positive.len());
+    let rendered = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!rendered.is_empty());
+}
+
+#[test]
+fn shared_merge_ancestry_is_resolved_once_for_many_roots() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(true, false);
+}
+
+#[test]
+fn shared_merge_ancestry_is_resolved_with_unique_parent_first() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false, false);
+}
+
+#[test]
+fn shared_merge_ancestry_with_distinct_matches_and_pending_sides_matches_stock_git() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false, true);
+}
+
+#[test]
+fn shared_independent_branches_do_not_rescan_unreachable_records() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", ALICE);
+    let mut branches = Vec::new();
+    for branch in 0..SHARED_INDEPENDENT_BRANCHES {
+        let mut tip = fixture.commit_as(1, &[base], &format!("branch {branch} match"), ALICE);
+        for index in 0..SHARED_INDEPENDENT_BRANCH_LENGTH {
+            tip = fixture.commit_as(
+                index as i64 + 1,
+                &[tip],
+                &format!("branch {branch} commit {index}"),
+                BOB,
+            );
+        }
+        branches.push(tip);
+    }
+    assert_eq!(branches.len(), SHARED_INDEPENDENT_BRANCHES);
+    let root_time = SHARED_INDEPENDENT_BRANCH_LENGTH as i64 + 2;
+    let roots = [
+        fixture.commit_as(root_time, &branches, "first root", BOB),
+        fixture.commit_as(root_time + 1, &branches, "second root", BOB),
+    ];
+    let tips = [
+        fixture.commit_as(root_time + 2, &[roots[0]], "first tip", ALICE),
+        fixture.commit_as(root_time + 3, &[roots[1]], "second tip", ALICE),
+    ];
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        tips.len() as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), tips.len());
+    let mut expected_page = page.clone();
+    for (tip, root) in tips.iter().zip(roots) {
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents.len(), 1);
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(shared_entry_batch_record_scans(), 0);
+}
+
+fn shared_entry_batch_record_scans() -> usize {
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("for roots in walk_roots.chunks(").nth(1).unwrap();
+    let batch = batch.split("for (root_index, root) in roots.iter().enumerate()").next().unwrap();
+    batch.matches("record_order.iter()").count()
+}
+
+fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(
+    shared_parent_first: bool,
+    distinct_matches: bool,
+) {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "shared match", ALICE);
+    let mut shared = base;
+    for index in 0..SHARED_MERGE_CHAIN_LENGTH {
+        let author =
+            if distinct_matches && index < SHARED_MERGE_DISTINCT_MATCHES { ALICE } else { BOB };
+        let side = fixture.commit_as(index as i64 + 1, &[shared], "side", author);
+        shared = fixture.commit_as(index as i64 + 1, &[shared, side], "shared merge", BOB);
+    }
+    let mut tips = Vec::new();
+    let mut roots = Vec::new();
+    for index in 0..SHARED_MERGE_ROOTS {
+        let side = fixture.commit_as(1, &[], &format!("root side {index}"), ALICE);
+        let parents = if shared_parent_first { [shared, side] } else { [side, shared] };
+        let root = fixture.commit_as(
+            SHARED_MERGE_CHAIN_LENGTH as i64 + 1,
+            &parents,
+            &format!("root merge {index}"),
+            BOB,
+        );
+        roots.push(root);
+        tips.push(fixture.commit_as(
+            SHARED_MERGE_CHAIN_LENGTH as i64 + 2,
+            &[root],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!((tips.len(), roots.len()), (SHARED_MERGE_ROOTS, SHARED_MERGE_ROOTS));
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        SHARED_MERGE_ROOTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), SHARED_MERGE_ROOTS);
+    let mut expected_page = page.clone();
+    for (tip, root) in tips.iter().zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents.len(), 1);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(shared_entry_batch_record_scans(), 0);
+}
+
+#[test]
+fn distant_filtered_parents_span_more_than_ten_thousand_commits() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "matching base", ALICE);
+    let mut tips = Vec::new();
+    for branch in 0..DISTANT_FILTERED_BRANCHES {
+        let mut previous = base;
+        for index in 0..DISTANT_FILTERED_BRANCH_LENGTH {
+            previous = fixture.commit_as(
+                index as i64 + 1,
+                &[previous],
+                &format!("branch {branch} commit {index}"),
+                BOB,
+            );
+        }
+        tips.push(fixture.commit_as(
+            DISTANT_FILTERED_BRANCH_LENGTH as i64 + 1,
+            &[previous],
+            &format!("matching tip {branch}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(tips.len(), DISTANT_FILTERED_BRANCHES);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        DISTANT_FILTERED_BRANCHES as u32,
+    );
+    assert_eq!(page.nodes.len(), DISTANT_FILTERED_BRANCHES);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        node.parents = vec![base.to_string()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_graph_parent_scan_has_a_time_budget() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::slow_graph_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_SLOW_GRAPH_PARENT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_graph_parent_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_SLOW_GRAPH_PARENT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let first = fixture.commit_as(1, &[base], "first", ALICE);
+    let second = fixture.commit_as(2, &[base], "second", ALICE);
+    let merge = fixture.commit_as(3, &[first, second], "merge", BOB);
+    let tip = fixture.commit_as(4, &[merge], "tip", ALICE);
+    let side_tip = fixture.commit_as(5, &[first], "side tip", ALICE);
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/side", side_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[tip.to_string(), side_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  rev-list) exec sleep {SLOW_GRAPH_PARENT_SECONDS} ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n"
+    );
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("PATH", search_path);
+    let result = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    match result {
+        Err(Error::Validation { reason }) => {
+            assert!(reason.contains("page time budget"));
+        }
+        other => panic!("expected graph parent time budget, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn first_page_parent_does_not_scan_a_resolved_unrelated_branch() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::delayed_graph_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_DELAYED_PARENT_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn delayed_graph_parent_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_DELAYED_PARENT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", ALICE);
+    let first_parent = fixture.commit_as(1, &[base], "first parent", BOB);
+    let first_tip = fixture.commit_as(2_000, &[first_parent], "first tip", ALICE);
+    let mut unrelated = base;
+    for index in 0..DELAYED_GRAPH_BRANCH_LENGTH {
+        unrelated = fixture.commit_as(index as i64 + 10, &[unrelated], "unrelated", BOB);
+    }
+    let unrelated_match = fixture.commit_as(1_000, &[unrelated], "match", ALICE);
+    let second_tip = fixture.commit_as(1_999, &[unrelated_match], "second tip", ALICE);
+    fixture.tip("refs/heads/main", first_tip);
+    fixture.tip("refs/heads/side", second_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[first_tip.to_string(), second_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("records");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  rev-list)\n    \"$GV_REAL_GIT\" \"$@\" | while IFS= read -r line; do\n      printf '%s\\n' \"$line\"\n      printf '1\\n' >> \"$GV_COUNT_FILE\"\n    done\n    exit $?\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!text.is_empty());
+    let records = std::fs::read_to_string(&counts).unwrap();
+    let record_count = records.lines().count();
+    assert!(record_count > 0);
+    assert!(
+        record_count <= MAX_DELAYED_GRAPH_PARENT_RECORDS,
+        "read {record_count} graph parent records"
+    );
+}
+
+#[test]
+fn additional_root_does_not_change_a_merge_parents_first_match() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let left = fixture.commit_as(1, &[base], "left", ALICE);
+    let right = fixture.commit_as(2, &[base], "right", ALICE);
+    let merge = fixture.commit_as(100, &[left, right], "merge", BOB);
+    let delaying_root = fixture.commit_as(1, &[right], "delaying root", BOB);
+    let main_tip = fixture.commit_as(102, &[merge], "main tip", ALICE);
+    let side_tip = fixture.commit_as(101, &[delaying_root], "side tip", ALICE);
+    fixture.tip("refs/heads/main", main_tip);
+    fixture.tip("refs/heads/side", side_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[main_tip.to_string(), side_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), right.to_string());
+    let mut expected_page = page.clone();
+    let main =
+        expected_page.nodes.iter_mut().find(|node| node.sha == main_tip.to_string()).unwrap();
+    assert_eq!(main.parents, vec![merge.to_string()]);
+    main.parents = vec![right.to_string()];
+    let side =
+        expected_page.nodes.iter_mut().find(|node| node.sha == side_tip.to_string()).unwrap();
+    assert_eq!(side.parents, vec![delaying_root.to_string()]);
+    side.parents = vec![right.to_string()];
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn matching_root_still_delays_another_merges_filtered_parent() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let left = fixture.commit_as(1, &[base], "left", ALICE);
+    let right = fixture.commit_as(2, &[base], "right", ALICE);
+    let merge = fixture.commit_as(100, &[left, right], "merge", BOB);
+    let delaying_match = fixture.commit_as(0, &[right], "delaying match", ALICE);
+    let delaying_root = fixture.commit_as(1, &[delaying_match, base], "delaying merge", BOB);
+    let main_tip = fixture.commit_as(102, &[merge], "main tip", ALICE);
+    let side_tip = fixture.commit_as(101, &[delaying_root], "side tip", ALICE);
+    fixture.tip("refs/heads/main", main_tip);
+    fixture.tip("refs/heads/side", side_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[main_tip.to_string(), side_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let selected = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    assert_eq!(selected, right.to_string());
+    let mut expected_page = page.clone();
+    let main =
+        expected_page.nodes.iter_mut().find(|node| node.sha == main_tip.to_string()).unwrap();
+    assert_eq!(main.parents, vec![merge.to_string()]);
+    main.parents = vec![selected];
+    let side =
+        expected_page.nodes.iter_mut().find(|node| node.sha == side_tip.to_string()).unwrap();
+    assert_eq!(side.parents, vec![delaying_root.to_string()]);
+    side.parents = vec![delaying_match.to_string()];
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn disjoint_root_does_not_choose_another_merges_filtered_parent() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", BOB);
+    let left = fixture.commit_as(1, &[base], "left", ALICE);
+    let right = fixture.commit_as(2, &[base], "right", ALICE);
+    let merge = fixture.commit_as(100, &[left, right], "main merge", BOB);
+    let main_tip = fixture.commit_as(102, &[merge], "main tip", ALICE);
+    let other_base = fixture.commit_as(0, &[], "other base", BOB);
+    let other_left = fixture.commit_as(99, &[other_base], "other left", ALICE);
+    let other_right = fixture.commit_as(101, &[other_base], "other right", ALICE);
+    let other_merge = fixture.commit_as(101, &[other_left, other_right], "other merge", BOB);
+    let side_tip = fixture.commit_as(103, &[other_merge], "side tip", ALICE);
+    fixture.tip("refs/heads/main", main_tip);
+    fixture.tip("refs/heads/side", side_tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[main_tip.to_string(), side_tip.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let mut expected_page = page.clone();
+    for (tip, parent) in [(main_tip, merge), (side_tip, other_merge)] {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &parent.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![parent.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(!resolver.contains("exact_nodes"));
+}
+
+#[test]
+fn merge_waits_for_both_branches_before_selecting_a_shared_match() {
+    let fixture = Fixture::new();
+    let shared = fixture.commit_as(0, &[], "shared match", ALICE);
+    let left_match = fixture.commit_as(1, &[shared], "left match", ALICE);
+    let right = fixture.commit_as(2, &[shared], "right", BOB);
+    let merge = fixture.commit_as(3, &[left_match, right], "merge", BOB);
+    let tip = fixture.commit_as(4, &[merge], "tip", ALICE);
+    let other = fixture.commit_as(5, &[shared], "other", ALICE);
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/other", other);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[tip.to_string(), other.to_string()],
+        &filter,
+        true,
+        None,
+        2,
+    );
+    assert_eq!(page.nodes.len(), 2);
+    let tip_node = page.nodes.iter().find(|node| node.sha == tip.to_string()).unwrap();
+    assert_eq!(tip_node.parents, vec![merge.to_string()]);
+    let output = Command::new("git")
+        .args([
+            "-C",
+            fixture.path(),
+            "rev-list",
+            "--max-count=1",
+            "--topo-order",
+            "--author=Alice",
+            &merge.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), left_match.to_string());
+    let mut expected_page = page.clone();
+    let tip_node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+    tip_node.parents = vec![left_match.to_string()];
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn converged_filtered_parents_reuse_shared_ancestry() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "visible base", ALICE);
+    let mut chain_tip = base;
+    for index in 0..CONVERGED_FILTERED_CHAIN {
+        chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
+    }
+    let mut tips = Vec::new();
+    for index in 0..CONVERGED_FILTERED_PARENTS {
+        let side = fixture.commit_as(index as i64 + 1, &[base], "side", BOB);
+        let merge = fixture.commit_as(index as i64 + 1, &[chain_tip, side], "merge", BOB);
+        tips.push(fixture.commit_as(index as i64 + 2, &[merge], "visible tip", ALICE));
+    }
+    assert_eq!(tips.len(), CONVERGED_FILTERED_PARENTS);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        CONVERGED_FILTERED_PARENTS as u32,
+    );
+    assert_eq!(page.nodes.len(), CONVERGED_FILTERED_PARENTS);
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!text.is_empty());
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let batch = batch.split("fn render_batched_log_bodies(").next().unwrap();
+    assert!(!batch.contains("carriers.entry"));
+    assert!(!batch.contains("for root in roots {\n        let mut pending"));
+}
+
+#[test]
+fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "visible base", ALICE);
+    let mut chain_tip = base;
+    for index in 0..CONVERGED_FILTERED_CHAIN {
+        chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
+    }
+    let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    for index in 0..CONVERGED_FILTERED_PARENTS {
+        let left = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 1,
+            &[base],
+            &format!("left {index}"),
+            ALICE,
+        );
+        let right = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 2,
+            &[base],
+            &format!("right {index}"),
+            ALICE,
+        );
+        let merge = fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 3,
+            &[left, right, chain_tip],
+            &format!("merge {index}"),
+            BOB,
+        );
+        merges.push(merge);
+        tips.push(fixture.commit_as(
+            CONVERGED_FILTERED_CHAIN as i64 + 4,
+            &[merge],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(
+        (tips.len(), merges.len()),
+        (CONVERGED_FILTERED_PARENTS, CONVERGED_FILTERED_PARENTS)
+    );
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        CONVERGED_FILTERED_PARENTS as u32,
+    );
+    assert_eq!(page.nodes.len(), CONVERGED_FILTERED_PARENTS);
+    let mut expected_page = page.clone();
+    for (tip, merge) in tips.iter().zip(&merges) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &merge.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![merge.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(resolver.contains("cutoffs.push(*parent)"));
+    let exact = source.split("fn exact_graph_parent(").nth(1).unwrap();
+    let exact = exact.split("fn read_matching_graph_parents(").next().unwrap();
+    assert!(exact.contains("chain(cutoffs.iter().map(Oid::to_string))"));
+    let merged = source.split("fn first_matching_merged_parents(").nth(1).unwrap();
+    let merged = merged.split("fn exact_graph_parent(").next().unwrap();
+    assert!(!merged.contains("Instant::now() + MAX_GRAPH_PARENT_WALK_TIME,"));
+}
+
+#[test]
+fn ambiguous_root_cutoffs_do_not_restart_ancestry_walks() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn graph_record_reaches(").next().unwrap();
+    assert!(!resolver.contains("let mut visited = HashSet::new()"));
+    assert!(!resolver.contains("let mut pending = parents.clone()"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_roots_exclude_the_shared_unmatched_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_unmatched_chain_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_UNMATCHED_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_ambiguous_roots_exclude_the_shared_unmatched_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "graph_pages::nested_ambiguous_unmatched_chain_worker", "--nocapture"])
+        .env("GV_NESTED_UNMATCHED_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_NESTED_UNMATCHED_CHAIN_WORKER", BOB, true);
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_unmatched_chain_worker() {
+    ambiguous_shared_chain_worker("GV_UNMATCHED_CHAIN_WORKER", BOB, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_roots_exclude_the_shared_matching_chain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::ambiguous_matching_chain_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_MATCHING_CHAIN_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_matching_chain_worker() {
+    ambiguous_shared_chain_worker("GV_MATCHING_CHAIN_WORKER", ALICE, false);
+}
+
+#[cfg(unix)]
+fn ambiguous_shared_chain_worker(worker: &str, base_author: &str, nested_root: bool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var(worker).as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "shared base", base_author);
+    let mut chain_tip = base;
+    for index in 0..CONVERGED_FILTERED_CHAIN {
+        chain_tip = fixture.commit_as(index as i64 + 1, &[chain_tip], "shared chain", BOB);
+    }
+    let mut tips = Vec::new();
+    let mut merges = Vec::new();
+    let mut roots = Vec::new();
+    for index in 0..UNMATCHED_SHARED_ROOTS {
+        let left = fixture.commit_as(1, &[base], &format!("left {index}"), ALICE);
+        let right = fixture.commit_as(2, &[base], &format!("right {index}"), ALICE);
+        let nested = fixture.commit_as(3, &[left, chain_tip], &format!("nested {index}"), BOB);
+        let merge = fixture.commit_as(4, &[nested, right], &format!("merge {index}"), BOB);
+        merges.push(merge);
+        let root = if nested_root {
+            fixture.commit_as(5, &[merge], &format!("outer {index}"), BOB)
+        } else {
+            merge
+        };
+        roots.push(root);
+        tips.push(fixture.commit_as(6, &[root], &format!("tip {index}"), ALICE));
+    }
+    assert_eq!(
+        (tips.len(), merges.len(), roots.len()),
+        (UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS, UNMATCHED_SHARED_ROOTS)
+    );
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        UNMATCHED_SHARED_ROOTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), UNMATCHED_SHARED_ROOTS);
+    let mut expected_page = page.clone();
+    for ((tip, merge), root) in tips.iter().zip(&merges).zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &merge.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents, vec![root.to_string()]);
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("exact-queries");
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" rev-list \"*) printf '1\\n' >> \"$GV_COUNT_FILE\" ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let rendered = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(rendered, expected);
+    let queries = std::fs::read_to_string(&counts).unwrap().lines().count();
+    assert!(queries > 0);
+    assert!(queries <= MAX_BATCHED_GRAPH_ANCESTRY_QUERIES);
+}
+
+#[test]
+fn filtered_graph_parent_batch_has_no_per_parent_revwalk() {
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("fn first_matching_graph_parents(").nth(1).unwrap();
+    let batch = batch.split("fn render_batched_log_bodies(").next().unwrap();
+    assert!(!batch.contains(".revwalk()"));
+    assert!(!batch.contains("graph_descendant_of"));
+}
+
+#[test]
+fn unrelated_merge_candidates_do_not_repeat_ancestry_walks() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn render_batched_log_bodies(").next().unwrap();
+    assert!(!resolver.contains("graph_reaches_ancestor("));
+}
+
+#[test]
+fn merge_heavy_parent_batch_does_not_query_each_candidate_ancestry() {
+    let source = include_str!("../src/graph_pages.rs");
+    let resolver = source.split("fn read_matching_graph_parents(").nth(1).unwrap();
+    let resolver = resolver.split("fn render_batched_log_bodies(").next().unwrap();
+    assert!(!resolver.contains(".revwalk()"));
+    assert!(!resolver.contains("repo.find_commit("));
+}
+
+#[test]
+fn linear_graph_parent_batch_uses_the_bounded_stream() {
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("fn graph_matching_oids(").nth(1).unwrap();
+    let batch = batch.split("fn first_matching_merged_parents(").next().unwrap();
+    assert!(batch.contains("read_line_before("));
+    assert!(!batch.contains(".output()"));
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_graph_parent_scan_stops_near_page_boundary() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::bounded_filtered_graph_page_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_BOUNDED_FILTERED_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_filtered_graph_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_BOUNDED_FILTERED_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut commits = Vec::new();
+    for index in 0..BOUNDED_FILTERED_CHAIN_LENGTH {
+        let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+        let author = if index.is_multiple_of(2) { ALICE } else { BOB };
+        commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+    }
+    assert_eq!(commits.len(), BOUNDED_FILTERED_CHAIN_LENGTH);
+    let tip = *commits.last().unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = streamed_page(
+        &store,
+        &fixture,
+        &[tip.to_string()],
+        &filter,
+        true,
+        None,
+        BOUNDED_FILTERED_PAGE_LIMIT,
+    );
+    assert_eq!(page.nodes.len(), BOUNDED_FILTERED_PAGE_LIMIT as usize);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("records");
+    let script = "#!/bin/sh\ncase \"$1\" in\n  rev-list)\n    \"$GV_REAL_GIT\" \"$@\" | while IFS= read -r line; do\n      printf '%s\\n' \"$line\"\n      printf '1\\n' >> \"$GV_COUNT_FILE\"\n    done\n    exit $?\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!text.is_empty());
+    let records = std::fs::read_to_string(&counts).unwrap();
+    let record_count = records.lines().count();
+    assert!(record_count > 0);
+    assert!(
+        record_count <= MAX_BOUNDED_FILTERED_RECORDS,
+        "read {record_count} graph parent records"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn counted_filtered_graph_page_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_GRAPH_COUNT_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut commits = Vec::new();
+    let merge_worker = std::env::var("GV_GRAPH_MERGE_WORKER").as_deref() == Ok("1");
+    if merge_worker {
+        let root = fixture.commit_as(0, &[], "root", ALICE);
+        commits.push(root);
+        for index in 1..BATCHED_GRAPH_CHAIN_LENGTH {
+            let side = fixture.commit_as(index as i64, &[root], "side", BOB);
+            let merge =
+                fixture.commit_as(index as i64, &[*commits.last().unwrap(), side], "merge", BOB);
+            commits.push(fixture.commit_as(index as i64, &[merge], "commit", ALICE));
+        }
+    } else {
+        for index in 0..BATCHED_GRAPH_CHAIN_LENGTH {
+            let parents: Vec<Oid> = commits.last().copied().into_iter().collect();
+            let author = if index.is_multiple_of(2) { ALICE } else { BOB };
+            commits.push(fixture.commit_as(index as i64, &parents, "commit", author));
+        }
+    }
+    assert_eq!(commits.len(), BATCHED_GRAPH_CHAIN_LENGTH);
+    let tip = *commits.last().unwrap();
+    fixture.tip("refs/heads/main", tip);
+    let hidden_worker = std::env::var("GV_GRAPH_HIDDEN_WORKER").as_deref() == Ok("1");
+    let hidden_refs = if hidden_worker {
+        let hidden = fixture.commit(-1, &[], "unrelated");
+        fixture.tip("refs/heads/unrelated", hidden);
+        vec![hidden.to_string()]
+    } else {
+        Vec::new()
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("processes");
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" log \"*) echo log >> \"$GV_GRAPH_COUNT_FILE\" ;;\n  *\" rev-list \"*) echo rev-list >> \"$GV_GRAPH_COUNT_FILE\" ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let author_worker = std::env::var("GV_GRAPH_AUTHOR_WORKER").as_deref() == Ok("1");
+    let filter = if hidden_worker && !author_worker {
+        LogFilter::default()
+    } else {
+        LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() }
+    };
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let page = store
+        .streamed_log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
                 seed_filter: hidden_worker
                     .then(|| GraphSeedFilter { hidden_refs: hidden_refs.clone(), solo_ref: None }),
                 cursor: None,
@@ -3874,6 +5821,7 @@ fn counted_filtered_graph_page_worker() {
             &positive,
             &filter,
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -3882,9 +5830,16 @@ fn counted_filtered_graph_page_worker() {
         page.nodes.iter().filter(|node| !node.parents.is_empty()).count(),
         BATCHED_GRAPH_PAGE_LIMIT as usize
     );
-    let text =
-        git_engine::render_graph_page(fixture.path(), None, &page, false, &hidden_refs, &filter)
-            .unwrap();
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        false,
+        &hidden_refs,
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(!text.is_empty());
     if hidden_worker && !author_worker {
         let unfiltered = git_engine::render_graph_page(
@@ -3894,6 +5849,7 @@ fn counted_filtered_graph_page_worker() {
             false,
             &[],
             &LogFilter::default(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
         assert_eq!(text, unfiltered);

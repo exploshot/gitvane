@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use git2::{Repository, Signature};
@@ -156,6 +157,34 @@ fn discard_subset_leaves_complement_and_index_untouched() {
     git_engine::discard_hunk(fixture.path(), &selection).unwrap();
     assert_eq!(fixture.workdir(), SECOND_CHANGED);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
+}
+
+#[test]
+fn selected_line_discard_replaces_the_worktree_inode() {
+    let fixture = Fixture::new(OLD, NEW);
+    let path = fixture.directory.path().join(FILE);
+    let before = std::fs::metadata(&path).unwrap().ino();
+    let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
+
+    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+
+    assert_ne!(std::fs::metadata(path).unwrap().ino(), before);
+    assert_eq!(fixture.workdir(), SECOND_CHANGED);
+}
+
+#[test]
+fn whole_hunk_discard_replaces_the_worktree_inode() {
+    let original: &[u8] = b"start\nold\nend\n";
+    let edited: &[u8] = b"start\nnew\nend\n";
+    let fixture = Fixture::new(original, edited);
+    let path = fixture.directory.path().join(FILE);
+    let before = std::fs::metadata(&path).unwrap().ino();
+    let selection = fixture.hunk(false).selection.unwrap();
+
+    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+
+    assert_ne!(std::fs::metadata(path).unwrap().ino(), before);
+    assert_eq!(fixture.workdir(), original);
 }
 
 #[test]

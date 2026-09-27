@@ -152,10 +152,7 @@ pub(crate) fn validate_legacy_workspace_session(bytes: &[u8]) -> Result<(), Erro
 }
 
 fn count_records(store: &SqlStore, table: &'static str) -> Result<u64, Error> {
-    store.call_blocking(move |connection| {
-        let count = durable_records::list(connection, table)?.len();
-        u64::try_from(count).map_err(store_err("durable_count", table))
-    })
+    store.call_blocking(move |connection| durable_records::count(connection, table))
 }
 
 fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {

@@ -50,6 +50,8 @@ interface PullRequestInboxState {
   syncError: string | null
   generation: number
   selectionRevision: number
+  saveRevision: number
+  pendingSaveCount: number
   restored: boolean
   filter: PrInboxFilter
   savedFilterId: string | null
@@ -106,6 +108,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     syncError: null,
     generation: 0,
     selectionRevision: 0,
+    saveRevision: 0,
+    pendingSaveCount: 0,
     restored: false,
     filter: { ...EMPTY_PR_INBOX_FILTER },
     savedFilterId: null,
@@ -264,15 +268,23 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const sortOrder = existing?.sortOrder ?? this.savedFilters.reduce(
         (highest, entry) => Math.max(highest, entry.sortOrder + PR_INBOX_SORT_ORDER_STEP), PR_INBOX_FIRST_SORT_ORDER,
       )
+      const selectionRevision = this.selectionRevision
+      const saveRevision = ++this.saveRevision
+      this.pendingSaveCount += 1
       try {
         const saved = await upsertSavedPrInboxFilter({ id: existing?.id ?? null, name: trimmed, filter: this.filter, sortOrder })
+        if (selectionRevision !== this.selectionRevision || saveRevision !== this.saveRevision) return
         this.savedFilters = [...this.savedFilters.filter((entry) => entry.id !== saved.id), saved]
           .sort((left, right) => left.sortOrder - right.sortOrder)
         this.savedFilterId = saved.id
         this.error = null
         await this.rememberFilter()
       } catch (reason: unknown) {
-        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        if (selectionRevision === this.selectionRevision && saveRevision === this.saveRevision) {
+          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        }
+      } finally {
+        this.pendingSaveCount -= 1
       }
     },
     async deleteFilter(id: string): Promise<void> {

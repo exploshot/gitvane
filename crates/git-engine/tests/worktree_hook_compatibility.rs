@@ -51,11 +51,28 @@ fn worktree_add_paths_succeed_without_hook_or_git_hook_subcommand() {
         let name = format!("linked-{case}");
         let repo_path = root.path().to_str().expect("UTF-8 repository path");
         let result = match case {
-            "existing" => git_engine::add_worktree(repo_path, &name, &name, "existing"),
-            "from-start" => {
-                git_engine::add_worktree_from_start(repo_path, &name, &name, &name, "HEAD")
-            }
-            "revision" => git_engine::add_worktree_at_revision(repo_path, &name, &name, "HEAD"),
+            "existing" => git_engine::add_worktree(
+                repo_path,
+                &name,
+                &name,
+                "existing",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ),
+            "from-start" => git_engine::add_worktree_from_start(
+                repo_path,
+                &name,
+                &name,
+                &name,
+                "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ),
+            "revision" => git_engine::add_worktree_at_revision(
+                repo_path,
+                &name,
+                &name,
+                "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ),
             _ => unreachable!(),
         };
         let state = result.expect("worktree creation does not need git hook run");

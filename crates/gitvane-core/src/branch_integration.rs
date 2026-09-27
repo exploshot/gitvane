@@ -33,7 +33,11 @@ pub fn integrate_branches_impl(
     repo_path: &str,
     request: &BranchIntegrationRequest,
 ) -> Result<BranchIntegrationOutcome, Error> {
-    git_engine::integrate_branches(repo_path, request)
+    git_engine::integrate_branches(
+        repo_path,
+        request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
 }
 
 pub fn get_branch_integration_conflicts_impl(
@@ -88,7 +92,13 @@ pub fn continue_branch_integration_rebase_impl(
     request: &BranchIntegrationRequest,
     pause: RebasePause,
 ) -> Result<BranchIntegrationOutcome, Error> {
-    git_engine::continue_branch_integration_rebase(repo_path, source_worktree_path, request, pause)
+    git_engine::continue_branch_integration_rebase(
+        repo_path,
+        source_worktree_path,
+        request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
 }
 
 pub fn abort_branch_integration_rebase_impl(

@@ -131,6 +131,7 @@ impl Fixture {
             self.path.clone(),
             operation,
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
     }
@@ -154,6 +155,7 @@ impl Fixture {
             self.services.clone(),
             operation,
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .await
@@ -744,6 +746,7 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
                 ungranted_path.clone(),
                 operation,
                 None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await,
         );
@@ -766,6 +769,7 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
             pinned_sha: None,
         },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(
@@ -802,6 +806,7 @@ async fn indexed_reads_refuse_when_no_history_service_is_supplied() {
                 fixture.path.clone(),
                 operation,
                 None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await,
         );
@@ -819,6 +824,7 @@ async fn indexed_reads_refuse_when_no_history_service_is_supplied() {
         fixture.path.clone(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

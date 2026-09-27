@@ -152,6 +152,7 @@ pub async fn merge_local_pull_request(
                 request,
                 checks,
                 unresolved_threads,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
         },
     )

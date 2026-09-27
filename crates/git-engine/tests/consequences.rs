@@ -77,6 +77,7 @@ impl Fixture {
             FEATURE_WORKTREE_NAME,
             FEATURE_WORKTREE_NAME,
             FEATURE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("feature worktree must be creatable")
         .worktree
@@ -185,7 +186,7 @@ fn drop_commit_dispatches_to_the_history_edit_preview() {
 #[test]
 fn revert_commit_dispatches_to_the_revert_preview() {
     let fixture = Fixture::new("consequences-revert");
-    let operation = revert_commit(&fixture);
+    let operation = revert_commit(&fixture, git_engine::GitEnvironmentPolicy::ScrubInherited);
 
     let expected = revert_commit_consequence(
         fixture.repo_path(),
@@ -222,7 +223,7 @@ fn every_destructive_operation_variant_reaches_a_preview() {
     let operations = [
         reset_hard(&fixture),
         drop_commit(&fixture),
-        revert_commit(&fixture),
+        revert_commit(&fixture, git_engine::GitEnvironmentPolicy::ScrubInherited),
         remove_worktree_with_branch(&worktree_path),
     ];
 

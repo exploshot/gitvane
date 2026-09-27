@@ -50,6 +50,7 @@ impl Fixture {
                 base: self.base.to_string(),
                 head: self.head.to_string(),
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("create")
         {
@@ -90,7 +91,13 @@ fn create_thread(
         side: DiffSide::New,
         line,
     };
-    match create_local_review_thread(&fixture.path, &request).expect("create thread") {
+    match create_local_review_thread(
+        &fixture.path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create thread")
+    {
         LocalReviewThreadMutationOutcome::Updated { pull_request, thread } => {
             (pull_request, *thread)
         }
@@ -149,6 +156,7 @@ fn create_reply_resolve_and_list_round_trip_through_the_metadata_ref() {
             body: "reply".to_string(),
             created_at: 2,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("reply")
     {
@@ -166,6 +174,7 @@ fn create_reply_resolve_and_list_round_trip_through_the_metadata_ref() {
             thread_id: thread.id,
             resolved: true,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("resolve")
     {
@@ -210,7 +219,12 @@ fn stale_revision_and_body_bound_refuse_without_replacing_the_ref() {
         line: 2,
     };
     assert!(matches!(
-        create_local_review_thread(&fixture.path, &stale).expect("stale"),
+        create_local_review_thread(
+            &fixture.path,
+            &stale,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .expect("stale"),
         LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::Changed { .. })
     ));
     assert_eq!(fixture.repository.refname_to_id(&ref_name).expect("after stale"), before);
@@ -221,7 +235,12 @@ fn stale_revision_and_body_bound_refuse_without_replacing_the_ref() {
         ..stale
     };
     assert!(matches!(
-        create_local_review_thread(&fixture.path, &oversized).expect("oversized"),
+        create_local_review_thread(
+            &fixture.path,
+            &oversized,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .expect("oversized"),
         LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::BodyTooLarge { .. })
     ));
     assert_eq!(fixture.repository.refname_to_id(&ref_name).expect("after bound"), before);
@@ -249,6 +268,7 @@ fn advancing_the_head_keeps_and_orphans_thread_anchors() {
             expected_revision_oid: second.revision_oid,
             head: next_head.to_string(),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("advance")
     {
@@ -312,7 +332,12 @@ fn thread_and_comment_count_bounds_refuse_the_next_write() {
         line: 2,
     };
     assert!(matches!(
-        create_local_review_thread(&thread_fixture.path, &overflow).expect("thread overflow"),
+        create_local_review_thread(
+            &thread_fixture.path,
+            &overflow,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .expect("thread overflow"),
         LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::ThreadLimit { .. })
     ));
 
@@ -333,6 +358,7 @@ fn thread_and_comment_count_bounds_refuse_the_next_write() {
                 body: "reply".to_string(),
                 created_at: index as i64,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("bounded reply");
         current = match outcome {
@@ -353,6 +379,7 @@ fn thread_and_comment_count_bounds_refuse_the_next_write() {
             body: "reply".to_string(),
             created_at: MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD as i64,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("comment overflow");
     assert!(matches!(

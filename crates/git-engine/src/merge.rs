@@ -5,7 +5,8 @@ pub use shared_types::{MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
-use crate::git_environment::scrub_repository_location;
+use crate::command_failure::bounded_failure_detail;
+use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
 
@@ -21,7 +22,6 @@ const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
-const MAX_ERROR_CHARS: usize = 4096;
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
@@ -53,6 +53,7 @@ pub fn start_merge(
     revision: &str,
     no_ff: bool,
     message: Option<&str>,
+    environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
@@ -63,7 +64,7 @@ pub fn start_merge(
     }
     crate::revision::resolve_revision(repo_path, revision)?;
     let before = head_oid(&repo)?;
-    let mut command = command(&repo)?;
+    let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT);
     if no_ff {
         command.arg(NO_FF);
@@ -96,6 +97,7 @@ pub(crate) fn fast_forward_merge(
     branch_ref: &str,
     previous: Oid,
     target: Oid,
+    environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
@@ -104,7 +106,7 @@ pub(crate) fn fast_forward_merge(
     {
         return Ok(false);
     }
-    let output = command(&repo)?
+    let output = command(&repo, environment)?
         .arg(MERGE)
         .arg(FF_ONLY)
         .arg(ARGUMENT_TERMINATOR)
@@ -120,12 +122,15 @@ pub(crate) fn fast_forward_merge(
         && head.target() == Some(target))
 }
 
-pub fn continue_merge(repo_path: &str) -> Result<MergeOutcome, Error> {
+pub fn continue_merge(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeOutcome, Error> {
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let output = command(&repo)?
+    let output = command(&repo, environment)?
         .env(GIT_EDITOR, NONINTERACTIVE_EDITOR)
         .arg(MERGE)
         .arg(CONTINUE)
@@ -142,12 +147,15 @@ pub fn continue_merge(repo_path: &str) -> Result<MergeOutcome, Error> {
     })
 }
 
-pub fn abort_merge(repo_path: &str) -> Result<MergeOutcome, Error> {
+pub fn abort_merge(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeOutcome, Error> {
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let output = command(&repo)?
+    let output = command(&repo, environment)?
         .arg(MERGE)
         .arg(ABORT)
         .output()
@@ -163,13 +171,13 @@ pub fn abort_merge(repo_path: &str) -> Result<MergeOutcome, Error> {
     })
 }
 
-fn command(repo: &Repository) -> Result<Command, Error> {
+fn command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
     let mut command = Command::new(GIT);
     let path = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_REQUIRED.to_owned() })?;
     command.arg(WORKING_DIRECTORY_FLAG).arg(path);
-    scrub_repository_location(&mut command, repo)?;
+    select_repository_location(&mut command, repo, environment)?;
     command.stdin(Stdio::null());
     Ok(command)
 }
@@ -285,7 +293,5 @@ fn process_error(detail: String) -> Error {
 }
 
 fn output_error(output: &Output) -> Error {
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let bounded = detail.chars().take(MAX_ERROR_CHARS).collect();
-    process_error(bounded)
+    process_error(bounded_failure_detail(&output.stdout, &output.stderr))
 }

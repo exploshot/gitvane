@@ -61,7 +61,13 @@ fn create(fixture: &Fixture) -> LocalPullRequest {
         base: fixture.base.to_string(),
         head: fixture.head.to_string(),
     };
-    match create_local_pull_request(fixture.path.to_str().unwrap(), &request).unwrap() {
+    match create_local_pull_request(
+        fixture.path.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    {
         CreateLocalPullRequestOutcome::Created(record) => record,
         other => panic!("unexpected create outcome: {other:?}"),
     }
@@ -119,10 +125,15 @@ fn worker(path: &str, expected: String, head: String, ready: PathBuf, go: PathBu
         expected_revision_oid: expected,
         head: head.clone(),
     };
-    match advance_local_pull_request_head_with_rendezvous(path, &request, || {
-        wait_for_go(&ready, &go);
-        Ok(())
-    })
+    match advance_local_pull_request_head_with_rendezvous(
+        path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || {
+            wait_for_go(&ready, &go);
+            Ok(())
+        },
+    )
     .unwrap()
     {
         AdvanceLocalPullRequestHeadOutcome::Advanced(_) => format!("advanced:{head}"),
@@ -289,7 +300,12 @@ fn concurrent_process_head_advances_have_exactly_one_winner() {
         head: winner_head.to_string(),
     };
     assert_eq!(
-        advance_local_pull_request_head(fixture.path.to_str().unwrap(), &stale).unwrap(),
+        advance_local_pull_request_head(
+            fixture.path.to_str().unwrap(),
+            &stale,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {
             expected_revision_oid: initial.revision_oid,
             observed_revision_oid: Some(winner.to_string()),

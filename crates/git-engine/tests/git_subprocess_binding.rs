@@ -92,7 +92,11 @@ fn subprocess_binding_child() {
     let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
     assert_eq!(admitted.gitdir(), metadata);
     let result = git_engine::with_repository_binding(checkout, &admitted, || {
-        git_engine::abort_merge(checkout.to_str().unwrap()).map(|_| ())
+        git_engine::abort_merge(
+            checkout.to_str().unwrap(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .map(|_| ())
     });
     assert!(result.is_err());
 }

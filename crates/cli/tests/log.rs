@@ -243,6 +243,7 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
                 &[second.to_string()],
                 &git_engine::LogFilter::default(),
                 true,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -255,6 +256,7 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
             true,
             &hidden_refs,
             &git_engine::LogFilter::default(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
         assert!(text.contains(summary));

@@ -419,6 +419,14 @@ fn provider_rate_limit_status_error_maps_to_provider_ipc_error() {
 }
 
 #[test]
+fn youtrack_rate_limit_exposes_a_distinct_ipc_code() {
+    let error = Error::YouTrackRateLimited { retry_after_seconds: 23 };
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::YouTrackRateLimited);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "youtrack_rate_limited");
+}
+
+#[test]
 fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
     use shared_errors::StackRejection as Reason;
     let cases = [

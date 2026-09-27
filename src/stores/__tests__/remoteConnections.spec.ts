@@ -104,6 +104,68 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(second).toBe(true)
     expect(commands.registerWindow).toHaveBeenCalledTimes(1)
   })
+
+  it('discards a registration that resolves after the window closes', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValueOnce(new Promise(resolve => { resolveRegister = resolve }))
+    commands.registerWindow.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    const store = useRemoteConnectionsStore()
+    const registration = store.ensureWindowRegistered()
+
+    const closing = store.closeWindow()
+    resolveRegister({ status: 'ok', data: null })
+    expect(await registration).toBe(false)
+    await closing
+    expect(store.windowRegistered).toBe(false)
+
+    expect(await store.ensureWindowRegistered()).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts a fresh registration while the invalidated registration is still pending', async () => {
+    let resolveOld!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    commands.registerWindow.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    const store = useRemoteConnectionsStore()
+    const oldRegistration = store.ensureWindowRegistered()
+    const closing = store.closeWindow()
+    const freshRegistration = store.ensureWindowRegistered()
+
+    expect(freshRegistration).not.toBe(oldRegistration)
+    resolveOld({ status: 'ok', data: null })
+    expect(await oldRegistration).toBe(false)
+    await closing
+    expect(await freshRegistration).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(2)
+    expect(store.windowRegistered).toBe(true)
+  })
+
+  it('closes a registration that completes after the close was requested', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    let backendRegistered = false
+    commands.registerWindow.mockImplementation(() => new Promise(resolve => { resolveRegister = (result) => {
+      backendRegistered = true
+      resolve(result)
+    } }))
+    commands.closeWindow.mockImplementation(async () => {
+      if (!backendRegistered) return { status: 'error', error: { code: 'ipc', message: 'window not registered' } }
+      backendRegistered = false
+      return { status: 'ok', data: null }
+    })
+    const store = useRemoteConnectionsStore()
+    const registration = store.ensureWindowRegistered()
+    const closing = store.closeWindow()
+
+    expect(commands.closeWindow).not.toHaveBeenCalled()
+    resolveRegister({ status: 'ok', data: null })
+    expect(await registration).toBe(false)
+    await closing
+    expect(commands.closeWindow).toHaveBeenCalledTimes(1)
+    expect(backendRegistered).toBe(false)
+    expect(store.windowRegistered).toBe(false)
+  })
 })
 
 describe('useRemoteConnectionsStore applyEvent', () => {

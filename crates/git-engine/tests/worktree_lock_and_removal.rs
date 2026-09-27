@@ -106,6 +106,7 @@ fn add_feature_worktree(fixture: &Fixture) -> String {
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
         FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree must be created");
     state.worktree.path
@@ -456,6 +457,7 @@ fn checkout_refuses_a_branch_held_by_a_locked_worktree_with_a_deleted_directory(
     let error = git_engine::checkout_branch(
         repo_path(&fixture),
         &CheckoutRequest { target: FEATURE_BRANCH.to_string() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("a locked worktree still owns its branch");
 

@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
-    git_environment::scrub_repository_location_with_optional_worktree,
+    git_environment::{select_repository_location_with_optional_worktree, GitEnvironmentPolicy},
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, open_repository},
     validation::canonical_oid,
@@ -67,9 +67,10 @@ fn update_local_pull_request_ref(
     new_oid: Oid,
     expected: Option<Oid>,
     operation: &'static str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RefUpdateOutcome, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    scrub_repository_location_with_optional_worktree(&mut command, repository)?;
+    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
     let old_oid = match expected {
         Some(oid) => oid,
         None => Oid::ZERO_SHA1,
@@ -382,6 +383,7 @@ enum ReadFailure {
 pub fn create_local_pull_request(
     repo_path: &str,
     request: &CreateLocalPullRequestRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<CreateLocalPullRequestOutcome, Error> {
     validate_title(&request.title)?;
     let repository = open_repository(repo_path)?;
@@ -407,6 +409,7 @@ pub fn create_local_pull_request(
         metadata_oid,
         None,
         "create_local_pull_request_ref",
+        environment,
     )? {
         RefUpdateOutcome::Updated => {
             Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?))
@@ -518,13 +521,15 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
 pub fn advance_local_pull_request_head(
     repo_path: &str,
     request: &AdvanceLocalPullRequestHeadRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<AdvanceLocalPullRequestHeadOutcome, Error> {
-    advance_local_pull_request_head_with_rendezvous(repo_path, request, || Ok(()))
+    advance_local_pull_request_head_with_rendezvous(repo_path, request, environment, || Ok(()))
 }
 
 fn advance_local_pull_request_head_with_rendezvous<F>(
     repo_path: &str,
     request: &AdvanceLocalPullRequestHeadRequest,
+    environment: GitEnvironmentPolicy,
     rendezvous: F,
 ) -> Result<AdvanceLocalPullRequestHeadOutcome, Error>
 where
@@ -623,6 +628,7 @@ where
         metadata_oid,
         Some(expected),
         "advance_local_pull_request_ref",
+        environment,
     )? {
         RefUpdateOutcome::Updated => {
             Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(&manifest, metadata_oid)?))
@@ -645,6 +651,7 @@ where
 pub fn create_local_review_thread(
     repo_path: &str,
     request: &CreateLocalReviewThreadRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
     if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
@@ -693,12 +700,13 @@ pub fn create_local_review_thread(
         resolved: false,
     };
     context.manifest.threads.push(thread.clone());
-    write_thread_mutation(context, thread)
+    write_thread_mutation(context, thread, environment)
 }
 
 pub fn reply_local_review_thread(
     repo_path: &str,
     request: &ReplyLocalReviewThreadRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
     if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
@@ -736,12 +744,13 @@ pub fn reply_local_review_thread(
     }
     thread.comments.push(comment);
     let updated = thread.clone();
-    write_thread_mutation(context, updated)
+    write_thread_mutation(context, updated, environment)
 }
 
 pub fn set_local_review_thread_resolution(
     repo_path: &str,
     request: &SetLocalReviewThreadResolutionRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
     let mut context =
@@ -760,7 +769,7 @@ pub fn set_local_review_thread_resolution(
         };
     thread.resolved = request.resolved;
     let updated = thread.clone();
-    write_thread_mutation(context, updated)
+    write_thread_mutation(context, updated, environment)
 }
 
 pub fn list_local_review_threads(
@@ -866,6 +875,7 @@ fn thread_mutation_context(
 fn write_thread_mutation(
     mut context: ThreadMutationContext,
     thread: LocalReviewThread,
+    environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     context.manifest.schema_version = SCHEMA_VERSION;
     context.manifest.revision = match context.manifest.revision.checked_add(1) {
@@ -892,6 +902,7 @@ fn write_thread_mutation(
         metadata_oid,
         Some(context.expected),
         "update_local_review_thread_ref",
+        environment,
     )? {
         RefUpdateOutcome::Updated => Ok(LocalReviewThreadMutationOutcome::Updated {
             pull_request: record(&context.manifest, metadata_oid)?,

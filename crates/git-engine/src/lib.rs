@@ -1,4 +1,5 @@
 mod anchor_source;
+mod atomic_write;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
@@ -7,6 +8,7 @@ mod change_token;
 mod checkout;
 #[cfg(unix)]
 mod clone_process;
+mod command_failure;
 mod commit;
 mod commit_graph;
 mod conflicts;
@@ -161,7 +163,8 @@ pub use rebase::{
 };
 pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{
-    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs, delete_remote_branch,
+    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs,
+    configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits, fetch_remote,
     fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, missing_review_commits,
     push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,

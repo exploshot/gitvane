@@ -146,7 +146,11 @@ fn create_local_pull_request_impl(
         base: source(request.base),
         head: source(request.head),
     };
-    match git_engine::create_local_pull_request(path, &engine)? {
+    match git_engine::create_local_pull_request(
+        path,
+        &engine,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )? {
         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
             let record = local_pull_request_record(identity, value);
             let projection = publish(writer, record.clone())?;

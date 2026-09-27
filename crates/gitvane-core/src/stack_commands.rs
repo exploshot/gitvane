@@ -99,7 +99,6 @@ fn stored_stack_operation_to_dto(
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
-const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 const GET_STACK_COMMAND: &str = "get_stack";
@@ -174,7 +173,7 @@ fn restack_workspace(canonical: &Path) -> shared_errors::Result<RestackWorkspace
     let repo_path = path_to_utf8_owned(canonical)?;
     let identity_path = git_engine::repository_identity(&repo_path)?;
     let repository_identity = path_to_utf8_owned(&identity_path)?;
-    let worktree_root = identity_path.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+    let worktree_root = identity_path.join(git_engine::STACK_RESTACK_WORKTREE_DIR_NAME);
     Ok(RestackWorkspace { repo_path, repository_identity, worktree_root })
 }
 

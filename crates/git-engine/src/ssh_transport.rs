@@ -34,8 +34,8 @@ use shared_types::{
 mod terminal_resume;
 
 use terminal_resume::{
-    handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop, ChildResume,
-    SSH_TRANSPORT_FAILED,
+    child_stopped, handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
+    ChildResume, SSH_TRANSPORT_FAILED,
 };
 
 const GIT: &str = "git";
@@ -45,6 +45,7 @@ const PUSH: &str = "push";
 const LS_REMOTE: &str = "ls-remote";
 const REMOTE: &str = "remote";
 const GET_URL: &str = "get-url";
+const GET_URL_FLAG: &str = "--get-url";
 const ALL_URLS_FLAG: &str = "--all";
 const PUSH_URLS_FLAG: &str = "--push";
 const SSH_CONFIG_QUERY: &str = "-G";
@@ -156,6 +157,7 @@ const PROGRESS_FLAG: &str = "--progress";
 const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
 const HOST_IDENTIFICATION_CHANGED: &str = "remote host identification has changed";
 const REPOSITORY_NOT_FOUND: &str = "repository not found";
+const NO_SUCH_REMOTE: &str = "no such remote";
 const REMOTE_STDERR_PREFIX: &str = "remote:";
 const SSH_HOSTNAME_KEY: &str = "hostname ";
 const SSH_USER_KEY: &str = "user ";
@@ -212,19 +214,18 @@ pub(super) fn effective_fetch_url(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let repository = crate::repository::open_repository(repo_path)?;
-    let caller_only_remote = match repository.find_remote(remote_name) {
-        Ok(_) => false,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => true,
-        Err(error) => return Err(crate::repository::git_err(REMOTE, error)),
-    };
-    let urls = if environment == crate::GitEnvironmentPolicy::HonourCaller && caller_only_remote {
-        let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
-        command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
-        let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;
-        parse_urls(output.stdout)?
-    } else {
-        configured_urls(repo_path, remote_name, false, environment)?
+    let urls = match configured_urls(repo_path, remote_name, false, environment) {
+        Ok(urls) => urls,
+        Err(Error::Git { operation: REMOTE, detail })
+            if environment == crate::GitEnvironmentPolicy::HonourCaller
+                && detail == NO_SUCH_REMOTE =>
+        {
+            let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
+            command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(remote_name);
+            let output = run_url_lookup(&mut command, LS_REMOTE)?;
+            parse_urls(output.stdout)?
+        }
+        Err(error) => return Err(error),
     };
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
 }
@@ -253,11 +254,19 @@ fn configured_urls(
         command.arg(PUSH_URLS_FLAG);
     }
     command.arg(ARGUMENT_END).arg(remote_name);
-    let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
+    let output = run_url_lookup(&mut command, REMOTE)?;
     if push && output.stdout.iter().all(|byte| *byte == b'\n') {
         return configured_urls(repo_path, remote_name, false, environment);
     }
     parse_urls(output.stdout)
+}
+
+fn run_url_lookup(command: &mut Command, operation: &'static str) -> Result<Output, Error> {
+    let output = command.stdin(Stdio::null()).output().map_err(|_| transport_failed())?;
+    if !output.status.success() {
+        return Err(classify_failure(operation, &output.stderr));
+    }
+    Ok(output)
 }
 
 fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {
@@ -1148,6 +1157,7 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         HOST_KEY_VERIFICATION_FAILED,
         HOST_IDENTIFICATION_CHANGED,
         REPOSITORY_NOT_FOUND,
+        NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
         return transport_failed();
@@ -1272,10 +1282,15 @@ impl TerminalForeground {
         set_terminal_group(&self.terminal, self.original_group)
     }
 
-    fn suspend_child(&self, child: &Child) -> Result<(), Error> {
+    fn suspend_child(&self, child: &Child, signal: i32) -> Result<(), Error> {
         suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
-        handoff_process_group(child_pid(child)?, ChildResume::Always, || {
+        let resume = if signal == libc::SIGTTIN || signal == libc::SIGTTOU {
+            ChildResume::ObservedStop(signal)
+        } else {
+            ChildResume::Always
+        };
+        handoff_process_group(child_pid(child)?, resume, || {
             set_terminal_group(&self.terminal, group)
         })
     }
@@ -1283,9 +1298,7 @@ impl TerminalForeground {
 
 fn suspend_until_foreground(terminal: &File) -> Result<(), Error> {
     loop {
-        if unsafe { libc::kill(0, libc::SIGTSTP) } == -1 {
-            return Err(transport_failed());
-        }
+        suspend_process_group()?;
         let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
         if group == -1 {
             return Err(transport_failed());
@@ -1294,6 +1307,31 @@ fn suspend_until_foreground(terminal: &File) -> Result<(), Error> {
             return Ok(());
         }
     }
+}
+
+fn suspend_process_group() -> Result<(), Error> {
+    let mut blocked = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+    let mut previous = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+    if unsafe { libc::sigemptyset(&mut blocked) } == -1
+        || unsafe { libc::sigaddset(&mut blocked, libc::SIGTSTP) } == -1
+        || unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous) } != 0
+    {
+        return Err(transport_failed());
+    }
+    let suspended = (|| {
+        if unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGTSTP) } != 0
+            || unsafe { libc::kill(0, libc::SIGTSTP) } == -1
+            || unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &blocked, std::ptr::null_mut()) }
+                != 0
+        {
+            return Err(transport_failed());
+        }
+        Ok(())
+    })();
+    if unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) } != 0 {
+        return Err(transport_failed());
+    }
+    suspended
 }
 
 fn suspend_background_job() -> Result<(), Error> {
@@ -1317,25 +1355,6 @@ fn set_terminal_group(terminal: &File, group: libc::pid_t) -> Result<(), Error> 
         return Err(transport_failed());
     }
     Ok(())
-}
-
-fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
-    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            child.id() as libc::id_t,
-            &mut info,
-            libc::WSTOPPED | libc::WNOHANG,
-        )
-    };
-    if result == -1 {
-        return Err(transport_failed());
-    }
-    if info.si_signo == 0 {
-        return Ok(None);
-    }
-    Ok(Some(unsafe { info.si_status() }))
 }
 
 fn terminate(child: &mut Child) -> Result<(), Error> {
@@ -1377,18 +1396,22 @@ fn drive(
             return Ok(Output { status, stdout: out, stderr: err });
         }
         if let Some(signal) = child_stopped(child)? {
-            if foreground.is_some() && resume_terminal_access_stop(child_pid(child)?, signal)? {
-                last_progress = Instant::now();
-                continue;
-            }
             if let Some(foreground) = foreground.as_ref() {
-                foreground.suspend_child(child)?;
+                let pid = child_pid(child)?;
+                if resume_terminal_access_stop(pid, signal, || {
+                    set_terminal_group(&foreground.terminal, pid.as_raw_nonzero().get())
+                })? {
+                    last_progress = Instant::now();
+                    continue;
+                }
+                foreground.suspend_child(child, signal)?;
                 last_progress = Instant::now();
                 continue;
             }
             if interactive {
                 suspend_background_job()?;
-                *foreground = TerminalForeground::new(child, ChildResume::Always, None)?;
+                *foreground =
+                    TerminalForeground::new(child, ChildResume::ObservedStop(signal), None)?;
                 if foreground.is_some() {
                     last_progress = Instant::now();
                     continue;
@@ -1396,9 +1419,14 @@ fn drive(
             }
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
         }
-        if foreground.is_some() && resume_late_terminal_stops(child_pid(child)?)? {
-            last_progress = Instant::now();
-            continue;
+        if let Some(foreground) = foreground.as_ref() {
+            let pid = child_pid(child)?;
+            if resume_late_terminal_stops(pid, || {
+                set_terminal_group(&foreground.terminal, pid.as_raw_nonzero().get())
+            })? {
+                last_progress = Instant::now();
+                continue;
+            }
         }
         if cancelled() {
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });

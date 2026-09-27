@@ -1,9 +1,9 @@
 use rustix::io::Errno;
 use rustix::process::kill_process_group;
-#[cfg(not(target_os = "macos"))]
 use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
 use shared_errors::Error;
+use std::process::Child;
 
 pub(super) const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 #[cfg(target_os = "linux")]
@@ -17,6 +17,7 @@ const PROC_EXIT_CODE_INDEX: usize = 49;
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
+    ObservedStop(i32),
     AfterTerminalAccessStop,
 }
 
@@ -32,7 +33,11 @@ fn continue_group(pid: Pid) -> Result<(), Error> {
     }
 }
 
-pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool, Error> {
+pub(super) fn resume_terminal_access_stop(
+    pid: Pid,
+    signal: i32,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
     if signal != libc::SIGTTIN && signal != libc::SIGTTOU {
         return Ok(false);
     }
@@ -44,15 +49,20 @@ pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool,
     if scan_terminal_stops(pid)?.is_none() {
         return Ok(false);
     }
+    set_foreground()?;
     continue_group(pid)?;
     Ok(true)
 }
 
-pub(super) fn resume_late_terminal_stops(pid: Pid) -> Result<bool, Error> {
+pub(super) fn resume_late_terminal_stops(
+    pid: Pid,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
     let stops = terminal_stops(pid)?;
     if !has_terminal_stops(&stops) {
         return Ok(false);
     }
+    set_foreground()?;
     resume_terminal_stops(pid, stops)?;
     Ok(true)
 }
@@ -62,8 +72,18 @@ pub(super) fn handoff_process_group(
     resume: ChildResume,
     set_foreground: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if matches!(resume, ChildResume::Always) {
-        if has_terminal_stops(&terminal_stops(pid)?) {
+    if matches!(resume, ChildResume::ObservedStop(libc::SIGTTIN | libc::SIGTTOU)) {
+        set_foreground()?;
+        return continue_group(pid);
+    }
+    if matches!(resume, ChildResume::Always | ChildResume::ObservedStop(_)) {
+        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
+        let terminal_stop = matches!(
+            status.and_then(|status| status.stopping_signal()),
+            Some(libc::SIGTTIN | libc::SIGTTOU)
+        );
+        if terminal_stop || has_terminal_stops(&terminal_stops(pid)?) {
             set_foreground()?;
             return continue_group(pid);
         }
@@ -114,6 +134,7 @@ fn stopped_group_member(group: Pid) -> Result<Option<bool>, Error> {
         let stat = match std::fs::read_to_string(entry.path().join(PROC_STAT)) {
             Ok(stat) => stat,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
             Err(_) => return Err(transport_failed()),
         };
@@ -229,4 +250,23 @@ pub(super) fn resume_terminal_stops(group: Pid, stopped: TerminalStops) -> Resul
 
 fn transport_failed() -> Error {
     Error::RemoteTransport { reason: SSH_TRANSPORT_FAILED }
+}
+
+pub(super) fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
+    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut info,
+            libc::WSTOPPED | libc::WNOHANG,
+        )
+    };
+    if result == -1 {
+        return Err(transport_failed());
+    }
+    if info.si_signo == 0 {
+        return Ok(None);
+    }
+    Ok(Some(unsafe { info.si_status() }))
 }

@@ -5,6 +5,7 @@ use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
 const REF_NAME_PREFIX: &str = "refs/";
+pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
 
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
@@ -223,8 +224,18 @@ fn reject_git_directory_path(
     path: &str,
     canonical_target: &Path,
 ) -> Result<(), Error> {
+    let common = canonicalize_git_directory(repo.commondir())?;
     for git_dir in canonical_git_directories(repo)? {
         if canonical_target.starts_with(&git_dir) {
+            if repo.is_worktree() && git_dir == common {
+                let workdir = canonical_repository_workdir(repo)?;
+                let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+                if workdir.parent() == Some(restack_root.as_path())
+                    && canonical_target.starts_with(&workdir)
+                {
+                    continue;
+                }
+            }
             return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
         }
     }

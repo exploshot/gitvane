@@ -24,6 +24,7 @@ pub const STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX: &str = "refs/ngg/stack-repaus
 pub const STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX: &str = "refs/ngg/stack-repause-carry/";
 pub const STACK_RESTACK_CARRY_REF_PREFIX: &str = "refs/ngg/stack-carry/";
 pub const STACK_RESTACK_CANCELLED_REF_PREFIX: &str = "refs/ngg/stack-cancelled/";
+pub const STACK_RESTACK_PROVISIONAL_REF_PREFIX: &str = "refs/ngg/stack-provisional/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const OPERATION: &str = "stack_restack_refs";
@@ -33,10 +34,11 @@ const OPERATION_ID_INVALID: &str =
 const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref for this branch";
 const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
 const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
+const PROVISIONAL_REF_MALFORMED: &str = "stack provisional ref name is not a scoped branch path";
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
 const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
 const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
-const ABORT_RESIDUE_REF_PREFIXES: [&str; 12] = [
+const ABORT_RESIDUE_REF_PREFIXES: [&str; 13] = [
     STACK_RESTACK_BACKUP_REF_PREFIX,
     STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_BASE_REF_PREFIX,
@@ -49,8 +51,10 @@ const ABORT_RESIDUE_REF_PREFIXES: [&str; 12] = [
     STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_CANCELLED_REF_PREFIX,
+    STACK_RESTACK_PROVISIONAL_REF_PREFIX,
 ];
 
+#[derive(Clone)]
 pub(super) struct BranchMove {
     pub branch_name: String,
     pub expected: Oid,
@@ -86,6 +90,72 @@ pub(super) fn branch_ref(branch_name: &str) -> String {
 
 pub(super) fn backup_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
     format!("{STACK_RESTACK_BACKUP_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+fn provisional_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_PROVISIONAL_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn provisional_targets(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+) -> Result<BTreeMap<String, Oid>, Error> {
+    let scope = format!("{STACK_RESTACK_PROVISIONAL_REF_PREFIX}{}/", operation_id.as_str());
+    refs_under(repository, &scope)?
+        .into_iter()
+        .map(|(name, tip)| {
+            let branch_name = name.strip_prefix(&scope).ok_or_else(|| Error::Validation {
+                reason: PROVISIONAL_REF_MALFORMED.to_string(),
+            })?;
+            Ok((branch_name.to_string(), tip))
+        })
+        .collect()
+}
+
+pub(super) fn stage_provisional(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    moves: &[BranchMove],
+) -> Result<(), Error> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let names = moves
+        .iter()
+        .map(|branch_move| {
+            checked_ref_name(provisional_ref(operation_id, &branch_move.branch_name))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for name in &names {
+        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for (name, branch_move) in names.iter().zip(moves) {
+        transaction
+            .set_target(name, branch_move.target, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn delete_provisional(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+) -> Result<(), Error> {
+    let scope = format!("{STACK_RESTACK_PROVISIONAL_REF_PREFIX}{}/", operation_id.as_str());
+    let names: Vec<String> =
+        refs_under(repository, &scope)?.into_iter().map(|(name, _)| name).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for name in &names {
+        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for name in &names {
+        transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
 pub(super) fn pick_ref(operation_id: &StackOperationId, branch_name: &str) -> String {

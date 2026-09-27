@@ -164,22 +164,34 @@ fn unsupported_and_oversized_input_decline() {
 fn timeout_crash_malformed_oversized_and_stale_response_decline() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let sources = blobs();
-    let sleeping = script(directory.path(), "sleeping", "exec /bin/sleep 5");
+    let blocked_input = directory.path().join("blocked-input");
+    let fifo_path = std::ffi::CString::new(blocked_input.as_os_str().as_encoded_bytes()).unwrap();
+    const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+    assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), FIFO_PERMISSIONS) }, 0);
+    let blocked = script(
+        directory.path(),
+        "blocked",
+        &format!("exec /bin/cat < '{}'", blocked_input.display()),
+    );
     let crashed = script(directory.path(), "crashed", "exit 23");
-    let malformed = script(directory.path(), "malformed", "printf malformed");
+    let malformed =
+        script(directory.path(), "malformed", "/bin/cat > /dev/null || exit 1\nprintf malformed");
     let response_path = directory.path().join("stale.response");
     fs::write(&response_path, framed_response(&sources, true)).expect("stale response");
-    let stale =
-        script(directory.path(), "stale", &format!("exec /bin/cat '{}'", response_path.display()));
+    let stale = script(
+        directory.path(),
+        "stale",
+        &format!("/bin/cat > /dev/null || exit 1\nexec /bin/cat '{}'", response_path.display()),
+    );
     let oversized_path = directory.path().join("oversized.response");
     fs::write(&oversized_path, vec![b'X'; OVERSIZED_RESPONSE_BYTES]).expect("oversized response");
     let oversized = script(
         directory.path(),
         "oversized",
-        &format!("exec /bin/cat '{}'", oversized_path.display()),
+        &format!("/bin/cat > /dev/null || exit 1\nexec /bin/cat '{}'", oversized_path.display()),
     );
     let cases = [
-        (sleeping, SHORT_TIMEOUT, StructuralAttemptDecline::Timeout),
+        (blocked, SHORT_TIMEOUT, StructuralAttemptDecline::Timeout),
         (crashed, NORMAL_TIMEOUT, StructuralAttemptDecline::HelperFailed),
         (malformed, NORMAL_TIMEOUT, StructuralAttemptDecline::HelperFailed),
         (oversized, NORMAL_TIMEOUT, StructuralAttemptDecline::Budget),

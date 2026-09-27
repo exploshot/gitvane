@@ -110,9 +110,9 @@ pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, M
 pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
-    pin_requires_reserved_lane, render_graph_page, render_graph_page_with_visit_count,
-    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
-    LogPageSelection, PinLaneWindow, StockLogOptions,
+    pin_requires_reserved_lane, render_graph_page, render_graph_page_with_details,
+    render_stock_log, GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions,
+    LogFilter, LogPageSelection, PinLaneWindow, RenderedGraphPage, StockLogOptions,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;
@@ -217,7 +217,7 @@ pub use submodules::{
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
 pub use tags::{create_tag, delete_tag, list_tags};
-pub use validation::is_canonical_oid;
+pub use validation::{is_canonical_oid, STACK_RESTACK_WORKTREE_DIR_NAME};
 pub use watch_paths::{
     repository_recovery_ref_watch_root, repository_recovery_watch_roots, repository_watch_paths,
 };
@@ -292,10 +292,10 @@ pub use stack_restack::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_PROVISIONAL_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use stack_restore_points::{
     inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,

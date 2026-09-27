@@ -7,6 +7,7 @@ import {
   STACK_ANCHOR_VERDICT_LABELS,
   STACK_ANCHOR_VERDICT_TONES,
   STACK_COPY,
+  STACK_NODE_INDENT_PX,
   STACK_JOIN_GATE_LABELS,
   STACK_JOIN_GATE_TONES,
   STACK_NODE_VERDICT_LABELS,
@@ -29,7 +30,10 @@ import type {
 
 const props = defineProps<{
   branchName: string
-  verdict: StackNodePreviewVerdict
+  verdict: StackNodePreviewVerdict | null
+  depth?: number
+  parentBranches?: string
+  historical?: boolean
   paused?: boolean
   frozen?: boolean
   trailingOid?: string
@@ -74,11 +78,16 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
 <template>
   <li
     :data-stack-node="branchName"
+    :data-stack-depth="depth"
+    :style="depth === undefined ? undefined : { marginInlineStart: `${depth * STACK_NODE_INDENT_PX}px` }"
     :data-stack-paused="String(paused === true)"
     class="flex items-center gap-gc-8 rounded-gc-6 px-gc-8 py-gc-6"
     :class="paused === true ? 'border border-amber bg-running' : 'border border-transparent'"
   >
-    <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">{{ branchName }}</span>
+    <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">
+      {{ branchName }}
+      <span v-if="parentBranches !== undefined" data-stack-parent class="block text-gc-11_5 text-tx3">{{ STACK_COPY.parentBranches(parentBranches) }}</span>
+    </span>
     <GcStatusPill v-if="frozen === true" :data-stack-frozen="branchName" tone="neutral" :label="STACK_COPY.frozenBranch" />
     <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3">{{ trailingOid }}</span>
     <GcStatusPill
@@ -106,6 +115,6 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
       :tone="STACK_JOIN_GATE_TONES[joinGate]" :label="STACK_JOIN_GATE_LABELS[joinGate]"
       :title="joinExplanation"
     />
-    <GcStatusPill :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
+    <GcStatusPill v-if="!historical" data-stack-current-state :tone="verdict === null ? 'neutral' : STACK_NODE_VERDICT_TONES[verdict]" :label="verdict === null ? STACK_COPY.nodeNotChecked : STACK_NODE_VERDICT_LABELS[verdict]" />
   </li>
 </template>

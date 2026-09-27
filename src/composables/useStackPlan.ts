@@ -296,14 +296,35 @@ export function orderStackNodes(stack: Stack): StackNode[] {
     visited.add(branchName)
     const node = nodeByBranch.get(branchName)
     if (node !== undefined) order.push(node)
+    const readyChildren: string[] = []
     for (const child of children.get(branchName) ?? []) {
       const remaining = (incoming.get(child) ?? 0) - 1
       incoming.set(child, remaining)
-      if (remaining <= 0) queue.push(child)
+      if (remaining <= 0) readyChildren.push(child)
     }
+    queue.unshift(...readyChildren)
   }
   stack.nodes.forEach((node) => { if (!visited.has(node.branchName)) order.push(node) })
   return order
+}
+
+export function stackRootLabel(stack: Stack): string {
+  return stack.edges.filter((edge) => edge.primary && edge.parentBranch === stack.trunkBranch)
+    .map((edge) => edge.childBranch).join(', ')
+}
+
+export function stackNodeDepth(stack: Stack, branchName: string): number {
+  const parents = new Map(stack.edges.filter((edge) => edge.primary)
+    .map((edge) => [edge.childBranch, edge.parentBranch]))
+  const visited = new Set<string>([branchName])
+  let depth = 0
+  let parent = parents.get(branchName)
+  while (parent !== undefined && parent !== stack.trunkBranch && !visited.has(parent)) {
+    visited.add(parent)
+    depth += 1
+    parent = parents.get(parent)
+  }
+  return depth
 }
 
 export function groupStackPreviewByVerdict(preview: StackPreview): Record<StackNodePreviewVerdict, StackNodePreview[]> {
@@ -504,5 +525,5 @@ export function foreignDetectionDigest(detection: ForeignStackDetection): string
 }
 
 export interface StackForeignStackSource {
-  detect(repoPath: string): Promise<ForeignStackDetection>
+  detect(repoPath: string): Promise<ForeignStackDetection[]>
 }

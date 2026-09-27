@@ -14,7 +14,7 @@ import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPr
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { UI_LOCALE } from '@/constants/locale'
-import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, stackRootLabel, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -119,8 +119,8 @@ function provenanceLabel(candidate: Stack): string {
   return STACK_COPY.provenanceNative
 }
 
-function nodeVerdict(branchName: string): StackNodePreviewVerdict {
-  return state.value.preview === null ? 'unchanged' : verdictForBranch(state.value.preview, branchName)
+function nodeVerdict(branchName: string): StackNodePreviewVerdict | null {
+  return state.value.preview?.nodes.find((node) => node.branchName === branchName)?.verdict ?? null
 }
 
 function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | null {
@@ -364,7 +364,10 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 :class="candidate.id === stack?.id ? 'border-ac bg-acbg text-tx' : 'border-bd text-tx2'"
                 @click="selectStack(candidate.id)"
               >
-                <span class="truncate font-mono">{{ candidate.trunkBranch }}</span>
+                <span class="truncate font-mono">
+                  {{ stackRootLabel(candidate) }}
+                  <span data-stack-trunk class="block text-gc-11_5 text-tx3">{{ STACK_COPY.trunkBranch(candidate.trunkBranch) }}</span>
+                </span>
                 <span class="shrink-0 text-tx3">{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span>
               </button>
             </nav>
@@ -375,11 +378,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <GcStackNodeRow
                   v-for="node in orderedNodes" :key="node.branchName"
                   :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
+                  :depth="stackNodeDepth(stack, node.branchName)"
+                  :parent-branches="stack.edges.filter((edge) => edge.childBranch === node.branchName).map((edge) => edge.parentBranch).join(', ')"
                   :paused="pausedBranches.has(node.branchName)"
                   :frozen="stack.frozenBranches?.includes(node.branchName) === true"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
-                  :resolution-tier="nodeResolutionTier(node.branchName)"
-                  :resolution-detail="nodeResolutionDetail(node.branchName)"
                   :join="nodeJoin(node.branchName)"
                 />
               </ol>
@@ -427,6 +430,17 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </template>
 
             <div v-if="operation !== null" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+              <details v-if="stack !== null && operation.stackId === stack.id" data-stack-operation-history>
+                <summary class="text-gc-12 text-tx2">{{ STACK_COPY.operationHistory }}</summary>
+                <ol>
+                  <GcStackNodeRow
+                    v-for="node in orderedNodes" :key="node.branchName"
+                    :branch-name="node.branchName" :verdict="null" historical
+                    :resolution-tier="nodeResolutionTier(node.branchName)"
+                    :resolution-detail="nodeResolutionDetail(node.branchName)"
+                  />
+                </ol>
+              </details>
               <GcStatusPill
                 :data-stack-operation-state="operation.state.kind"
                 :tone="STACK_OPERATION_STATE_TONES[operation.state.kind]"

@@ -48,8 +48,9 @@ const selectedChoices = computed<StackMembershipChoice[]>(
 )
 
 watch(
-  () => detection.value.kind === 'importable' ? detection.value.preview.snapshot.digest : null,
-  () => { keepByChoice.value = {} },
+  () => detection.value.kind === 'importable'
+    ? `${detection.value.tool}:${detection.value.preview.snapshot.location}:${detection.value.preview.snapshot.digest}` : null,
+  () => { keepByChoice.value = {}; showPreview.value = false },
 )
 
 function openPreview(): void {
@@ -74,23 +75,7 @@ function dismissHandoff(): void {
 </script>
 
 <template>
-  <div v-if="state?.showHandoffNotice === true" role="status" data-ui="stacks.import-handoff" class="flex items-center gap-gc-8 border-b border-bd bg-passed px-gc-12 py-gc-8">
-    <div class="min-w-0 flex-1 text-gc-12_5 text-tx">
-      <p>{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
-      <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
-        {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
-      </p>
-      <ul v-if="state.verificationIssues.length > 0" data-stack-import-verification-issues>
-        <li v-for="issue in state.verificationIssues" :key="`${issue.hint.branchName}:${issue.hint.changeRequestNumber}`">
-          {{ STACK_COPY.importPreviewBindingHint(issue.hint.branchName, issue.hint.changeRequestNumber) }}:
-          {{ STACK_IMPORT_VERIFICATION_REASON_LABELS[issue.reason] }}
-        </li>
-      </ul>
-    </div>
-    <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importOfferDismiss }}</GcButton>
-  </div>
-
-  <div v-else-if="detection.kind === 'unsupportedVersion'" role="status" data-ui="stacks.import-unsupported" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+  <div v-if="detection.kind === 'unsupportedVersion'" role="status" data-ui="stacks.import-unsupported" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
     <p class="min-w-0 flex-1 text-gc-12_5 text-tx2">{{ STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
     <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>
@@ -181,5 +166,21 @@ function dismissHandoff(): void {
         {{ STACK_COPY.importFailed }} {{ importError }}
       </p>
     </section>
+  </div>
+
+  <div v-else-if="state?.showHandoffNotice === true" role="status" data-ui="stacks.import-handoff" class="flex items-center gap-gc-8 border-b border-bd bg-passed px-gc-12 py-gc-8">
+    <div class="min-w-0 flex-1 text-gc-12_5 text-tx">
+      <p>{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
+      <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
+        {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
+      </p>
+      <ul v-if="state.verificationIssues.length > 0" data-stack-import-verification-issues>
+        <li v-for="issue in state.verificationIssues" :key="`${issue.hint.branchName}:${issue.hint.changeRequestNumber}`">
+          {{ STACK_COPY.importPreviewBindingHint(issue.hint.branchName, issue.hint.changeRequestNumber) }}:
+          {{ STACK_IMPORT_VERIFICATION_REASON_LABELS[issue.reason] }}
+        </li>
+      </ul>
+    </div>
+    <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importHandoffDismiss }}</GcButton>
   </div>
 </template>

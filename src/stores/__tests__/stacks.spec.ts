@@ -833,12 +833,89 @@ describe('useStacksStore', () => {
     expect(mutatingCalls()).toBe(0)
   })
 
+  it('probes all supported tools and skips an imported snapshot before offering the next tool', async () => {
+    const imported = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
+    const next = graphiteImportPreviewFixture()
+    const stacks = imported.stacks.map((stack) => ({
+      ...stack,
+      provenance: { kind: 'imported' as const, record: { snapshot: imported.snapshot, importedAtUnixMs: 0 } },
+    }))
+    expect(stacks.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+      ok(tool === 'ghStack' ? imported : tool === GRAPHITE_TOOL ? next : null),
+    )
+    const store = useStacksStore()
+    await store.load(repoPath)
+    await store.detectImportable(repoPath)
+
+    expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(3)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: next })
+
+    const changed = { ...imported, snapshot: { ...imported.snapshot, digest: 'changed-gh-stack' } }
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+      ok(tool === 'ghStack' ? changed : tool === GRAPHITE_TOOL ? next : null),
+    )
+    await store.detectImportable(repoPath)
+    expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(6)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: 'ghStack', preview: changed })
+  })
+
+  it('prioritizes an importable tool over an earlier tool with nothing importable', async () => {
+    const empty = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }), stacks: [] })
+    const preview = graphiteImportPreviewFixture()
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+      ok(tool === 'ghStack' ? empty : tool === GRAPHITE_TOOL ? preview : null),
+    )
+    const store = useStacksStore()
+    await store.detectImportable(repoPath)
+    expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(3)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
+    expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
+    store.dismissImportOffer(repoPath)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'nothingImportable', tool: 'ghStack', snapshot: empty.snapshot })
+  })
+
+  it('advances pending tools on dismissal and retains each dismissed snapshot across detection', async () => {
+    const first = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
+    const second = graphiteImportPreviewFixture()
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+      ok(tool === 'ghStack' ? first : tool === GRAPHITE_TOOL ? second : null),
+    )
+    const store = useStacksStore()
+    await store.detectImportable(repoPath)
+    expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
+    store.dismissImportOffer(repoPath)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
+    expect(store.stateFor(repoPath).importDismissed).toBe(false)
+    store.dismissImportOffer(repoPath)
+    await store.detectImportable(repoPath)
+    expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(6)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
+  })
+
+  it('advances to the next tool after confirmation while preserving the handoff notice', async () => {
+    const first = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
+    const second = graphiteImportPreviewFixture()
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+      ok(tool === 'ghStack' ? first : tool === GRAPHITE_TOOL ? second : null),
+    )
+    mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(first)))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(first.stacks))
+    const store = useStacksStore()
+    await store.detectImportable(repoPath)
+    expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
+    expect(await store.confirmImport(repoPath, first, 'ghStack', first.membershipChoices)).toBe(true)
+    expect(store.stateFor(repoPath).showHandoffNotice).toBe(true)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
+  })
+
   it('imports a detected foreign stack with no mutating call before confirm, then one confirmStackImport carrying the submitted selection', async () => {
     const preview: StackImportPreview = graphiteImportPreviewFixture()
     expect(preview.stacks.length).toBeGreaterThan(1)
     expect(preview.membershipChoices.length).toBeGreaterThan(0)
     const detection: ForeignStackDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
-    const source: StackForeignStackSource = { detect: vi.fn(async () => detection) }
+    const source: StackForeignStackSource = { detect: vi.fn(async () => [detection]) }
     const choices = preview.membershipChoices.map((choice) => ({ ...choice, keep: 'existing' as const }))
     expect(choices.every((choice) => choice.keep === 'existing')).toBe(true)
     mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
@@ -891,7 +968,7 @@ describe('useStacksStore', () => {
       { kind: 'importable', tool: GRAPHITE_TOOL, preview: changed },
     ]
     let index = 0
-    const source: StackForeignStackSource = { detect: vi.fn(async () => detections[index++]) }
+    const source: StackForeignStackSource = { detect: vi.fn(async () => [detections[index++]]) }
     const store = useStacksStore()
 
     await store.detectImportable(repoPath, source)

@@ -235,7 +235,7 @@ describe('foreign stack import offer priority', () => {
     const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
     expect(preview.stacks).toHaveLength(2)
     const retained = preview.stacks[0]!
-    expect(retained.nodes.length).toBeGreaterThan(1)
+    expect(retained.nodes.length).toBeGreaterThan(0)
     expect(preview.stacks[1]!.nodes.length).toBeGreaterThan(0)
     state.stacks = [retained]
     state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }

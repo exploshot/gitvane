@@ -26,8 +26,13 @@ const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_COMMITTER_DATE",
     "EMAIL",
 ];
-const COMMAND_CONFIG_VARIABLES: [&str; 3] =
-    ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL"];
+const COMMAND_CONFIG_VARIABLES: [&str; 5] = [
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
 
 pub(crate) fn scrub_repository_location(
     command: &mut Command,

@@ -27,6 +27,18 @@ const EMAIL_CASE: &str = "email";
 #[cfg(unix)]
 const GLOBAL_CONFIG_CASE: &str = "global-config";
 #[cfg(unix)]
+const SYSTEM_IDENTITY_CASE: &str = "system-identity";
+#[cfg(unix)]
+const SYSTEM_HOOK_CASE: &str = "system-hook";
+#[cfg(unix)]
+const SYSTEM_OVERRIDE_HOOK_CASE: &str = "system-override-hook";
+#[cfg(unix)]
+const SYSTEM_HOOK_MARKER: &str = "system-hook-ran";
+#[cfg(unix)]
+const SYSTEM_CONFIG_PATH: &str = "GITVANE_TEST_SYSTEM_CONFIG";
+#[cfg(unix)]
+const REAL_GIT_PATH: &str = "GITVANE_TEST_REAL_GIT";
+#[cfg(unix)]
 const HOOK_EXECUTABLE_MODE: u32 = 0o755;
 
 fn poisoned_child(test: &str, case: &str) {
@@ -122,6 +134,187 @@ fn isolated_child(test: &str, case: &str) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(unix)]
+fn system_child(test: &str, case: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("isolated system config");
+    let system_config = directory.path().join("system.gitconfig");
+    let marker = directory.path().join(SYSTEM_HOOK_MARKER);
+    let hooks = directory.path().join("hooks");
+    std::fs::create_dir_all(&hooks).expect("system hooks directory");
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
+        .expect("system hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
+        .expect("executable system hook");
+    let config = if case == SYSTEM_IDENTITY_CASE {
+        format!("[user]\n\tname = {POISON_NAME}\n\temail = {POISON_EMAIL}\n")
+    } else if case == SYSTEM_OVERRIDE_HOOK_CASE {
+        format!("[core]\n\thooksPath = {DISABLED_HOOKS_PATH}\n")
+    } else {
+        format!("[core]\n\thooksPath = {}\n", hooks.display())
+    };
+    std::fs::write(&system_config, config).expect("system config");
+    let real_git = Command::new("which").arg("git").output().expect("locate git");
+    assert!(real_git.status.success());
+    let real_git = String::from_utf8(real_git.stdout).expect("git path");
+    let shim = directory.path().join("git");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\nif [ \"$3\" = commit ] && [ -n \"$GITVANE_TEST_SYSTEM_CONFIG\" ]; then GIT_CONFIG_SYSTEM=\"$GITVANE_TEST_SYSTEM_CONFIG\"; export GIT_CONFIG_SYSTEM; fi\nexec \"$GITVANE_TEST_REAL_GIT\" \"$@\"\n",
+    )
+    .expect("git shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
+        .expect("executable git shim");
+    let original_path = std::env::var_os("PATH").expect("PATH");
+    let mut paths = vec![directory.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&original_path));
+    let path = std::env::join_paths(paths).expect("shim PATH");
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD_CASE, case)
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", directory.path())
+        .env("PATH", path)
+        .env(REAL_GIT_PATH, real_git.trim())
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("GIT_COMMITTER_NAME")
+        .env_remove("GIT_COMMITTER_EMAIL")
+        .env_remove("EMAIL");
+    if case == SYSTEM_IDENTITY_CASE || case == SYSTEM_OVERRIDE_HOOK_CASE {
+        command.env("GIT_CONFIG_SYSTEM", &system_config).env_remove("GIT_CONFIG_NOSYSTEM");
+    } else {
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_CONFIG_SYSTEM")
+            .env(SYSTEM_CONFIG_PATH, &system_config)
+            .env("GITVANE_SYSTEM_HOOK_MARKER", &marker);
+    }
+    let output = command.output().expect("system config child");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_ignores_daemon_system_identity() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        system_child(
+            "commit_subprocess_environment::commit_ignores_daemon_system_identity",
+            SYSTEM_IDENTITY_CASE,
+        );
+        return;
+    }
+    let (directory, repository) = fixture();
+    let base = commit(&repository, "base");
+    let mut config = Config::open(&repository.path().join("config")).expect("local config");
+    config.remove("user.name").expect("remove repository name");
+    config.remove("user.email").expect("remove repository email");
+    config.set_bool("user.useConfigOnly", true).expect("require configured identity");
+    drop(config);
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    assert!(create_commit(directory.path().to_str().expect("path"), &request).is_err());
+    assert_eq!(repository.head().expect("head").target(), Some(base));
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_honors_system_configured_hook_despite_daemon_nosystem() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        system_child(
+            "commit_subprocess_environment::commit_honors_system_configured_hook_despite_daemon_nosystem",
+            SYSTEM_HOOK_CASE,
+        );
+        return;
+    }
+    let (directory, repository) = fixture();
+    commit(&repository, "base");
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    create_commit(directory.path().to_str().expect("path"), &request)
+        .expect("commit with system hook");
+    let marker = std::env::var_os("GITVANE_SYSTEM_HOOK_MARKER").expect("system hook marker");
+    assert_eq!(std::fs::read_to_string(marker).expect("system hook ran"), "ran");
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_ignores_daemon_system_hooks_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var_os(CHILD_CASE).is_none() {
+        system_child(
+            "commit_subprocess_environment::commit_ignores_daemon_system_hooks_path",
+            SYSTEM_OVERRIDE_HOOK_CASE,
+        );
+        return;
+    }
+    let (directory, repository) = fixture();
+    commit(&repository, "base");
+    let hook = repository.path().join("hooks/pre-commit");
+    let marker = directory.path().join(HOOK_MARKER);
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
+        .expect("repository hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
+        .expect("executable repository hook");
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    create_commit(directory.path().to_str().expect("path"), &request)
+        .expect("commit with repository hook");
+    assert_eq!(std::fs::read_to_string(marker).expect("repository hook ran"), "ran");
 }
 
 #[cfg(unix)]

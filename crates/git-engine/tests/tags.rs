@@ -61,7 +61,7 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         assert_eq!(tag.tagger().expect("tagger").name().expect("tagger name"), TAGGER_NAME);
         assert_eq!(tag.tagger().expect("tagger").email().expect("tagger email"), TAGGER_EMAIL);
         let captured = std::fs::read_to_string(marker).expect("signed tag subprocess capture");
-        assert_eq!(captured, "|||||||");
+        assert_eq!(captured, "|||||||||");
         return;
     }
     use std::os::unix::fs::PermissionsExt;
@@ -72,7 +72,7 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
     let shim = directory.path().join("git");
     std::fs::write(
         &shim,
-        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; repo=$2; shift 3; if [ \"$1\" != -s ]; then exit 1; fi; shift; exec \"$GITVANE_SIGNED_TAG_REAL_GIT\" -C \"$repo\" tag -a \"$@\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
+        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" \"$GIT_CONFIG_SYSTEM\" \"$GIT_CONFIG_NOSYSTEM\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; repo=$2; shift 3; if [ \"$1\" != -s ]; then exit 1; fi; shift; exec \"$GITVANE_SIGNED_TAG_REAL_GIT\" -C \"$repo\" tag -a \"$@\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
     )
     .expect("git shim");
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(SHIM_EXECUTABLE_MODE))
@@ -82,6 +82,9 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
     paths.extend(std::env::split_paths(&original_path));
     let path = std::env::join_paths(paths).expect("shim PATH");
     let marker = directory.path().join("tag-env");
+    let system_config = directory.path().join("daemon-system.gitconfig");
+    std::fs::write(&system_config, "[user]\n\tname = Daemon User\n\temail = daemon@example.test\n")
+        .expect("daemon system config");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--exact",
@@ -104,6 +107,8 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         .env("GIT_CONFIG_KEY_1", "user.email")
         .env("GIT_CONFIG_VALUE_1", "daemon@example.test")
         .env("GIT_CONFIG_PARAMETERS", "'user.name=Daemon User' 'user.email=daemon@example.test'")
+        .env("GIT_CONFIG_SYSTEM", &system_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("signed tag child");
     assert!(

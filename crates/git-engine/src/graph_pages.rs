@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 
-use git2::{Commit, Oid, Repository};
+use git2::{Commit, Oid, Repository, Sort};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -30,7 +30,8 @@ use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 type MatchingParents = HashMap<Oid, Option<Oid>>;
 type LinearParentScan = (MatchingParents, Vec<Oid>);
-type MatchingParentRead = (MatchingParents, Vec<(Oid, Option<Oid>)>, Vec<Oid>, bool, bool);
+type MatchingParentRead =
+    (MatchingParents, Vec<(Oid, Option<Oid>)>, Vec<Oid>, HashSet<Oid>, bool, bool);
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -1062,6 +1063,34 @@ fn visible_graph_parents_batch(
     Ok(result)
 }
 
+fn exact_graph_parent_from_matches(
+    repo: &Repository,
+    root: Oid,
+    hidden_refs: &[String],
+    matches: &HashSet<Oid>,
+    deadline: Instant,
+) -> Result<Option<Oid>, Error> {
+    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    walk.push(root).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for reference in hidden_refs {
+        let object =
+            repo.revparse_single(reference).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let commit = object.peel_to_commit().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        walk.hide(commit.id()).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    for (index, result) in walk.enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let oid = result.map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if matches.contains(&oid) {
+            return Ok(Some(oid));
+        }
+    }
+    Ok(None)
+}
+
 fn first_matching_graph_parents(
     repo: &Repository,
     roots: &[Oid],
@@ -1263,7 +1292,7 @@ fn first_matching_merged_parents(
     };
     let selected = read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline);
     match selected {
-        Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
+        Ok((mut selected, uncertain, shared, matches, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
             let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
             matching_result?;
@@ -1272,7 +1301,7 @@ fn first_matching_merged_parents(
             for root in shared {
                 selected.insert(
                     root,
-                    exact_graph_parent(repo, root, hidden_refs, &[], filter, deadline)?,
+                    exact_graph_parent_from_matches(repo, root, hidden_refs, &matches, deadline)?,
                 );
             }
             Ok(selected)
@@ -1453,7 +1482,14 @@ fn read_matching_graph_parents(
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), Vec::new(), next_match.is_none(), ancestry_done));
+        return Ok((
+            selected,
+            Vec::new(),
+            Vec::new(),
+            HashSet::new(),
+            next_match.is_none(),
+            ancestry_done,
+        ));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1607,19 +1643,29 @@ fn read_matching_graph_parents(
                     if uncertain_cutoffs.contains_key(&root) {
                         exact.entry(root).or_insert(*oid);
                         if shared_match {
-                            shared.insert(root);
+                            let winner = selected.get(&root).copied().flatten();
+                            let behind_winner = winner.is_some_and(|winner| {
+                                winner != *oid
+                                    && graph_record_reaches(
+                                        winner,
+                                        *oid,
+                                        &records,
+                                        &mut relations,
+                                        &mut relation_visits,
+                                    ) == Some(true)
+                            });
+                            if !behind_winner {
+                                shared.insert(root);
+                            }
                         }
                     }
-                } else {
-                    for parent in parents {
-                        if !uncertain_cutoffs
-                            .get(&root)
-                            .is_some_and(|cutoffs| cutoffs.contains(parent))
-                        {
-                            let parent_mask =
-                                root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                            parent_mask[word_index] |= 1 << bit;
-                        }
+                }
+                for parent in parents {
+                    if !uncertain_cutoffs.get(&root).is_some_and(|cutoffs| cutoffs.contains(parent))
+                    {
+                        let parent_mask =
+                            root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+                        parent_mask[word_index] |= 1 << bit;
                     }
                 }
                 bits &= bits - 1;
@@ -1628,10 +1674,13 @@ fn read_matching_graph_parents(
     }
     let uncertain_roots =
         uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
+    let matches =
+        records.iter().filter_map(|(oid, (_, matched))| matched.then_some(*oid)).collect();
     Ok((
         selected,
         uncertain_roots,
         shared.into_iter().collect(),
+        matches,
         next_match.is_none(),
         ancestry_done,
     ))

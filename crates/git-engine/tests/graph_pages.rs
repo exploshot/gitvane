@@ -3983,7 +3983,7 @@ fn equal_date_merge_page_resolves_more_than_sixty_four_parents() {
 }
 
 #[test]
-fn shared_descendant_does_not_change_another_roots_filtered_parent() {
+fn matching_descendant_from_another_root_preserves_filtered_parent() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(65, &[], "base", BOB);
     let shared = fixture.commit_as(98, &[base], "shared", BOB);
@@ -3994,7 +3994,8 @@ fn shared_descendant_does_not_change_another_roots_filtered_parent() {
     let other_match = fixture.commit_as(59, &[right], "other match", ALICE);
     let first_root =
         fixture.commit_as(82, &[right_base, other_match, first_match], "first root", BOB);
-    let second_root = fixture.commit_as(11, &[shared, first_match], "second root", BOB);
+    let descendant = fixture.commit_as(99, &[first_match], "matching descendant", ALICE);
+    let second_root = fixture.commit_as(11, &[shared, descendant], "second root", BOB);
     let first_tip = fixture.commit_as(83, &[first_root], "first tip", ALICE);
     let second_tip = fixture.commit_as(12, &[second_root], "second tip", ALICE);
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
@@ -4045,7 +4046,7 @@ fn shared_descendant_does_not_change_another_roots_filtered_parent() {
 
 #[cfg(unix)]
 #[test]
-fn ambiguous_merge_page_uses_batched_ancestry_queries() {
+fn shared_match_merge_page_uses_bounded_git_queries() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -4075,12 +4076,12 @@ fn ambiguous_merge_page_worker() {
     }
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "base", BOB);
+    let shared_match = fixture.commit_as(1, &[base], "shared match", ALICE);
     let mut tips = Vec::new();
     let mut merges = Vec::new();
     for index in 0..OVER_BUDGET_EQUAL_DATE_MERGES {
-        let first = fixture.commit_as(1, &[base], &format!("first {index}"), ALICE);
         let second = fixture.commit_as(1, &[base], &format!("second {index}"), ALICE);
-        let merge = fixture.commit_as(2, &[first, second], &format!("merge {index}"), BOB);
+        let merge = fixture.commit_as(2, &[shared_match, second], &format!("merge {index}"), BOB);
         merges.push(merge);
         tips.push(fixture.commit_as(3, &[merge], &format!("tip {index}"), ALICE));
     }

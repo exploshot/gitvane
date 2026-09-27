@@ -48,7 +48,7 @@ EXPECTED_NAME_DIGESTS = {
     'git-engine': '9ab5cf854e3aaf111ab59c0b755900caca6febcf07539f7559ae955daac56638',
     'store': '87a31388a3e000a0a91836e36e791f9283bc72987a9c46d5201d39553f704078',
     'ngg': '8a547a9aa53b6af9c496586786a9e5ef938a74f9d9b1d5a1db978f272540694e',
-    'providers': 'eedd76875f42a7aaa1ff0055678bf9bc0dae719e3ed4dd2be0efb000fd5b839d',
+    'providers': '3e3a58e6dfaed63cb7b277a65fe00a378567d348193f145fdc0d846d9e9b06af',
     'shared-types': 'eafe92043b64e79b138f5620cfd7b21b2b1719a346e7686dd989d7f7e27db823',
     'workspace-runtime': 'f986cb143c86fb03b96814b7655f93bfb9fb6e2fc9c4c8ae115e0a4c6fa2eebe',
     'workspace-runtime+lease-test-support': '10a4052860a5bec6d51f351e17104128faec3c04d3410a0d1ba55f1985bbb019',

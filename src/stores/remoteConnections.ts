@@ -150,8 +150,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (pending !== undefined) return pending
       const generation = ++this.windowRegistrationGeneration
       const closing = windowClosures.get(this)
-      let attempt: Promise<boolean> | undefined = undefined
-      attempt = (async (): Promise<boolean> => {
+      const attempt = (async (): Promise<boolean> => {
         try {
           if (closing !== undefined) await closing
           if (generation !== this.windowRegistrationGeneration) return false
@@ -165,11 +164,12 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
           }
           return false
-        } finally {
-          if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
         }
       })()
       windowRegistrations.set(this, attempt)
+      void attempt.then(() => {
+        if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
+      })
       return attempt
     },
     async connect(draft: RemoteConnectDraft): Promise<RemoteConnectionCatalog | null> {

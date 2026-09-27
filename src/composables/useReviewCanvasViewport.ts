@@ -293,6 +293,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
         if (entry === undefined) return
         elementWidth.value = entry.contentRect.width
         elementHeight.value = entry.contentRect.height
+        offset.value = clampOffset(offset.value)
       })
       resizeObserver.observe(element)
     }

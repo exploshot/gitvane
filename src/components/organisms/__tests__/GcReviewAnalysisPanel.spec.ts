@@ -6,7 +6,6 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
-  REVIEW_FOLDED_CHANGE_KINDS,
 } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
@@ -57,8 +56,12 @@ function noTextualChangesAnalysis(): ReviewAnalysis {
   }
 }
 
-function panel(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
-  return mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density, expandedNodes } })
+function disconnectedAnalysis(): ReviewAnalysis {
+  return { ...analysis(), fileTree: [] }
+}
+
+function panel(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = [], plan = analysis()) {
+  return mount(GcReviewAnalysisPanel, { props: { analysis: plan, density, expandedNodes } })
 }
 
 function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity) {
@@ -124,30 +127,42 @@ describe('GcReviewAnalysisPanel', () => {
     expect(asset.find('.review-analysis-sections').exists()).toBe(false)
   })
 
-  it('folds a noise file at the balanced density and unfolds every node behind the card', async () => {
-    const foldable = analysis().files.filter((file) => REVIEW_FOLDED_CHANGE_KINDS.includes(file.changeKind))
-    expect(foldable.length).toBeGreaterThanOrEqual(1)
-    const wrapper = panel('1x')
+  it('folds a skim file without a primary neighbor and unfolds every node behind the card', async () => {
+    const plan = disconnectedAnalysis()
+    const foldable = plan.files.filter((file) => file.reviewPriority === 'skim')
+    expect(foldable).toHaveLength(1)
+    const wrapper = panel('1x', [], plan)
     expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(false)
-    const card = wrapper.get('[data-review-fold="request-path:skim:generated"]')
-    expect(card.text()).toContain('Generated')
+    const card = wrapper.get('[data-review-fold="request-path:request-path"]')
+    expect(card.get('.review-fold-summary').text()).toBe(REVIEW_ANALYSIS_COPY.foldCardSummary(0, 0))
     await card.trigger('click')
     expect(wrapper.emitted('setNodeExpanded')).toEqual(foldable.map((file) => [
       { scope: analysis().scope, nodeId: { kind: 'file', fileId: file.id }, expanded: true },
     ]))
+    await wrapper.setProps({ expandedNodes: foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })) })
+    expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
+    expect(wrapper.find('[data-review-fold]').exists()).toBe(false)
+  })
+
+  it('keeps a skim file adjacent to a primary node visible at Standard', () => {
+    const wrapper = panel('1x')
+    expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
+    expect(wrapper.find('[data-review-fold]').exists()).toBe(false)
   })
 
   it('keeps a per-node unfold visible above its density rule', () => {
-    const wrapper = panel('1x', [{ kind: 'file', fileId: 'asset' }])
+    const wrapper = panel('1x', [{ kind: 'file', fileId: 'asset' }], disconnectedAnalysis())
     expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
-    expect(wrapper.find('[data-review-fold="request-path:skim:generated"]').exists()).toBe(false)
+    expect(wrapper.find('[data-review-fold="request-path:request-path"]').exists()).toBe(false)
   })
 
   it('announces the visible and folded node counts', () => {
     const detailed = panel('10x').get('[aria-live="polite"]').text()
     const balanced = panel('1x').get('[aria-live="polite"]').text()
-    expect(detailed).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Everything', 4, 0))
-    expect(balanced).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Standard', 3, 1))
+    expect(detailed).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Everything', 3, 0))
+    expect(balanced).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Standard', 3, 0))
+    const disconnected = panel('1x', [], disconnectedAnalysis()).get('[aria-live="polite"]').text()
+    expect(disconnected).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Standard', 2, 1))
   })
 
   it('shows only the selected stack', () => {

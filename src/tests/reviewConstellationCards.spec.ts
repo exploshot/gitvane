@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { parse } from 'postcss'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
@@ -39,11 +40,28 @@ describe('constellation card density', () => {
     expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('Loading this diff')
     expect(wrapper.findAll('.gc-skeleton-line').length).toBeGreaterThan(0)
     const source = readFileSync(resolve('src/components/molecules/GcReviewCanvasCard.vue'), 'utf8')
-    expect(source).toMatch(/\.review-canvas-card\s*\{[^}]*height: 100%/s)
-    expect(source).not.toMatch(/(?:diffLoading|previewPending)\s*\?[^;]*height/s)
+    const css = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
+    if (css === undefined) throw new Error('Missing card styles')
+    const declarations: Record<string, string> = {}
+    parse(css).walkRules('.review-canvas-card', (rule) => {
+      rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value })
+    })
+    expect(declarations.width).toBe('100%')
+    expect(declarations.height).toBe('100%')
+    expect(declarations['grid-template-rows']).toBe('var(--gc-review-card-header-height) minmax(0, 1fr)')
+    const allocatedBox = wrapper.attributes()
+    await wrapper.setProps({ diffLoading: false })
+    expect(wrapper.attributes()).toEqual(allocatedBox)
+    expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('Loading this diff')
     await wrapper.setProps({ diffLoading: false, diff })
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('.diff-line-body')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
+    expect(wrapper.attributes()).toEqual(allocatedBox)
+    expect(wrapper.get('.review-canvas-step-number').text()).toBe('4')
+    await wrapper.setProps({ diff: null, diffError: 'Diff request failed' })
+    expect(wrapper.attributes()).toEqual(allocatedBox)
+    expect(wrapper.get('[role="alert"]').text()).toBe('Diff request failed')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
   it('shows all available section lines at Everything and no diff at Skim', async () => {

@@ -212,6 +212,8 @@ describe('useReviewCanvasViewport', () => {
     expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
     viewport.centerOn({ left: 0, top: 0, width: 100, height: 100 }, false, true)
     expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
+    resize(element, 800, 600)
+    expect(viewport.offset.value).toEqual({ x: 200, y: 150 })
   })
 
   it('does not move the viewport when the target is already fully visible', () => {

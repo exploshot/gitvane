@@ -535,7 +535,7 @@ describe('GcReviewConstellation', () => {
     expect(card(wrapper, 'guide').attributes('aria-current')).toBe('step')
     await wrapper.setProps({ density: '0.1x' })
     expect(wrapper.find('.review-stack-label').exists()).toBe(true)
-    expect(card(wrapper, 'handler').exists()).toBe(true)
+    expect(card(wrapper, 'handler').attributes('data-review-canvas-card')).toBe('handler')
   })
 
   it('selects the first planned section when a stack is chosen', async () => {
@@ -751,6 +751,8 @@ describe('GcReviewConstellation', () => {
 
   it('scales card boxes and text together around the pointer without CSS zoom', async () => {
     const wrapper = canvas()
+    await nextTick()
+    await nextTick()
     const node = wrapper.get('[data-review-canvas-card="handler"]').element.closest<HTMLElement>('[data-review-canvas-node]')
     expect(node).not.toBeNull()
     if (node === null) throw new Error('Missing review canvas node')
@@ -774,8 +776,12 @@ describe('GcReviewConstellation', () => {
     expect(stageTransform(wrapper)).not.toContain('scale(')
     expect((stage.element as HTMLElement).style.transformOrigin).toBe('top left')
     expect(stage.attributes('style')).not.toMatch(/(?:^|;)\s*zoom\s*:/)
-    expect(after.x + left * zoom).toBeCloseTo(VIEWPORT_WIDTH_PX / 2 + (left + before.x - VIEWPORT_WIDTH_PX / 2) * zoom)
-    expect(after.y + top * zoom).toBeCloseTo(VIEWPORT_HEIGHT_PX / 2 + (top + before.y - VIEWPORT_HEIGHT_PX / 2) * zoom)
+    const pixelRatio = window.devicePixelRatio
+    expect(pixelRatio).toBeGreaterThan(0)
+    const anchoredX = VIEWPORT_WIDTH_PX / 2 + (before.x - VIEWPORT_WIDTH_PX / 2) * zoom
+    const anchoredY = VIEWPORT_HEIGHT_PX / 2 + (before.y - VIEWPORT_HEIGHT_PX / 2) * zoom
+    expect(after.x + left * zoom).toBeCloseTo(Math.round(anchoredX * pixelRatio) / pixelRatio + left * zoom)
+    expect(after.y + top * zoom).toBeCloseTo(Math.round(anchoredY * pixelRatio) / pixelRatio + top * zoom)
     expect(width * zoom).toBeGreaterThan(width)
     expect(height * zoom).toBeGreaterThan(height)
   })
@@ -1106,8 +1112,11 @@ describe('constellation QA regressions', () => {
     expect(lastAnchor(wrapper)?.filePath).toBe(population.sections[1]?.changedLineRanges[0]?.filePath)
   })
 
-  it('uses legible labels or text-free tiles when fitting 240 files', async () => {
-    const files = Array.from({ length: 240 }, (_, index) => largeFile(index))
+  it('keeps step badges legible and hides labels that do not fit when fitting 240 files', async () => {
+    const files = Array.from({ length: 240 }, (_, index) => {
+      const file = largeFile(index)
+      return { ...file, ranking: { ...file.ranking, orderRank: index } }
+    })
     const plan = {
       ...largeAnalysis(), files,
       stacks: [reviewStack({ id: 'all', title: 'All', explanation: 'Overview.', fileIds: files.map((file) => file.id) })],
@@ -1131,17 +1140,26 @@ describe('constellation QA regressions', () => {
           && parseFloat(node.style.height) * zoom >= REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX
         expect(tile.attributes('aria-label')).toBeTruthy()
         expect(tile.attributes('title')).toBe(tile.attributes('aria-label'))
+        const badge = tile.get('.review-canvas-tile-step')
+        const sectionIndex = files.findIndex((file) => file.sectionTree?.sections[0]?.title === tile.attributes('aria-label'))
+        expect(sectionIndex).toBeGreaterThanOrEqual(0)
+        expect(badge.text()).toBe(String(sectionIndex + 1))
+        expect(parseFloat((badge.element as HTMLElement).style.fontSize) * zoom).toBeCloseTo(REVIEW_CANVAS_TILE_FONT_PX)
+        const labelSelector = 'span:not(.review-canvas-tile-step)'
         if (labelFits) {
-          const label = tile.get('span').element as HTMLElement
+          const label = tile.get(labelSelector).element as HTMLElement
           expect(parseFloat(label.style.fontSize) * zoom).toBeCloseTo(REVIEW_CANVAS_TILE_FONT_PX)
-          expect(tile.text()).toBe(tile.attributes('aria-label'))
+          expect(tile.get(labelSelector).text()).toBe(tile.attributes('aria-label'))
+          expect(tile.findAll('span')).toHaveLength(2)
         } else {
-          expect(tile.text()).toBe('')
+          expect(tile.find(labelSelector).exists()).toBe(false)
+          expect(tile.text()).toBe(badge.text())
+          expect(tile.findAll('span')).toHaveLength(1)
         }
       }
       return tiles
     }
-    expect(assertReadableTiles().some((tile) => tile.text() === '')).toBe(true)
+    expect(assertReadableTiles().some((tile) => !tile.find('span:not(.review-canvas-tile-step)').exists())).toBe(true)
     const readableZoom = 0.4
     const maxZoomSteps = 30
     for (let step = 0; step < maxZoomSteps; step += 1) {
@@ -1150,7 +1168,7 @@ describe('constellation QA regressions', () => {
       api(wrapper).zoomIn()
       await nextTick()
     }
-    expect(assertReadableTiles().some((tile) => tile.find('span').exists())).toBe(true)
+    expect(assertReadableTiles().some((tile) => tile.find('span:not(.review-canvas-tile-step)').exists())).toBe(true)
   })
 
   it('steps across stacks on the all-stack canvas without resetting global position', async () => {

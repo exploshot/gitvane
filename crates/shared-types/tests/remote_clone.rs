@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const URL_REFUSAL_REASONS: [&str; 17] = [
+const URL_REFUSAL_REASONS: [&str; 19] = [
     "empty",
     "too-long",
     "non-ascii",
@@ -26,6 +26,8 @@ const URL_REFUSAL_REASONS: [&str; 17] = [
     "port-overflow",
     "empty-path",
     "parent-segment",
+    "ext-helper",
+    "arbitrary-helper",
 ];
 
 const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
@@ -218,6 +220,8 @@ fn clone_urls_refuse_every_documented_reason() {
             "https://fixture.example.test/srv/../etc/repo",
             RemoteCloneRefusal::InvalidUrl,
         ),
+        case("ext-helper", "ext::payload", RemoteCloneRefusal::InvalidUrl),
+        case("arbitrary-helper", "foo::bar", RemoteCloneRefusal::InvalidUrl),
     ];
     assert_table(cases, &URL_REFUSAL_REASONS, refuse_url);
 }
@@ -250,6 +254,10 @@ fn clone_urls_normalise_the_scheme_and_expose_transport_and_host() -> TestResult
     assert_eq!(scp.as_str(), "git@fixture.example.test:srv/repo.git");
     assert_eq!(scp.transport(), CloneTransport::Ssh);
     assert_eq!(scp.host(), "fixture.example.test");
+    let colon_path =
+        CloneUrl::try_from("git@fixture.example.test:srv/repo::archive.git".to_owned())?;
+    assert_eq!(colon_path.transport(), CloneTransport::Ssh);
+    assert_eq!(colon_path.host(), "fixture.example.test");
     Ok(())
 }
 

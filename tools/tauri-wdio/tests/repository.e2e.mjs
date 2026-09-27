@@ -27,10 +27,15 @@ const WORKTREE_BRANCH = 'e2e-worktree-branch'
 const WORKTREE_PATH = join(repo, WORKTREE_NAME)
 const NATIVE_CLONE_NAME = 'native-e2e-clone'
 const CLONE_CONSENT_TITLE = 'Confirm local clone'
-const MAIN_REF = 'refs/heads/main'
+const MAIN_BRANCH = 'main'
+const MAIN_REF = `refs/heads/${MAIN_BRANCH}`
 const TOP_STASH = 'refs/stash'
 const TOPIC_BRANCH = 'e2e-topic'
 const STORY = 'story.txt'
+const REBASE_PANEL = 'section[aria-label="Interactive rebase"]'
+const BRANCH_MENU = '.repository-switch-menu'
+const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
+const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -83,13 +88,75 @@ async function commandAlertText() {
   const alert = await browser.$('.command-panel [role="alert"]')
   return await alert.isExisting() ? await alert.getText() : null
 }
-async function waitForCommandStatus(expected, staleAlert) {
+async function waitForCommandOutcome(condition, staleAlert) {
   await browser.waitUntil(async () => {
     const alert = await commandAlertText()
     if (alert !== null && alert !== staleAlert) throw new Error(`command refused: ${alert}`)
+    return condition()
+  })
+}
+async function waitForCommandStatus(expected, staleAlert) {
+  await waitForCommandOutcome(async () => {
     const status = await browser.$('.command-panel [role="status"]')
     return await status.isExisting() && (await status.getText()).includes(expected)
+  }, staleAlert)
+}
+async function describeRegion(selector) {
+  return browser.execute((query) => {
+    const region = document.querySelector(query)
+    return region === null ? `${query} absent` : region.innerText.replace(/\s+/g, ' ').trim()
+  }, selector)
+}
+async function waitForDisplayedWithin(element, regionSelector) {
+  try {
+    await element.waitForDisplayed()
+  } catch (error) {
+    throw new Error(`${error.message}; ${regionSelector}: ${await describeRegion(regionSelector)}`)
+  }
+}
+async function branchMenuAlertText() {
+  const alerts = await browser.$$(BRANCH_ALERTS)
+  const texts = []
+  for (const alert of alerts) texts.push(await alert.getText())
+  return texts.length === 0 ? null : texts.join(' | ')
+}
+async function checkoutThroughSwitcher(branchName) {
+  const trigger = await browser.$('[data-ui="branch.switch"]')
+  await trigger.waitForEnabled()
+  await trigger.click()
+  const target = await browser.$(`[data-branch-target="refs/heads/${branchName}"]`)
+  await waitForDisplayedWithin(target, BRANCH_MENU)
+  const staleAlert = await branchMenuAlertText()
+  await target.click()
+  await browser.waitUntil(async () => {
+    const alert = await branchMenuAlertText()
+    if (alert !== null && alert !== staleAlert) throw new Error(`branch checkout refused: ${alert}`)
+    return !(await browser.$(BRANCH_MENU).isExisting()) && (await trigger.getText()).includes(branchName)
   })
+  await trigger.waitForEnabled()
+}
+async function openRepositorySourceMenu() {
+  await browser.execute(() => {
+    if (window.gitvaneE2eDismissals === undefined) {
+      window.gitvaneE2eDismissals = []
+      const record = (event) => window.gitvaneE2eDismissals.push(`${event.type}:${event.target instanceof Element
+        ? event.target.getAttribute('data-ui') ?? event.target.getAttribute('class') ?? event.target.nodeName : 'document'}`)
+      document.addEventListener('scroll', record, true)
+      window.addEventListener('resize', record)
+    }
+    window.gitvaneE2eDismissals.length = 0
+  })
+  const trigger = await browser.$('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]')
+  await trigger.click()
+  const clone = await browser.$(`${REPOSITORY_SOURCE_MENU} [data-ui="repo-source.clone"]`)
+  try {
+    await clone.waitForDisplayed()
+  } catch (error) {
+    const expanded = await trigger.getAttribute('aria-expanded')
+    const dismissals = await browser.execute(() => window.gitvaneE2eDismissals.join(', '))
+    throw new Error(`repository source menu closed (aria-expanded=${expanded}; scroll/resize: ${dismissals || 'none'}): ${error.message}`)
+  }
+  return clone
 }
 async function refuseOnStashError() {
   const message = await browser.execute(() => {
@@ -219,12 +286,12 @@ async function prepareConflictingRebase() {
   await panel.$('button=Prepare plan').waitForEnabled()
   await panel.$('button=Prepare plan').click()
   const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
-  await first.waitForDisplayed()
+  await waitForDisplayedWithin(first, REBASE_PANEL)
   await first.$('select').selectByAttribute('value', 'drop')
   await panel.$('button=Validate and execute rebase').waitForEnabled()
   await panel.$('button=Validate and execute rebase').click()
   const recovery = await panel.$('[data-rebase-recovery="conflict"]')
-  await recovery.waitForDisplayed()
+  await waitForDisplayedWithin(recovery, REBASE_PANEL)
   const sequencer = (await recovery.$('p.font-mono').getText()).trim()
   await recovery.$('button=Inspect retained rebase').click()
   await browser.$('[data-rebase-abort]').waitForDisplayed()
@@ -420,12 +487,12 @@ describe('real binary repository workflow', () => {
     await panel.$('button=Prepare plan').waitForEnabled()
     await panel.$('button=Prepare plan').click()
     const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
-    await panel.$(`[data-rebase-commit="${firstCommit}"]`).waitForDisplayed()
+    await waitForDisplayedWithin(await panel.$(`[data-rebase-commit="${firstCommit}"]`), REBASE_PANEL)
     await panel.$(`[data-rebase-commit="${firstCommit}"] select`).selectByAttribute('value', 'drop')
     await panel.$('button=Validate and execute rebase').waitForEnabled()
     await panel.$('button=Validate and execute rebase').click()
     const recovery = await panel.$('[data-rebase-recovery="conflict"]')
-    await recovery.waitForDisplayed()
+    await waitForDisplayedWithin(recovery, REBASE_PANEL)
     const sequencer = (await recovery.$('p.font-mono').getText()).trim()
     await recovery.$('button=Inspect retained rebase').click()
     await browser.$('[data-merged-editor] [data-merged-text]').waitForDisplayed()
@@ -527,15 +594,11 @@ describe('real binary repository workflow', () => {
     assert.equal(await oid(repo, `refs/heads/${TOPIC_BRANCH}`), baseline)
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
 
-    await browser.$('[data-ui="branch.switch"]').click()
-    const topic = await browser.$(`[data-branch-target="refs/heads/${TOPIC_BRANCH}"]`)
-    await topic.waitForDisplayed()
-    await topic.click()
+    await checkoutThroughSwitcher(TOPIC_BRANCH)
     await browser.waitUntil(async () => (await git('symbolic-ref', 'HEAD')).trim() === `refs/heads/${TOPIC_BRANCH}`)
     assert.equal(await oid(repo), baseline)
 
-    await browser.$('[data-ui="branch.switch"]').click()
-    await browser.$(`[data-branch-target="${MAIN_REF}"]`).click()
+    await checkoutThroughSwitcher(MAIN_BRANCH)
     await browser.waitUntil(async () => (await git('symbolic-ref', 'HEAD')).trim() === MAIN_REF)
     const deletePanel = await command('branch')
     await deletePanel.$('.delete-branch select').selectByAttribute('value', TOPIC_BRANCH)
@@ -547,14 +610,17 @@ describe('real binary repository workflow', () => {
   })
 
   it('pushes and pulls against a bare remote, refusing non-fast-forward and divergent updates', async () => {
+    assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
     const localBeforePush = await oid(repo)
     const remoteBeforePush = await oid(remote, MAIN_REF)
     assert.notEqual(localBeforePush, remoteBeforePush)
     let panel = await command('push')
     await panel.$('select option[value="origin"]').waitForExist()
     await panel.$('select').selectByAttribute('value', 'origin')
+    const staleBeforePush = await commandAlertText()
+    await panel.$('.command-submit').waitForEnabled()
     await panel.$('.command-submit').click()
-    await browser.waitUntil(async () => await oid(remote, MAIN_REF) === localBeforePush)
+    await waitForCommandOutcome(async () => await oid(remote, MAIN_REF) === localBeforePush, staleBeforePush)
     await browser.$('[data-ui="repo.command.push"]').waitForEnabled()
     assert.equal(await oid(repo), localBeforePush)
 
@@ -591,8 +657,9 @@ describe('real binary repository workflow', () => {
     await gitAt(peer, 'push', 'origin', 'main')
     const remotePull = await oid(remote, MAIN_REF)
     await refresh()
+    const staleBeforePull = await commandAlertText()
     await choosePullPolicy('fastForwardOnly')
-    await browser.waitUntil(async () => await oid(repo) === remotePull)
+    await waitForCommandOutcome(async () => await oid(repo) === remotePull, staleBeforePull)
     assert.equal(await oid(repo, MAIN_REF), remotePull)
     assert.equal(await git('status', '--porcelain'), '')
     assert.ok((await readFile(join(repo, 'peer.txt'), 'utf8')).includes('remote pull'))
@@ -632,8 +699,7 @@ describe('real binary repository workflow', () => {
   it('clones a local bare remote through the native clone flow', async () => {
     const destination = join(dirname(repo), NATIVE_CLONE_NAME)
     const expected = await oid(remote, MAIN_REF)
-    await browser.$('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]').click()
-    await browser.$('[data-ui="repo-source.clone"]').click()
+    await (await openRepositorySourceMenu()).click()
     const modal = await browser.$('[data-ui="clone-modal.body"]')
     await modal.waitForDisplayed()
     await modal.$('[data-ui="clone-modal.local-url"]').setValue(remote)
@@ -652,8 +718,7 @@ describe('real binary repository workflow', () => {
 
   it('clones a local source and opens the result as a repository', async () => {
     const sourceHead = (await git('rev-parse', 'HEAD')).trim()
-    await browser.$('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]').click()
-    await browser.$('[data-ui="repo-source.clone"]').click()
+    await (await openRepositorySourceMenu()).click()
     const modal = await browser.$('[data-ui="clone-modal.body"]')
     await modal.waitForDisplayed()
     await modal.$('[data-ui="clone-modal.local-url"]').setValue(repo)

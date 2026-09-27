@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -8,6 +8,8 @@ const fixture = join(fixtureRoot, 'repo')
 const remote = join(fixtureRoot, 'remote.git')
 const peer = join(fixtureRoot, 'peer')
 const FIXTURE_LINE_COUNT = 40
+const BACKEND_LOG_DIRECTORY = resolve('logs')
+const BACKEND_LOG_TAIL_LINES = 200
 const FIRST_HUNK_LINE = 1
 const SECOND_HUNK_LINE = 38
 const lines = Array.from({ length: FIXTURE_LINE_COUNT }, (_, index) => `line ${index + 1}`)
@@ -34,6 +36,19 @@ function run(command, args, env = fixtureEnv) {
   })
 }
 
+async function printBackendLogs() {
+  const entries = await readdir(BACKEND_LOG_DIRECTORY, { recursive: true }).catch((error) => {
+    process.stderr.write(`backend logs unavailable in ${BACKEND_LOG_DIRECTORY}: ${error.message}\n`)
+    return []
+  })
+  for (const entry of entries) {
+    const path = join(BACKEND_LOG_DIRECTORY, entry)
+    if (!(await stat(path)).isFile()) continue
+    const tail = (await readFile(path, 'utf8')).split('\n').slice(-BACKEND_LOG_TAIL_LINES).join('\n')
+    process.stderr.write(`===== backend log ${entry} (last ${BACKEND_LOG_TAIL_LINES} lines) =====\n${tail}\n`)
+  }
+}
+
 try {
   await run('git', ['init', '--bare', remote])
   await run('git', ['init', '-b', 'main', fixture])
@@ -52,7 +67,10 @@ try {
   lines[SECOND_HUNK_LINE] = 'second hunk'
   await writeFile(join(fixture, 'story.txt'), `${lines.join('\n')}\n`)
   await run(process.execPath, [resolve('node_modules/@wdio/cli/bin/wdio.js'),
-    'run', resolve('wdio.conf.mjs')])
+    'run', resolve('wdio.conf.mjs')]).catch(async (error) => {
+    await printBackendLogs()
+    throw error
+  })
 } finally {
   await rm(fixtureRoot, { recursive: true, force: true })
 }

@@ -21,6 +21,8 @@ export default [
         before: 'readonly',
         beforeEach: 'readonly',
         document: 'readonly',
+        window: 'readonly',
+        Element: 'readonly',
         DragEvent: 'readonly',
         DataTransfer: 'readonly',
       },

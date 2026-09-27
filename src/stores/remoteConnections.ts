@@ -92,6 +92,7 @@ function payloadTooLarge(intent: RemoteConnectIntent): boolean {
 // see NGG-244: a Promise never belongs in reactive Pinia state (mirrors the
 // repositoryRefreshes WeakMap in stores/repository.ts) - keep it out-of-band.
 const windowRegistrations = new WeakMap<object, Promise<boolean>>()
+const windowClosures = new WeakMap<object, Promise<void>>()
 const earlyEvents = new WeakMap<object, RemoteRepositoryEvent[]>()
 const MAX_EARLY_EVENTS = 16
 
@@ -100,6 +101,7 @@ interface RemoteConnectionsState {
   hostSpecs: Record<string, RemoteHostSpecsState>
   connecting: boolean
   windowRegistered: boolean
+  windowRegistrationGeneration: number
   validationFailure: RemoteConnectValidationFailure | null
   connectFailure: RemoteConnectFailure | null
   connectError: string | null
@@ -111,6 +113,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     hostSpecs: {},
     connecting: false,
     windowRegistered: false,
+    windowRegistrationGeneration: 0,
     validationFailure: null,
     connectFailure: null,
     connectError: null,
@@ -145,17 +148,24 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(this)
       if (pending !== undefined) return pending
+      const generation = ++this.windowRegistrationGeneration
+      const closing = windowClosures.get(this)
       const attempt = (async (): Promise<boolean> => {
         try {
+          if (closing !== undefined) await closing
+          if (generation !== this.windowRegistrationGeneration) return false
           const result = await commands.registerWindow()
+          if (generation !== this.windowRegistrationGeneration) return false
           if (result.status === 'error') { this.connectError = result.error.message; return false }
           this.windowRegistered = true
           return true
         } catch (reason: unknown) {
-          this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
+          if (generation === this.windowRegistrationGeneration) {
+            this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
+          }
           return false
         } finally {
-          windowRegistrations.delete(this)
+          if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
         }
       })()
       windowRegistrations.set(this, attempt)
@@ -341,13 +351,29 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null
     },
     async closeWindow(): Promise<void> {
+      this.windowRegistrationGeneration += 1
+      this.windowRegistered = false
+      const pending = windowRegistrations.get(this)
+      windowRegistrations.delete(this)
+      const previousClose = windowClosures.get(this)
+      const closing = (async (): Promise<void> => {
+        try {
+          if (previousClose !== undefined) await previousClose
+          if (pending !== undefined) await pending
+          const result = await commands.closeWindow()
+          if (result.status === 'error') this.connectError = result.error.message
+        } catch (reason: unknown) {
+          this.connectError = errorMessage(reason, this.connectError)
+        } finally {
+          this.connections = {}
+          this.windowRegistered = false
+        }
+      })()
+      windowClosures.set(this, closing)
       try {
-        await commands.closeWindow()
-      } catch (reason: unknown) {
-        this.connectError = errorMessage(reason, this.connectError)
+        await closing
       } finally {
-        this.connections = {}
-        this.windowRegistered = false
+        if (windowClosures.get(this) === closing) windowClosures.delete(this)
       }
     },
   },

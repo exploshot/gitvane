@@ -4429,8 +4429,9 @@ fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_fi
         shared = fixture.commit_as(index as i64 + 1, &[shared, side], "shared merge", BOB);
     }
     let mut tips = Vec::new();
+    let mut roots = Vec::new();
     for index in 0..SHARED_MERGE_ROOTS {
-        let side = fixture.commit_as(1, &[base], &format!("root side {index}"), BOB);
+        let side = fixture.commit_as(1, &[], &format!("root side {index}"), ALICE);
         let parents = if shared_parent_first { [shared, side] } else { [side, shared] };
         let root = fixture.commit_as(
             SHARED_MERGE_CHAIN_LENGTH as i64 + 1,
@@ -4438,6 +4439,7 @@ fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_fi
             &format!("root merge {index}"),
             BOB,
         );
+        roots.push(root);
         tips.push(fixture.commit_as(
             SHARED_MERGE_CHAIN_LENGTH as i64 + 2,
             &[root],
@@ -4445,7 +4447,7 @@ fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_fi
             ALICE,
         ));
     }
-    assert_eq!(tips.len(), SHARED_MERGE_ROOTS);
+    assert_eq!((tips.len(), roots.len()), (SHARED_MERGE_ROOTS, SHARED_MERGE_ROOTS));
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
@@ -4461,9 +4463,23 @@ fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_fi
     page.nodes.retain(|node| positive.contains(&node.sha));
     assert_eq!(page.nodes.len(), SHARED_MERGE_ROOTS);
     let mut expected_page = page.clone();
-    for node in &mut expected_page.nodes {
+    for (tip, root) in tips.iter().zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
         assert_eq!(node.parents.len(), 1);
-        node.parents = vec![base.to_string()];
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
     }
     let actual =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();

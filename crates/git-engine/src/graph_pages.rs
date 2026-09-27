@@ -1683,6 +1683,8 @@ fn first_shared_graph_parents(
     }
     let mut selected = HashMap::new();
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
+    let mut relations = HashMap::new();
+    let mut relation_visits = 0;
     for roots in roots.chunks(usize::BITS as usize) {
         let mask_words = roots.len().div_ceil(usize::BITS as usize);
         let mut reachable = HashMap::<Oid, Vec<usize>>::new();
@@ -1756,6 +1758,21 @@ fn first_shared_graph_parents(
                     suffixes.push(oid);
                     if let Some(candidate) = suffix_matches.get(&oid) {
                         winner = *candidate;
+                        break;
+                    }
+                }
+                if let Some(Some(candidate)) = unique_matches.get(&oid) {
+                    let blocked = pending.iter().any(|other| {
+                        graph_record_reaches(
+                            *other,
+                            *candidate,
+                            records,
+                            &mut relations,
+                            &mut relation_visits,
+                        ) != Some(false)
+                    });
+                    if !blocked {
+                        winner = Some(*candidate);
                         break;
                     }
                 }

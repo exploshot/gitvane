@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use git2::{Repository, RepositoryInitOptions};
+use git2::{ConfigLevel, Repository, RepositoryInitOptions};
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
@@ -21,13 +21,12 @@ const READS_PER_POLL: usize = 8;
 // see NGG-455: a concurrent fork holding a write fd makes execve fail ETXTBSY.
 const SPAWN_ATTEMPTS: usize = 4;
 const TIMEOUT: &str = "subtree fetch exceeded its time budget";
-const CONFIGURATION: [&str; 11] = [
+const CONFIGURATION: [&str; 10] = [
     "credential.helper=",
     "credential.interactive=false",
     "core.hooksPath=/dev/null",
     "http.followRedirects=false",
     "http.sslVerify=true",
-    "http.proxy=",
     "protocol.allow=never",
     "protocol.http.allow=always",
     "protocol.https.allow=always",
@@ -35,20 +34,82 @@ const CONFIGURATION: [&str; 11] = [
     "fetch.writeCommitGraph=false",
 ];
 
+enum TransportKey {
+    Proxy,
+    SslCaInfo,
+    SslCaPath,
+    ExtraHeader,
+}
+
+impl TransportKey {
+    fn allowed(name: &str) -> bool {
+        let normalized = name.to_ascii_lowercase();
+        let scoped =
+            normalized.starts_with("http.http://") || normalized.starts_with("http.https://");
+        [Self::Proxy, Self::SslCaInfo, Self::SslCaPath, Self::ExtraHeader].iter().any(|key| {
+            let suffix = match key {
+                Self::Proxy => "proxy",
+                Self::SslCaInfo => "sslcainfo",
+                Self::SslCaPath => "sslcapath",
+                Self::ExtraHeader => "extraheader",
+            };
+            normalized == format!("http.{suffix}")
+                || scoped && normalized.ends_with(&format!(".{suffix}"))
+        })
+    }
+}
+
+struct TransportSetting {
+    name: String,
+    value: String,
+    level: ConfigLevel,
+}
+
+fn transport_settings(
+    operation: &'static str,
+    repository: &Repository,
+) -> Result<Vec<String>, Error> {
+    let config = repository.config().map_err(|error| git_err(operation, error))?;
+    let mut entries = config.entries(None).map_err(|error| git_err(operation, error))?;
+    let mut settings = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(operation, error))?;
+        let name = entry.name().map_err(|error| git_err(operation, error))?;
+        if !TransportKey::allowed(name) {
+            continue;
+        }
+        if !entry.has_value() {
+            return Err(fault(operation, format!("transport setting {name} has no value")));
+        }
+        let value = entry.value().map_err(|error| git_err(operation, error))?;
+        settings.push(TransportSetting {
+            name: name.to_string(),
+            value: value.to_string(),
+            level: entry.level(),
+        });
+    }
+    settings.sort_by_key(|setting| setting.level as i32);
+    Ok(settings.into_iter().map(|setting| format!("{}={}", setting.name, setting.value)).collect())
+}
+
 pub(super) fn fetch(
     operation: &'static str,
     prefix: &str,
+    repository: &Repository,
     url: &str,
     git_ref: &str,
     budget: Duration,
 ) -> Result<tempfile::TempDir, Error> {
+    let transport = transport_settings(operation, repository)?;
     let directory = tempfile::tempdir().map_err(|error| fault(operation, error))?;
     let outcome = Repository::init_opts(
         directory.path(),
         RepositoryInitOptions::new().bare(true).external_template(false),
     )
     .map_err(|error| git_err(operation, error))
-    .and_then(|_| run(operation, prefix, Path::new(GIT), directory.path(), url, git_ref, budget));
+    .and_then(|_| {
+        run(operation, prefix, Path::new(GIT), directory.path(), url, git_ref, budget, &transport)
+    });
     if let Err(error) = outcome {
         return match directory.close() {
             Ok(()) => Err(error),
@@ -79,6 +140,7 @@ fn run(
     url: &str,
     git_ref: &str,
     budget: Duration,
+    transport: &[String],
 ) -> Result<(), Error> {
     let executable_path = std::env::var_os("PATH")
         .ok_or_else(|| fault(operation, "PATH is unavailable for subtree fetch"))?;
@@ -98,6 +160,9 @@ fn run(
         .env("LC_ALL", "C");
     command.arg("--git-dir").arg(directory);
     for setting in CONFIGURATION {
+        command.arg("-c").arg(setting);
+    }
+    for setting in transport {
         command.arg("-c").arg(setting);
     }
     command

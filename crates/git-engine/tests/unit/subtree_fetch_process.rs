@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 
-use super::{fetch, run, FETCH_REF, STDERR_LIMIT};
+use super::{fetch, run, transport_settings, FETCH_REF, STDERR_LIMIT};
 
 const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
@@ -15,6 +15,9 @@ const ACCEPT_BUDGET: Duration = Duration::from_secs(4);
 const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
 const BODY_FILE: &str = "fake-git.body";
 const STDERR_OUTPUT_PREFIX: &str = "fixture-stderr:";
+const PROXY_REMOTE: &str = "http://gitvane.invalid/repository.git";
+const PROXY_BUDGET: Duration = Duration::from_secs(5);
+const PROXY_SERVER_BUDGET: Duration = Duration::from_secs(10);
 
 fn program(directory: &Path, body: &str) -> PathBuf {
     let path = directory.join("fake-git");
@@ -88,8 +91,10 @@ fn server(
 #[test]
 fn stalled_http_server_has_a_deadline_and_its_socket_is_closed() {
     let (url, closed, worker) = server(None);
+    let repository_directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(repository_directory.path()).unwrap();
     let started = Instant::now();
-    let error = fetch(OPERATION, "vendor/source", &url, "main", BUDGET).unwrap_err();
+    let error = fetch(OPERATION, "vendor/source", &repository, &url, "main", BUDGET).unwrap_err();
     assert!(
         matches!(error, shared_errors::Error::Validation { reason } if reason.contains("time budget"))
     );
@@ -102,7 +107,9 @@ fn stalled_http_server_has_a_deadline_and_its_socket_is_closed() {
 #[test]
 fn redirect_is_refused_without_fetching_redirect_target() {
     let (url, closed, worker) = server(Some(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
-    let error = fetch(OPERATION, "vendor/source", &url, "main", BUDGET).unwrap_err();
+    let repository_directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(repository_directory.path()).unwrap();
+    let error = fetch(OPERATION, "vendor/source", &repository, &url, "main", BUDGET).unwrap_err();
     assert!(matches!(&error, shared_errors::Error::Git { detail, .. } if detail.contains("302")));
     assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
     worker.join().unwrap();
@@ -111,12 +118,127 @@ fn redirect_is_refused_without_fetching_redirect_target() {
 #[test]
 fn authentication_refusal_never_prompts() {
     let (url, closed, worker) = server(Some(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    let repository_directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(repository_directory.path()).unwrap();
     let started = Instant::now();
-    let error = fetch(OPERATION, "vendor/source", &url, "main", BUDGET).unwrap_err();
+    let error = fetch(OPERATION, "vendor/source", &repository, &url, "main", BUDGET).unwrap_err();
     assert!(matches!(error, shared_errors::Error::Git { .. }), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
     worker.join().unwrap();
+}
+
+#[test]
+fn configured_http_proxy_fetches_a_subtree_from_an_unresolvable_host() {
+    let source = tempfile::tempdir().unwrap();
+    let upstream = Repository::init_bare(source.path()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.test").unwrap();
+    let blob = upstream.blob(b"proxied content\n").unwrap();
+    let mut builder = upstream.treebuilder(None).unwrap();
+    builder.insert("proxied.txt", blob, 0o100644).unwrap();
+    let tree_oid = builder.write().unwrap();
+    let tree = upstream.find_tree(tree_oid).unwrap();
+    let commit_oid = upstream
+        .commit(Some("refs/heads/main"), &signature, &signature, "proxied root", &tree, &[])
+        .unwrap();
+    std::fs::create_dir_all(source.path().join("info")).unwrap();
+    std::fs::write(source.path().join("info/refs"), format!("{commit_oid}\trefs/heads/main\n"))
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let source_path = source.path().to_path_buf();
+    let (stop_tx, stop_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut requests = 0;
+        let deadline = Instant::now() + PROXY_SERVER_BUDGET;
+        while Instant::now() < deadline && stop_rx.try_recv().is_err() {
+            let (mut socket, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Err(error) => panic!("proxy accept failed: {error}"),
+            };
+            socket.set_read_timeout(Some(PROXY_SERVER_BUDGET)).unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                assert_eq!(socket.read(&mut byte).unwrap(), 1);
+                request.extend_from_slice(&byte);
+                assert!(request.len() < 16384);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let target = request.split_whitespace().nth(1).unwrap();
+            let relative = target
+                .strip_prefix(&format!("{PROXY_REMOTE}/"))
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            assert!(!relative.split('/').any(|part| part == ".."));
+            let path = source_path.join(relative);
+            match std::fs::read(path) {
+                Ok(body) => {
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    socket.write_all(response.as_bytes()).unwrap();
+                    socket.write_all(&body).unwrap();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                }
+                Err(error) => panic!("proxy fixture read failed: {error}"),
+            }
+            requests += 1;
+        }
+        requests
+    });
+
+    let destination = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(destination.path()).unwrap();
+    repository.config().unwrap().set_str("http.proxy", &proxy).unwrap();
+    let result = fetch(OPERATION, "vendor/source", &repository, PROXY_REMOTE, "main", PROXY_BUDGET);
+    stop_tx.send(()).unwrap();
+    let requests = worker.join().unwrap();
+    let fetched = result.unwrap();
+    let fetched_repo = Repository::open_bare(fetched.path()).unwrap();
+    assert_eq!(fetched_repo.refname_to_id(FETCH_REF).unwrap(), commit_oid);
+    assert!(requests > 0);
+}
+
+#[test]
+fn transport_config_allowlist_excludes_hook_alias_and_url_rewrite() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(directory.path()).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("http.proxy", "http://127.0.0.1:1234").unwrap();
+    config.set_str("http.sslCAInfo", "/trusted/ca.pem").unwrap();
+    config.set_str("http.sslCAPath", "/trusted/certs").unwrap();
+    config.set_str("http.extraHeader", "X-Test: value").unwrap();
+    config.set_str("http.https://safe.invalid/.proxy", "http://127.0.0.1:5678").unwrap();
+    config.set_str("core.hooksPath", "/hostile/hooks").unwrap();
+    config.set_str("alias.fetch", "!hostile-command").unwrap();
+    config.set_str("url.http://hostile.invalid/.insteadOf", "https://safe.invalid/").unwrap();
+    let settings = transport_settings(OPERATION, &repository).unwrap();
+    assert!(settings.iter().any(|setting| setting == "http.proxy=http://127.0.0.1:1234"));
+    assert!(settings.iter().any(|setting| setting == "http.sslcainfo=/trusted/ca.pem"));
+    assert!(settings.iter().any(|setting| setting == "http.sslcapath=/trusted/certs"));
+    assert!(settings.iter().any(|setting| setting == "http.extraheader=X-Test: value"));
+    assert!(settings
+        .iter()
+        .any(|setting| setting == "http.https://safe.invalid/.proxy=http://127.0.0.1:5678"));
+    assert!(!settings.iter().any(|setting| {
+        setting.starts_with("core.hooksPath=")
+            || setting.starts_with("alias.fetch=")
+            || setting.starts_with("url.http://hostile.invalid/.insteadOf=")
+    }));
 }
 
 #[test]
@@ -136,6 +258,7 @@ fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
         "http://127.0.0.1/repo",
         "main",
         BUDGET,
+        &[],
     )
     .unwrap_err();
     assert!(matches!(error, shared_errors::Error::Validation { .. }), "{error:?}");
@@ -161,6 +284,7 @@ fn stderr_capture_is_bounded_and_failure_has_no_leftover_private_ref() {
         "http://127.0.0.1/repo",
         "main",
         Duration::from_secs(5),
+        &[],
     )
     .unwrap_err();
     assert!(matches!(&error, shared_errors::Error::Git { detail, .. }

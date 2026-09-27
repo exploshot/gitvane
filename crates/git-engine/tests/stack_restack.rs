@@ -72,6 +72,7 @@ const TRUNK_REMOVAL_MESSAGE: &str = "remove tracked file";
 const TRUNK_CONTENT: &str = "trunk moved\n";
 const BRANCH_CONTENT: &str = "branch edit\n";
 const RESOLVED_CONTENT: &str = "resolved by hand\n";
+const RESTACK_GIT_CONFIG_TRAVERSAL: &str = "../../config";
 const SECOND_CONTENT: &str = "second branch edit\n";
 const INJECTED_FAULT: &str = "injected journal fault";
 const UNTRACKED_FILE: &str = "scratch.txt";
@@ -982,6 +983,26 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let refused =
         git_engine::resolve_merge_conflicts(&pause.worktree_path, &traversal).unwrap_err();
     assert!(matches!(refused, Error::Validation { .. }));
+    assert_eq!(fs::read(&git_config).unwrap(), config_before);
+    assert_eq!(
+        Path::new(&pause.worktree_path).join(RESTACK_GIT_CONFIG_TRAVERSAL).canonicalize().unwrap(),
+        git_config.canonicalize().unwrap()
+    );
+    let metadata_traversal = [shared_types::ConflictResolution {
+        path: RESTACK_GIT_CONFIG_TRAVERSAL.to_string(),
+        choice: shared_types::ConflictResolutionChoice::Merged {
+            content: RESOLVED_CONTENT.as_bytes().to_vec(),
+        },
+    }];
+    let refused =
+        git_engine::resolve_merge_conflicts(&pause.worktree_path, &metadata_traversal).unwrap_err();
+    assert!(matches!(
+        refused,
+        Error::Validation { reason }
+            if reason == format!(
+                "path '{RESTACK_GIT_CONFIG_TRAVERSAL}' contains a disallowed path component"
+            )
+    ));
     assert_eq!(fs::read(&git_config).unwrap(), config_before);
     let resolutions = conflicts
         .into_iter()

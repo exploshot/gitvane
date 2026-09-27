@@ -124,19 +124,70 @@ describe('provider accounts', () => {
     expect(store.unavailable).toEqual([])
   })
 
-  it('applies a successful disconnect that arrives after a newer connect', async () => {
+  it('reconciles a disconnect response delayed until after a newer connect', async () => {
+    const store = useProvidersStore()
+    store.accounts = [account]
+    let resolveDisconnect!: (value: unknown) => void
+    commands.disconnectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveDisconnect = resolve }))
+    let connected = true
+    commands.connectProvider.mockImplementationOnce(() => {
+      connected = true
+      return Promise.resolve({ status: 'ok', data: account })
+    })
+    commands.listProviderAccounts.mockImplementation(() => Promise.resolve({
+      status: 'ok', data: { accounts: connected ? [account] : [], unavailable: [] },
+    }))
+
+    const disconnecting = store.disconnect(account.connectionId)
+    connected = false
+    expect(await store.connect(connectRequest)).toBe(true)
+    resolveDisconnect({ status: 'ok', data: null })
+    await disconnecting
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(store.accounts).toEqual([account])
+  })
+
+  it('reconciles a disconnect that finishes after a newer connect', async () => {
     const store = useProvidersStore()
     store.accounts = [account]
     let resolveDisconnect!: (value: unknown) => void
     commands.disconnectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveDisconnect = resolve }))
     commands.connectProvider.mockResolvedValueOnce({ status: 'ok', data: account })
+    let connected = true
+    commands.listProviderAccounts.mockImplementation(() => Promise.resolve({
+      status: 'ok', data: { accounts: connected ? [account] : [], unavailable: [] },
+    }))
 
     const disconnecting = store.disconnect(account.connectionId)
     expect(await store.connect(connectRequest)).toBe(true)
+    connected = false
     resolveDisconnect({ status: 'ok', data: null })
     await disconnecting
 
     expect(store.accounts).toEqual([])
+  })
+
+  it.each(['error result', 'IPC rejection'] as const)('reports a failed disconnect after an intervening account load: %s', async failure => {
+    const store = useProvidersStore()
+    store.accounts = [account]
+    let resolveDisconnect!: (value: unknown) => void
+    let rejectDisconnect!: (reason: Error) => void
+    commands.disconnectProvider.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      resolveDisconnect = resolve
+      rejectDisconnect = reject
+    }))
+    const diagnostic = 'OS credential store could not remove the API credential'
+
+    const disconnecting = store.disconnect(account.connectionId)
+    await store.loadAccounts()
+    if (failure === 'IPC rejection') rejectDisconnect(new Error(diagnostic))
+    else resolveDisconnect({ status: 'error', error: { code: 'provider', message: diagnostic } })
+    await disconnecting
+
+    expect(store.accounts).toEqual([account])
+    expect(store.error).toBe(diagnostic)
+    expect(store.busy).toBe(false)
   })
 
   it('applies a successful disconnect after a later account load finishes first', async () => {

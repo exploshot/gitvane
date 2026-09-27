@@ -196,29 +196,27 @@ export const useProvidersStore = defineStore('providers', {
       }
     },
     async disconnect(connectionId: string): Promise<void> {
-      let generation = ++this.accountLoadGeneration
-      ++this.accountMutationGeneration
+      ++this.accountLoadGeneration
+      const mutationGeneration = ++this.accountMutationGeneration
       this.accountsLoading = false
       this.busy = true
       try {
         const result = await commands.disconnectProvider(connectionId)
         if (result.status === 'error') {
-          if (generation !== this.accountLoadGeneration) return
-          const reloading = this.loadAccounts()
-          generation = this.accountLoadGeneration
-          await reloading
-          if (generation === this.accountLoadGeneration) this.error = result.error.message
+          if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
+          this.error = result.error.message
+          return
+        }
+        if (mutationGeneration !== this.accountMutationGeneration) {
+          await this.loadAccounts()
           return
         }
         ++this.accountLoadGeneration
         this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
       } catch (reason: unknown) {
-        if (generation !== this.accountLoadGeneration) return
-        const reloading = this.loadAccounts()
-        generation = this.accountLoadGeneration
-        await reloading
-        if (generation === this.accountLoadGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
+        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       }
       finally { this.busy = false }
     },

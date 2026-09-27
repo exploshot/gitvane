@@ -1633,7 +1633,8 @@ fn read_matching_graph_parents(
     }
     let uncertain_roots =
         uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
-    let shared = first_shared_graph_parents(&shared, &records, &record_order, deadline)?;
+    let shared =
+        first_shared_graph_parents(&shared, &records, &record_order, &unique_matches, deadline)?;
     Ok((selected, uncertain_roots, shared, next_match.is_none(), ancestry_done))
 }
 
@@ -1641,6 +1642,7 @@ fn first_shared_graph_parents(
     shared: &HashSet<Oid>,
     records: &HashMap<Oid, (Vec<Oid>, bool)>,
     record_order: &[Oid],
+    unique_matches: &HashMap<Oid, Option<Oid>>,
     deadline: Instant,
 ) -> Result<MatchingParents, Error> {
     if shared.is_empty() {
@@ -1734,6 +1736,10 @@ fn first_shared_graph_parents(
             }
         }
         for (root_index, root) in roots.iter().enumerate() {
+            if let Some(Some(candidate)) = unique_matches.get(root) {
+                selected.insert(*root, Some(*candidate));
+                continue;
+            }
             let mut pending = vec![*root];
             let mut visits = 0_usize;
             let mut winner = None;

@@ -4412,6 +4412,15 @@ fn distant_shared_match_batch_does_not_restart_root_walks() {
 
 #[test]
 fn shared_merge_ancestry_is_resolved_once_for_many_roots() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(true);
+}
+
+#[test]
+fn shared_merge_ancestry_is_resolved_with_unique_parent_first() {
+    assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false);
+}
+
+fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(shared_parent_first: bool) {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "shared match", ALICE);
     let mut shared = base;
@@ -4422,9 +4431,10 @@ fn shared_merge_ancestry_is_resolved_once_for_many_roots() {
     let mut tips = Vec::new();
     for index in 0..SHARED_MERGE_ROOTS {
         let side = fixture.commit_as(1, &[base], &format!("root side {index}"), BOB);
+        let parents = if shared_parent_first { [shared, side] } else { [side, shared] };
         let root = fixture.commit_as(
             SHARED_MERGE_CHAIN_LENGTH as i64 + 1,
-            &[shared, side],
+            &parents,
             &format!("root merge {index}"),
             BOB,
         );

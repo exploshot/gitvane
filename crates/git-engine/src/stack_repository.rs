@@ -166,7 +166,21 @@ impl StackRepository {
     }
 
     pub fn reconcile(&self, validated: &ValidatedStack) -> Result<Vec<StackReconciliation>, Error> {
-        let observed = self.observed_branch_tips(validated)?;
+        let stack = validated.stack();
+        let branches: BTreeSet<&str> = std::iter::once(stack.trunk_branch.as_str())
+            .chain(stack.nodes.iter().map(|node| node.branch_name.as_str()))
+            .collect();
+        let mut observed = Vec::with_capacity(branches.len());
+        for branch_name in branches {
+            match self.branch_tip(branch_name) {
+                Ok(current_tip_oid) => observed.push(ObservedBranchTip {
+                    branch_name: branch_name.to_string(),
+                    current_tip_oid,
+                }),
+                Err(Error::GitRefNotFound { .. }) => continue,
+                Err(error) => return Err(error),
+            }
+        }
         reconcile_stack(validated, &observed, self)
     }
 

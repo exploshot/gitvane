@@ -8,6 +8,8 @@ use shared_types::{
 
 use crate::validation::{local_branch_name_is_valid, validated_oid};
 
+const INVALID_SUBTREE_ROOT: &str = "subtree root is not a stack member";
+
 pub const STACK_MAX_NODES: usize = 256;
 pub const STACK_MAX_EDGES: usize = 1024;
 
@@ -55,6 +57,29 @@ impl ValidatedStack {
     pub fn ordered_nodes(&self) -> &[StackNode] {
         &self.ordered_nodes
     }
+}
+
+pub fn stack_subtree_branches(
+    validated: &ValidatedStack,
+    root_branch: Option<&str>,
+) -> Result<BTreeSet<String>, Error> {
+    let Some(root) = root_branch else {
+        return Ok(validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect());
+    };
+    if !validated.ordered_nodes().iter().any(|node| node.branch_name == root) {
+        return Err(Error::Validation { reason: INVALID_SUBTREE_ROOT.to_string() });
+    }
+    let mut branches = BTreeSet::from([root.to_string()]);
+    for node in validated.ordered_nodes() {
+        if validated.stack().edges.iter().any(|edge| {
+            edge.primary
+                && edge.child_branch == node.branch_name
+                && branches.contains(&edge.parent_branch)
+        }) {
+            branches.insert(node.branch_name.clone());
+        }
+    }
+    Ok(branches)
 }
 
 struct ChildParents<'a> {
@@ -147,10 +172,31 @@ pub fn reconcile_stack<G: JoinMergeGate + ?Sized>(
         .collect();
     let mut edges: Vec<&StackEdge> = validated.stack.edges.iter().collect();
     edges.sort_by(|left, right| left.parent_branch.cmp(&right.parent_branch));
-    let mut blocked = unmerged_joins(validated, &observed_by_name, &edges, join_gate)?;
+    let missing_trunk = !observed_by_name.contains_key(validated.stack.trunk_branch.as_str());
+    let orphaned: BTreeSet<&str> = validated
+        .ordered_nodes
+        .iter()
+        .filter(|node| {
+            missing_trunk
+                || !observed_by_name.contains_key(node.branch_name.as_str())
+                || edges.iter().any(|edge| {
+                    edge.child_branch == node.branch_name
+                        && !observed_by_name.contains_key(edge.parent_branch.as_str())
+                })
+        })
+        .map(|node| node.branch_name.as_str())
+        .collect();
+    let mut blocked = unmerged_joins(validated, &observed_by_name, &edges, &orphaned, join_gate)?;
 
     let mut reconciliations = Vec::with_capacity(validated.ordered_nodes.len());
     for node in &validated.ordered_nodes {
+        if orphaned.contains(node.branch_name.as_str()) {
+            reconciliations.push(StackReconciliation {
+                branch_name: node.branch_name.clone(),
+                outcome: StackNodeOutcome::Orphaned,
+            });
+            continue;
+        }
         let tip_moved = observed_tip(&observed_by_name, &node.branch_name)? != node.tip_oid;
         let mut moved_parents: Vec<String> = Vec::new();
         for edge in edges.iter().filter(|edge| edge.child_branch == node.branch_name) {
@@ -198,10 +244,14 @@ fn unmerged_joins<G: JoinMergeGate + ?Sized>(
     validated: &ValidatedStack,
     observed_by_name: &BTreeMap<&str, &str>,
     edges: &[&StackEdge],
+    orphaned: &BTreeSet<&str>,
     join_gate: &G,
 ) -> Result<BTreeMap<String, Vec<String>>, Error> {
     let mut queries: Vec<JoinGateQuery> = Vec::new();
     for node in &validated.ordered_nodes {
+        if orphaned.contains(node.branch_name.as_str()) {
+            continue;
+        }
         let secondary_edges: Vec<&StackEdge> = edges
             .iter()
             .copied()

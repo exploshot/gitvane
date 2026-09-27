@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -12,7 +12,7 @@ use crate::{
     remotes::{find_remote, local_branch_oid, validated_remote_name},
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
-    stack_graph::{rejected, ValidatedStack},
+    stack_graph::{rejected, stack_subtree_branches, ValidatedStack},
     validation::{canonical_oid, validated_oid},
 };
 
@@ -29,7 +29,24 @@ pub fn plan_stack_submission(
     remote_name: &str,
     remote_tips: &[StackSubmissionObservedTip],
 ) -> Result<StackSubmissionPreview, Error> {
-    if let Some(reason) = sync.rejections.first() {
+    plan_stack_subtree_submission(validated, projection, sync, remote_name, remote_tips, None)
+}
+
+pub fn plan_stack_subtree_submission(
+    validated: &ValidatedStack,
+    projection: &StackProviderProjection,
+    sync: &StackProviderSyncPlan,
+    remote_name: &str,
+    remote_tips: &[StackSubmissionObservedTip],
+    root_branch: Option<&str>,
+) -> Result<StackSubmissionPreview, Error> {
+    let selected = stack_subtree_branches(validated, root_branch)?;
+    if let Some(reason) = sync.rejections.iter().find(|reason| match reason {
+        StackRejection::NativeChainOverrideIneligible { fork_branch, .. } => {
+            root_branch.is_none() || selected.contains(fork_branch)
+        }
+        _ => true,
+    }) {
         return Err(rejected(reason.clone()));
     }
     let remote_name = validated_remote_name(remote_name)?;
@@ -47,9 +64,13 @@ pub fn plan_stack_submission(
             canonical_oid(oid, INVALID_REMOTE_TIP)?;
         }
     }
-    let layers_bottom_to_top: Vec<StackSubmissionLayer> =
-        validated.ordered_nodes().iter().map(submission_layer).collect();
-    if tips.len() != layers_bottom_to_top.len() {
+    let layers_bottom_to_top: Vec<StackSubmissionLayer> = validated
+        .ordered_nodes()
+        .iter()
+        .filter(|node| selected.contains(&node.branch_name))
+        .map(submission_layer)
+        .collect();
+    if tips.len() != validated.ordered_nodes().len() {
         return Err(stale(validated));
     }
     let mut planned_actions = Vec::new();
@@ -64,8 +85,14 @@ pub fn plan_stack_submission(
             });
         }
     }
+    validate_existing_chain_bases(validated, projection, &selected, &tips)?;
+    let mut provider_sync_steps = Vec::new();
     for step in &sync.steps {
-        planned_actions.push(map_step(validated, projection, step)?);
+        let action = map_step(validated, projection, step)?;
+        if let Some((action, step)) = scoped_action(action, step, &selected)? {
+            planned_actions.push(action);
+            provider_sync_steps.push(step);
+        }
     }
     if planned_actions.is_empty() {
         return Err(rejected(StackRejection::StackSubmissionNothingToSubmit {
@@ -73,6 +100,7 @@ pub fn plan_stack_submission(
         }));
     }
     Ok(StackSubmissionPreview {
+        root_branch: root_branch.map(str::to_string),
         repository_identity: stack.repository_identity.clone(),
         stack_id: stack.id.clone(),
         stack_schema_version: stack.schema_version,
@@ -80,7 +108,7 @@ pub fn plan_stack_submission(
         remote_name,
         layers_bottom_to_top,
         observed_remote_tips: remote_tips.to_vec(),
-        provider_sync_steps: sync.steps.clone(),
+        provider_sync_steps,
         planned_actions,
         provider_projection: projection.clone(),
     })
@@ -109,11 +137,8 @@ pub fn verify_submission_preview_is_current(
         || stack.trunk_branch != preview.trunk_branch
         || validated_remote_name(&preview.remote_name).is_err()
         || find_remote(&repo, &preview.remote_name).is_err()
-        || layers != preview.layers_bottom_to_top
         || *projection != preview.provider_projection
         || projection.stack_id != stack.id
-        || !current_sync.rejections.is_empty()
-        || current_sync.steps != preview.provider_sync_steps
     {
         return Err(stale(validated));
     }
@@ -125,18 +150,96 @@ pub fn verify_submission_preview_is_current(
             return Err(stale(validated));
         }
     }
-    let rebuilt = plan_stack_submission(
+    let rebuilt = plan_stack_subtree_submission(
         validated,
         projection,
         current_sync,
         &preview.remote_name,
         &preview.observed_remote_tips,
+        preview.root_branch.as_deref(),
     )
     .map_err(|_| stale(validated))?;
-    if rebuilt.planned_actions != preview.planned_actions {
+    if rebuilt != *preview {
         return Err(stale(validated));
     }
     Ok(())
+}
+
+fn validate_existing_chain_bases(
+    validated: &ValidatedStack,
+    projection: &StackProviderProjection,
+    selected: &BTreeSet<String>,
+    tips: &BTreeMap<&str, &StackSubmissionRemoteTip>,
+) -> Result<(), Error> {
+    for chain in projection.native_chains.iter().chain(&projection.base_chains) {
+        if !chain.bottom_to_top_branches.iter().any(|branch| selected.contains(branch)) {
+            continue;
+        }
+        for branch in
+            chain.bottom_to_top_branches.iter().take_while(|branch| !selected.contains(*branch))
+        {
+            let node = validated
+                .ordered_nodes()
+                .iter()
+                .find(|node| node.branch_name == *branch)
+                .ok_or_else(|| stale(validated))?;
+            let remote_exists = matches!(tips.get(branch.as_str()), Some(StackSubmissionRemoteTip::AtOid { oid }) if *oid == node.tip_oid);
+            let request_exists = node.provider_binding.as_ref().is_some_and(|binding| {
+                binding.state == shared_types::provider::ProviderRequestState::Open
+                    && binding.last_seen_head_oid == node.tip_oid
+            });
+            if !remote_exists && !request_exists {
+                return Err(rejected(StackRejection::StackSubmissionBaseUnavailable {
+                    branch_name: branch.clone(),
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn scoped_action(
+    action: StackSubmissionAction,
+    step: &StackProviderSyncStep,
+    selected: &BTreeSet<String>,
+) -> Result<Option<(StackSubmissionAction, StackProviderSyncStep)>, Error> {
+    match action {
+        StackSubmissionAction::CreateNativeStack { projected_chain, bindings } => {
+            let included: Vec<_> = projected_chain
+                .bottom_to_top_branches
+                .into_iter()
+                .zip(bindings)
+                .filter(|(branch, _)| selected.contains(branch))
+                .collect();
+            if included.is_empty() {
+                return Ok(None);
+            }
+            let StackProviderSyncStep::CreateNativeStack { repository, .. } = step else {
+                return Err(Error::Validation { reason: MISSING_PROJECTED_CHAIN.to_string() });
+            };
+            let pull_requests_bottom_to_top =
+                included.iter().map(|(_, binding)| binding.change_request_number).collect();
+            let (branches, bindings) = included.into_iter().unzip();
+            Ok(Some((
+                StackSubmissionAction::CreateNativeStack {
+                    projected_chain: StackProjectedChain { bottom_to_top_branches: branches },
+                    bindings,
+                },
+                StackProviderSyncStep::CreateNativeStack {
+                    repository: repository.clone(),
+                    pull_requests_bottom_to_top,
+                },
+            )))
+        }
+        StackSubmissionAction::LeasePush { ref layer, .. } => {
+            Ok(selected.contains(&layer.branch_name).then(|| (action, step.clone())))
+        }
+        StackSubmissionAction::RetargetBase { ref branch_name, .. }
+        | StackSubmissionAction::UnstackPullRequest { ref branch_name, .. }
+        | StackSubmissionAction::AddToNativeStack { ref branch_name, .. } => {
+            Ok(selected.contains(branch_name).then(|| (action, step.clone())))
+        }
+    }
 }
 
 fn submission_layer(node: &shared_types::StackNode) -> StackSubmissionLayer {

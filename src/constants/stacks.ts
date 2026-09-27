@@ -244,6 +244,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   stackCheckoutRefreshMainWorktree: 'That branch is checked out in the main worktree or the checkout you are using. Open another checkout before refreshing it.',
   stackCheckoutRefreshUntrackedCollision: 'Refreshing this worktree would overwrite an untracked file. Move that file before refreshing.',
   stackCheckoutRefreshNothingStale: 'No worktree in this stack is holding stale files, so there was nothing to refresh.',
+  stackSubmissionBaseUnavailable: 'An ancestor outside this subtree has no current published branch or open pull request to use as its base. Publish the ancestor before submitting this subtree.',
   stackSubmissionNothingToSubmit: 'This stack has no changes to submit.',
   stackSubmissionPreviewStale: 'This stack changed since the submission preview. Preview it again before submitting.',
   stackSubmissionInterrupted: 'A previous submission stopped while sending a change. Review its operation before retrying.',

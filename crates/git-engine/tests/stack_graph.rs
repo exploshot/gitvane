@@ -55,7 +55,7 @@ const FUTURE_SCHEMA_VERSION: u32 = 99;
 const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
-const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 5;
+const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 6;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -235,6 +235,7 @@ fn submission_rejections() -> Vec<StackRejection> {
     let validated = validate_stack(&candidate, &ancestry()).unwrap();
     let projection = StackProviderProjection {
         stack_id: candidate.id.clone(),
+        native_child_by_branch: Default::default(),
         native_chains: Vec::new(),
         base_chains: Vec::new(),
         change_request_bases: Vec::new(),
@@ -741,6 +742,7 @@ fn drift_kind(outcome: &StackNodeOutcome) -> &'static str {
             "parentMovedAndTipMovedExternally"
         }
         StackNodeOutcome::JoinBlocked { .. } => "joinBlocked",
+        StackNodeOutcome::Orphaned => "orphaned",
         other => panic!("the drift engine must not produce {other:?}"),
     }
 }
@@ -750,6 +752,7 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
     let diamond = validated_diamond();
     let linear = validate_stack(&linear_stack(), &ancestry()).expect("linear must validate");
     let fixtures = [
+        (&diamond, Vec::new(), open_gate()),
         (
             &diamond,
             observed(&[
@@ -819,7 +822,6 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
             ],
         },
         StackNodeOutcome::Conflicted,
-        StackNodeOutcome::Orphaned,
     ];
     assert_eq!(
         declared_variant_count::<StackNodeOutcome>("StackNodeOutcome"),
@@ -828,16 +830,30 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
 }
 
 #[test]
-fn missing_observed_parent_tip_is_rejected_rather_than_defaulted() {
+fn missing_trunk_marks_every_node_orphaned() {
     let validated = validated_diamond();
     let tips =
         observed(&[(BRANCH_A, A_SEED), (BRANCH_B, B_SEED), (BRANCH_C, C_SEED), (BRANCH_D, D_SEED)]);
-    let error = reconcile_stack(&validated, &tips, &open_gate())
-        .expect_err("a missing trunk tip must fail");
-    assert_eq!(
-        rejection(error),
-        StackRejection::ObservedTipMissing { branch_name: TRUNK.to_string() }
-    );
+    let outcomes = reconcile_stack(&validated, &tips, &open_gate()).unwrap();
+    assert_eq!(outcomes.len(), 4);
+    assert!(outcomes.iter().all(|entry| entry.outcome == StackNodeOutcome::Orphaned));
+}
+
+#[test]
+fn missing_secondary_parent_orphans_the_join_and_preserves_unrelated_drift() {
+    let validated = validated_diamond();
+    let tips = observed(&[
+        (TRUNK, TRUNK_SEED),
+        (BRANCH_A, A_SEED),
+        (BRANCH_B, NEW_B_SEED),
+        (BRANCH_D, D_SEED),
+    ]);
+    let outcomes = reconcile_stack(&validated, &tips, &closed_gate()).unwrap();
+    assert_eq!(outcomes.len(), 4);
+    assert_eq!(outcome_of(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcome_of(&outcomes, BRANCH_B), StackNodeOutcome::TipMovedExternally);
+    assert_eq!(outcome_of(&outcomes, BRANCH_C), StackNodeOutcome::Orphaned);
+    assert_eq!(outcome_of(&outcomes, BRANCH_D), StackNodeOutcome::Orphaned);
 }
 
 fn stack_rejection_variant_count() -> usize {
@@ -947,12 +963,17 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
         StackRejection::CheckedOutBranchMissing { .. } => 87,
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
+        StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
     }
 }
 
 #[test]
 fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let contract_only = [
+        (
+            StackRejection::StackSubmissionBaseUnavailable { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::ReparentEdgeMismatch {
                 stack_id: "stale-stack".to_string(),
@@ -1428,8 +1449,8 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         validate_stack_membership(&shared).expect_err("a shared branch must be rejected"),
     ));
     reasons.push(rejection(
-        reconcile_stack(&validated_diamond(), &[], &open_gate())
-            .expect_err("missing tips must be rejected"),
+        stack_navigation_view(&validated_diamond(), BRANCH_D, &[], &open_gate())
+            .expect_err("navigation still requires observed tips"),
     ));
 
     let ordinals: BTreeSet<usize> = reasons.iter().map(rejection_ordinal).collect();

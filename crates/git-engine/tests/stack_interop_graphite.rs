@@ -331,14 +331,15 @@ fn tree_with_two_roots_is_previewed_and_confirmed_without_writes_and_requires_re
     let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
     assert_eq!(preview.stacks.len(), 2);
     let expected_unimportable: Vec<StackUnimportableItem> = [
-        (GHOST_PARENT, StackUnimportableReason::ShapeUnsupported),
-        (LOST_CHILD, StackUnimportableReason::ParentMissing),
-        (ORPHAN_BRANCH, StackUnimportableReason::ShapeUnsupported),
-        (BRANCH_C, StackUnimportableReason::ForkMissing),
+        (GHOST_PARENT, ORPHAN_BRANCH, StackUnimportableReason::ShapeUnsupported),
+        (LOST_CHILD, LOST_PARENT, StackUnimportableReason::ParentMissing),
+        (ORPHAN_BRANCH, GHOST_PARENT, StackUnimportableReason::ShapeUnsupported),
+        (BRANCH_C, BRANCH_A, StackUnimportableReason::ForkMissing),
     ]
     .into_iter()
-    .map(|(branch_name, reason)| StackUnimportableItem {
+    .map(|(branch_name, parent_branch, reason)| StackUnimportableItem {
         branch_name: branch_name.to_string(),
+        parent_branch: Some(parent_branch.to_string()),
         reason,
     })
     .collect();
@@ -761,4 +762,23 @@ fn ngg_926_reoffer_preserves_rejected_existing_branches_without_membership_choic
             .unwrap();
     assert_eq!(plan.imported_stacks.len(), existing.len());
     assert_eq!(node_names(&plan.imported_stacks[FAN_OUT_STACK]), [BRANCH_A, BRANCH_B]);
+}
+
+#[test]
+fn fork_not_ancestor_preserves_the_excluded_branch_parent() {
+    let fixture = BareRemoteFixture::new("interop-graphite-excluded-edge");
+    let tree = tree(&fixture);
+    let mut rows = tree_rows(&fixture, &tree);
+    let excluded = rows.iter_mut().find(|row| row.name == BRANCH_C).unwrap();
+    excluded.revision = Some(tree.d);
+    write_database(&fixture, &CONFIRMED_MIGRATIONS, UNLOCKED, &rows);
+
+    let preview =
+        preview_foreign_stack_import(&request(&fixture, TOOL), &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert_eq!(preview.stacks.len(), 2);
+    assert_eq!(preview.unimportable.len(), 4);
+    let excluded = preview.unimportable.iter().find(|item| item.branch_name == BRANCH_C).unwrap();
+    assert_eq!(excluded.reason, StackUnimportableReason::ForkNotAncestor);
+    assert_eq!(excluded.parent_branch.as_deref(), Some(BRANCH_A));
+    assert!(preview.stacks.iter().all(|stack| !node_names(stack).contains(&BRANCH_C.to_string())));
 }

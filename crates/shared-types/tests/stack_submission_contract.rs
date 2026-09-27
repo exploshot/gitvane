@@ -90,6 +90,7 @@ fn chain() -> StackProjectedChain {
 fn preview() -> StackSubmissionPreview {
     let stack_id = StackId::new("stack-1".into());
     StackSubmissionPreview {
+        root_branch: None,
         repository_identity: "repo-identity-1".into(),
         stack_id: stack_id.clone(),
         stack_schema_version: 2,
@@ -113,6 +114,7 @@ fn preview() -> StackSubmissionPreview {
         planned_actions: actions(),
         provider_projection: StackProviderProjection {
             stack_id,
+            native_child_by_branch: Default::default(),
             native_chains: vec![],
             base_chains: vec![],
             change_request_bases: vec![],
@@ -196,6 +198,7 @@ fn rejects_unknown_field<T: Serialize + DeserializeOwned>(value: T) {
 fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot() {
     let preview = preview();
     let request = StackSubmissionPreviewRequest {
+        root_branch: None,
         repo_path: "/repos/example".into(),
         stack_id: preview.stack_id.clone(),
     };
@@ -206,12 +209,13 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
 
     assert_eq!(
         serde_json::to_value(&request).unwrap(),
-        json!({ "repoPath": "/repos/example", "stackId": "stack-1" })
+        json!({ "rootBranch": null, "repoPath": "/repos/example", "stackId": "stack-1" })
     );
     let expected_actions = serde_json::to_value(actions()).unwrap();
     assert_eq!(
         serde_json::to_value(&preview).unwrap(),
         json!({
+            "rootBranch": null,
             "repositoryIdentity": "repo-identity-1",
             "stackId": "stack-1",
             "stackSchemaVersion": 2,
@@ -260,6 +264,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
             "providerProjection": {
                 "stackId": "stack-1",
                 "nativeChains": [],
+                "nativeChildByBranch": {},
                 "baseChains": [],
                 "changeRequestBases": [],
                 "unprojectedEdges": [],

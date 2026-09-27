@@ -53,6 +53,8 @@ pub use refs::{
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
 
+pub const STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX: &str = "refs/ngg/stack-scope-excluded/";
+
 const OPERATION: &str = "stack_restack";
 const OPERATION_STACK_MISMATCH: &str = "stack operation does not belong to this restack";
 const PAUSE_PATH_MISMATCH: &str =
@@ -289,8 +291,17 @@ pub fn preview_restack(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
 ) -> Result<StackPreview, Error> {
+    preview_subtree_restack(repo_path, validated, synthetic_anchor_max_commits, None)
+}
+
+pub fn preview_subtree_restack(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    synthetic_anchor_max_commits: usize,
+    root_branch: Option<&str>,
+) -> Result<StackPreview, Error> {
     capture_dropped_entities(|| {
-        preview_restack_inner(repo_path, validated, synthetic_anchor_max_commits)
+        preview_restack_inner(repo_path, validated, synthetic_anchor_max_commits, root_branch)
     })
     .0
 }
@@ -299,6 +310,7 @@ fn preview_restack_inner(
     repo_path: &str,
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
+    root_branch: Option<&str>,
 ) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
     let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
@@ -313,8 +325,10 @@ fn preview_restack_inner(
         validated,
         &lines,
         &(),
+        root_branch,
     )?;
-    let preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
+    let mut preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
+    preview.root_branch = root_branch.map(str::to_string);
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
     Ok(preview)
 }
@@ -349,13 +363,15 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         validated,
         &lines,
         cancellation,
+        preview.root_branch.as_deref(),
     )?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
         }
     }
-    let observed = build_preview(&repository, validated, &outcomes, &collapses)?;
+    let mut observed = build_preview(&repository, validated, &outcomes, &collapses)?;
+    observed.root_branch = preview.root_branch.clone();
     let suspension = match &suspended {
         Some(branch_name) => Some(stop_of(&stops, branch_name)?),
         None => None,
@@ -379,13 +395,43 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         .collect();
     let halts = halted_lines(&outcomes);
 
-    let steps = ref_update_steps(
+    let mut steps = ref_update_steps(
         operation_id,
         &moves,
         0,
         StackStepState::Pending,
         &resolution_tiers(&outcomes),
     )?;
+    if preview.root_branch.is_some() {
+        let selected = crate::stack_subtree_branches(validated, preview.root_branch.as_deref())?;
+        let excluded: Vec<BranchMove> = lines
+            .iter()
+            .filter(|line| !selected.contains(&line.branch_name))
+            .map(|line| BranchMove {
+                branch_name: line.branch_name.clone(),
+                expected: line.original_tip,
+                target: line.original_tip,
+            })
+            .collect();
+        let ordinal = u32::try_from(steps.len())
+            .map_err(|_| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })?;
+        let mut excluded_steps = ref_update_steps(
+            operation_id,
+            &excluded,
+            ordinal,
+            StackStepState::Skipped,
+            &BTreeMap::new(),
+        )?;
+        for step in &mut excluded_steps {
+            match &mut step.action {
+                StackStepAction::RefUpdate { backup_ref, .. } => {
+                    *backup_ref = scope_excluded_ref(operation_id, &step.branch_name);
+                }
+                _ => return Err(Error::Validation { reason: FOREIGN_STEP_ACTION.to_string() }),
+            }
+        }
+        steps.extend(excluded_steps);
+    }
     let operation = StackOperation {
         id: operation_id.clone(),
         stack_id: validated.stack().id.clone(),
@@ -939,6 +985,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     fn recovered_pauses(&self) -> Result<Vec<StackPause>, Error> {
         let mut pauses = Vec::new();
         let mut owed = BTreeSet::new();
+        let excluded: BTreeSet<&str> = self
+            .operation
+            .steps
+            .iter()
+            .filter(|step| stack_step_excluded_from_restack(&self.operation.id, step))
+            .map(|step| step.branch_name.as_str())
+            .collect();
         for (index, line) in self.lines.iter().enumerate() {
             let site = recover_site(
                 &self.repository,
@@ -958,6 +1011,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }
             let blocked_descendants = if site.is_some() {
                 descendants(&self.lines, &line.branch_name)
+                    .into_iter()
+                    .filter(|branch| !excluded.contains(branch.as_str()))
+                    .collect()
             } else {
                 let mut blocked = Vec::new();
                 for later in &self.lines[index + 1..] {
@@ -1899,12 +1955,15 @@ fn drive_from_trunk<'l>(
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     cancellation: &dyn StackRestackCancellation,
+    root_branch: Option<&str>,
 ) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
-    let driven = drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation)?;
+    let selected = crate::stack_subtree_branches(validated, root_branch)?;
+    let driven =
+        drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation, &selected)?;
     Ok((driven, anchors.take_collapses()))
 }
 
@@ -1963,7 +2022,8 @@ fn replayed_preview_matches(expected: &StackPreview, observed: &StackPreview, st
     let retained_node = |node: &&StackNodePreview| !owed.contains(node.branch_name.as_str());
     let retained_ref = |affected: &&StackAffectedRef| !owed_refs.contains(&affected.ref_name);
     let retained_edge = |edge: &&StackPreviewEdge| !owed.contains(edge.child_branch.as_str());
-    expected.stack_id == observed.stack_id
+    expected.root_branch == observed.root_branch
+        && expected.stack_id == observed.stack_id
         && expected.operation_kind == observed.operation_kind
         && expected
             .nodes
@@ -2071,6 +2131,7 @@ fn build_preview(
         });
     }
     Ok(StackPreview {
+        root_branch: None,
         stack_id: validated.stack().id.clone(),
         operation_kind: StackOperationKind::Restack,
         affected_refs,
@@ -2158,6 +2219,27 @@ fn resolution_tiers(outcomes: &[LineOutcome<'_>]) -> BTreeMap<String, StackResol
             _ => None,
         })
         .collect()
+}
+
+fn scope_excluded_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub fn stack_step_excluded_from_restack(
+    operation_id: &StackOperationId,
+    step: &StackOperationStep,
+) -> bool {
+    match (&step.state, &step.action) {
+        (
+            StackStepState::Skipped,
+            StackStepAction::RefUpdate { ref_name, expected_oid, new_oid, backup_ref },
+        ) => {
+            expected_oid == new_oid
+                && *ref_name == branch_ref(&step.branch_name)
+                && *backup_ref == scope_excluded_ref(operation_id, &step.branch_name)
+        }
+        _ => false,
+    }
 }
 
 fn ref_update_steps(

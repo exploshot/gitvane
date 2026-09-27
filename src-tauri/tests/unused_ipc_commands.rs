@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-const UNUSED_COMMANDS: [&str; 21] = [
+const UNUSED_COMMANDS: [&str; 20] = [
     "stack_commands::create_stack",
     "stack_commands::update_stack",
     "stack_commands::delete_stack",
-    "stack_commands::reconcile_stack",
     "ipc::get_account_registry",
     "ipc::put_account_registry",
     "branch_hygiene_commands::classify_branch_hygiene",
@@ -29,7 +28,7 @@ const UNUSED_COMMANDS: [&str; 21] = [
 fn commands_without_desktop_consumers_are_not_registered() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
     let source = fs::read_to_string(path).expect("read IPC command registry");
-    assert_eq!(UNUSED_COMMANDS.len(), 21);
+    assert_eq!(UNUSED_COMMANDS.len(), 20);
     for command in UNUSED_COMMANDS {
         assert!(
             !source.contains(&format!("            {command},")),

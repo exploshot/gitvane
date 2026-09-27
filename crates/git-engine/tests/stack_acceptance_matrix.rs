@@ -411,6 +411,7 @@ fn submission(
     let validated = fixture.validated();
     let projection = StackProviderProjection {
         stack_id: fixture.stack.id.clone(),
+        native_child_by_branch: Default::default(),
         native_chains: Vec::new(),
         base_chains: Vec::new(),
         change_request_bases: Vec::new(),

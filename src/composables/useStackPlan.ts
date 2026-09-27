@@ -1,3 +1,4 @@
+import { STACK_SCOPE_EXCLUSION_REF_PREFIX } from '@/constants/stackView'
 import { isRecord as record } from '@/composables/validation'
 import type {
   ForeignStackTool,
@@ -19,6 +20,8 @@ import type {
   StackNode,
   StackNodeMergeBaseCollapse,
   StackNodePreview,
+  StackNodeOutcome,
+  StackReconciliation,
   StackNodePreviewVerdict,
   StackOperation,
   StackOperationState,
@@ -40,6 +43,34 @@ const REF_HEADS_PREFIX = 'refs/heads/'
 
 function isOidString(value: unknown): value is string {
   return typeof value === 'string'
+}
+
+function isStackNodeOutcome(value: unknown): value is StackNodeOutcome {
+  if (!record(value)) return false
+  switch (value.kind) {
+    case 'inSync':
+    case 'tipMovedExternally':
+    case 'conflicted':
+    case 'orphaned': return true
+    case 'parentMoved':
+    case 'parentMovedAndTipMovedExternally':
+      return Array.isArray(value.movedParents) && value.movedParents.every((parent) => typeof parent === 'string')
+    case 'joinBlocked':
+      return Array.isArray(value.unmergedSecondaryParents) && value.unmergedSecondaryParents.every((parent) => typeof parent === 'string')
+    case 'parentMerged':
+      return Array.isArray(value.mergedParents) && value.mergedParents.every((parent) =>
+        record(parent) && typeof parent.parentBranch === 'string' && isStackMergeKind(parent.mergeKind))
+    default: return false
+  }
+}
+
+export function isStackReconciliation(value: unknown, stack: Stack): value is StackReconciliation[] {
+  if (!Array.isArray(value) || value.length !== stack.nodes.length) return false
+  const branches = new Set(stack.nodes.map((node) => node.branchName))
+  for (const row of value) {
+    if (!record(row) || typeof row.branchName !== 'string' || !branches.delete(row.branchName) || !isStackNodeOutcome(row.outcome)) return false
+  }
+  return branches.size === 0
 }
 
 export function isStackNode(value: unknown): value is StackNode {
@@ -140,6 +171,7 @@ export function isStackPreviewEdgeList(value: unknown): value is StackPreviewEdg
 
 export function isStackPreview(value: unknown): value is StackPreview {
   return record(value) && typeof value.stackId === 'string' &&
+    (value.rootBranch === null || typeof value.rootBranch === 'string') &&
     Array.isArray(value.affectedRefs) && value.affectedRefs.every(isStackAffectedRef) &&
     Array.isArray(value.nodes) && value.nodes.every(isStackNodePreview) &&
     isStackPreviewEdgeList(value.beforeEdges) && isStackPreviewEdgeList(value.afterEdges)
@@ -276,7 +308,7 @@ export function isStackImportPreview(value: unknown): value is StackImportPrevie
     Array.isArray(value.bindingHints) && Array.isArray(value.frozenBranches)
 }
 
-export function orderStackNodes(stack: Stack): StackNode[] {
+export function orderStackNodes(stack: Pick<Stack, 'nodes' | 'edges'>): StackNode[] {
   const nodeByBranch = new Map(stack.nodes.map((node) => [node.branchName, node]))
   const incoming = new Map<string, number>()
   const children = new Map<string, string[]>()
@@ -537,8 +569,16 @@ export interface StackForeignStackSource {
   detect(repoPath: string): Promise<ForeignStackProbeResult[]>
 }
 
+export function isStackScopeExclusion(operation: StackOperation, step: StackOperationStep): boolean {
+  return step.state === 'skipped' && step.action.kind === 'refUpdate' &&
+    step.action.expectedOid === step.action.newOid &&
+    step.action.refName === `${REF_HEADS_PREFIX}${step.branchName}` &&
+    step.action.backupRef === `${STACK_SCOPE_EXCLUSION_REF_PREFIX}${operation.id}/${step.branchName}`
+}
+
 export function skippedStackBranches(operation: StackOperation, stack: Stack | null): { roots: string[]; branches: Set<string> } {
-  const roots = [...new Set(operation.steps.filter((step) => step.state === 'skipped').map((step) => step.branchName))]
+  const excluded = new Set(operation.steps.filter((step) => isStackScopeExclusion(operation, step)).map((step) => step.branchName))
+  const roots = [...new Set(operation.steps.filter((step) => step.state === 'skipped' && !excluded.has(step.branchName)).map((step) => step.branchName))]
   const originalTips = new Map<string, string>()
   const finalTips = new Map<string, string>()
   for (const step of [...operation.steps].sort((left, right) => left.ordinal - right.ordinal)) {
@@ -552,7 +592,7 @@ export function skippedStackBranches(operation: StackOperation, stack: Stack | n
     while (pending.length > 0) {
       const parent = pending.pop()
       for (const edge of stack.edges) {
-        if (edge.parentBranch !== parent || branches.has(edge.childBranch)) continue
+        if (edge.parentBranch !== parent || branches.has(edge.childBranch) || excluded.has(edge.childBranch)) continue
         const finalTip = finalTips.get(edge.childBranch)
         if (finalTip !== undefined && finalTip !== originalTips.get(edge.childBranch)) continue
         branches.add(edge.childBranch)

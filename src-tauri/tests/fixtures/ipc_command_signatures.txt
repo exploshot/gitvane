@@ -190,7 +190,8 @@ async listStacksForRepository(repoPath: string) : Promise<Result<Stack[], IpcErr
 async listDroppedEntityChanges(repoPath: string, stackId: string) : Promise<Result<DroppedEntityChange[], IpcError>> {
 async markDroppedEntityChangeReviewed(repoPath: string, stackId: string, id: number) : Promise<Result<boolean, IpcError>> {
 async getStack(repoPath: string, stackId: string) : Promise<Result<Stack, IpcError>> {
-async previewStackRestack(repoPath: string, stack: Stack) : Promise<Result<StackPreview, IpcError>> {
+async reconcileStack(repoPath: string, stack: Stack) : Promise<Result<StackReconciliation[], IpcError>> {
+async previewStackRestack(repoPath: string, stack: Stack, rootBranch: string | null) : Promise<Result<StackPreview, IpcError>> {
 async applyStackRestack(repoPath: string, stack: Stack, preview: StackPreview, job: JobId) : Promise<Result<StackOperation, IpcError>> {
 async previewStackSubmission(request: StackSubmissionPreviewRequest) : Promise<Result<StackSubmissionPreview, IpcError>> {
 async confirmStackSubmission(request: ConfirmStackSubmissionRequest, job: JobId) : Promise<Result<StackSubmissionReceipt, IpcError>> {

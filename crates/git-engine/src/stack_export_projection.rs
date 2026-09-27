@@ -301,6 +301,11 @@ pub fn project_for_providers(validated: &ValidatedStack) -> StackProviderProject
 
     StackProviderProjection {
         stack_id: stack.id.clone(),
+        native_child_by_branch: native_chains
+            .iter()
+            .flat_map(|chain| chain.windows(2))
+            .map(|pair| (pair[0].to_string(), pair[1].to_string()))
+            .collect(),
         native_chains: into_sorted_chains(native_chains),
         base_chains: into_sorted_chains(base_chains),
         change_request_bases,

@@ -671,6 +671,7 @@ fn rooted_stacks(
         .filter(|(name, _)| !trunks.contains(*name) && !visited.contains(name.as_str()))
         .map(|(name, row)| StackUnimportableItem {
             branch_name: name.clone(),
+            parent_branch: row.parent.clone(),
             reason: unreached_reason(row, rows, trunks),
         })
         .collect();

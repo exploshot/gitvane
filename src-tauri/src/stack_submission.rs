@@ -356,7 +356,14 @@ pub async fn preview_stack_submission_impl(
                     git_engine::observe_remote_branch_tips(&repo_path, &remote, &branches, source)
                 },
             )?;
-            git_engine::plan_stack_submission(&validated, &projection, &sync, &remote, &tips)
+            git_engine::plan_stack_subtree_submission(
+                &validated,
+                &projection,
+                &sync,
+                &remote,
+                &tips,
+                request.root_branch.as_deref(),
+            )
         },
     )
     .await

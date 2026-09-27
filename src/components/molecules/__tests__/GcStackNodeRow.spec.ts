@@ -2,9 +2,10 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
-import { STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES } from '@/constants/stacks'
+import { STACK_OUTCOME_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView'
+import { STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
 import type { StackJoinGate } from '@/constants/stacks'
-import type { StackNavigationJoin } from '@/types/generated/bindings'
+import type { StackNavigationJoin, StackNodeOutcome, StackNodePreviewVerdict } from '@/types/generated/bindings'
 
 const BRANCH_NAME = 'feature/join'
 const SECONDARY_PARENT = 'feature/c'
@@ -88,4 +89,28 @@ describe('GcStackNodeRow join gate', () => {
   it('renders no join gate on a node that has no join', () => {
     expect(mountRow(null).find(JOIN_PILL).exists()).toBe(false)
   })
+  it('NGG-933 gives every known outcome a distinct label and colour', () => {
+    const outcomes = Object.keys(STACK_OUTCOME_LABELS) as StackNodeOutcome['kind'][]
+    expect(outcomes.length).toBeGreaterThan(1)
+    const rendered = outcomes.map((outcome) => {
+      const row = mount(GcStackNodeRow, { props: { branchName: BRANCH_NAME, verdict: null, outcome } })
+      const state = row.get('[data-stack-current-state]')
+      expect(state.text()).toBe(STACK_OUTCOME_LABELS[outcome])
+      expect(state.attributes('style')).toContain('color:')
+      return state.text()
+    })
+    expect(new Set(rendered).size).toBe(outcomes.length)
+    expect(new Set(Object.values(STACK_OUTCOME_COLORS)).size).toBe(outcomes.length)
+  })
+
+  it('NGG-933 gives every preview verdict a distinct label and colour', () => {
+    const verdicts = Object.keys(STACK_NODE_VERDICT_LABELS) as StackNodePreviewVerdict[]
+    expect(verdicts.length).toBeGreaterThan(1)
+    for (const verdict of verdicts) {
+      const row = mount(GcStackNodeRow, { props: { branchName: BRANCH_NAME, verdict } })
+      expect(row.get('[data-stack-current-state]').text()).toBe(STACK_NODE_VERDICT_LABELS[verdict])
+    }
+    expect(new Set(Object.values(STACK_VERDICT_COLORS)).size).toBe(verdicts.length)
+  })
+
 })

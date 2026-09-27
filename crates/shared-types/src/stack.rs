@@ -159,6 +159,7 @@ pub enum StackUnimportableReason {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackUnimportableItem {
     pub branch_name: String,
+    pub parent_branch: Option<String>,
     pub reason: StackUnimportableReason,
 }
 
@@ -528,6 +529,8 @@ pub struct StackOperation {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSubmissionPreviewRequest {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub repo_path: String,
     pub stack_id: StackId,
 }
@@ -656,6 +659,8 @@ pub enum StackSubmissionAction {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSubmissionPreview {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub repository_identity: String,
     pub stack_id: StackId,
     pub stack_schema_version: u32,
@@ -799,6 +804,8 @@ pub struct StackPreviewEdge {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackPreview {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub stack_id: StackId,
     pub operation_kind: StackOperationKind,
     pub affected_refs: Vec<StackAffectedRef>,
@@ -860,6 +867,7 @@ pub struct StackRejectedOverride {
 pub struct StackProviderProjection {
     pub stack_id: StackId,
     pub native_chains: Vec<StackProjectedChain>,
+    pub native_child_by_branch: std::collections::BTreeMap<String, String>,
     pub base_chains: Vec<StackProjectedChain>,
     pub change_request_bases: Vec<StackProjectedBase>,
     pub unprojected_edges: Vec<StackUnprojectedEdge>,

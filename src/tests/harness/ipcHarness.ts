@@ -38,6 +38,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   markDroppedEntityChangeReviewed: notFixtured('markDroppedEntityChangeReviewed'),
   listStacksForRepository: notFixtured('listStacksForRepository'),
   getStack: notFixtured('getStack'),
+  reconcileStack: notFixtured('reconcileStack'),
   previewStackSubmission: notFixtured('previewStackSubmission'),
   confirmStackSubmission: notFixtured('confirmStackSubmission'),
   previewStackRestack: notFixtured('previewStackRestack'),

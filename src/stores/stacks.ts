@@ -11,6 +11,7 @@ import {
   isStackCheckoutRefresh,
   isStackImportPreview,
   isStackList,
+  isStackReconciliation,
   isStackMergeDetection,
   isStackNavigationView,
   isStackOperation,
@@ -63,6 +64,7 @@ import type {
   StackPause,
   StackPreview,
   StackRestorePoint,
+  StackReconciliation,
 } from '@/types/generated/bindings'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -83,6 +85,8 @@ interface StackRepoState {
   loadState: StackLoadState
   stacks: Stack[]
   loadError: IpcError | null
+  reconciliationByStack: Record<string, StackReconciliation[]>
+  reconciliationErrors: Record<string, IpcError>
   selectedStackId: string | null
 
   previewState: StackLoadState
@@ -100,7 +104,7 @@ interface StackRepoState {
   applyError: IpcError | null
 
   operation: StackOperation | null
-  operationsByStack: Record<string, StackOperation>
+  operationsByStack: Record<string, StackOperation[]>
   restoresByStack: Record<string, StackBackupRestore>
   operationBusy: boolean
   operationError: IpcError | null
@@ -112,6 +116,7 @@ interface StackRepoState {
   restore: StackBackupRestore | null
   restorePointLoadState: StackLoadState
   restorePointError: IpcError | null
+  restorePointOperationErrors: Record<string, IpcError>
   restorePoints: StackRestorePoint[]
 
   checkoutRefreshBusy: boolean
@@ -152,6 +157,7 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
+    reconciliationByStack: {}, reconciliationErrors: {},
     previewState: 'idle', preview: null, previewError: null,
     submissionPreviewState: 'idle', submissionPreview: null,
     submissionPreviewError: null, submissionBusy: false,
@@ -160,7 +166,7 @@ function initialRepoState(): StackRepoState {
     operationsByStack: {}, restoresByStack: {},
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restoreAttemptOperationId: null, restore: null,
-    restorePointLoadState: 'idle', restorePointError: null, restorePoints: [],
+    restorePointLoadState: 'idle', restorePointError: null, restorePointOperationErrors: {}, restorePoints: [],
     checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
     joinNavigation: {}, joinNavigationError: null,
@@ -222,15 +228,16 @@ function isSubmissionAction(value: unknown): value is StackSubmissionAction {
     Array.isArray(value.bindings) && value.bindings.every(isSubmissionBinding)
 }
 
-function isSubmissionPreview(value: unknown): value is StackSubmissionPreview {
+function isSubmissionPreview(value: unknown, stack: Stack): value is StackSubmissionPreview {
   if (!isRecord(value) || typeof value.repositoryIdentity !== 'string' || value.repositoryIdentity.length === 0) return false
   if (typeof value.stackId !== 'string' || value.stackId.length === 0 ||
+    (value.rootBranch !== null && typeof value.rootBranch !== 'string') ||
     typeof value.remoteName !== 'string' || value.remoteName.length === 0 ||
     typeof value.stackSchemaVersion !== 'number' || !Number.isSafeInteger(value.stackSchemaVersion) ||
     typeof value.trunkBranch !== 'string' ||
     !Array.isArray(value.layersBottomToTop) || value.layersBottomToTop.length === 0 ||
     !value.layersBottomToTop.every(isSubmissionLayer) || !Array.isArray(value.observedRemoteTips) ||
-    value.observedRemoteTips.length !== value.layersBottomToTop.length ||
+    value.observedRemoteTips.length !== stack.nodes.length ||
     !value.observedRemoteTips.every((tip) => isRecord(tip) && typeof tip.branchName === 'string' && isSubmissionRemoteTip(tip.tip)) ||
     !Array.isArray(value.plannedActions) || !value.plannedActions.every(isSubmissionAction) ||
     !isRecord(value.providerProjection)) return false
@@ -238,7 +245,8 @@ function isSubmissionPreview(value: unknown): value is StackSubmissionPreview {
   const observedNames = value.observedRemoteTips.map((tip) => (tip as Record<string, unknown>).branchName)
   return new Set(layerNames).size === layerNames.length &&
     new Set(observedNames).size === observedNames.length &&
-    layerNames.every((branchName) => observedNames.includes(branchName))
+    layerNames.every((branchName) => observedNames.includes(branchName)) &&
+    stack.nodes.every((node) => observedNames.includes(node.branchName))
 }
 
 function isSubmissionReceipt(value: unknown): value is StackSubmissionReceipt {
@@ -309,6 +317,7 @@ function newJobId(prefix: string): JobId {
 interface StackStoreState {
   repos: Record<string, StackRepoState>
   generations: Record<string, number>
+  reconciliationGenerations: Record<string, number>
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
   submissionGenerations: Record<string, number>
@@ -343,7 +352,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 
 export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
-    repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {},
+    repos: {}, generations: {}, reconciliationGenerations: {}, previewGenerations: {}, joinGenerations: {},
     submissionGenerations: {}, importDetectionGenerations: {},
   }),
   getters: {
@@ -388,7 +397,7 @@ export const useStacksStore = defineStore('stacks', {
     selectStack(repoPath: string, stackId: string | null): void {
       const state = this.repoState(repoPath)
       state.selectedStackId = stackId
-      state.operation = stackId === null ? null : state.operationsByStack[stackId] ?? null
+      state.operation = stackId === null ? null : state.operationsByStack[stackId]?.[0] ?? null
       state.selectedPauseBranch = null
       state.operationError = null
       state.applyError = null
@@ -410,9 +419,19 @@ export const useStacksStore = defineStore('stacks', {
       state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
+    rememberOperations(repoPath: string, operations: readonly StackOperation[]): void {
+      const state = this.repoState(repoPath)
+      for (const operation of operations) {
+        const history = state.operationsByStack[operation.stackId] ?? []
+        const known = history.find((entry) => entry.id === operation.id)
+        if (known !== undefined && known.updatedAtUnixMs > operation.updatedAtUnixMs) continue
+        state.operationsByStack[operation.stackId] = [...history.filter((entry) => entry.id !== operation.id), operation]
+          .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
+      }
+    },
     recordOperation(repoPath: string, operation: StackOperation): void {
       const state = this.repoState(repoPath)
-      state.operationsByStack[operation.stackId] = operation
+      this.rememberOperations(repoPath, [operation])
       if (state.selectedStackId === null || state.selectedStackId === operation.stackId) {
         state.operation = operation
       }
@@ -421,7 +440,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (!state.stacks.some((stack) => stack.id === candidate.stackId)) return
       this.selectStack(repoPath, candidate.stackId)
-      this.recordOperation(repoPath, candidate)
+      state.operation = candidate
       state.selectedPauseBranch = candidate.state.kind === 'paused'
         ? candidate.state.pauses[0]?.branchName ?? null
         : null
@@ -454,21 +473,45 @@ export const useStacksStore = defineStore('stacks', {
         state.loadState = 'error'
       }
     },
-    async previewRestack(repoPath: string, stack: Stack): Promise<boolean> {
+    async reconcile(repoPath: string, stack: Stack): Promise<void> {
+      const state = this.repoState(repoPath)
+      const key = JSON.stringify([repoPath, stack.id])
+      const generation = (this.reconciliationGenerations[key] ?? 0) + 1
+      this.reconciliationGenerations[key] = generation
+      delete state.reconciliationByStack[stack.id]
+      try {
+        const result = await commands.reconcileStack(repoPath, stack)
+        if (this.reconciliationGenerations[key] !== generation) return
+        if (result.status === 'error') {
+          state.reconciliationErrors[stack.id] = result.error
+          return
+        }
+        if (!isStackReconciliation(result.data, stack)) {
+          state.reconciliationErrors[stack.id] = malformedPayloadError()
+          return
+        }
+        delete state.reconciliationErrors[stack.id]
+        state.reconciliationByStack[stack.id] = result.data
+      } catch (reason: unknown) {
+        if (this.reconciliationGenerations[key] !== generation) return
+        state.reconciliationErrors[stack.id] = toIpcError(reason, STACK_COPY.ipcFailed)
+      }
+    },
+    async previewRestack(repoPath: string, stack: Stack, rootBranch: string | null = null): Promise<boolean> {
       const state = this.repoState(repoPath)
       const generation = (this.previewGenerations[repoPath] ?? 0) + 1
       this.previewGenerations[repoPath] = generation
       state.previewState = 'loading'
       state.previewError = null
       try {
-        const result = await commands.previewStackRestack(repoPath, stack)
+        const result = await commands.previewStackRestack(repoPath, stack, rootBranch)
         if (this.previewGenerations[repoPath] !== generation) return false
         if (result.status === 'error') {
           state.previewError = result.error
           state.previewState = 'error'
           return false
         }
-        if (!isStackPreview(result.data)) {
+        if (!isStackPreview(result.data) || result.data.stackId !== stack.id || result.data.rootBranch !== rootBranch) {
           state.previewError = malformedPayloadError()
           state.previewState = 'error'
           return false
@@ -483,7 +526,7 @@ export const useStacksStore = defineStore('stacks', {
         return false
       }
     },
-    async previewSubmission(repoPath: string, stack: Stack): Promise<boolean> {
+    async previewSubmission(repoPath: string, stack: Stack, rootBranch: string | null = null): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.submissionBusy || state.selectedStackId !== stack.id) return false
       const generation = (this.submissionGenerations[repoPath] ?? 0) + 1
@@ -494,14 +537,14 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionError = null
       state.submissionReceipt = null
       try {
-        const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id })
+        const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id, rootBranch })
         if (this.submissionGenerations[repoPath] !== generation) return false
         if (result.status === 'error') {
           state.submissionPreviewError = result.error
           state.submissionPreviewState = 'error'
           return false
         }
-        if (!isSubmissionPreview(result.data) || result.data.stackId !== stack.id) {
+        if (!isSubmissionPreview(result.data, stack) || result.data.stackId !== stack.id || result.data.rootBranch !== rootBranch) {
           state.submissionPreviewError = malformedPayloadError()
           state.submissionPreviewState = 'error'
           return false
@@ -728,6 +771,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       state.restorePointLoadState = 'loading'
       state.restorePointError = null
+      state.restorePointOperationErrors = {}
       state.restorePoints = []
       try {
         const result = await commands.listStackRestorePoints(repoPath)
@@ -750,6 +794,24 @@ export const useStacksStore = defineStore('stacks', {
           }
           return left.operationId.localeCompare(right.operationId)
         })
+        for (const operationId of new Set(result.data.map((point) => point.operationId))) {
+          try {
+            const operation = await commands.getStackOperation(repoPath, operationId)
+            if (operation.status === 'error') {
+              state.restorePointOperationErrors[operationId] = operation.error
+              continue
+            }
+            if (!isStackOperation(operation.data) || operation.data.id !== operationId
+              || result.data.some((point) => point.operationId === operationId
+                && point.stackId !== null && point.stackId !== operation.data.stackId)) {
+              state.restorePointOperationErrors[operationId] = malformedPayloadError()
+              continue
+            }
+            this.rememberOperations(repoPath, [operation.data])
+          } catch (reason: unknown) {
+            state.restorePointOperationErrors[operationId] = toIpcError(reason, STACK_COPY.ipcFailed)
+          }
+        }
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)
@@ -780,6 +842,7 @@ export const useStacksStore = defineStore('stacks', {
           state.recoveryLoadState = 'error'
           return
         }
+        this.rememberOperations(repoPath, [...incomplete.data, ...recoverable.data])
         state.incompleteOperations = incomplete.data
         const incompleteIds = new Set(incomplete.data.map((operation) => operation.id))
         state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))

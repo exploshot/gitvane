@@ -204,7 +204,9 @@ pub use stack_push::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
     SubmissionLeasePushOutcome,
 };
-pub use stack_submission::{plan_stack_submission, verify_submission_preview_is_current};
+pub use stack_submission::{
+    plan_stack_submission, plan_stack_subtree_submission, verify_submission_preview_is_current,
+};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use stash::{
     apply_stash, drop_stash, list_stashes, pop_stash, save_stash, stash_show_config,
@@ -272,9 +274,9 @@ pub use review_anchor::{
 
 mod stack_graph;
 pub use stack_graph::{
-    reconcile_stack, validate_stack, validate_stack_membership, BlockedJoin, CommitAncestry,
-    JoinGateQuery, JoinMergeGate, JoinSecondaryParent, ValidatedStack, STACK_MAX_EDGES,
-    STACK_MAX_NODES,
+    reconcile_stack, stack_subtree_branches, validate_stack, validate_stack_membership,
+    BlockedJoin, CommitAncestry, JoinGateQuery, JoinMergeGate, JoinSecondaryParent, ValidatedStack,
+    STACK_MAX_EDGES, STACK_MAX_NODES,
 };
 
 mod stack_navigation;
@@ -285,17 +287,19 @@ mod stack_restore_points;
 pub use stack_restack::{
     abort_restack, apply_restack, apply_restack_with_drops, continue_restack,
     continue_restack_with_drops, delete_restore_points, has_abort_residue,
-    list_restore_point_operations, preview_restack, refresh_stack_restore_checkouts,
-    require_consumable_restore_point, restore_stack_backup, skip_restack_node,
-    skip_restack_node_with_drops, RestackDroppedEntity, RestackResult, StackOperationJournal,
-    StackOperationsInFlight, StackResolutionKey, StackRestackCancellation, StackRestackContext,
+    list_restore_point_operations, preview_restack, preview_subtree_restack,
+    refresh_stack_restore_checkouts, require_consumable_restore_point, restore_stack_backup,
+    skip_restack_node, skip_restack_node_with_drops, stack_step_excluded_from_restack,
+    RestackDroppedEntity, RestackResult, StackOperationJournal, StackOperationsInFlight,
+    StackResolutionKey, StackRestackCancellation, StackRestackContext,
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_PROVISIONAL_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
     STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
-    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use stack_restore_points::{
     inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,

@@ -292,6 +292,7 @@ fn two_parallel_stacks_are_previewed_and_confirmed_without_writes() {
         preview.unimportable,
         [StackUnimportableItem {
             branch_name: ARCHIVED_BRANCH.to_string(),
+            parent_branch: Some(MAIN_BRANCH.to_string()),
             reason: StackUnimportableReason::BranchArchived,
         }]
     );

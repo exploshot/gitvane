@@ -280,18 +280,22 @@ fn unimportable_branches_are_listed_with_their_reasons() {
         [
             StackUnimportableItem {
                 branch_name: INVALID_BRANCH.to_string(),
+                parent_branch: Some(BRANCH_A.to_string()),
                 reason: StackUnimportableReason::BranchNameInvalid,
             },
             StackUnimportableItem {
                 branch_name: BRANCH_B.to_string(),
+                parent_branch: Some(INVALID_BRANCH.to_string()),
                 reason: StackUnimportableReason::ParentMissing,
             },
             StackUnimportableItem {
                 branch_name: MISSING_BRANCH.to_string(),
+                parent_branch: Some(BRANCH_B.to_string()),
                 reason: StackUnimportableReason::BranchMissing,
             },
             StackUnimportableItem {
                 branch_name: BRANCH_D.to_string(),
+                parent_branch: Some(MAIN_BRANCH.to_string()),
                 reason: StackUnimportableReason::ForkNotAncestor,
             },
         ]
@@ -610,10 +614,12 @@ fn branch_listed_in_two_foreign_stacks_is_unimportable_and_confirm_succeeds() {
         [
             StackUnimportableItem {
                 branch_name: BRANCH_B.to_string(),
+                parent_branch: None,
                 reason: StackUnimportableReason::BranchInSeveralStacks,
             },
             StackUnimportableItem {
                 branch_name: BRANCH_C.to_string(),
+                parent_branch: Some(BRANCH_B.to_string()),
                 reason: StackUnimportableReason::ParentMissing,
             },
         ]

@@ -246,7 +246,11 @@ async fn confirm_after_restart_terminalizes_a_dispatching_submit_without_resendi
         &store,
         &provider,
         &credentials,
-        StackSubmissionPreviewRequest { repo_path: repo_path.clone(), stack_id: stack.id.clone() },
+        StackSubmissionPreviewRequest {
+            root_branch: None,
+            repo_path: repo_path.clone(),
+            stack_id: stack.id.clone(),
+        },
     )
     .await
     .unwrap();
@@ -405,6 +409,7 @@ fn empty_preview(
     actions: Vec<StackSubmissionAction>,
 ) -> StackSubmissionPreview {
     StackSubmissionPreview {
+        root_branch: None,
         repository_identity: "fixture-repository".to_string(),
         stack_id: StackId::new(STACK_ID.to_string()),
         stack_schema_version: shared_types::STACK_SCHEMA_VERSION,
@@ -416,6 +421,7 @@ fn empty_preview(
         planned_actions: actions,
         provider_projection: shared_types::StackProviderProjection {
             stack_id: StackId::new(STACK_ID.to_string()),
+            native_child_by_branch: Default::default(),
             native_chains: Vec::new(),
             base_chains: Vec::new(),
             change_request_bases: Vec::new(),
@@ -490,6 +496,7 @@ async fn second_of_three_lease_rejections_reports_the_first_pushed_and_the_third
         &provider,
         &credentials,
         StackSubmissionPreviewRequest {
+            root_branch: None,
             repo_path: fixture.local.to_str().unwrap().to_string(),
             stack_id: stack.id,
         },
@@ -1226,7 +1233,11 @@ async fn bound_fork_preview_does_not_persist_and_confirm_persists_observed_sourc
         &store,
         &provider,
         &credentials,
-        StackSubmissionPreviewRequest { repo_path: repo_path.clone(), stack_id: stack.id.clone() },
+        StackSubmissionPreviewRequest {
+            root_branch: None,
+            repo_path: repo_path.clone(),
+            stack_id: stack.id.clone(),
+        },
     )
     .await
     .unwrap();
@@ -1295,6 +1306,7 @@ async fn preview_performs_no_push_and_no_provider_write() {
         &provider,
         &credentials,
         StackSubmissionPreviewRequest {
+            root_branch: None,
             repo_path: fixture.local.to_str().unwrap().to_string(),
             stack_id: stack.id,
         },
@@ -1320,7 +1332,11 @@ async fn reconfirm_after_store_reopen_does_not_push_a_layer_twice() {
         &store,
         &provider,
         &credentials,
-        StackSubmissionPreviewRequest { repo_path: repo_path.clone(), stack_id: stack.id },
+        StackSubmissionPreviewRequest {
+            root_branch: None,
+            repo_path: repo_path.clone(),
+            stack_id: stack.id,
+        },
     )
     .await
     .unwrap();
@@ -1400,6 +1416,7 @@ async fn confirm_refuses_a_stale_preview_without_any_write() {
         &provider,
         &credentials,
         StackSubmissionPreviewRequest {
+            root_branch: None,
             repo_path: fixture.local.to_str().unwrap().to_string(),
             stack_id: stack.id,
         },
@@ -1485,6 +1502,7 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
         &provider,
         &credentials,
         StackSubmissionPreviewRequest {
+            root_branch: None,
             repo_path: fixture.local.to_str().unwrap().to_string(),
             stack_id: stack.id,
         },
@@ -1700,6 +1718,7 @@ async fn confirm_refuses_while_another_process_holds_the_repository_lease() {
         &provider,
         &credentials,
         StackSubmissionPreviewRequest {
+            root_branch: None,
             repo_path: fixture.local.to_str().unwrap().to_string(),
             stack_id: stack.id,
         },
@@ -1780,4 +1799,68 @@ fn continue_restack_refuses_a_submit_operation() {
     )
     .unwrap_err();
     assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[tokio::test]
+async fn subtree_submission_only_pushes_descendants_and_preserves_the_stored_stack() {
+    let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
+    assert_eq!(fixture.layers.len(), 3);
+    let root_branch = fixture.layers[1].branch_name.clone();
+    let repo_path = fixture.local.to_str().unwrap().to_string();
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: repo_path.clone(),
+            stack_id: stack.id.clone(),
+            root_branch: Some(root_branch.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.root_branch, Some(root_branch));
+    assert_eq!(preview.layers_bottom_to_top.len(), 2);
+    assert_eq!(preview.planned_actions.len(), 2);
+    let mut widened = preview.clone();
+    widened.root_branch = None;
+    let error = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        Arc::clone(&provider),
+        Arc::clone(&credentials),
+        ConfirmStackSubmissionRequest { repo_path: repo_path.clone(), preview: widened },
+        job(10),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackSubmissionPreviewStale })
+    );
+    for layer in &fixture.layers {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), None);
+    }
+    let receipt = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest { repo_path, preview },
+        job(9),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.outcome, StackSubmissionOutcome::Completed);
+    assert_eq!(fixture.remote_tip(&fixture.layers[0].branch_name), None);
+    for layer in &fixture.layers[1..] {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), Some(layer.tip_oid.clone()));
+    }
+    let saved = store
+        .load_stack_with_import(stack.id.as_str().to_string(), stack.repository_identity)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.stack.nodes.len(), fixture.layers.len());
+    assert_eq!(saved.stack.edges.len(), stack.edges.len());
 }

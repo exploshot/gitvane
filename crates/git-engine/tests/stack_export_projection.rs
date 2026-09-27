@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use git_engine::{
     diff_against_observed, project_for_providers, validate_stack, ChangeRequestKey, CommitAncestry,
     NativeStackFallbackReason, ObservedChangeRequest, ObservedNativeStack,
@@ -453,8 +455,16 @@ fn linear_chain_projects_single_native_chain() {
 
 #[test]
 fn fork_uses_lowest_open_pr_number_by_default() {
-    let projection = project(&fork_stack());
+    let candidate = fork_stack();
+    assert_eq!(candidate.edges.len(), 3);
+    assert_eq!(candidate.edges[1].child_branch, BRANCH_B);
+    assert!(PR_FAN_B > PR_C);
+    let projection = project(&candidate);
 
+    assert_eq!(
+        projection.native_child_by_branch,
+        BTreeMap::from([(BRANCH_A.to_string(), BRANCH_C.to_string())])
+    );
     assert_eq!(projection.native_chains, vec![chain(&[BRANCH_A, BRANCH_C])]);
     assert_eq!(projection.base_chains, vec![chain(&[BRANCH_B])]);
     assert_eq!(projection.unprojected_edges.len(), 1);
@@ -463,8 +473,24 @@ fn fork_uses_lowest_open_pr_number_by_default() {
 }
 
 #[test]
+fn singleton_native_candidate_has_no_continuation() {
+    let candidate = stack(
+        vec![open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A)],
+        vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true)],
+    );
+    assert_eq!(candidate.nodes.len(), 1);
+    let projection = project(&candidate);
+    assert!(projection.native_chains.is_empty());
+    assert!(projection.native_child_by_branch.is_empty());
+}
+
+#[test]
 fn fork_override_wins_over_lowest_pr_number() {
     let projection = project(&with_override(fork_stack(), BRANCH_A, BRANCH_B));
+    assert_eq!(
+        projection.native_child_by_branch,
+        BTreeMap::from([(BRANCH_A.to_string(), BRANCH_B.to_string())])
+    );
 
     assert_eq!(projection.native_chains, vec![chain(&[BRANCH_A, BRANCH_B])]);
     assert_eq!(projection.base_chains, vec![chain(&[BRANCH_C])]);

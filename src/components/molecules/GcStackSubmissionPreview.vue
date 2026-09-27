@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import { STACK_COPY } from '@/constants/stacks'
+import { STACK_MODE_COPY, STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import type {
   StackSubmissionAction,
   StackSubmissionPreview,
@@ -18,11 +19,36 @@ const props = defineProps<{
 
 defineEmits<{ confirm: []; cancel: [] }>()
 
-const providerActions = computed(() => props.preview?.plannedActions.filter((action) => action.kind !== 'leasePush') ?? [])
+const selectedBranches = computed(() => new Set(props.preview?.layersBottomToTop.map((layer) => layer.branchName)))
+function inScope(branchName: string): boolean {
+  return props.preview?.rootBranch === null || selectedBranches.value.has(branchName)
+}
+const providerActions = computed(() => props.preview?.plannedActions.filter((action) => {
+  switch (action.kind) {
+    case 'leasePush': return false
+    case 'createNativeStack': return action.projectedChain.bottomToTopBranches.length > 0 && action.projectedChain.bottomToTopBranches.every(inScope)
+    default: return inScope(action.branchName)
+  }
+}) ?? [])
+const nativeChains = computed(() => props.preview?.providerProjection.nativeChains
+  .map((chain) => chain.bottomToTopBranches.filter(inScope)).filter((chain) => chain.length > 0) ?? [])
+const baseChains = computed(() => props.preview?.providerProjection.baseChains
+  .map((chain) => chain.bottomToTopBranches.filter(inScope)).filter((chain) => chain.length > 0) ?? [])
+const unprojectedEdges = computed(() => props.preview?.providerProjection.unprojectedEdges
+  .filter((edge) => inScope(edge.childBranch)) ?? [])
+const rejectedOverrides = computed(() => props.preview?.providerProjection.rejectedOverrides
+  .filter((override) => inScope(override.forkBranch)) ?? [])
 
 function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
   if (tip === undefined) return STACK_COPY.submissionLeaseMissing
   return tip.kind === 'absent' ? STACK_COPY.submissionLeaseAbsent : tip.oid
+}
+
+function leaseFenceLabel(branchName: string): string {
+  const push = props.preview?.plannedActions.find((action) => action.kind === 'leasePush' && action.layer.branchName === branchName)
+  if (push?.kind === 'leasePush') return remoteTipLabel(push.leaseFence)
+  const observed = props.preview?.observedRemoteTips.find((entry) => entry.branchName === branchName)
+  return remoteTipLabel(observed?.tip)
 }
 
 function actionLabel(action: StackSubmissionAction): string {
@@ -43,15 +69,61 @@ function inconsistentBindingLabel(binding: StackProviderBinding): string {
 <template>
   <section v-if="preview !== null" data-stack-submission-preview class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
     <h3 class="text-gc-13 font-semibold text-tx">{{ STACK_COPY.submissionPreviewHeading }}</h3>
-    <h4 class="text-gc-12 text-tx2">{{ STACK_COPY.submissionLayerHeading }}</h4>
-    <ol data-stack-submission-layers class="flex flex-col gap-gc-4">
-      <li v-for="layer in preview.layersBottomToTop" :key="layer.branchName" class="flex flex-col text-gc-12">
-        <span class="font-mono text-tx">{{ layer.branchName }}</span>
-        <span :data-stack-lease-branch="layer.branchName" class="text-tx2">
-          {{ remoteTipLabel(preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip) }}
-        </span>
-      </li>
-    </ol>
+    <div class="overflow-x-auto rounded-gc-6 border border-bd">
+      <table class="w-full text-left text-gc-12">
+        <thead class="bg-bg2 text-tx3">
+          <tr>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.step }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.branch }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.tip }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.lease }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.remoteTip }}</th>
+            <th class="px-gc-8 py-gc-6">{{ STACK_MODE_COPY.base }}</th>
+          </tr>
+        </thead>
+        <tbody data-stack-submission-layers>
+          <tr v-for="(layer, index) in preview.layersBottomToTop" :key="layer.branchName" class="border-t border-bd">
+            <td class="px-gc-8 py-gc-6 text-tx3">{{ index + 1 }}</td>
+            <td class="px-gc-8 py-gc-6 font-mono text-tx">{{ layer.branchName }}</td>
+            <td class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2" :title="layer.tipOid">{{ layer.tipOid }}</td>
+            <td :data-stack-lease-branch="layer.branchName" class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2">
+              {{ leaseFenceLabel(layer.branchName) }}
+            </td>
+            <td :data-stack-observed-branch="layer.branchName" class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2">
+              {{ remoteTipLabel(preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip) }}
+            </td>
+            <td class="px-gc-8 py-gc-6 font-mono text-tx2">{{ preview.providerProjection.changeRequestBases.find((base) => base.branchName === layer.branchName)?.targetBranch ?? STACK_MODE_COPY.empty }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <section data-stack-provider-projection class="grid gap-gc-8 text-gc-12">
+      <h4 class="font-semibold text-tx2">{{ STACK_MODE_COPY.projection }}</h4>
+      <div v-if="nativeChains.length > 0" data-stack-native-chains>
+        <span class="text-tx3">{{ STACK_MODE_COPY.nativeChains }}</span>
+        <p v-for="(chain, index) in nativeChains" :key="index" class="font-mono text-tx">{{ chain.join(STACK_MODE_COPY.chainSeparator) }}</p>
+      </div>
+      <div v-if="baseChains.length > 0" data-stack-base-chains>
+        <span class="text-tx3">{{ STACK_MODE_COPY.baseChains }}</span>
+        <p v-for="(chain, index) in baseChains" :key="index" class="font-mono text-tx">{{ chain.join(STACK_MODE_COPY.chainSeparator) }}</p>
+      </div>
+      <div v-if="unprojectedEdges.length > 0" data-stack-unprojected-edges>
+        <h4 class="text-amber">{{ STACK_MODE_COPY.unprojected }}</h4>
+        <table class="w-full text-left">
+          <thead class="text-tx3"><tr><th>{{ STACK_MODE_COPY.branch }}</th><th>{{ STACK_MODE_COPY.parent }}</th><th>{{ STACK_MODE_COPY.reason }}</th></tr></thead>
+          <tbody><tr v-for="(edge, index) in unprojectedEdges" :key="index" class="border-t border-bd">
+            <td class="py-gc-6 font-mono">{{ edge.childBranch }}</td><td class="font-mono">{{ edge.parentBranch }}</td><td class="text-amber">{{ STACK_UNPROJECTED_LABELS[edge.reason] }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="rejectedOverrides.length > 0" data-stack-rejected-overrides>
+        <h4 class="text-amber">{{ STACK_MODE_COPY.rejectedOverrides }}</h4>
+        <p v-for="(override, index) in rejectedOverrides" :key="index">
+          <span class="font-mono">{{ override.forkBranch }}{{ STACK_MODE_COPY.chainSeparator }}{{ override.nativeChildBranch }}</span>
+          <span class="text-amber"> · {{ STACK_OVERRIDE_REJECTION_LABELS[override.reason] }}</span>
+        </p>
+      </div>
+    </section>
     <div v-if="providerActions.length > 0" data-stack-submission-provider-actions>
       <h4 class="text-gc-12 text-tx2">{{ STACK_COPY.submissionProviderActions }}</h4>
       <ol class="flex flex-col gap-gc-4">

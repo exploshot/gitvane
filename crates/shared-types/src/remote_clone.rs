@@ -214,26 +214,28 @@ impl TryFrom<String> for CloneUrl {
     type Error = Error;
 
     fn try_from(value: String) -> Result<Self> {
-        if value.is_empty() || value.len() > MAX_CLONE_URL_BYTES || !value.is_ascii() {
-            return Err(invalid_url());
-        }
-        if value.chars().any(|character| {
-            character.is_ascii_control()
-                || character.is_ascii_whitespace()
-                || character == PATH_ESCAPE
-                || SHELL_METACHARACTERS.contains(&character)
-        }) {
+        if value.is_empty() || value.len() > MAX_CLONE_URL_BYTES {
             return Err(invalid_url());
         }
         if value.starts_with(OPTION_PREFIX) {
             return Err(invalid_url());
         }
         if let Some((scheme, path)) = local_source(&value) {
-            if !is_absolute_local_path(path) {
+            if !is_absolute_local_path(path) || path.chars().any(char::is_control) {
                 return Err(invalid_url());
             }
             let text = format!("{scheme}{path}");
             return Ok(Self { text, transport: CloneTransport::Local, host: String::new() });
+        }
+        if !value.is_ascii()
+            || value.chars().any(|character| {
+                character.is_ascii_control()
+                    || character.is_ascii_whitespace()
+                    || character == PATH_ESCAPE
+                    || SHELL_METACHARACTERS.contains(&character)
+            })
+        {
+            return Err(invalid_url());
         }
         let (transport, scheme, rest) = match split_scheme(&value) {
             Some(scheme) => scheme,

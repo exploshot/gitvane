@@ -42,7 +42,7 @@ const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
     "too-long",
 ];
 
-const LOCAL_SOURCE_REFUSAL_REASONS: [&str; 9] = [
+const LOCAL_SOURCE_REFUSAL_REASONS: [&str; 11] = [
     "relative",
     "dot-relative",
     "leading-dash",
@@ -52,10 +52,20 @@ const LOCAL_SOURCE_REFUSAL_REASONS: [&str; 9] = [
     "double-slash",
     "file-authority",
     "file-parent-segment",
+    "nul",
+    "unicode-control",
 ];
 
 const LOCAL_SOURCE: &str = "/srv/checkouts/source.git";
 const LOCAL_FILE_SOURCE: &str = "file:///srv/checkouts/source.git";
+const POSIX_LOCAL_SOURCES: [&str; 6] = [
+    "/Users/John Smith/repo",
+    "file:///Users/John Smith/repo",
+    "/srv/checkouts/r\u{e9}po.git",
+    "/srv/checkouts/$repo (copy)!.git",
+    "/srv/checkouts/back\\slash.git",
+    "/srv/checkouts/-leading-dash-segment.git",
+];
 
 const FORBIDDEN_URL_CHARACTERS: &str = "`$;&|<>(){}[]!*?~'\"\\";
 
@@ -694,8 +704,25 @@ fn local_clone_sources_refuse_every_documented_reason() -> TestResult {
             RemoteCloneRefusal::InvalidUrl,
         ),
         case("file-parent-segment", "file:///srv/../source.git", RemoteCloneRefusal::InvalidUrl),
+        case("nul", "/srv/checkouts/sou\u{0}rce.git", RemoteCloneRefusal::InvalidUrl),
+        case("unicode-control", "/srv/checkouts/sou\u{85}rce.git", RemoteCloneRefusal::InvalidUrl),
     ];
     assert_table(cases, &LOCAL_SOURCE_REFUSAL_REASONS, refuse_url);
+    Ok(())
+}
+
+#[test]
+fn local_clone_sources_accept_any_posix_path_byte_except_controls() -> TestResult {
+    let mut accepted = 0;
+    for source in POSIX_LOCAL_SOURCES {
+        let url = CloneUrl::try_from(source.to_owned())?;
+        assert_eq!(url.transport(), CloneTransport::Local, "{source}");
+        assert_eq!(url.as_str(), source);
+        assert_eq!(url.host(), "");
+        accepted += 1;
+    }
+    assert_eq!(accepted, POSIX_LOCAL_SOURCES.len());
+    assert!(accepted > 0);
     Ok(())
 }
 

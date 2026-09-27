@@ -42,6 +42,29 @@ async function refresh() {
   await browser.$('[data-ui="repo.refresh"]').click()
   await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
 }
+async function refreshUntilHead(expected) {
+  await refresh()
+  await browser.$('[data-ui="repo.history"]').click()
+  await browser.$(`[data-commit-row][data-commit-sha="${expected}"]`).waitForExist()
+}
+async function closeOverlays() {
+  const modalClose = await browser.$('[data-modal-close]')
+  if (await modalClose.isExisting()) {
+    await modalClose.click()
+    await modalClose.waitForExist({ reverse: true })
+  }
+  const panelClose = await browser.$('.command-panel header button')
+  if (await panelClose.isExisting()) {
+    await panelClose.click()
+    await browser.$('.command-panel').waitForExist({ reverse: true })
+  }
+}
+async function returnToGraphSurface() {
+  const graph = await browser.$('[data-repository-surface="graph"]')
+  if (!(await graph.isExisting())) return
+  if (await graph.getAttribute('aria-pressed') !== 'true') await graph.click()
+  await browser.$('[data-ui="repo.history"]').waitForDisplayed()
+}
 async function command(kind) {
   const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)
   if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
@@ -52,7 +75,45 @@ async function command(kind) {
 async function choosePullPolicy(policy) {
   const panel = await command('pull')
   await panel.$('[data-ui="repo.pull.policy"]').selectByAttribute('value', policy)
-  await panel.$('[data-ui="repo.pull.submit"]').click()
+  const submit = await panel.$('[data-ui="repo.pull.submit"]')
+  await submit.waitForEnabled()
+  await submit.click()
+}
+async function commandAlertText() {
+  const alert = await browser.$('.command-panel [role="alert"]')
+  return await alert.isExisting() ? await alert.getText() : null
+}
+async function waitForCommandStatus(expected, staleAlert) {
+  await browser.waitUntil(async () => {
+    const alert = await commandAlertText()
+    if (alert !== null && alert !== staleAlert) throw new Error(`command refused: ${alert}`)
+    const status = await browser.$('.command-panel [role="status"]')
+    return await status.isExisting() && (await status.getText()).includes(expected)
+  })
+}
+async function refuseOnStashError() {
+  const message = await browser.execute(() => {
+    const error = document.querySelector('[data-ui="explorer-stashes.action-error"]')
+    return error === null ? null : error.textContent
+  })
+  if (message !== null) throw new Error(`stash mutation refused: ${message.trim()}`)
+}
+async function waitForStash(condition) {
+  await browser.waitUntil(async () => {
+    await refuseOnStashError()
+    return condition()
+  })
+}
+async function saveStash(message) {
+  await browser.$('[data-ui="explorer-stashes.save"]').click()
+  const form = await browser.$('[data-ui="explorer-stashes.save-form"]')
+  await form.waitForDisplayed()
+  await form.$('[data-ui="explorer-stashes.save-form.message"]').setValue(message)
+  const submit = await form.$('[data-ui="explorer-stashes.save-form.submit"]')
+  await submit.waitForEnabled()
+  await submit.click()
+  await form.waitForExist({ reverse: true })
+  await waitForStash(async () => (await git('status', '--porcelain')).trim() === '' && (await git('stash', 'list')).includes(message))
 }
 
 async function worktreePaths() {
@@ -148,17 +209,19 @@ async function prepareConflictingRebase() {
   const base = await commitFile('rebase.txt', 'base\n', 'Rebase base')
   await commitFile('rebase.txt', 'one\n', 'First replay')
   const original = await commitFile('rebase.txt', 'two\n', 'Second replay')
-  await browser.$('[data-ui="repo.refresh"]').click()
+  await refreshUntilHead(original)
   await openSurface('rebase')
   const panel = await browser.$('section[aria-label="Interactive rebase"]')
   const inputs = await panel.$$('fieldset input')
   assert.equal(inputs.length, 2)
   await inputs[0].setValue(base)
   await inputs[1].setValue(original)
+  await panel.$('button=Prepare plan').waitForEnabled()
   await panel.$('button=Prepare plan').click()
   const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
   await first.waitForDisplayed()
   await first.$('select').selectByAttribute('value', 'drop')
+  await panel.$('button=Validate and execute rebase').waitForEnabled()
   await panel.$('button=Validate and execute rebase').click()
   const recovery = await panel.$('[data-rebase-recovery="conflict"]')
   await recovery.waitForDisplayed()
@@ -174,6 +237,11 @@ async function prepareConflictingRebase() {
 describe('real binary repository workflow', () => {
   before(async () => {
     await browser.switchToWindow(await browser.getWindowHandle())
+  })
+
+  beforeEach(async () => {
+    await closeOverlays()
+    await returnToGraphSurface()
   })
 
   it('passes canonical fixture paths to the app', async () => {
@@ -250,10 +318,7 @@ describe('real binary repository workflow', () => {
     assert.ok((await git('diff', '--', STORY)).includes('stash worktree'))
 
     await refresh()
-    await browser.$('[data-ui="explorer-stashes.save"]').click()
-    await browser.$('[data-ui="explorer-stashes.save-form.message"]').setValue('E2E saved changes')
-    await browser.$('[data-ui="explorer-stashes.save-form.submit"]').click()
-    await browser.waitUntil(async () => (await git('status', '--porcelain')).trim() === '' && (await git('stash', 'list')).includes('E2E saved changes'))
+    await saveStash('E2E saved changes')
     const savedOid = await oid(repo, TOP_STASH)
     assert.equal(await oid(repo), baseline)
     assert.equal(await git('diff', '--cached'), '')
@@ -263,7 +328,7 @@ describe('real binary repository workflow', () => {
     const row = await browser.$('[data-ui="explorer-stashes.row"]')
     await row.waitForDisplayed()
     await row.$('[data-ui="explorer-stashes.row.apply"]').click()
-    await browser.waitUntil(async () => (await git('diff', '--', STORY)).includes('stash worktree'))
+    await waitForStash(async () => (await git('diff', '--', STORY)).includes('stash worktree'))
     await row.$('[data-ui="explorer-stashes.row.apply"]').waitForEnabled()
     assert.ok((await git('diff', '--', STORY)).includes('second hunk'))
     assert.equal(await git('diff', '--cached'), '')
@@ -272,20 +337,17 @@ describe('real binary repository workflow', () => {
     await git('reset', '--hard', 'HEAD')
     await refresh()
     await row.$('[data-ui="explorer-stashes.row.pop"]').click()
-    await browser.waitUntil(async () => (await git('stash', 'list')).trim() === '')
+    await waitForStash(async () => (await git('stash', 'list')).trim() === '')
     await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
     assert.ok((await git('diff', '--', STORY)).includes('second hunk'))
     assert.ok((await git('diff', '--', STORY)).includes('stash worktree'))
     assert.equal(await git('diff', '--cached'), '')
 
     await refresh()
-    await browser.$('[data-ui="explorer-stashes.save"]').click()
-    await browser.$('[data-ui="explorer-stashes.save-form.message"]').setValue('E2E drop target')
-    await browser.$('[data-ui="explorer-stashes.save-form.submit"]').click()
-    await browser.waitUntil(async () => (await git('status', '--porcelain')).trim() === '' && (await git('stash', 'list')).includes('E2E drop target'))
+    await saveStash('E2E drop target')
     await row.$('[data-ui="explorer-stashes.row.drop"]').click()
     await row.$('[data-ui="explorer-stashes.row.drop-confirm-yes"]').click()
-    await browser.waitUntil(async () => (await git('stash', 'list')).trim() === '')
+    await waitForStash(async () => (await git('stash', 'list')).trim() === '')
     assert.equal(await git('status', '--porcelain'), '')
     assert.equal(await oid(repo), baseline)
   })
@@ -294,9 +356,7 @@ describe('real binary repository workflow', () => {
     await git('reset', '--hard', 'HEAD')
     const original = await commitFile('private.txt', 'secret fixture\n', 'Add private file')
     const branch = (await git('symbolic-ref', 'HEAD')).trim()
-    await browser.$('[data-ui="repo.refresh"]').click()
-    await openSurface('graph')
-    await browser.$('[data-ui="repo.history"]').click()
+    await refreshUntilHead(original)
     await browser.$('[data-ui="repo.history.purge"]').waitForDisplayed()
     await browser.$('[data-ui="repo.history.purge"]').click()
     const wizard = await browser.$('[data-ui="history-purge.wizard"]')
@@ -357,10 +417,12 @@ describe('real binary repository workflow', () => {
     await browser.$('button=Prepare another rebase').click()
 
     const panel = await browser.$('section[aria-label="Interactive rebase"]')
+    await panel.$('button=Prepare plan').waitForEnabled()
     await panel.$('button=Prepare plan').click()
     const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
     await panel.$(`[data-rebase-commit="${firstCommit}"]`).waitForDisplayed()
     await panel.$(`[data-rebase-commit="${firstCommit}"] select`).selectByAttribute('value', 'drop')
+    await panel.$('button=Validate and execute rebase').waitForEnabled()
     await panel.$('button=Validate and execute rebase').click()
     const recovery = await panel.$('[data-rebase-recovery="conflict"]')
     await recovery.waitForDisplayed()
@@ -388,8 +450,7 @@ describe('real binary repository workflow', () => {
     await git('checkout', 'merge-side')
     const theirs = await commitFile('merge.txt', 'theirs\n', 'Merge theirs')
     await git('checkout', branch)
-    await browser.$('[data-ui="repo.refresh"]').click()
-    await openSurface('graph')
+    await refreshUntilHead(ours)
     await dragBranchOnto('refs/heads/merge-side', `refs/heads/${branch}`)
     const mergeOption = await browser.$('[data-integration-option="merge"] input')
     await mergeOption.waitForDisplayed()
@@ -432,7 +493,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('rev-parse', 'MERGE_HEAD')).trim(), theirs)
     assert.ok((await git('ls-files', '-u')).includes(DIRECT_MERGE_FILE))
 
-    await browser.$('[data-ui="repo.refresh"]').click()
+    await refreshUntilHead(ours)
     await openSurface('conflicts')
     assert.equal(await browser.$('[data-integration-continue-merge]').isExisting(), false)
     await resolveBuffer(RESOLVED_DIRECT_MERGE)
@@ -454,8 +515,12 @@ describe('real binary repository workflow', () => {
 
   it('creates, checks out and deletes a branch through the UI', async () => {
     const baseline = await oid(repo)
+    await refreshUntilHead(baseline)
     const panel = await command('branch')
-    await panel.$('form:not(.delete-branch) input').setValue(TOPIC_BRANCH)
+    const fields = await panel.$$('form:not(.delete-branch) input')
+    assert.equal(fields.length, 2)
+    assert.equal(await fields[1].getValue(), baseline)
+    await fields[0].setValue(TOPIC_BRANCH)
     await panel.$('form:not(.delete-branch) .command-submit').click()
     await browser.waitUntil(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() !== '')
     await browser.$('[data-ui="repo.command.branch"]').waitForEnabled()
@@ -511,8 +576,9 @@ describe('real binary repository workflow', () => {
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)
     assert.equal(await oid(repo), localDivergence)
 
+    const pushRefusal = await commandAlertText()
     await choosePullPolicy('fastForwardOnly')
-    await browser.waitUntil(async () => (await browser.$('.command-panel [role="status"]').getText()).includes('diverg'))
+    await waitForCommandStatus('diverg', pushRefusal)
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)
     assert.equal(await oid(repo), localDivergence)
     assert.equal((await readFile(join(repo, 'local.txt'), 'utf8')).trim(), 'local divergence')
@@ -535,7 +601,7 @@ describe('real binary repository workflow', () => {
   it('adds and removes a registered worktree through real IPC', async () => {
     assert.deepEqual(await worktreePaths(), [repo])
     const head = await oid(repo)
-    await browser.$('[data-ui="repo.history"]').click()
+    await refreshUntilHead(head)
     const worktreesToggle = await browser.$('[data-ui="explorer-worktrees-toggle"]')
     if (await worktreesToggle.getAttribute('aria-expanded') !== 'true') await worktreesToggle.click()
     await browser.$('[data-ui="explorer-manage-worktrees"]').click()
@@ -580,6 +646,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await gitAt(destination, 'symbolic-ref', 'HEAD')).trim(), MAIN_REF)
     assert.equal((await gitAt(destination, 'remote', 'get-url', 'origin')).trim(), remote)
     await open.click()
+    await browser.waitUntil(async () => await browser.$('[data-ui="clone-modal.body"]').isExisting() === false)
     await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
   })
 

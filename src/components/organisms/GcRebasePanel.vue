@@ -30,6 +30,7 @@ watch([repoPath, loadState], ([path, state]) => {
 watch(() => session.value?.busy, (busy, previous) => {
   if (previous === true && busy === false && repoPath.value !== null) void rebase.loadRecoveries(repoPath.value)
 })
+const recoveriesLoading = computed(() => session.value?.recoveryState === 'loading')
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
 const commitsByOid = computed(() => new Map(commitGraph.value.map((commit) => [commit.sha, commit])))
@@ -96,7 +97,7 @@ const rows = computed(() => {
             {{ REBASE_COPY.head }}
             <input v-model="session.headOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx">
           </label>
-          <GcButton :disabled="!session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>
+          <GcButton :disabled="recoveriesLoading || !session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>
         </fieldset>
         <template v-if="session.plan">
           <p v-if="!rows.length" class="text-gc-13 text-tx2">{{ REBASE_COPY.empty }}</p>
@@ -110,7 +111,7 @@ const rows = computed(() => {
               @move="rebase.moveStep(repoPath, index, $event)"
             />
           </ol>
-          <GcButton :disabled="locked || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
+          <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
         <p v-if="session.busy" role="status" class="text-gc-13 text-tx2">{{ REBASE_COPY.busy }}</p>
       </template>

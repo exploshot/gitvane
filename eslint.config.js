@@ -18,6 +18,8 @@ export default [
         browser: 'readonly',
         describe: 'readonly',
         it: 'readonly',
+        before: 'readonly',
+        beforeEach: 'readonly',
         document: 'readonly',
         DragEvent: 'readonly',
         DataTransfer: 'readonly',

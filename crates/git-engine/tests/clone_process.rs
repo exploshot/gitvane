@@ -537,7 +537,7 @@ fn clone_process_clones_an_absolute_local_path_source_with_real_git() {
         other => panic!("unexpected completion {other:?}"),
     }
     let cloned = git2::Repository::open(&destination).unwrap();
-    assert_eq!(cloned.find_remote(ORIGIN_REMOTE).unwrap().url(), Some(source_text.as_str()));
+    assert_eq!(cloned.find_remote(ORIGIN_REMOTE).unwrap().url().unwrap(), source_text.as_str());
     assert_eq!(
         std::fs::read_to_string(destination.join(LOCAL_TRACKED_FILE)).unwrap(),
         LOCAL_TRACKED_CONTENT

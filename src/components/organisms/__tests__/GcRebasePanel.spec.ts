@@ -227,4 +227,24 @@ describe('GcRebasePanel', () => {
     expect(wrapper.text()).toContain(REBASE_COPY.paused)
     expect(store.sessionFor(path).execution).toEqual(paused)
   })
+
+  it('disables plan preparation and execution until recovery discovery settles', async () => {
+    let settle: (value: unknown) => void = () => {}
+    commands.listRebaseRecoveries.mockReturnValue(new Promise((resolve) => { settle = resolve }))
+    const { wrapper, session } = panel()
+    session.upstreamOid = 'base'
+    session.headOid = 'head'
+    await nextTick()
+    expect(session.recoveryState).toBe('loading')
+    const labels: string[] = [REBASE_COPY.build, REBASE_COPY.execute]
+    const controls = wrapper.findAll('button').filter(button => labels.includes(button.text()))
+    expect(controls).toHaveLength(2)
+    for (const control of controls) expect(control.attributes('disabled')).toBeDefined()
+    await controls[1]!.trigger('click')
+    expect(commands.parseRebasePlan).not.toHaveBeenCalled()
+    settle({ status: 'ok', data: { entries: [] } })
+    await flushPromises()
+    expect(session.recoveryState).toBe('ready')
+    for (const control of controls) expect(control.attributes('disabled')).toBeUndefined()
+  })
 })

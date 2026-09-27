@@ -1,7 +1,9 @@
 use std::process::Command;
 
 use git2::Repository;
-use git_engine::{author_signature_at, create_commit, current_author_signature};
+use git_engine::{
+    author_signature_at, create_commit, current_author_signature, GitEnvironmentPolicy,
+};
 use shared_types::CommitRequest;
 
 const CHILD_CASE: &str = "GITVANE_AUTHOR_TIME_CASE";
@@ -85,8 +87,12 @@ fn author_time_child() {
         committer_date: None,
         no_verify: false,
     };
-    create_commit(directory.path().to_str().expect("repository path"), &request)
-        .expect("create commit");
+    create_commit(
+        directory.path().to_str().expect("repository path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create commit");
     let head = repo.head().expect("head").peel_to_commit().expect("commit");
     assert_eq!(head.author().when().seconds(), timestamp);
     assert_eq!(head.author().when().offset_minutes(), expected_offset);

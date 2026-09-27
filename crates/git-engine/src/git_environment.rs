@@ -34,12 +34,26 @@ const COMMAND_CONFIG_VARIABLES: [&str; 5] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitEnvironmentPolicy {
+    ScrubInherited,
+    HonourCaller,
+}
+
 pub(crate) fn scrub_repository_location(
     command: &mut Command,
     repository: &Repository,
 ) -> Result<(), Error> {
-    scrub_repository_location_without_selection(command);
-    scrub_commit_identity(command);
+    select_repository_location(command, repository, GitEnvironmentPolicy::ScrubInherited)
+}
+
+pub(crate) fn select_repository_location(
+    command: &mut Command,
+    repository: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    remove_repository_location(command);
+    apply_environment_policy(command, environment);
     let workdir = repository.workdir().ok_or_else(|| Error::Validation {
         reason: "Git subprocess requires a repository worktree".to_owned(),
     })?;
@@ -53,8 +67,8 @@ pub(crate) fn scrub_repository_location_with_optional_worktree(
     command: &mut Command,
     repository: &Repository,
 ) -> Result<(), Error> {
-    scrub_repository_location_without_selection(command);
-    scrub_commit_identity(command);
+    remove_repository_location(command);
+    apply_environment_policy(command, GitEnvironmentPolicy::ScrubInherited);
     let git_dir = crate::repository::subprocess_git_directory(repository)?;
     command.env(GIT_DIR_ENV, git_dir);
     if let Some(workdir) = repository.workdir() {
@@ -65,16 +79,26 @@ pub(crate) fn scrub_repository_location_with_optional_worktree(
 }
 
 pub(crate) fn scrub_repository_location_without_selection(command: &mut Command) {
-    for name in REPOSITORY_LOCATION_VARIABLES {
-        command.env_remove(name);
-    }
-    for name in COMMAND_CONFIG_VARIABLES {
-        command.env_remove(name);
+    remove_repository_location(command);
+    remove_variables(command, &COMMAND_CONFIG_VARIABLES);
+}
+
+fn remove_repository_location(command: &mut Command) {
+    remove_variables(command, &REPOSITORY_LOCATION_VARIABLES);
+}
+
+fn apply_environment_policy(command: &mut Command, environment: GitEnvironmentPolicy) {
+    match environment {
+        GitEnvironmentPolicy::ScrubInherited => {
+            remove_variables(command, &COMMAND_CONFIG_VARIABLES);
+            remove_variables(command, &COMMIT_IDENTITY_VARIABLES);
+        }
+        GitEnvironmentPolicy::HonourCaller => {}
     }
 }
 
-fn scrub_commit_identity(command: &mut Command) {
-    for name in COMMIT_IDENTITY_VARIABLES {
+fn remove_variables(command: &mut Command, names: &[&str]) {
+    for name in names {
         command.env_remove(name);
     }
 }

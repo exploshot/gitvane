@@ -1,5 +1,6 @@
+use crate::common;
 use agents::{LeaseError, WorktreeAuthority};
-use ngg::desktop_workers::{self, DesktopWorkers};
+use ngg::desktop_workers::DesktopWorkers;
 use ngg::error::IpcError;
 use ngg::ipc::break_local_agent_worktree_lease as break_agent_worktree_lease;
 use ngg::ipc::dispatch::{
@@ -8,17 +9,11 @@ use ngg::ipc::dispatch::{
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn owner() -> Arc<DesktopWorkers> {
-    static OWNER: OnceLock<Arc<DesktopWorkers>> = OnceLock::new();
-    OWNER
-        .get_or_init(|| match desktop_workers::initialize() {
-            Ok(owner) => owner,
-            Err(error) => panic!("desktop worker authority failed to initialize: {error}"),
-        })
-        .clone()
+    common::desktop_workers()
 }
 
 async fn list_agent_worktree_leases(

@@ -55,8 +55,11 @@ const SLEEPER: &str = "sleeper";
 const MISSING: &str = "missing";
 const RELEASE: &str = "release";
 const STREAM: &str = "stream";
+const GATED_STREAM: &str = "gated-stream";
 const SLOW_STOP: &str = "slow-stop";
 const RELEASE_MARKER: &str = "release-now";
+const STREAM_MARKER: &str = "stream-now";
+const FRAME: &str = "frame\n";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const RELEASE_EXIT_CODE: u8 = 0;
 const FAST_TEXT: &str = "fast\n";
@@ -158,6 +161,12 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         markers.display(), RELEASE_MARKER
     ))?;
     let stream = shell("echo ready; while :; do echo frame; sleep 0.01; done")?;
+    let gated_stream = shell(&format!(
+        "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; \
+         while :; do echo frame; sleep 0.01; done",
+        markers.display(),
+        STREAM_MARKER
+    ))?;
     let slow_stop =
         shell("trap 'sleep 0.3; exit 0' TERM; echo ready; while :; do sleep 0.01; done")?;
     let limits = WorkerProcessLimits {
@@ -172,6 +181,7 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
             (profile(SLEEPER)?, sleeper),
             (profile(RELEASE)?, release),
             (profile(STREAM)?, stream),
+            (profile(GATED_STREAM)?, gated_stream),
             (profile(SLOW_STOP)?, slow_stop),
         ],
         limits,
@@ -681,8 +691,16 @@ async fn remote_break_refuses_a_normal_repository_mutation_lease() -> TestResult
 async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
-    let lease = daemon.launched(&agent, STREAM, "task-stream", "input").await?;
+    let lease = daemon.launched(&agent, GATED_STREAM, "task-stream", "input").await?;
     assert_eq!(daemon.ready().await?, lease);
+    std::fs::write(daemon.markers.path().join(STREAM_MARKER), b"")?;
+    let streaming = daemon.frame().await?;
+    assert_eq!(streaming.lease_id(), &lease);
+    assert!(matches!(
+        streaming.update(),
+        WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text }
+            if text.as_str().starts_with(FRAME)
+    ));
     let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
     let welcome = welcome("session-stream-control")?;
     other.session_opened(&welcome)?;
@@ -806,7 +824,7 @@ async fn fifth_launch_is_refused_before_spawn_and_disconnect_drains_all_four() -
     assert!(refused.data.is_none());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
     assert_eq!(daemon.leases.snapshot()?.len(), launched.len());
-    assert_eq!(daemon.listed(&fifth).await?.len(), 1);
+    assert!(daemon.listed(&fifth).await?.is_empty());
     assert_eq!(daemon.listed(&daemon.agent(0)?).await?.len(), 1);
     assert_eq!(markers(daemon.markers.path())?, before);
     assert!(!daemon.markers.path().join("w-fifth").exists());

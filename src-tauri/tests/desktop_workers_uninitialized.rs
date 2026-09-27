@@ -1,3 +1,4 @@
+use crate::common;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
     grant_repository_to_scope, repository_identity_from_directory, run_repository_mutation,
@@ -11,8 +12,14 @@ async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
     Ok(staged.into_stage_file()?)
 }
 
+const ISOLATED_TEST: &str =
+    "desktop_workers_uninitialized::ordinary_mutation_requires_explicit_owner_initialization";
+
 #[tokio::test]
 async fn ordinary_mutation_requires_explicit_owner_initialization() {
+    if common::delegated_to_isolated_process(ISOLATED_TEST) {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let output = std::process::Command::new("git").arg("init").arg(root.path()).output().unwrap();
     assert!(output.status.success());

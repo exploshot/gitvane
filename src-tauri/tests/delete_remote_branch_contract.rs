@@ -1,3 +1,4 @@
+use crate::common;
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     grant_repository_to_scope, repository_identity_from_directory, run_repository_transport,
@@ -57,7 +58,7 @@ async fn delete_remote_branch_transport_preserves_typed_refusal_and_exact_reques
         GrantSource::UserDialog,
     )
     .expect("grant");
-    let _owner = ngg::desktop_workers::initialize().expect("desktop authority");
+    let _owner = common::desktop_workers();
     let operation = TransportOperation::DeleteRemoteBranch {
         request: DeleteRemoteBranchRequest {
             remote_name: REMOTE_NAME.to_owned(),

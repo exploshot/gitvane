@@ -120,6 +120,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
         MutationOperation::PurgeHistory { request },
         None,
         gate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap_err();
@@ -274,6 +275,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap_err();
@@ -295,6 +297,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();
@@ -358,6 +361,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             MutationOperation::StageFile { path: "file.txt".into() },
             None,
             gate.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .await;
@@ -390,6 +394,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         MutationOperation::StageFile { path: "file.txt".into() },
         None,
         gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await
@@ -407,6 +412,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         MutationOperation::StageFile { path: "missing.txt".into() },
         None,
         gate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(

@@ -116,11 +116,19 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
 }
 
 pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
+    worktree_has_changes(repo_path, true)
+}
+
+pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
+    worktree_has_changes(repo_path, false)
+}
+
+fn worktree_has_changes(repo_path: &str, include_untracked: bool) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
     let checkpoint = || Ok(());
     retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
         let mut options = StatusOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(false);
+        options.include_untracked(include_untracked).recurse_untracked_dirs(false);
         let statuses = match repo.statuses(Some(&mut options)) {
             Ok(statuses) => statuses,
             Err(error)

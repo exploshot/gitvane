@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::common;
 use gitvane_core::provider_adapter::account_git_host;
 use gitvane_core::repository_provider_links::{
     partition_remote_identities, resolve_forward_link, resolve_reverse_link,
@@ -48,6 +49,8 @@ const ACCOUNT_LOGIN: &str = "exploshot";
 const PROVIDER_SQL_DIRECTORY: &str = "provider_sql";
 const REPO_REMOTE_NUMBER: u64 = 4_242;
 const OTHER_REPO_REMOTE_NUMBER: u64 = 4_243;
+const UNADMITTED_LINK_TEST: &str =
+    "repository_provider_link_commands::linked_review_repository_without_a_live_grant_is_refused";
 const FIXTURE_AUTHOR: &str = "fixture";
 const FIXTURE_EMAIL: &str = "fixture@example.invalid";
 const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
@@ -1311,6 +1314,9 @@ async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktre
 
 #[tokio::test]
 async fn linked_review_repository_without_a_live_grant_is_refused() {
+    if common::delegated_to_isolated_process(UNADMITTED_LINK_TEST) {
+        return;
+    }
     let (root, store) = setup_store().await;
     let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
     let remote_id = "remote-unadmitted";

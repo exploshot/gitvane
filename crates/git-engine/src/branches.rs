@@ -295,8 +295,7 @@ fn collect_reachability(
                 if !state.loaded {
                     match repo.find_commit(oid) {
                         Ok(commit) => state.parents = commit.parent_ids().collect(),
-                        Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
-                        Err(err) => return Err(git_err("branches_find_commit", err)),
+                        Err(err) => state.missing = Some(err),
                     }
                     state.loaded = true;
                 }
@@ -305,8 +304,7 @@ fn collect_reachability(
             if !state.loaded {
                 match repo.find_commit(oid) {
                     Ok(commit) => state.parents = commit.parent_ids().collect(),
-                    Err(err) if err.code() == ErrorCode::NotFound => state.missing = Some(err),
-                    Err(err) => return Err(git_err("branches_find_commit", err)),
+                    Err(err) => state.missing = Some(err),
                 }
                 state.loaded = true;
             }

@@ -58,7 +58,13 @@ impl GitScheduler {
         gate: std::sync::Arc<dyn workspace_runtime::mutations::MutationAdmission>,
     ) -> Result<workspace_runtime::mutations::MutationResult, IpcError> {
         workspace_runtime::mutations::execute_guarded_mutation(
-            scope, &self.0, path, operation, job, gate,
+            scope,
+            &self.0,
+            path,
+            operation,
+            job,
+            gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .map_err(IpcError::from)

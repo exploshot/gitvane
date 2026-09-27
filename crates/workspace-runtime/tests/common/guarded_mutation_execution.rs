@@ -29,6 +29,15 @@ pub async fn execute_mutation(
 ) -> Result<MutationResult, Error> {
     let admission = Arc::new(scope.admit(&path)?);
     let gate = gate(scope.clone())?;
-    execute_admitted_guarded_mutation(scope, scheduler, admission, operation, job, gate, || Ok(()))
-        .await
+    execute_admitted_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        operation,
+        job,
+        gate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    )
+    .await
 }

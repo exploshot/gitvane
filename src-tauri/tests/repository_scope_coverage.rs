@@ -105,7 +105,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
 const READ_REGISTRY_COMMANDS: usize = 44;
-const TYPED_READ_COMMANDS: usize = 28;
+const TYPED_READ_COMMANDS: usize = 27;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -114,7 +114,6 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "CommitIdentity",
     "CommitPatch",
     "DestructivePreview",
-    "Diff",
     "DiffContext",
     "DiffFile",
     "DiffFiles",
@@ -137,7 +136,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 12;
+const CLI_TYPED_READ_COMMANDS: usize = 13;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ConfiguredFetchRefspecs",
@@ -157,6 +156,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/revision.rs",
         "resolve_revision",
     ),
+    ("Diff", "get_diff", "../crates/cli/src/commands/diff.rs", "full"),
     ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "selected_files"),
     (
         "NativeRebaseInProgress",
@@ -284,6 +284,8 @@ const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 5] = [
     "resolve_local_review_thread",
     "run_local_checks",
 ];
+const LOCAL_PULL_REQUEST_COMMAND_MARKERS: [&str; 3] =
+    ["local_pull_request", "local_review_thread", "local_check"];
 const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
     "open_local_pull_request",
     "list_local_pull_requests",
@@ -1983,7 +1985,16 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         .chain(LOCAL_PULL_REQUEST_READ_COMMANDS.iter())
         .copied()
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 15, "local pull request command population changed");
+    let registered = universe
+        .registered
+        .iter()
+        .filter(|name| {
+            LOCAL_PULL_REQUEST_COMMAND_MARKERS.iter().any(|marker| name.contains(marker))
+        })
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    assert!(!registered.is_empty(), "no local pull request command is registered");
+    assert_eq!(expected, registered, "local pull request command population changed");
     for name in LOCAL_PULL_REQUEST_MUTATION_COMMANDS {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")
@@ -2705,7 +2716,10 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
     }
     assert_eq!(
         sites,
-        REMOTE_ENDPOINT_DISPATCH_SITES.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>(),
+        REMOTE_ENDPOINT_DISPATCH_SITES
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<BTreeSet<_>>(),
         "the set of dispatch functions that branch explicitly on {REPOSITORY_ENDPOINT_TYPE} moved; \
          update REMOTE_ENDPOINT_DISPATCH_SITES deliberately rather than letting this drift"
     );

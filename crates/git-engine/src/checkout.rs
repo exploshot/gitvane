@@ -10,7 +10,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, Ch
 use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::worktree_has_local_changes,
+    status::worktree_has_tracked_changes,
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
@@ -40,7 +40,7 @@ pub fn checkout_commit(repo_path: &str, commit_oid: &str) -> Result<CheckoutOutc
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    if worktree_has_local_changes(repo_path)? {
+    if worktree_has_tracked_changes(repo_path)? {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;

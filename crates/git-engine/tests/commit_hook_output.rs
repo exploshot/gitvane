@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use git2::Repository;
-use git_engine::create_commit;
+use git_engine::{create_commit, GitEnvironmentPolicy};
 use shared_types::{CommitRequest, Signature};
 
 const TRACKED_FILE: &str = "tracked.txt";
@@ -55,8 +55,12 @@ fn successful_hook_output_matches_stock_git() {
         committer_date: None,
         no_verify: false,
     };
-    let result = create_commit(gui_directory.path().to_str().expect("path"), &request)
-        .expect("GitVane commit");
+    let result = create_commit(
+        gui_directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("GitVane commit");
     assert_eq!(result.stdout.as_deref(), Some(std::str::from_utf8(&stock.stdout).expect("stdout")));
     assert_eq!(result.stderr.as_deref(), Some(std::str::from_utf8(&stock.stderr).expect("stderr")));
 }

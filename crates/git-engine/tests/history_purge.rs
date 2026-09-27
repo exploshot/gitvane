@@ -708,7 +708,8 @@ fn remote_ref_report_excludes_symbolic_remote_head_from_push_targets() {
     git(path, &["config", "user.name", "Fixture"]);
     git(path, &["config", "user.email", "fixture@example.test"]);
     fs::write(path.join("secret"), b"secret").unwrap();
-    git(path, &["add", "secret"]);
+    fs::write(path.join("kept"), b"kept").unwrap();
+    git(path, &["add", "secret", "kept"]);
     git(path, &["commit", "-qm", "secret"]);
     git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(path, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
@@ -745,7 +746,8 @@ fn remote_ref_report_rejects_malformed_remote_name() {
     git(path, &["config", "user.name", "Fixture"]);
     git(path, &["config", "user.email", "fixture@example.test"]);
     fs::write(path.join("secret"), b"secret").unwrap();
-    git(path, &["add", "secret"]);
+    fs::write(path.join("kept"), b"kept").unwrap();
+    git(path, &["add", "secret", "kept"]);
     git(path, &["commit", "-qm", "secret"]);
     git(path, &["update-ref", "refs/remotes/bad", "HEAD"]);
     let repository = Repository::open(path).unwrap();

@@ -525,18 +525,15 @@ fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
     let old = commit(&repo, None);
-    std::fs::rename(temp.path().join(OLD_PATH), temp.path().join(NEW_PATH)).unwrap();
-    std::fs::write(temp.path().join(NEW_PATH), EDITED).unwrap();
-
+    rename(&repo, temp.path());
+    let path = temp.path().to_str().unwrap();
     let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
-    let files = git_engine::get_diff_path_with_checkpoint(
-        temp.path().to_str().unwrap(),
-        &target,
-        NEW_PATH,
-        &|| Ok(()),
-    )
-    .unwrap();
-    assert_rename(&files);
+
+    for selected in [OLD_PATH, NEW_PATH] {
+        let files =
+            git_engine::get_diff_path_with_checkpoint(path, &target, selected, &|| Ok(())).unwrap();
+        assert_rename(&files);
+    }
 }
 
 #[test]

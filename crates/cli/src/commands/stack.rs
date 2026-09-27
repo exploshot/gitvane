@@ -30,6 +30,8 @@ const RESTORE_POINTS_ABOUT: &str = "List restore points recorded for a stack";
 const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
+const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
+const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
 
 const LIST_COMMAND: &str = "stack.list";
 const DISCOVER_LOCAL_COMMAND: &str = "stack.discover-local";
@@ -56,14 +58,14 @@ pub enum StackCommand {
     List,
     #[command(about = DISCOVER_LOCAL_ABOUT)]
     DiscoverLocal {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
         trunk_branch: String,
     },
     #[command(about = DISCOVER_PROVIDER_ABOUT)]
     DiscoverProvider {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
         trunk_branch: String,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", help = PROVIDER_LINKS_HELP, value_parser = crate::parse_text)]
         links: String,
     },
     #[command(about = SHOW_ABOUT)]

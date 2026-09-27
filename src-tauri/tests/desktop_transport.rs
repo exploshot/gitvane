@@ -1,3 +1,4 @@
+use crate::common;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
     grant_repository_to_scope, repository_identity_from_directory, repository_scope,
@@ -14,6 +15,8 @@ use std::time::Duration;
 use workspace_runtime::transport::TransportOperation;
 
 const TTL: Duration = Duration::from_secs(60);
+const ISOLATED_TEST: &str =
+    "desktop_transport::desktop_transports_require_owner_and_real_worker_permit_drain_before_effects";
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl git_engine::CredentialSource for Credentials {
@@ -93,6 +96,9 @@ fn unchanged(local: &Path, remote: &Path, initial: &str, advanced: &str) {
 }
 #[tokio::test]
 async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_effects() {
+    if common::delegated_to_isolated_process(ISOLATED_TEST) {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let seed = root.path().join("seed");
     let remote = root.path().join("remote.git");

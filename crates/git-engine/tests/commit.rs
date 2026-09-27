@@ -10,7 +10,7 @@ use common::{
     write_file,
 };
 use git2::{Oid, Repository};
-use git_engine::{amend_commit, create_commit};
+use git_engine::{amend_commit, create_commit, GitEnvironmentPolicy};
 use shared_errors::Error;
 use shared_types::{CommitRequest, Signature};
 
@@ -73,9 +73,9 @@ fn assert_refused_as(
     let before = repo.head().unwrap().target().unwrap();
     let index_before = std::fs::read(repo.path().join("index")).unwrap();
     let result = if amend {
-        amend_commit(repo_path(repo), request)
+        amend_commit(repo_path(repo), request, GitEnvironmentPolicy::ScrubInherited)
     } else {
-        create_commit(repo_path(repo), request)
+        create_commit(repo_path(repo), request, GitEnvironmentPolicy::ScrubInherited)
     };
     assert!(result.as_ref().err().is_some_and(expected), "{result:?}");
     assert_eq!(repo.head().unwrap().target().unwrap(), before);
@@ -90,7 +90,8 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     stage(repo, LOCAL_CONTENT);
     let expected_tree = repo.index().unwrap().write_tree().unwrap();
     write_file(repo.workdir().unwrap(), TRACKED_FILE, UNSTAGED_CONTENT);
-    let outcome = create_commit(repo_path(repo), &request()).unwrap();
+    let outcome =
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let oid = Oid::from_str(&outcome.commit_oid).unwrap();
     assert_eq!(repo.refname_to_id(MAIN_REF).unwrap(), oid);
     let head = repo.head().unwrap().peel_to_commit().unwrap();
@@ -124,7 +125,8 @@ fn successful_commit_returns_hook_output_on_stderr_like_git() {
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     stage(repo, LOCAL_CONTENT);
-    let outcome = create_commit(repo_path(repo), &request()).unwrap();
+    let outcome =
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let stdout = outcome.stdout.unwrap();
     let stderr = outcome.stderr.unwrap();
     assert!(!stdout.contains(HOOK_STDOUT), "{stdout:?}");
@@ -139,7 +141,8 @@ fn first_commit_on_unborn_head_has_no_parent() {
     assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);
     stage(&repo, LOCAL_CONTENT);
     let tree = repo.index().unwrap().write_tree().unwrap();
-    let outcome = create_commit(repo_path(&repo), &request()).unwrap();
+    let outcome =
+        create_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.id().to_string(), outcome.commit_oid);
     assert_eq!(repo.refname_to_id(MAIN_REF).unwrap(), head.id());
@@ -152,12 +155,14 @@ fn amend_replaces_tip_and_preserves_parent() {
     let fixture = BareRemoteFixture::new("commit-amend");
     let repo = &fixture.local;
     stage(repo, LOCAL_CONTENT);
-    let previous = create_commit(repo_path(repo), &request()).unwrap();
+    let previous =
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let tip = repo.find_commit(Oid::from_str(&previous.commit_oid).unwrap()).unwrap();
     assert!(tip.parent_count() > 0);
     stage(repo, AMENDED_CONTENT);
     let expected_tree = repo.index().unwrap().write_tree().unwrap();
-    let amended = amend_commit(repo_path(repo), &request()).unwrap();
+    let amended =
+        amend_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(amended.commit_oid, previous.commit_oid);
     assert_eq!(head.id().to_string(), amended.commit_oid);
@@ -175,7 +180,7 @@ fn amend_root_preserves_root_topology() {
     let repo = &fixture.local;
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().parent_count(), 0);
     stage(repo, LOCAL_CONTENT);
-    amend_commit(repo_path(repo), &request()).unwrap();
+    amend_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().parent_count(), 0);
 }
 
@@ -191,7 +196,7 @@ fn message_only_amend_preserves_tree_and_parent() {
     let fixture = BareRemoteFixture::new("commit-message-only-amend");
     let repo = &fixture.local;
     stage(repo, LOCAL_CONTENT);
-    create_commit(repo_path(repo), &request()).unwrap();
+    create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let previous = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(previous.parent_count(), 1);
     let previous_oid = previous.id();
@@ -199,7 +204,8 @@ fn message_only_amend_preserves_tree_and_parent() {
     let previous_parent = previous.parent_id(FIRST_PARENT).unwrap();
     let mut input = request();
     input.message = AMENDED_MESSAGE.to_string();
-    let amended = amend_commit(repo_path(repo), &input).unwrap();
+    let amended =
+        amend_commit(repo_path(repo), &input, GitEnvironmentPolicy::ScrubInherited).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), previous_oid);
     assert_eq!(head.id().to_string(), amended.commit_oid);
@@ -219,7 +225,8 @@ fn message_only_amend_preserves_root_topology() {
     let previous_tree = previous.tree_id();
     let mut input = request();
     input.message = AMENDED_MESSAGE.to_string();
-    let amended = amend_commit(repo_path(repo), &input).unwrap();
+    let amended =
+        amend_commit(repo_path(repo), &input, GitEnvironmentPolicy::ScrubInherited).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), previous_oid);
     assert_eq!(head.id().to_string(), amended.commit_oid);
@@ -313,7 +320,7 @@ fn deleting_last_index_entry_is_a_valid_commit() {
     assert!(!index.is_empty());
     index.remove_path(Path::new(TRACKED_FILE)).unwrap();
     index.write().unwrap();
-    create_commit(repo_path(repo), &request()).unwrap();
+    create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(repo.head().unwrap().peel_to_tree().unwrap().is_empty());
 }
 
@@ -321,8 +328,14 @@ fn deleting_last_index_entry_is_a_valid_commit() {
 fn empty_unborn_index_and_unborn_amend_are_typed_refusals() {
     let fixture = BareRemoteFixture::new("commit-empty-unborn");
     let repo = Repository::init(fixture.root().join("unborn")).unwrap();
-    assert!(matches!(create_commit(repo_path(&repo), &request()), Err(Error::Validation { .. })));
+    assert!(matches!(
+        create_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::Validation { .. })
+    ));
     stage(&repo, LOCAL_CONTENT);
-    assert!(matches!(amend_commit(repo_path(&repo), &request()), Err(Error::Commit { .. })));
+    assert!(matches!(
+        amend_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::Commit { .. })
+    ));
     assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);
 }

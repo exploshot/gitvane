@@ -57,6 +57,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap_err();
@@ -78,6 +79,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();

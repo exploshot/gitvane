@@ -397,6 +397,7 @@ impl Local {
             operation,
             None,
             Arc::clone(&self.gate),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
     }

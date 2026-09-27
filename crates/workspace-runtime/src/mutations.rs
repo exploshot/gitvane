@@ -1,5 +1,6 @@
 use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
@@ -585,6 +586,7 @@ pub async fn execute_guarded_mutation(
     operation: MutationOperation,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
+    environment: GitEnvironmentPolicy,
 ) -> Result<MutationResult, Error> {
     let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
@@ -595,10 +597,20 @@ pub async fn execute_guarded_mutation(
             Ok(())
         })
         .await?;
-    execute_admitted_guarded_mutation(scope, scheduler, admission, operation, job, gate, || Ok(()))
-        .await
+    execute_admitted_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        operation,
+        job,
+        gate,
+        environment,
+        || Ok(()),
+    )
+    .await
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states its git environment policy")]
 pub async fn execute_admitted_guarded_mutation<F>(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -606,6 +618,7 @@ pub async fn execute_admitted_guarded_mutation<F>(
     operation: MutationOperation,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
+    environment: GitEnvironmentPolicy,
     external_checkpoint: F,
 ) -> Result<MutationResult, Error>
 where
@@ -651,6 +664,7 @@ where
                     dispatch_mutation(
                         path,
                         operation.clone(),
+                        environment,
                         &checkpoint,
                         &progress,
                         &begin_publication,
@@ -668,6 +682,7 @@ where
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
+    environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
@@ -764,10 +779,10 @@ fn dispatch_mutation(
         }
 
         MutationOperation::CreateTag { request } => {
-            git_engine::create_tag(path, &request).map(MutationResult::CreateTag)
+            git_engine::create_tag(path, &request, environment).map(MutationResult::CreateTag)
         }
         MutationOperation::DeleteTag { name } => {
-            git_engine::delete_tag(path, &name).map(MutationResult::DeleteTag)
+            git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
         }
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request).map(MutationResult::ResetBranch)
@@ -847,10 +862,10 @@ fn dispatch_mutation(
             git_engine::unstage_hunk(path, &selection).map(MutationResult::UnstageHunk)
         }
         MutationOperation::CreateCommit { request } => {
-            git_engine::create_commit(path, &request).map(MutationResult::CreateCommit)
+            git_engine::create_commit(path, &request, environment).map(MutationResult::CreateCommit)
         }
         MutationOperation::AmendCommit { request } => {
-            git_engine::amend_commit(path, &request).map(MutationResult::AmendCommit)
+            git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
             git_engine::checkout_branch(path, &request).map(MutationResult::Checkout)

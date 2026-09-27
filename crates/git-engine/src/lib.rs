@@ -205,6 +205,7 @@ pub use submodules::{
     update_submodule_to_recorded_commit,
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
+pub use git_environment::GitEnvironmentPolicy;
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use validation::is_canonical_oid;
 pub use watch_paths::{

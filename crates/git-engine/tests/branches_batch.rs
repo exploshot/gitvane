@@ -446,13 +446,7 @@ fn independent_pairs_stop_at_their_own_shared_history() {
     }
 
     for root in [&first_root, &second_root] {
-        let root_name = root.id().to_string();
-        let (prefix, suffix) = root_name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-        std::fs::write(
-            fixture.repo.path().join("objects").join(prefix).join(suffix),
-            b"invalid git object",
-        )
-        .expect("deep ancestor must be corruptible");
+        corrupt_loose_object(&fixture.repo, root.id());
     }
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");

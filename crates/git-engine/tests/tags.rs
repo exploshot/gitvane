@@ -2,7 +2,7 @@ use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::{ObjectType, Oid, Repository};
-use git_engine::create_tag;
+use git_engine::{create_tag, GitEnvironmentPolicy};
 use shared_errors::Error;
 use shared_types::{TagAnnotation, TagCreateRequest};
 
@@ -33,8 +33,6 @@ const REAL_GIT: &str = "GITVANE_SIGNED_TAG_REAL_GIT";
 const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
-#[cfg(unix)]
-const SHIM_EXECUTABLE_MODE: u32 = 0o755;
 
 #[cfg(unix)]
 #[test]
@@ -43,7 +41,8 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         let fixture = Fixture::new("tag-signed-environment");
         let mut request = annotated_request(&fixture, ANNOTATED_TAG);
         request.sign = true;
-        let outcome = create_tag(fixture.path(), &request).expect("signed tag subprocess");
+        let outcome = create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited)
+            .expect("signed tag subprocess");
         assert!(outcome.annotated);
         assert_eq!(outcome.target_oid, fixture.head_oid.to_string());
         let reference = fixture
@@ -64,19 +63,15 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         assert_eq!(captured, "|||||||||");
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().expect("shim directory");
     let real_git = std::process::Command::new("which").arg("git").output().expect("locate git");
     assert!(real_git.status.success());
     let real_git = String::from_utf8(real_git.stdout).expect("git path");
     let shim = directory.path().join("git");
-    std::fs::write(
+    common::script_fixture::write_executable(
         &shim,
-        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" \"$GIT_CONFIG_SYSTEM\" \"$GIT_CONFIG_NOSYSTEM\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; repo=$2; shift 3; if [ \"$1\" != -s ]; then exit 1; fi; shift; exec \"$GITVANE_SIGNED_TAG_REAL_GIT\" -C \"$repo\" tag -a \"$@\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
-    )
-    .expect("git shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(SHIM_EXECUTABLE_MODE))
-        .expect("executable shim");
+        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" \"$GIT_CONFIG_SYSTEM\" \"$GIT_CONFIG_NOSYSTEM\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; repo=$2; shift 3; if [ \"$1\" != -s ]; then exit 1; fi; shift; exec \"$GITVANE_SIGNED_TAG_REAL_GIT\" -C \"$repo\" tag -a \"$@\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
+    );
     let original_path = std::env::var_os("PATH").expect("PATH");
     let mut paths = vec![directory.path().to_path_buf()];
     paths.extend(std::env::split_paths(&original_path));
@@ -173,8 +168,12 @@ fn annotated_request(fixture: &Fixture, tag_name: &str) -> TagCreateRequest {
 #[test]
 fn lightweight_tag_points_directly_at_target_and_is_read_back_as_such() {
     let fixture = Fixture::new("tag-create-lightweight");
-    let outcome =
-        create_tag(fixture.path(), &lightweight_request(&fixture, LIGHTWEIGHT_TAG)).unwrap();
+    let outcome = create_tag(
+        fixture.path(),
+        &lightweight_request(&fixture, LIGHTWEIGHT_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert!(!outcome.annotated);
     assert_eq!(outcome.tag_name, LIGHTWEIGHT_TAG);
@@ -193,7 +192,12 @@ fn lightweight_tag_points_directly_at_target_and_is_read_back_as_such() {
 fn annotated_tag_creates_a_distinct_tag_object_with_message_and_tagger() {
     let fixture = Fixture::new("tag-create-annotated");
     let before = fixture.repo.signature().unwrap().when();
-    let outcome = create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap();
+    let outcome = create_tag(
+        fixture.path(),
+        &annotated_request(&fixture, ANNOTATED_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let after = fixture.repo.signature().unwrap().when();
 
     assert!(outcome.annotated);
@@ -219,8 +223,12 @@ fn annotated_tag_creates_a_distinct_tag_object_with_message_and_tagger() {
 #[test]
 fn illegal_tag_name_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-illegal-name");
-    let failure =
-        create_tag(fixture.path(), &lightweight_request(&fixture, ILLEGAL_TAG_NAME)).unwrap_err();
+    let failure = create_tag(
+        fixture.path(),
+        &lightweight_request(&fixture, ILLEGAL_TAG_NAME),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
@@ -229,7 +237,12 @@ fn illegal_tag_name_is_a_typed_refusal() {
 #[test]
 fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
     let fixture = Fixture::new("tag-collision");
-    create_tag(fixture.path(), &lightweight_request(&fixture, COLLIDING_TAG)).unwrap();
+    create_tag(
+        fixture.path(),
+        &lightweight_request(&fixture, COLLIDING_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     write_file(&fixture.directory, FILE, "second\n");
     let mut index = fixture.repo.index().unwrap();
     index.add_path(std::path::Path::new(FILE)).unwrap();
@@ -238,7 +251,8 @@ fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
 
     let mut colliding = lightweight_request(&fixture, COLLIDING_TAG);
     colliding.target_oid = second_oid.to_string();
-    let failure = create_tag(fixture.path(), &colliding).unwrap_err();
+    let failure =
+        create_tag(fixture.path(), &colliding, GitEnvironmentPolicy::ScrubInherited).unwrap_err();
 
     assert!(
         matches!(failure, Error::TagExists { ref tag_name } if tag_name == COLLIDING_TAG),
@@ -251,11 +265,17 @@ fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
 #[test]
 fn signed_tag_collision_is_a_typed_refusal_without_replacing_the_existing_tag() {
     let fixture = Fixture::new("tag-signed-collision");
-    create_tag(fixture.path(), &lightweight_request(&fixture, COLLIDING_TAG)).unwrap();
+    create_tag(
+        fixture.path(),
+        &lightweight_request(&fixture, COLLIDING_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let mut request = annotated_request(&fixture, COLLIDING_TAG);
     request.sign = true;
 
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
+    let failure =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap_err();
 
     assert!(
         matches!(failure, Error::TagExists { ref tag_name } if tag_name == COLLIDING_TAG),
@@ -274,7 +294,8 @@ fn unresolvable_target_oid_is_a_typed_refusal() {
     let mut request = lightweight_request(&fixture, LIGHTWEIGHT_TAG);
     request.target_oid = MISSING_OID.to_string();
 
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
+    let failure =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap_err();
 
     assert!(
         matches!(failure, Error::TagTargetInvalid { ref tag_name, .. } if tag_name == LIGHTWEIGHT_TAG),
@@ -289,7 +310,8 @@ fn over_long_annotated_message_is_a_typed_refusal() {
     let mut request = annotated_request(&fixture, ANNOTATED_TAG);
     request.annotation = Some(TagAnnotation { message: "a".repeat(OVER_LONG_MESSAGE_BYTES) });
 
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
+    let failure =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap_err();
 
     assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
@@ -301,7 +323,8 @@ fn signing_without_an_annotation_is_refused_before_creating_a_tag() {
     let mut request = lightweight_request(&fixture, ANNOTATED_TAG);
     request.sign = true;
 
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
+    let failure =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap_err();
 
     assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
@@ -312,7 +335,12 @@ fn lightweight_and_annotated_tags_preserve_each_git_object_target() {
     let fixture = Fixture::new("tag-object-targets");
     let tree_oid = fixture.repo.find_commit(fixture.head_oid).unwrap().tree_id();
     let blob_oid = fixture.repo.blob(BLOB_CONTENT.as_bytes()).unwrap();
-    let source = create_tag(fixture.path(), &annotated_request(&fixture, SOURCE_TAG)).unwrap();
+    let source = create_tag(
+        fixture.path(),
+        &annotated_request(&fixture, SOURCE_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let tag_oid = Oid::from_str(&source.tag_oid).unwrap();
     let targets = [fixture.head_oid, tree_oid, blob_oid, tag_oid];
     assert_eq!(targets.len(), TARGET_CASES.len());
@@ -321,7 +349,8 @@ fn lightweight_and_annotated_tags_preserve_each_git_object_target() {
         let lightweight_name = format!("{name}-lightweight");
         let mut lightweight = lightweight_request(&fixture, &lightweight_name);
         lightweight.target_oid = target_oid.to_string();
-        let outcome = create_tag(fixture.path(), &lightweight).unwrap();
+        let outcome =
+            create_tag(fixture.path(), &lightweight, GitEnvironmentPolicy::ScrubInherited).unwrap();
         assert!(!outcome.annotated);
         assert_eq!(outcome.target_oid, target_oid.to_string());
         assert_eq!(outcome.tag_oid, target_oid.to_string());
@@ -332,7 +361,8 @@ fn lightweight_and_annotated_tags_preserve_each_git_object_target() {
         let annotated_name = format!("{name}-annotated");
         let mut annotated = annotated_request(&fixture, &annotated_name);
         annotated.target_oid = target_oid.to_string();
-        let outcome = create_tag(fixture.path(), &annotated).unwrap();
+        let outcome =
+            create_tag(fixture.path(), &annotated, GitEnvironmentPolicy::ScrubInherited).unwrap();
         assert!(outcome.annotated);
         assert_eq!(outcome.target_oid, target_oid.to_string());
         let created_tag = fixture.repo.find_tag(Oid::from_str(&outcome.tag_oid).unwrap()).unwrap();
@@ -344,8 +374,12 @@ fn lightweight_and_annotated_tags_preserve_each_git_object_target() {
 fn malformed_configured_tagger_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-invalid-signature");
     fixture.repo.config().unwrap().set_str("user.email", "contains spaces").unwrap();
-    let failure =
-        create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap_err();
+    let failure = create_tag(
+        fixture.path(),
+        &annotated_request(&fixture, ANNOTATED_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
 }
@@ -384,16 +418,24 @@ fn missing_tag_identity_child() {
     }
     let fixture = Fixture::new("tag-missing-identity");
     fixture.repo.config().unwrap().remove(&missing).unwrap();
-    let failure =
-        create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap_err();
+    let failure = create_tag(
+        fixture.path(),
+        &annotated_request(&fixture, ANNOTATED_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(
         matches!(failure, Error::Validation { ref reason }
         if reason.contains("user.name") && reason.contains("user.email")),
         "{failure:?}"
     );
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
-    let outcome =
-        create_tag(fixture.path(), &lightweight_request(&fixture, LIGHTWEIGHT_TAG)).unwrap();
+    let outcome = create_tag(
+        fixture.path(),
+        &lightweight_request(&fixture, LIGHTWEIGHT_TAG),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(!outcome.annotated);
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), SINGLE_TAG_POPULATION);
 }

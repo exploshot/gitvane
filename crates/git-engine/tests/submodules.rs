@@ -618,32 +618,61 @@ fn dirty_child_reports_modified_and_untracked_counts() {
     );
 }
 
+const CONTENT_FILTER_WORKER_ENV: &str = "GV_SUBMODULE_CONTENT_FILTER_WORKER";
+const CONTENT_FILTER_WORKER_VALUE: &str = "1";
+const CONTENT_FILTER_TEST_NAME: &str =
+    "submodules::unreadable_child_content_filter_config_is_reported";
+const GLOBAL_CONFIG_FILE: &str = ".gitconfig";
+const CONTENT_FILTER_KEYS: [&str; 2] = [AUTOCRLF_KEY, EOL_KEY];
+
 #[test]
 fn unreadable_child_content_filter_config_is_reported() {
-    for key in [AUTOCRLF_KEY, EOL_KEY] {
+    if std::env::var(CONTENT_FILTER_WORKER_ENV).as_deref() == Ok(CONTENT_FILTER_WORKER_VALUE) {
+        report_unreadable_content_filter_config();
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CONTENT_FILTER_TEST_NAME, "--test-threads=1"])
+        .env(CONTENT_FILTER_WORKER_ENV, CONTENT_FILTER_WORKER_VALUE)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains(&format!("test {CONTENT_FILTER_TEST_NAME} ... ok")), "{stdout}");
+}
+
+fn report_unreadable_content_filter_config() {
+    let mut reported = 0;
+    for key in CONTENT_FILTER_KEYS {
         let fixture = Fixture::new();
-        let child_root = fixture.parent_path().join(ALPHA_PATH);
         let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
         fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
         fixture.stage_gitmodules();
         fixture.stage_gitlink(ALPHA_PATH, alpha);
         fixture.commit_parent();
 
-        let child = Repository::open(&child_root).unwrap();
-        let config_path = child.path().join(CONFIG_FILE);
-        let mut config = std::fs::read(&config_path).unwrap();
-        config.extend_from_slice(
-            format!("\n[core]\n\t{} = ", key.strip_prefix(CORE_KEY_PREFIX).unwrap()).as_bytes(),
-        );
+        let global = tempfile::tempdir().unwrap();
+        let mut config =
+            format!("[core]\n\t{} = ", key.strip_prefix(CORE_KEY_PREFIX).unwrap()).into_bytes();
         config.extend_from_slice(INVALID_FILTER_VALUE);
         config.push(b'\n');
-        std::fs::write(config_path, config).unwrap();
-
-        let error =
-            git_engine::inspect_submodule(&fixture.parent_argument(), ALPHA_PATH, || Ok(()))
-                .unwrap_err();
-        assert!(matches!(error, Error::Git { operation: "submodule_content_filter_config", .. }));
+        std::fs::write(global.path().join(GLOBAL_CONFIG_FILE), config).unwrap();
+        unsafe {
+            git2::opts::set_search_path(ConfigLevel::Global, global.path()).unwrap();
+        }
+        let result =
+            git_engine::inspect_submodule(&fixture.parent_argument(), ALPHA_PATH, || Ok(()));
+        unsafe {
+            git2::opts::set_search_path(ConfigLevel::Global, NO_CONFIG_SEARCH_PATH).unwrap();
+        }
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, Error::Git { operation: "submodule_content_filter_config", .. }),
+            "{key}: {error:?}"
+        );
+        reported += 1;
     }
+    assert_eq!(reported, CONTENT_FILTER_KEYS.len());
 }
 
 #[test]

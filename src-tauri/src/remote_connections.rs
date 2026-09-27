@@ -1373,6 +1373,10 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "history_edit_refused" => Ok(IpcErrorCode::HistoryEditRefused),
         "history_purge_refused" => Ok(IpcErrorCode::HistoryPurgeRefused),
         "history_purge_ref_moved" => Ok(IpcErrorCode::HistoryPurgeRefMoved),
+        "history_purge_malformed_remote_ref" => Ok(IpcErrorCode::HistoryPurgeMalformedRemoteRef),
+        "review_partially_submitted" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
+        "branch_removal_backup_ref_malformed" => Ok(IpcErrorCode::BranchRemovalBackupRefMalformed),
+        "worktree_rollback_failed" => Ok(IpcErrorCode::WorktreeRollbackFailed),
         "worktree_removal_partially_succeeded" => {
             Ok(IpcErrorCode::WorktreeRemovalPartiallySucceeded)
         }

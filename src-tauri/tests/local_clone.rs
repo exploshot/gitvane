@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::common;
 use ngg::local_clone::{LocalCloneConsent, LocalCloneProgressPublish, LocalCloneRegistry};
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
@@ -22,6 +23,14 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const REPOSITORY_HELPER: &str = "local_clone::local_clone_repository_helper";
 
 static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+fn shimmed_in_isolated_process(test_name: &str) -> bool {
+    if common::delegated_to_isolated_process(test_name) {
+        return true;
+    }
+    ensure_shim_on_path();
+    false
+}
 
 // see NGG-346: CloneJobRegistry spawns a bare "git" resolved via PATH, so the
 // test fixture shim is injected there rather than via an explicit program path.
@@ -124,7 +133,10 @@ impl RecordingPublisher {
 // covers only the local-clone-specific behavior of cancelling a stalled job.
 #[test]
 fn cancelling_a_stalled_single_job_reports_cancelled() {
-    ensure_shim_on_path();
+    if shimmed_in_isolated_process("local_clone::cancelling_a_stalled_single_job_reports_cancelled")
+    {
+        return;
+    }
     let registry = LocalCloneRegistry::new();
     assert_eq!(registry.active_job_count(), 0);
 
@@ -150,7 +162,11 @@ fn cancelling_a_stalled_single_job_reports_cancelled() {
 // subprocess spawns, and must never leak into the active-job counter.
 #[test]
 fn declined_consent_refuses_before_any_job_is_registered() {
-    ensure_shim_on_path();
+    if shimmed_in_isolated_process(
+        "local_clone::declined_consent_refuses_before_any_job_is_registered",
+    ) {
+        return;
+    }
     let registry = LocalCloneRegistry::new();
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("mode"), "success").unwrap();
@@ -184,7 +200,11 @@ fn a_relative_destination_is_rejected_at_construction_before_reaching_the_regist
 // see NGG-346
 #[test]
 fn an_already_existing_destination_is_rejected_before_any_subprocess_spawns() {
-    ensure_shim_on_path();
+    if shimmed_in_isolated_process(
+        "local_clone::an_already_existing_destination_is_rejected_before_any_subprocess_spawns",
+    ) {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let destination = root.path().join("existing");
     fs::create_dir_all(&destination).unwrap();
@@ -206,7 +226,11 @@ fn an_already_existing_destination_is_rejected_before_any_subprocess_spawns() {
 // see NGG-346
 #[test]
 fn cancelling_one_of_two_concurrent_jobs_leaves_the_other_active() {
-    ensure_shim_on_path();
+    if shimmed_in_isolated_process(
+        "local_clone::cancelling_one_of_two_concurrent_jobs_leaves_the_other_active",
+    ) {
+        return;
+    }
     let registry = LocalCloneRegistry::new();
     let publisher = Arc::new(RecordingPublisher::default());
 
@@ -348,7 +372,11 @@ fn a_destination_that_is_the_parent_of_a_granted_checkout_is_rejected() {
 
 #[test]
 fn a_successful_local_clone_is_granted_and_persisted_before_publication() {
-    ensure_shim_on_path();
+    if shimmed_in_isolated_process(
+        "local_clone::a_successful_local_clone_is_granted_and_persisted_before_publication",
+    ) {
+        return;
+    }
     let (_root, root) = canonical_tempdir();
     fs::write(root.join("mode"), "repository").unwrap();
     fs::write(root.join("shim-executable"), std::env::current_exe().unwrap().to_str().unwrap())

@@ -4,7 +4,7 @@ use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::git_environment::scrub_repository_location;
+use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
@@ -99,18 +99,27 @@ fn identity_component(
     }
 }
 
-pub fn create_commit(repo_path: &str, request: &CommitRequest) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, false)
+pub fn create_commit(
+    repo_path: &str,
+    request: &CommitRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    write_commit(repo_path, request, false, environment)
 }
 
-pub fn amend_commit(repo_path: &str, request: &CommitRequest) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, true)
+pub fn amend_commit(
+    repo_path: &str,
+    request: &CommitRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    write_commit(repo_path, request, true, environment)
 }
 
 fn write_commit(
     repo_path: &str,
     request: &CommitRequest,
     amend: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     if request.message.trim().is_empty() || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
@@ -137,23 +146,19 @@ fn write_commit(
     let date = git_date(&request.author);
     let mut command = Command::new(GIT);
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
-    scrub_repository_location(&mut command, &repo)?;
+    select_repository_location(&mut command, &repo, environment)?;
     command.stdin(Stdio::null());
     match request.committer_date.as_deref() {
         Some(committer_date) => {
             command.env(COMMITTER_DATE_ENV, committer_date);
         }
-        None => {
-            command.env_remove(COMMITTER_DATE_ENV);
-        }
+        None => remove_inherited(&mut command, COMMITTER_DATE_ENV, environment),
     }
     match request.author_date.as_deref() {
         Some(author_date) => {
             command.env(AUTHOR_DATE_ENV, author_date);
         }
-        None if amend => {
-            command.env_remove(AUTHOR_DATE_ENV);
-        }
+        None if amend => remove_inherited(&mut command, AUTHOR_DATE_ENV, environment),
         None => {
             command.env(AUTHOR_DATE_ENV, &date);
         }
@@ -185,6 +190,15 @@ fn write_commit(
         stdout: Some(String::from_utf8_lossy(&output.stdout).into_owned()),
         stderr: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
     })
+}
+
+fn remove_inherited(command: &mut Command, name: &str, environment: GitEnvironmentPolicy) {
+    match environment {
+        GitEnvironmentPolicy::ScrubInherited => {
+            command.env_remove(name);
+        }
+        GitEnvironmentPolicy::HonourCaller => {}
+    }
 }
 
 fn git_date(signature: &Signature) -> String {

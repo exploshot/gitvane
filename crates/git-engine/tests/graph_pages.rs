@@ -214,18 +214,25 @@ fn graph_root_on_left_collapses_the_right_lane_like_stock_git() {
 
 #[test]
 fn graph_root_on_right_does_not_collapse_the_left_lane() {
-    const EXPECTED_COMMITS: usize = 3;
+    const EXPECTED_COMMITS: usize = 4;
     let fixture = Fixture::new();
-    let left_root = fixture.commit(2, &[], "left root");
-    let left_tip = fixture.commit(5, &[left_root], "left tip");
-    let right_root = fixture.commit(4, &[], "right root");
+    let left_root = fixture.commit(1, &[], "left root");
+    let left_tip = fixture.commit(6, &[left_root], "left tip");
+    let right_root = fixture.commit(5, &[], "right root");
+    let left_sibling = fixture.commit(4, &[left_root], "left sibling");
     fixture.tip("refs/heads/left", left_tip);
     fixture.tip("refs/heads/right", right_root);
-    let case = LogCase::tips(&[left_tip, right_root], &[], None, EXPECTED_COMMITS);
+    fixture.tip("refs/heads/sibling", left_sibling);
+    let case = LogCase::tips(&[left_tip, right_root, left_sibling], &[], None, EXPECTED_COMMITS);
     let order = git_log_output(&fixture, &["--format=%H", "--topo-order"], &case);
     assert_eq!(
         order.lines().map(str::to_owned).collect::<Vec<_>>(),
-        vec![left_tip.to_string(), right_root.to_string(), left_root.to_string()]
+        vec![
+            left_tip.to_string(),
+            right_root.to_string(),
+            left_sibling.to_string(),
+            left_root.to_string()
+        ]
     );
     assert_paged_log_matches_unpaged(&fixture, &case);
 }

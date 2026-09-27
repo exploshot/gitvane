@@ -3,7 +3,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::Repository;
-use git_engine::{amend_commit, create_commit};
+use git_engine::{amend_commit, create_commit, GitEnvironmentPolicy};
 use shared_types::{CommitRequest, Signature};
 
 const CHILD_CASE: &str = "GITVANE_PROCESS_DATE_CASE";
@@ -96,15 +96,27 @@ fn process_date_child() {
     let started = now();
     match case.as_str() {
         "commit" => {
-            create_commit(path, &request(None)).expect("create commit");
+            create_commit(path, &request(None), GitEnvironmentPolicy::ScrubInherited)
+                .expect("create commit");
         }
         "amend" => {
-            create_commit(path, &request(Some(REQUEST_COMMITTER_DATE))).expect("create commit");
+            create_commit(
+                path,
+                &request(Some(REQUEST_COMMITTER_DATE)),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("create commit");
             stage(&repo, "second\n");
-            amend_commit(path, &request(None)).expect("amend commit");
+            amend_commit(path, &request(None), GitEnvironmentPolicy::ScrubInherited)
+                .expect("amend commit");
         }
         "requested" => {
-            create_commit(path, &request(Some(REQUEST_COMMITTER_DATE))).expect("create commit");
+            create_commit(
+                path,
+                &request(Some(REQUEST_COMMITTER_DATE)),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("create commit");
         }
         other => panic!("unknown process date case: {other}"),
     }

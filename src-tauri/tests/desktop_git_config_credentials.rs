@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::common;
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIntent, RepositoryCredentials,
 };
@@ -18,6 +19,10 @@ const REMOTE_HOST: &str = "example.test";
 const HELPER_USER: &str = "fixture-user";
 const SECRET: &str = "desktop-helper-secret-never-print";
 const EXPIRY_ATTRIBUTE: &str = "password_expiry_utc=4102444800";
+const ISOLATED_TEST: &str = concat!(
+    "desktop_git_config_credentials::",
+    "desktop_credentials_fill_approve_and_reject_through_repository_git_config"
+);
 const REFRESH_ATTRIBUTE: &str = "oauth_refresh_token=desktop-refresh-canary";
 const HELPER_ATTRIBUTES_GIT_VERSION: (u32, u32) = (2, 41);
 const SOURCE_ROOT: &str = "src";
@@ -120,6 +125,9 @@ fn configure_repository_helper(directory: &Path) -> (PathBuf, PathBuf) {
 
 #[test]
 fn desktop_credentials_fill_approve_and_reject_through_repository_git_config() {
+    if common::delegated_to_isolated_process(ISOLATED_TEST) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let _environment = TestEnvironment::new(temp.path());
     let (repository, log) = configure_repository_helper(temp.path());

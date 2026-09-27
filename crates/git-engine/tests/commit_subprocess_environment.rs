@@ -3,7 +3,10 @@ use std::{path::Path, process::Command};
 #[cfg(unix)]
 use git2::Config;
 use git2::{build::CheckoutBuilder, Oid, Repository, Signature, Time};
-use git_engine::{amend_commit, create_commit, revert_commit, run_native_rebase, start_merge};
+use git_engine::{
+    amend_commit, create_commit, revert_commit, run_native_rebase, start_merge,
+    GitEnvironmentPolicy,
+};
 use shared_types::{CommitRequest, RevertRequest, Signature as RequestSignature};
 
 const CHILD_CASE: &str = "GITVANE_COMMIT_SUBPROCESS_ENVIRONMENT_CASE";
@@ -38,8 +41,6 @@ const SYSTEM_HOOK_MARKER: &str = "system-hook-ran";
 const SYSTEM_CONFIG_PATH: &str = "GITVANE_TEST_SYSTEM_CONFIG";
 #[cfg(unix)]
 const REAL_GIT_PATH: &str = "GITVANE_TEST_REAL_GIT";
-#[cfg(unix)]
-const HOOK_EXECUTABLE_MODE: u32 = 0o755;
 
 fn poisoned_child(test: &str, case: &str) {
     let mut command = Command::new(std::env::current_exe().expect("test executable"));
@@ -101,11 +102,10 @@ fn isolated_child(test: &str, case: &str) {
         let hooks = home.join("hooks");
         std::fs::create_dir_all(&hooks).expect("global hooks directory");
         let hook = hooks.join("pre-commit");
-        std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
-            .expect("global hook");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
-            .expect("executable global hook");
+        crate::common::script_fixture::write_executable(
+            &hook,
+            &format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()),
+        );
         std::fs::write(
             home.join(".gitconfig"),
             format!(
@@ -138,18 +138,16 @@ fn isolated_child(test: &str, case: &str) {
 
 #[cfg(unix)]
 fn system_child(test: &str, case: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("isolated system config");
     let system_config = directory.path().join("system.gitconfig");
     let marker = directory.path().join(SYSTEM_HOOK_MARKER);
     let hooks = directory.path().join("hooks");
     std::fs::create_dir_all(&hooks).expect("system hooks directory");
     let hook = hooks.join("pre-commit");
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
-        .expect("system hook");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
-        .expect("executable system hook");
+    crate::common::script_fixture::write_executable(
+        &hook,
+        &format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()),
+    );
     let config = if case == SYSTEM_IDENTITY_CASE {
         format!("[user]\n\tname = {POISON_NAME}\n\temail = {POISON_EMAIL}\n")
     } else if case == SYSTEM_OVERRIDE_HOOK_CASE {
@@ -162,13 +160,10 @@ fn system_child(test: &str, case: &str) {
     assert!(real_git.status.success());
     let real_git = String::from_utf8(real_git.stdout).expect("git path");
     let shim = directory.path().join("git");
-    std::fs::write(
+    crate::common::script_fixture::write_executable(
         &shim,
         "#!/bin/sh\nif [ \"$3\" = commit ] && [ -n \"$GITVANE_TEST_SYSTEM_CONFIG\" ]; then GIT_CONFIG_SYSTEM=\"$GITVANE_TEST_SYSTEM_CONFIG\"; export GIT_CONFIG_SYSTEM; fi\nexec \"$GITVANE_TEST_REAL_GIT\" \"$@\"\n",
-    )
-    .expect("git shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
-        .expect("executable git shim");
+    );
     let original_path = std::env::var_os("PATH").expect("PATH");
     let mut paths = vec![directory.path().to_path_buf()];
     paths.extend(std::env::split_paths(&original_path));
@@ -238,7 +233,12 @@ fn commit_ignores_daemon_system_identity() {
         committer_date: None,
         no_verify: false,
     };
-    assert!(create_commit(directory.path().to_str().expect("path"), &request).is_err());
+    assert!(create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(repository.head().expect("head").target(), Some(base));
 }
 
@@ -270,8 +270,12 @@ fn commit_honors_system_configured_hook_despite_daemon_nosystem() {
         committer_date: None,
         no_verify: false,
     };
-    create_commit(directory.path().to_str().expect("path"), &request)
-        .expect("commit with system hook");
+    create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("commit with system hook");
     let marker = std::env::var_os("GITVANE_SYSTEM_HOOK_MARKER").expect("system hook marker");
     assert_eq!(std::fs::read_to_string(marker).expect("system hook ran"), "ran");
 }
@@ -279,8 +283,6 @@ fn commit_honors_system_configured_hook_despite_daemon_nosystem() {
 #[cfg(unix)]
 #[test]
 fn commit_ignores_daemon_system_hooks_path() {
-    use std::os::unix::fs::PermissionsExt;
-
     if std::env::var_os(CHILD_CASE).is_none() {
         system_child(
             "commit_subprocess_environment::commit_ignores_daemon_system_hooks_path",
@@ -292,10 +294,10 @@ fn commit_ignores_daemon_system_hooks_path() {
     commit(&repository, "base");
     let hook = repository.path().join("hooks/pre-commit");
     let marker = directory.path().join(HOOK_MARKER);
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
-        .expect("repository hook");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
-        .expect("executable repository hook");
+    crate::common::script_fixture::write_executable(
+        &hook,
+        &format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()),
+    );
     std::fs::write(directory.path().join(PATH), "next").expect("write change");
     let mut index = repository.index().expect("index");
     index.add_path(Path::new(PATH)).expect("stage change");
@@ -312,8 +314,12 @@ fn commit_ignores_daemon_system_hooks_path() {
         committer_date: None,
         no_verify: false,
     };
-    create_commit(directory.path().to_str().expect("path"), &request)
-        .expect("commit with repository hook");
+    create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("commit with repository hook");
     assert_eq!(std::fs::read_to_string(marker).expect("repository hook ran"), "ran");
 }
 
@@ -349,7 +355,11 @@ fn commit_does_not_use_daemon_email_without_repository_email() {
         committer_date: None,
         no_verify: false,
     };
-    match create_commit(directory.path().to_str().expect("path"), &request) {
+    match create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    ) {
         Ok(outcome) => {
             let created = repository
                 .find_commit(Oid::from_str(&outcome.commit_oid).expect("commit oid"))
@@ -392,8 +402,12 @@ fn commit_uses_user_global_config_and_hook_instead_of_daemon_global_config() {
         committer_date: None,
         no_verify: false,
     };
-    let outcome = create_commit(directory.path().to_str().expect("path"), &request)
-        .expect("commit with user global config");
+    let outcome = create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("commit with user global config");
     let oid = Oid::from_str(&outcome.commit_oid).expect("commit oid");
     assert_configured_commit(&repository, oid, false);
     let marker = std::env::var_os("GITVANE_GLOBAL_HOOK_MARKER").expect("hook marker");
@@ -402,8 +416,6 @@ fn commit_uses_user_global_config_and_hook_instead_of_daemon_global_config() {
 
 #[cfg(unix)]
 fn assert_config_environment_is_scrubbed() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (directory, repository) = fixture();
     commit(&repository, "base");
     let hooks = directory.path().join("custom-hooks");
@@ -415,10 +427,10 @@ fn assert_config_environment_is_scrubbed() {
         .expect("configured hooks path");
     let hook = hooks.join("pre-commit");
     let marker = directory.path().join(HOOK_MARKER);
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
-        .expect("write repository hook");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
-        .expect("executable repository hook");
+    crate::common::script_fixture::write_executable(
+        &hook,
+        &format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()),
+    );
     std::fs::write(directory.path().join(PATH), "next").expect("write change");
     let mut index = repository.index().expect("index");
     index.add_path(Path::new(PATH)).expect("stage change");
@@ -435,8 +447,12 @@ fn assert_config_environment_is_scrubbed() {
         committer_date: None,
         no_verify: false,
     };
-    let outcome = create_commit(directory.path().to_str().expect("path"), &request)
-        .expect("request commit with repository hook");
+    let outcome = create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("request commit with repository hook");
     let oid = Oid::from_str(&outcome.commit_oid).expect("commit oid");
     assert_configured_commit(&repository, oid, false);
     assert_eq!(std::fs::read_to_string(marker).expect("repository hook ran"), "ran");
@@ -546,8 +562,12 @@ fn commit_uses_request_author_and_configured_committer() {
         committer_date: None,
         no_verify: false,
     };
-    let outcome =
-        create_commit(directory.path().to_str().expect("path"), &request).expect("request commit");
+    let outcome = create_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("request commit");
     let created = repository
         .find_commit(Oid::from_str(&outcome.commit_oid).expect("commit oid"))
         .expect("created commit");
@@ -584,7 +604,12 @@ fn amend_preserves_author_and_uses_configured_committer() {
         committer_date: None,
         no_verify: false,
     };
-    let outcome = amend_commit(directory.path().to_str().expect("path"), &request).expect("amend");
+    let outcome = amend_commit(
+        directory.path().to_str().expect("path"),
+        &request,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("amend");
     let amended = Oid::from_str(&outcome.commit_oid).expect("amended oid");
     assert_configured_commit(&repository, amended, false);
     assert_eq!(

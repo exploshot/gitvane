@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
-use crate::git_environment::scrub_repository_location;
+use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
@@ -42,7 +42,7 @@ const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit cod
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let output = git_command(repo_path, &repo)?
+    let output = git_command(repo_path, &repo, GitEnvironmentPolicy::ScrubInherited)?
         .arg(GIT_TAG)
         .output()
         .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
@@ -52,10 +52,14 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     Ok(names.lines().map(str::to_owned).collect())
 }
 
-pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
+pub fn delete_tag(
+    repo_path: &str,
+    tag_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
     let repo = open_repository(repo_path)?;
-    let output = git_command(repo_path, &repo)?
+    let output = git_command(repo_path, &repo, environment)?
         .args([GIT_TAG, GIT_DELETE, tag_name])
         .output()
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
@@ -76,10 +80,14 @@ pub fn delete_tag(repo_path: &str, tag_name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn git_command(repo_path: &str, repo: &Repository) -> Result<Command, Error> {
+fn git_command(
+    repo_path: &str,
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    scrub_repository_location(&mut command, repo)?;
+    select_repository_location(&mut command, repo, environment)?;
     command.stdin(Stdio::null());
     Ok(command)
 }
@@ -93,7 +101,11 @@ fn successful_output(output: &Output, operation: &'static str) -> Result<(), Err
     Err(Error::Git { operation, detail })
 }
 
-pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {
+pub fn create_tag(
+    repo_path: &str,
+    request: &TagCreateRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;
     if request.sign && request.annotation.is_none() {
         return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
@@ -105,10 +117,11 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
 
     match &request.annotation {
         None => {
-            if configured_tag_signing(repo_path, &repo)? {
+            if configured_tag_signing(repo_path, &repo, environment)? {
                 return create_signed_tag(
                     repo_path,
                     &repo,
+                    environment,
                     &request.tag_name,
                     &target_object,
                     None,
@@ -126,10 +139,11 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
         }
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
-            if request.sign || configured_tag_signing(repo_path, &repo)? {
+            if request.sign || configured_tag_signing(repo_path, &repo, environment)? {
                 return create_signed_tag(
                     repo_path,
                     &repo,
+                    environment,
                     &request.tag_name,
                     &target_object,
                     Some(message),
@@ -149,8 +163,12 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
     }
 }
 
-fn configured_tag_signing(repo_path: &str, repo: &Repository) -> Result<bool, Error> {
-    let output = git_command(repo_path, repo)?
+fn configured_tag_signing(
+    repo_path: &str,
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let output = git_command(repo_path, repo, environment)?
         .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
         .output()
         .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
@@ -174,12 +192,13 @@ fn configured_tag_signing(repo_path: &str, repo: &Repository) -> Result<bool, Er
 fn create_signed_tag(
     repo_path: &str,
     repo: &Repository,
+    environment: GitEnvironmentPolicy,
     tag_name: &str,
     target_object: &Object<'_>,
     message: Option<&str>,
 ) -> Result<TagCreateOutcome, Error> {
     ensure_tag_absent(repo, tag_name)?;
-    let mut command = git_command(repo_path, repo)?;
+    let mut command = git_command(repo_path, repo, environment)?;
     command.arg(GIT_TAG);
     if let Some(message) = message {
         command.args([GIT_SIGN, GIT_MESSAGE, message]);

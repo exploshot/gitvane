@@ -80,6 +80,7 @@ const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
 const WALK_RECORD_SEPARATOR: char = ' ';
+const UNFORMATTED_COMMIT_TIME: i64 = 0;
 const REV_LIST_COMMAND: &str = "rev-list";
 const REV_LIST_STDIN_OPTION: &str = "--stdin";
 const NO_COMMIT_HEADER_OPTION: &str = "--no-commit-header";
@@ -2252,11 +2253,12 @@ fn parse_walk_record(buffer: &[u8]) -> Result<(Oid, i64, Vec<Oid>), Error> {
     let oid = crate::validation::validated_oid(
         fields.next().ok_or_else(|| invalid("log walk record has no commit"))?,
     )?;
-    let time = fields
-        .next()
-        .ok_or_else(|| invalid("log walk record has no commit time"))?
-        .parse::<i64>()
-        .map_err(git_log_failure)?;
+    let time_field = fields.next().ok_or_else(|| invalid("log walk record has no commit time"))?;
+    let time = if time_field.is_empty() {
+        UNFORMATTED_COMMIT_TIME
+    } else {
+        time_field.parse::<i64>().map_err(git_log_failure)?
+    };
     let parents = fields
         .filter(|field| !field.is_empty())
         .map(crate::validation::validated_oid)

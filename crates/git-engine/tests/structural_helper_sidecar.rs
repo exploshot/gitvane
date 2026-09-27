@@ -37,8 +37,28 @@ fn sidecar_resolution_requires_an_executable_sibling() {
     assert_eq!(resolve_helper_path_for_executable(&executable).expect("resolve sidecar"), helper);
 }
 
+const ISOLATED_WORKER_ENV: &str = "GV_STRUCTURAL_SIDECAR_WORKER";
+const ISOLATED_WORKER_VALUE: &str = "1";
+const ISOLATED_TEST_NAME: &str =
+    "structural_helper_sidecar::structural_resolution_reports_a_missing_sidecar";
+
 #[test]
 fn structural_resolution_reports_a_missing_sidecar() {
+    if std::env::var(ISOLATED_WORKER_ENV).as_deref() == Ok(ISOLATED_WORKER_VALUE) {
+        report_missing_sidecar_in_isolated_process();
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", ISOLATED_TEST_NAME, "--test-threads=1"])
+        .env(ISOLATED_WORKER_ENV, ISOLATED_WORKER_VALUE)
+        .output()
+        .expect("run isolated sidecar test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains(&format!("test {ISOLATED_TEST_NAME} ... ok")), "{stdout}");
+}
+
+fn report_missing_sidecar_in_isolated_process() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("ngg");
     let helper = directory.path().join(HELPER_NAME);

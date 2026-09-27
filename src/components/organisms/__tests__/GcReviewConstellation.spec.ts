@@ -56,14 +56,31 @@ const DIFF_SCROLL_HEIGHT_PX = 1000
 const DIFF_CLIENT_HEIGHT_PX = 200
 const LARGE_FILE_COUNT = 72
 const PERCENT = 100
+const NARROW_VIEWPORT_MEDIA = '(max-width: 900px)'
 
-function constellationDeclarations(selector: string): Record<string, string> {
+function constellationStyles() {
   const source = readFileSync(resolve('src/components/organisms/GcReviewConstellation.vue'), 'utf8')
   const css = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
   if (css === undefined) throw new Error('Missing constellation scoped styles')
+  return parse(css)
+}
+
+function constellationDeclarations(
+  selector: string,
+  media?: string,
+  styles = constellationStyles(),
+): Record<string, string> {
   const declarations: Record<string, string> = {}
-  parse(css).walkRules(selector, (rule) => {
-    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value })
+  styles.walkRules(selector, (rule) => {
+    const parent = rule.parent
+    const matchesScope = media === undefined
+      ? parent === styles
+      : parent?.type === 'atrule' && parent.name === 'media'
+        && parent.params === media && parent.parent === styles
+    if (!matchesScope) return
+    rule.each((node) => {
+      if (node.type === 'decl') declarations[node.prop] = node.value
+    })
   })
   if (Object.keys(declarations).length === 0) throw new Error(`Missing CSS rule: ${selector}`)
   return declarations
@@ -605,6 +622,36 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('[data-review-canvas-node="section:file-0:section-0"]').exists()).toBe(true)
     expect(wrapper.find(`[data-review-canvas-node="section:file-${LARGE_FILE_COUNT - 1}:section-${LARGE_FILE_COUNT - 1}"]`).exists()).toBe(false)
     expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
+  })
+
+  it('keeps narrow viewport rail declarations separate from the base layout', () => {
+    expect(constellationDeclarations('.review-rail', NARROW_VIEWPORT_MEDIA)).toMatchObject({
+      display: 'none',
+    })
+    expect(constellationDeclarations('.review-constellation', NARROW_VIEWPORT_MEDIA)).toMatchObject({
+      'grid-template-columns': 'minmax(0, 1fr)',
+    })
+  })
+
+  it('detects a missing base rail display declaration despite a media override', () => {
+    const styles = constellationStyles()
+    expect(constellationDeclarations('.review-rail', undefined, styles)).toMatchObject({ display: 'flex' })
+    let removedDeclarations = 0
+    styles.walkRules('.review-rail', (rule) => {
+      if (rule.parent !== styles) return
+      rule.each((node) => {
+        if (node.type !== 'decl' || node.prop !== 'display') return
+        node.remove()
+        removedDeclarations += 1
+      })
+    })
+    expect(removedDeclarations).toBe(1)
+    const declarations = constellationDeclarations('.review-rail', undefined, styles)
+    expect(declarations).not.toHaveProperty('display')
+    expect(declarations).not.toMatchObject({ display: 'flex' })
+    expect(constellationDeclarations('.review-rail', NARROW_VIEWPORT_MEDIA, styles)).toMatchObject({
+      display: 'none',
+    })
   })
 
   it('NGG-934 contains overflowing stacks with the minimap inside the canvas through navigation', async () => {

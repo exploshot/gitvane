@@ -1369,18 +1369,16 @@ fn read_matching_graph_parents(
     let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
-    while matching.read_line_before(&mut matching_line, deadline)? {
-        let oid = parse_walk_record(&matching_line)?.0;
-        let order = matching_order.len();
-        if matching_order.insert(oid, order).is_some() {
-            return Err(invalid("filtered graph match appears more than once"));
-        }
-    }
-    if matching_order.is_empty() {
+    let mut next_match = if matching.read_line_before(&mut matching_line, deadline)? {
+        Some(parse_walk_record(&matching_line)?.0)
+    } else {
+        None
+    };
+    if next_match.is_none() {
         let selected = roots.iter().copied().map(|root| (root, None)).collect();
         return Ok((selected, Vec::new(), HashMap::new(), true, false));
     }
-    let mut unmatched = matching_order.keys().copied().collect::<HashSet<_>>();
+    let mut advance_match = false;
     let mut ancestry_done = false;
     for root in roots {
         let mut stack = vec![(*root, None)];
@@ -1393,8 +1391,23 @@ fn read_matching_graph_parents(
                     ancestry_done = true;
                     break;
                 }
+                if advance_match {
+                    next_match = if matching.read_line_before(&mut matching_line, deadline)? {
+                        Some(parse_walk_record(&matching_line)?.0)
+                    } else {
+                        None
+                    };
+                    advance_match = false;
+                }
                 let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
-                let matched = unmatched.remove(&record_oid);
+                let matched = next_match == Some(record_oid);
+                if matched {
+                    let order = matching_order.len();
+                    if matching_order.insert(record_oid, order).is_some() {
+                        return Err(invalid("filtered graph match appears more than once"));
+                    }
+                    advance_match = true;
+                }
                 records.insert(record_oid, (parents, matched));
                 record_times.insert(record_oid, record_time);
                 record_order.push(record_oid);
@@ -1473,11 +1486,17 @@ fn read_matching_graph_parents(
         }
         selected.insert(*root, resolved.get(root).copied().flatten());
     }
-    if ancestry_done && !unmatched.is_empty() {
+    if ancestry_done && next_match.is_some() {
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), HashMap::new(), true, ancestry_done));
+        return Ok((
+            selected,
+            Vec::new(),
+            HashMap::new(),
+            next_match.is_none() && !advance_match,
+            ancestry_done,
+        ));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1668,7 +1687,7 @@ fn read_matching_graph_parents(
         deadline,
         selection_steps,
     )?;
-    Ok((selected, uncertain_roots, shared, true, ancestry_done))
+    Ok((selected, uncertain_roots, shared, next_match.is_none() && !advance_match, ancestry_done))
 }
 
 fn first_shared_graph_parents(
@@ -1751,7 +1770,6 @@ fn first_shared_graph_parents(
     }
     let mut selected = HashMap::new();
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
-    let mut selection_visited = HashSet::new();
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let record_positions = record_order
@@ -1909,13 +1927,9 @@ fn first_shared_graph_parents(
                 }
             }
             visits += 1;
-            if selection_visited.insert(oid) {
-                *selection_steps += 1;
-                if *selection_steps > visit_budget {
-                    return Err(invalid(
-                        "filtered graph ancestry exceeded the shared visit budget",
-                    ));
-                }
+            *selection_steps += 1;
+            if *selection_steps > visit_budget {
+                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
             }
             let parents = selection_parents
                 .get(&oid)

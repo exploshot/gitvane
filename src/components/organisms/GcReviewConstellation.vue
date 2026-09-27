@@ -949,7 +949,7 @@ defineExpose({
             :aria-expanded="placed.card.kind === 'section' ? isExpanded(placed.node.id) : undefined"
             :tabindex="placed.node.id === currentStepId ? 0 : -1"
             :style="nodeStyle(placed.node)"
-            @keydown="onNodeKeydown(placed.node.id, $event)"
+            @keydown.self="onNodeKeydown(placed.node.id, $event)"
             @mouseenter="setHoveredNode(placed.node.id)"
             @mouseleave="setHoveredNode(null)"
           >
@@ -962,10 +962,12 @@ defineExpose({
               :aria-label="compactTitle(placed.card)"
               @click="activateCompactCard(placed.card)"
             >
+              <span v-if="placed.card.kind !== 'fold'" class="review-canvas-tile-step" :style="tileLabelStyle">{{ steps.indexOf(placed.node.id) + 1 }}</span>
               <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
             </button>
-            <div
+            <button
               v-else-if="placed.card.kind === 'file'"
+              type="button"
               class="review-constellation-file"
               :data-review-canvas-file="placed.card.file.id"
               @click="goToStep(steps.indexOf(placed.node.id))"
@@ -975,7 +977,7 @@ defineExpose({
                 {{ placed.card.file.path }}
               </span>
 
-            </div>
+            </button>
             <template v-else-if="placed.card.kind === 'section'">
               <GcReviewCanvasCard
                 :section="placed.card.section"
@@ -1331,6 +1333,9 @@ defineExpose({
 }
 .review-canvas-node-diff-error { color: var(--gc-red); padding: var(--gc-size-8); }
 .review-canvas-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--gc-size-8);
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -1344,6 +1349,19 @@ defineExpose({
   white-space: nowrap;
   cursor: pointer;
 }
+.review-canvas-tile-step {
+  flex-shrink: 0;
+  border-radius: var(--gc-size-4);
+  background: var(--gc-acbg);
+  color: var(--gc-ac2);
+  padding: 0 var(--gc-size-4);
+  font-weight: 600;
+}
+.review-canvas-tile:focus-visible,
+.review-constellation-file:focus-visible {
+  outline: var(--gc-size-2) solid var(--gc-ac);
+  outline-offset: var(--gc-size-1);
+}
 .review-constellation-file {
   display: grid;
   width: 100%;
@@ -1354,6 +1372,8 @@ defineExpose({
   border-radius: var(--gc-review-node-radius);
   background: var(--gc-elev2);
   padding: var(--gc-size-8) var(--gc-size-12);
+  text-align: left;
+  cursor: pointer;
 }
 .review-constellation-path {
   overflow: hidden;

@@ -216,7 +216,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       if (choice === null || repoPath === null || repository.repoPath !== repoPath || this.pending) return
       const block = operation === 'rebase' ? choice.candidate.rebaseReason : choice.candidate.blockedReason
       const unavailable = block === null
-        ? operation === 'fastForward' && !choice.candidate.fastForward ? BRANCH_INTEGRATION_COPY.fastForwardUnavailable : null
+        ? operation === 'fastForward' && !choice.candidate.fastForward
+          ? BRANCH_INTEGRATION_COPY.fastForwardUnavailable(choice.preview.sourceRef, choice.candidate.targetRef)
+          : null
         : branchIntegrationReason(block)
       if (unavailable !== null) {
         this.error = unavailable

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { mount } from '@vue/test-utils'
+import { parse } from 'postcss'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -124,5 +125,62 @@ describe('GcReviewCanvasCard typography', () => {
     expect(button.attributes('aria-label')).toBe(REVIEW_DETAIL_PANE_COPY.openFullDiff)
     expect(button.attributes('title')).toBe(REVIEW_DETAIL_PANE_COPY.openFullDiff)
     expect(sourceOf(CARD_SOURCE)).not.toContain(`"${REVIEW_DETAIL_PANE_COPY.openFullDiff}"`)
+  })
+})
+
+function declarationsOf(path: string, selector: string): Map<string, string> {
+  const source = sourceOf(path)
+  const styleStart = source.indexOf('<style scoped>')
+  const css = styleStart < 0 ? source : source.slice(styleStart + '<style scoped>'.length, source.indexOf('</style>', styleStart))
+  const declarations = new Map<string, string>()
+  parse(css).walkRules((rule) => {
+    if (rule.selector !== selector) return
+    rule.walkDecls((declaration) => { declarations.set(declaration.prop, declaration.value) })
+  })
+  if (declarations.size === 0) throw new Error(`Missing CSS declarations for ${selector}`)
+  return declarations
+}
+
+function luminance(hex: string): number {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Expected an opaque RGB color: ${hex}`)
+  const channels = [1, 3, 5].map((start) => {
+    const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  const [red, green, blue] = channels
+  if (red === undefined || green === undefined || blue === undefined) throw new Error('Missing RGB channels')
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722
+}
+
+describe('constellation contrast and containment regressions', () => {
+  it('keeps small metadata at AA contrast and does not fade previously reviewed text', () => {
+    const tokens = declarationsOf(TOKENS_SOURCE, ':root')
+    const foreground = tokens.get('--gc-tx2')
+    const background = tokens.get('--gc-elev')
+    if (foreground === undefined || background === undefined) throw new Error('Missing card color tokens')
+    expect((luminance(foreground) + 0.05) / (luminance(background) + 0.05)).toBeGreaterThanOrEqual(4.5)
+    const wrapper = card()
+    const metadata = wrapper.findAll('.review-canvas-anchors, .review-canvas-explanation, .review-canvas-dirname')
+    expect(metadata.length).toBeGreaterThan(1)
+    for (const element of metadata) {
+      const selector = `.${element.classes()[0]}`
+      expect(declarationsOf(CARD_SOURCE, selector).get('color')).toBe('var(--gc-tx2)')
+    }
+    expect(declarationsOf(CARD_SOURCE, ".review-canvas-card[data-review-mark='olderHead']").has('opacity')).toBe(false)
+  })
+
+  it('contains card content inside its allocated box without hiding the external step buttons', () => {
+    const header = declarationsOf(CARD_SOURCE, '.review-canvas-header')
+    expect(header.get('overflow')).toBe('hidden')
+    expect(header.get('max-height')).toBe('100%')
+    const wrapper = card()
+    expect(wrapper.findAll('.review-canvas-step')).toHaveLength(2)
+    expect(wrapper.get('.review-canvas-header').findAll('.review-canvas-step')).toHaveLength(0)
+  })
+
+  it('does not keep the idle canvas in a forced compositor layer', () => {
+    const pan = declarationsOf('src/components/organisms/GcReviewConstellation.vue', '.review-canvas-pan')
+    expect(pan.get('position')).toBe('absolute')
+    expect(pan.has('will-change')).toBe(false)
   })
 })

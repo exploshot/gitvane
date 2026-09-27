@@ -23,6 +23,7 @@ import {
 } from '@/composables/useStackPlan'
 import type {
   ForeignStackDetection,
+  ForeignStackProbeResult,
   StackForeignStackSource,
   StackUpstreamMergeProbe,
 } from '@/composables/useStackPlan'
@@ -132,8 +133,11 @@ interface StackRepoState {
   upstreamMergeReparentedEdge: StackEdge | null
 
   importDetection: ForeignStackDetection
+  importDetectionError: IpcError | null
+  importDetectionBusy: boolean
   importDismissed: boolean
-  dismissedImportDigest: string | null
+  dismissedImports: Partial<Record<ForeignStackTool, string | null>>
+  pendingImports: ForeignStackDetection[]
   importReoffered: boolean
   importBusy: boolean
   importError: IpcError | null
@@ -160,8 +164,9 @@ function initialRepoState(): StackRepoState {
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
     upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
-    importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
-    importReoffered: false, importBusy: false, importError: null,
+    importDetection: { kind: 'none' }, importDismissed: false, dismissedImports: {}, pendingImports: [],
+    importReoffered: false, importBusy: false, importError: null, importDetectionError: null,
+    importDetectionBusy: false,
     showHandoffNotice: false, handoffTool: null, unverifiedImportHintCount: 0,
     verificationIssues: [],
   }
@@ -304,29 +309,40 @@ interface StackStoreState {
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
   submissionGenerations: Record<string, number>
+  importDetectionGenerations: Record<string, number>
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
-  async detect(repoPath: string): Promise<ForeignStackDetection> {
+  async detect(repoPath: string): Promise<ForeignStackProbeResult[]> {
+    const detections: ForeignStackProbeResult[] = []
     for (const tool of FOREIGN_STACK_TOOLS) {
-      const result = await commands.previewStackImport(repoPath, tool)
-      if (result.status === 'error') {
-        const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
-        if (refusal === 'foreignSchemaUnsupported') return { kind: 'unsupportedVersion', tool, detail: result.error.message }
-        if (refusal === 'foreignToolBusy') return { kind: 'busy', tool, detail: result.error.message }
-        continue
+      try {
+        const result = await commands.previewStackImport(repoPath, tool)
+        if (result.status === 'error') {
+          const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
+          if (refusal === 'foreignSchemaUnsupported') detections.push({ kind: 'unsupportedVersion', tool, detail: result.error.message })
+          else if (refusal === 'foreignToolBusy') detections.push({ kind: 'busy', tool, detail: result.error.message })
+          else throw result.error
+          continue
+        }
+        if (result.data === null) continue
+        if (!isStackImportPreview(result.data)) throw malformedPayloadError()
+        detections.push(result.data.stacks.length === 0
+          ? { kind: 'nothingImportable', tool, snapshot: result.data.snapshot }
+          : { kind: 'importable', tool, preview: result.data })
+      } catch (reason: unknown) {
+        detections.push({ kind: 'failed', tool, error: toIpcError(reason, STACK_COPY.ipcFailed) })
       }
-      if (result.data === null) continue
-      if (!isStackImportPreview(result.data)) continue
-      if (result.data.stacks.length === 0) return { kind: 'nothingImportable', tool, snapshot: result.data.snapshot }
-      return { kind: 'importable', tool, preview: result.data }
     }
-    return { kind: 'none' }
+    return detections
   },
 }
 
 export const useStacksStore = defineStore('stacks', {
-  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {}, submissionGenerations: {} }),
+  state: (): StackStoreState => ({
+    repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {},
+    submissionGenerations: {}, importDetectionGenerations: {},
+  }),
   getters: {
     stateFor(state) {
       return (repoPath: string | null): StackRepoState => (repoPath === null ? initialRepoState() : state.repos[repoPath] ?? initialRepoState())
@@ -353,6 +369,10 @@ export const useStacksStore = defineStore('stacks', {
     },
     async afterMutation(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      state.preview = null
+      state.previewState = 'idle'
+      state.previewError = null
+      this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
       state.upstreamMergeChecked.clear()
       state.submissionPreview = null
       state.submissionPreviewState = 'idle'
@@ -887,20 +907,55 @@ export const useStacksStore = defineStore('stacks', {
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
-      const detection = await source.detect(repoPath)
-      const digest = foreignDetectionDigest(detection)
-      if (state.importDismissed && digest !== null && digest !== state.dismissedImportDigest) {
-        state.importDismissed = false
-        state.importReoffered = true
+      const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
+      this.importDetectionGenerations[repoPath] = generation
+      state.importDetectionBusy = true
+      try {
+        const detections = await source.detect(repoPath)
+        if (this.importDetectionGenerations[repoPath] !== generation) return
+        state.importDetectionError = null
+        const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => {
+          if (detection.kind !== 'failed') return true
+          if (state.importDetectionError === null) state.importDetectionError = detection.error
+          return false
+        })
+        state.pendingImports = successfulDetections.filter((detection) => {
+          if (detection.kind === 'none') return false
+          const snapshot = detection.kind === 'importable' ? detection.preview.snapshot
+            : detection.kind === 'nothingImportable' ? detection.snapshot : null
+          if (snapshot !== null && state.stacks.some((stack) =>
+            stack.provenance.kind === 'imported' &&
+            stack.provenance.record.snapshot.tool === snapshot.tool &&
+            stack.provenance.record.snapshot.location === snapshot.location &&
+            stack.provenance.record.snapshot.digest === snapshot.digest,
+          )) return false
+          return !(detection.tool in state.dismissedImports) ||
+            state.dismissedImports[detection.tool] !== foreignDetectionDigest(detection)
+        })
+        state.pendingImports.sort((left, right) => Number(right.kind === 'importable') - Number(left.kind === 'importable'))
+        this.advanceImportOffer(repoPath)
+      } catch (reason: unknown) {
+        if (this.importDetectionGenerations[repoPath] !== generation) return
+        state.pendingImports = []
+        this.advanceImportOffer(repoPath)
+        state.importDetectionError = toIpcError(reason, STACK_COPY.ipcFailed)
+      } finally {
+        if (this.importDetectionGenerations[repoPath] === generation) state.importDetectionBusy = false
       }
-      if (state.importDismissed) return
-      state.importDetection = detection
+    },
+    advanceImportOffer(repoPath: string): void {
+      const state = this.repoState(repoPath)
+      state.importDetection = state.pendingImports.shift() ?? { kind: 'none' }
+      state.importDismissed = state.importDetection.kind === 'none'
+      state.importReoffered = state.importDetection.kind !== 'none' &&
+        state.importDetection.tool in state.dismissedImports
+      state.importError = null
     },
     dismissImportOffer(repoPath: string): void {
       const state = this.repoState(repoPath)
-      state.importDismissed = true
-      state.importReoffered = false
-      state.dismissedImportDigest = foreignDetectionDigest(state.importDetection)
+      const detection = state.importDetection
+      if (detection.kind !== 'none') state.dismissedImports[detection.tool] = foreignDetectionDigest(detection)
+      this.advanceImportOffer(repoPath)
     },
     // NGG-379/NGG-411: import confirm is the single mutating gesture — one
     // confirmStackImport carrying the per-branch membership selection, applied
@@ -930,10 +985,11 @@ export const useStacksStore = defineStore('stacks', {
         state.handoffTool = tool
         state.unverifiedImportHintCount = result.data.verificationIssues.length
         state.verificationIssues = result.data.verificationIssues
-        state.importDetection = { kind: 'none' }
-        state.importReoffered = false
+        state.pendingImports = []
+        this.advanceImportOffer(repoPath)
         await this.load(repoPath)
         await this.afterMutation(repoPath)
+        await this.detectImportable(repoPath)
         return true
       } catch (reason: unknown) {
         state.importError = toIpcError(reason, STACK_COPY.ipcFailed)

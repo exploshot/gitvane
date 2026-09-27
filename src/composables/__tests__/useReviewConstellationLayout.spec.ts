@@ -140,6 +140,23 @@ describe('buildReviewConstellation', () => {
   })
 })
 
+function expectNoOverlappingCards(nodes: readonly { x: number; y: number; width: number; height: number }[]): void {
+  expect(nodes.length).toBeGreaterThan(1)
+  let compared = 0
+  let overlaps = 0
+  for (let index = 0; index < nodes.length; index += 1) {
+    const left = nodes[index]
+    if (left === undefined) throw new Error('Missing left card')
+    for (const right of nodes.slice(index + 1)) {
+      if (left.x < right.x + right.width && right.x < left.x + left.width
+        && left.y < right.y + right.height && right.y < left.y + left.height) overlaps += 1
+      compared += 1
+    }
+  }
+  expect(compared).toBeGreaterThan(0)
+  expect(overlaps).toBe(0)
+}
+
 describe('computeReviewCanvasLayout', () => {
   function inputs(): readonly ReviewCanvasNodeInput[] {
     return constellationAt('10x').nodes
@@ -170,27 +187,9 @@ describe('computeReviewCanvasLayout', () => {
     expect(Math.min(...layout.nodes.map((node) => node.y))).toBe(REVIEW_CANVAS_PADDING_PX)
   })
 
-  it('never overlaps two nodes that share a row', () => {
+  it('never overlaps any pair of cards across rows or columns', () => {
     const layout = computeReviewCanvasLayout(inputs())
-    const rows = new Map<number, { x: number; width: number }[]>()
-    for (const node of layout.nodes) {
-      const row = rows.get(node.depth) ?? []
-      row.push({ x: node.x, width: node.width })
-      rows.set(node.depth, row)
-    }
-    expect(rows.size).toBeGreaterThan(1)
-    let compared = 0
-    for (const row of rows.values()) {
-      const sorted = [...row].sort((left, right) => left.x - right.x)
-      for (let index = 1; index < sorted.length; index += 1) {
-        const previous = sorted[index - 1]
-        const current = sorted[index]
-        if (previous === undefined || current === undefined) continue
-        expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width)
-        compared += 1
-      }
-    }
-    expect(compared).toBeGreaterThan(0)
+    expectNoOverlappingCards(layout.nodes)
   })
 
   it('reflows neighbours instead of overlapping when a node expands', () => {
@@ -209,25 +208,7 @@ describe('computeReviewCanvasLayout', () => {
     expect(after.width).toBeGreaterThan(before.width)
     expect(after.height).toBeGreaterThan(before.height)
 
-    const rows = new Map<number, { x: number; width: number }[]>()
-    for (const node of after.nodes) {
-      const row = rows.get(node.depth) ?? []
-      row.push({ x: node.x, width: node.width })
-      rows.set(node.depth, row)
-    }
-    expect(rows.size).toBeGreaterThan(1)
-    let compared = 0
-    for (const row of rows.values()) {
-      const sorted = [...row].sort((left, right) => left.x - right.x)
-      for (let index = 1; index < sorted.length; index += 1) {
-        const previous = sorted[index - 1]
-        const current = sorted[index]
-        if (previous === undefined || current === undefined) continue
-        expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width)
-        compared += 1
-      }
-    }
-    expect(compared).toBeGreaterThan(0)
+    expectNoOverlappingCards(after.nodes)
   })
 
   it('is deterministic for the same inputs', () => {
@@ -345,5 +326,223 @@ describe('review relation edges', () => {
     expect(constellation.droppedRelationCount).toBe(0)
     expect(constellation.relations.length).toBe(REVIEW_CANVAS_MAX_RELATION_EDGES)
     expect(constellation.overflowRelationCount).toBe(requested - REVIEW_CANVAS_MAX_RELATION_EDGES)
+  })
+})
+
+const LARGE_STACK_COUNT = 8
+const LARGE_FILES_PER_STACK = 30
+const LARGE_SECTION_VARIANTS = 4
+
+function largeStackPlan(): ReviewAnalysis {
+  const fixture = analysis()
+  const files = Array.from({ length: LARGE_FILES_PER_STACK }, (_, fileIndex) =>
+    Array.from({ length: LARGE_STACK_COUNT }, (_, stackIndex) => {
+      const id = `stack-${stackIndex}-file-${fileIndex}`
+      const sections: SectionSpec[] = Array.from({ length: fileIndex % LARGE_SECTION_VARIANTS + 1 }, (_, sectionIndex) =>
+        [`section-${sectionIndex}`, 'primary', 'runtime'])
+      return file(id, fileIndex === 0 ? 'skim' : 'primary', 'runtime', sections,
+        sections.length > 1 ? [{ parentId: 'section-0', childId: 'section-1', order: 0 }] : [])
+    })).flat()
+  const stacks = Array.from({ length: LARGE_STACK_COUNT }, (_, index) => ({
+    id: `stack-${index}`,
+    title: `Stack ${index}`,
+    explanation: 'One independent review tree.',
+    fileIds: Array.from({ length: LARGE_FILES_PER_STACK }, (_, fileIndex) => `stack-${index}-file-${fileIndex}`),
+  }))
+  return reviewAnalysis({
+    ...fixture,
+    files,
+    stacks,
+    fileTree: stacks.map((stack) => ({
+      stackId: stack.id,
+      tree: {
+        branches: stack.fileIds.slice(1).map((childId, index) => ({
+          parentId: `${stack.id}-file-0`, childId, order: index, explanation: 'Child of the folded root.',
+        })),
+      },
+    })),
+  })
+}
+
+describe('compact stack traversal regressions', () => {
+  it.each(['1x', '10x'] as const)('bounds the aspect of 240 files at %s with disjoint contiguous stacks', (density) => {
+    const plan = largeStackPlan()
+    expect(plan.files.length).toBeGreaterThan(200)
+    expect(plan.stacks.length).toBeGreaterThan(5)
+    const view = useReviewDensity(() => plan, () => density, () => [])
+    if (density === '1x') expect(view.foldGroups.value.length).toBeGreaterThan(0)
+    const constellation = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, null)
+    const layout = computeReviewCanvasLayout(constellation.nodes)
+    expect(layout.nodes.length).toBeGreaterThan(500)
+    expect(Math.max(layout.width / layout.height, layout.height / layout.width)).toBeLessThan(3)
+    expectNoOverlappingCards(layout.nodes)
+    const stackBounds = plan.stacks.map((stack) => {
+      const members = layout.nodes.filter((node) => node.stackId === stack.id)
+      expect(members.length).toBeGreaterThan(50)
+      const indexes = members.map((node) => layout.nodes.indexOf(node))
+      expect(Math.max(...indexes) - Math.min(...indexes) + 1).toBe(members.length)
+      const x = Math.min(...members.map((node) => node.x))
+      const y = Math.min(...members.map((node) => node.y))
+      for (let index = 1; index < members.length; index += 1) {
+        const previous = members[index - 1]
+        const current = members[index]
+        if (previous === undefined || current === undefined) throw new Error('Missing traversal card')
+        expect(current.x).toBeGreaterThanOrEqual(previous.x)
+        if (current.x === previous.x) expect(current.y).toBeGreaterThan(previous.y)
+      }
+      return {
+        x, y,
+        width: Math.max(...members.map((node) => node.x + node.width)) - x,
+        height: Math.max(...members.map((node) => node.y + node.height)) - y,
+      }
+    })
+    expectNoOverlappingCards(stackBounds)
+    expect(constellation.steps).toEqual(layout.nodes.filter((node) => node.kind === 'section').map((node) => node.id))
+    expect(constellation.fileNodeIds).toEqual(layout.nodes.filter((node) => node.kind === 'file').map((node) => node.id))
+    const scoped = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, 'stack-0')
+    const scopedLayout = computeReviewCanvasLayout(scoped.nodes)
+    expect(scopedLayout.nodes.length).toBeGreaterThan(50)
+    expect(Math.max(scopedLayout.width / scopedLayout.height, scopedLayout.height / scopedLayout.width)).toBeLessThan(3)
+  })
+
+  it('routes active relations around every card across columns and wrapped stack rows', () => {
+    const plan = largeStackPlan()
+    const view = useReviewDensity(() => plan, () => '10x', () => [])
+    const constellation = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, [], null,
+      new Map([[reviewCanvasFileNodeId(plan.files[0]!.id), {
+        width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
+      }]]))
+    const focus = constellation.nodes[0]!
+    expect(constellation.nodes.length).toBeGreaterThan(500)
+    const relations = constellation.nodes.slice(1).map((node) => ({
+      id: `focused-${node.id}`, fromId: focus.id, toId: node.id, kind: 'symbolDefUse' as const,
+    }))
+    const layout = computeReviewCanvasLayout(constellation.nodes, relations)
+    expect(layout.relationEdges.length).toBe(relations.length)
+    expect(layout.relationEdges.length).toBeGreaterThan(500)
+    const roots = layout.nodes.filter((node) => node.parentId === null)
+    expect(new Set(roots.map((node) => node.y)).size).toBeGreaterThan(1)
+    let checkedSegments = 0
+    const crossings: string[] = []
+    for (const edge of layout.relationEdges) {
+      const tokens = edge.path.split(' ')
+      let x = Number(tokens[1])
+      let y = Number(tokens[2])
+      expect(tokens[0]).toBe('M')
+      for (let index = 3; index < tokens.length; index += 2) {
+        const command = tokens[index]
+        expect(['H', 'V']).toContain(command)
+        const value = Number(tokens[index + 1])
+        const nextX = command === 'H' ? value : x
+        const nextY = command === 'V' ? value : y
+        for (const card of layout.nodes) {
+          const intersects = command === 'H'
+            ? y > card.y && y < card.y + card.height
+              && Math.max(x, nextX) > card.x && Math.min(x, nextX) < card.x + card.width
+            : x > card.x && x < card.x + card.width
+              && Math.max(y, nextY) > card.y && Math.min(y, nextY) < card.y + card.height
+          if (intersects) crossings.push(`${edge.id} crosses ${card.id}`)
+        }
+        checkedSegments += 1
+        x = nextX
+        y = nextY
+      }
+    }
+    expect(checkedSegments).toBeGreaterThan(layout.relationEdges.length)
+    expect(crossings).toEqual([])
+  })
+
+  it('derives steps from the drawn preorder instead of source file and section arrays', () => {
+    const plan = analysis()
+    const runtime = plan.files.find((entry) => entry.id === 'runtime')
+    if (runtime?.sectionTree === null || runtime?.sectionTree === undefined) throw new Error('Missing runtime tree')
+    const handler = runtime.sectionTree.sections.find((section) => section.id === 'handler')
+    const guard = runtime.sectionTree.sections.find((section) => section.id === 'guard')
+    const imports = runtime.sectionTree.sections.find((section) => section.id === 'imports')
+    if (handler === undefined || guard === undefined || imports === undefined) throw new Error('Missing runtime sections')
+    const sections = new Map([['runtime', [imports, guard, handler]]])
+    const constellation = buildReviewConstellation(plan, [...plan.files].reverse(), sections, [], null)
+    expect(constellation.steps).toEqual([
+      reviewCanvasSectionNodeId('runtime', 'handler'),
+      reviewCanvasSectionNodeId('runtime', 'guard'),
+      reviewCanvasSectionNodeId('runtime', 'imports'),
+    ])
+    expect(constellation.fileNodeIds).toEqual(['runtime', 'generated', 'docs'].map(reviewCanvasFileNodeId))
+    const layout = computeReviewCanvasLayout(constellation.nodes)
+    const roots = layout.nodes.filter((node) => node.parentId === null)
+    expect(roots.length).toBeGreaterThan(1)
+    expect(roots.every((node) => node.depth === 0)).toBe(true)
+  })
+
+  it.each([false, true])('preserves branch order and finishes parent sections before child files with root folded=%s', (foldedRoot) => {
+    const plan = reviewAnalysis({
+      ...analysis(),
+      stacks: [{ id: 'ordered-stack', title: 'Ordered stack', explanation: 'Branch order wins.', fileIds: ['root', 'rank-first', 'branch-first'] }],
+      files: [
+        file('root', foldedRoot ? 'skim' : 'primary', 'runtime', [
+          ['entry', 'primary', 'runtime'], ['rank-first-section', 'primary', 'runtime'], ['branch-first-section', 'primary', 'runtime'],
+        ], [
+          { parentId: 'entry', childId: 'branch-first-section', order: 0 },
+          { parentId: 'entry', childId: 'rank-first-section', order: 1 },
+        ]),
+        file('rank-first', 'primary', 'runtime', [['body', 'primary', 'runtime']]),
+        file('branch-first', 'primary', 'runtime', [['body', 'primary', 'runtime']]),
+      ],
+      fileTree: [{ stackId: 'ordered-stack', tree: { branches: [
+        { parentId: 'root', childId: 'branch-first', order: 0, explanation: 'First branch.' },
+        { parentId: 'root', childId: 'rank-first', order: 1, explanation: 'Second branch.' },
+      ] } }],
+    })
+    const view = useReviewDensity(() => plan, () => '1x', () => [])
+    const constellation = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, null)
+    expect(constellation.fileNodeIds.length).toBeGreaterThan(1)
+    expect(constellation.fileNodeIds).toEqual((foldedRoot
+      ? ['branch-first', 'rank-first'] : ['root', 'branch-first', 'rank-first']).map(reviewCanvasFileNodeId))
+    const parentSteps = foldedRoot ? [] : ['entry', 'branch-first-section', 'rank-first-section']
+      .map((id) => reviewCanvasSectionNodeId('root', id))
+    expect(constellation.steps).toEqual([
+      ...parentSteps,
+      reviewCanvasSectionNodeId('branch-first', 'body'),
+      reviewCanvasSectionNodeId('rank-first', 'body'),
+    ])
+    expect(computeReviewCanvasLayout(constellation.nodes).nodes.filter((node) => node.kind === 'section')
+      .map((node) => node.id)).toEqual(constellation.steps)
+  })
+
+  it('keeps descendants of folded intermediate files and sections under the nearest visible ancestor', () => {
+    const plan = reviewAnalysis({
+      ...analysis(),
+      stacks: [{ id: 'folded-stack', title: 'Folded stack', explanation: 'Keep ancestry.', fileIds: ['root', 'sibling', 'hidden', 'descendant'] }],
+      files: [
+        file('root', 'primary', 'runtime', [
+          ['entry', 'primary', 'runtime'], ['sibling-section', 'primary', 'runtime'],
+          ['hidden-section', 'skim', 'runtime'], ['descendant-section', 'primary', 'runtime'],
+        ], [
+          { parentId: 'entry', childId: 'hidden-section', order: 0 },
+          { parentId: 'hidden-section', childId: 'descendant-section', order: 0 },
+          { parentId: 'entry', childId: 'sibling-section', order: 1 },
+        ]),
+        file('sibling', 'primary', 'runtime', [['body', 'primary', 'runtime']]),
+        file('hidden', 'skim', 'runtime', [['body', 'skim', 'runtime']]),
+        file('descendant', 'primary', 'runtime', [['body', 'primary', 'runtime']]),
+      ],
+      fileTree: [{ stackId: 'folded-stack', tree: { branches: [
+        { parentId: 'root', childId: 'hidden', order: 0, explanation: 'First branch.' },
+        { parentId: 'hidden', childId: 'descendant', order: 0, explanation: 'Retained descendant.' },
+        { parentId: 'root', childId: 'sibling', order: 1, explanation: 'Second branch.' },
+      ] } }],
+    })
+    const view = useReviewDensity(() => plan, () => '1x', () => [])
+    expect(view.foldGroups.value.length).toBeGreaterThan(1)
+    const constellation = buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, null)
+    const byId = new Map(constellation.nodes.map((node) => [node.id, node]))
+    expect(byId.get(reviewCanvasFileNodeId('descendant'))?.parentId).toBe(reviewCanvasFileNodeId('root'))
+    expect(byId.get(reviewCanvasSectionNodeId('root', 'descendant-section'))?.parentId)
+      .toBe(reviewCanvasSectionNodeId('root', 'entry'))
+    expect(constellation.steps).toEqual([
+      ...['entry', 'descendant-section', 'sibling-section'].map((id) => reviewCanvasSectionNodeId('root', id)),
+      reviewCanvasSectionNodeId('descendant', 'body'), reviewCanvasSectionNodeId('sibling', 'body'),
+    ])
+    expect(constellation.fileNodeIds).toEqual(['root', 'descendant', 'sibling'].map(reviewCanvasFileNodeId))
   })
 })

@@ -36,6 +36,9 @@ const {
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
 
+const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
+  && (props.rebaseRequest !== null || props.mergeRequest !== null))
+
 const mergingLabel = computed(() => {
   if (props.rebaseRequest !== null) return CONFLICT_COPY.rebasing(
     integrationBranchName(props.rebaseRequest.sourceRef),
@@ -85,13 +88,13 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       <GcIcon name="warning" size="utility" class="text-amber" />
       <h1 class="shrink-0 text-gc-15 font-semibold tracking-gc-heading text-tx">{{ CONFLICT_COPY.heading }}</h1>
       <p v-if="mergingLabel !== null" data-merging class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ mergingLabel }}</p>
-      <div class="ml-auto flex shrink-0 items-center gap-gc-8">
+      <div v-if="!readyToContinue" class="ml-auto flex shrink-0 items-center gap-gc-8">
         <span data-resolved-count class="text-gc-12 text-tx2">{{ CONFLICT_COPY.resolvedOf(resolvedCount, conflicts.length) }}</span>
         <GcConflictProgress :resolved="resolvedCount" :total="conflicts.length" />
       </div>
     </header>
     <div class="flex min-h-0 min-w-0 flex-1">
-      <aside :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
+      <aside v-if="!readyToContinue" :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
         <div class="shrink-0 px-gc-12 py-gc-10">
           <GcSectionLabel :label="CONFLICT_COPY.files" />
         </div>
@@ -110,6 +113,9 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
           <p>{{ CONFLICT_COPY.errorHeading }}</p>
           <p v-if="error">{{ error.code }}: {{ error.message }}</p>
         </div>
+        <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
+          {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}
+        </p>
         <GcEmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
         <p v-else-if="selectedRow === null" data-conflict-unselected class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.noSelection }}</p>
         <template v-else>

@@ -58,8 +58,8 @@ function prefersReducedMotionActive(): boolean {
   return window.matchMedia(REDUCED_MOTION_QUERY).matches
 }
 
-function clampZoom(value: number): number {
-  return Math.min(REVIEW_CANVAS_ZOOM_MAX, Math.max(REVIEW_CANVAS_ZOOM_MIN, value))
+function clampZoom(value: number, minimum = REVIEW_CANVAS_ZOOM_MIN): number {
+  return Math.min(REVIEW_CANVAS_ZOOM_MAX, Math.max(minimum, value))
 }
 
 function clampAxis(value: number, scaledContentSize: number, viewportSize: number): number {
@@ -145,13 +145,25 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     offset.value = clampOffset(offset.value, nextZoom)
   }
 
+  function fittedZoom(): number {
+    const size = contentSize()
+    if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) return 1
+    const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
+    const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
+    const fitted = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), Number.EPSILON)
+    const exceedsBounds = size.width * fitted > availableWidth || size.height * fitted > availableHeight
+    return exceedsBounds ? fitted * (1 - Number.EPSILON) : fitted
+  }
+
   function zoomAt(factor: number, clientX: number, clientY: number): void {
     markInteraction()
     const rect = attachedElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
     const screenX = clientX - rect.left
     const screenY = clientY - rect.top
     const currentZoom = zoom.value
-    const nextZoom = clampZoom(currentZoom * factor)
+    const requestedZoom = currentZoom * factor
+    const crossesNativeZoom = (currentZoom < 1 && requestedZoom > 1) || (currentZoom > 1 && requestedZoom < 1)
+    const nextZoom = clampZoom(crossesNativeZoom ? 1 : requestedZoom, Math.min(fittedZoom(), REVIEW_CANVAS_ZOOM_MIN))
     const layoutX = (screenX - offset.value.x) / currentZoom
     const layoutY = (screenY - offset.value.y) / currentZoom
     zoom.value = nextZoom
@@ -166,9 +178,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
       offset.value = { x: 0, y: 0 }
       return
     }
-    const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    const nextZoom = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height))
+    const nextZoom = fittedZoom()
     zoom.value = nextZoom
     offset.value = {
       x: (elementWidth.value - size.width * nextZoom) / 2,

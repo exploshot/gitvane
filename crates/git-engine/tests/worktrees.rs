@@ -739,6 +739,85 @@ fn user_chosen_control_character_path_has_an_accurate_error() {
     assert!(fixture.repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).is_err());
 }
 
+fn assert_outside_worktree_overlap_error(nested: bool) {
+    let fixture = build_fixture(if nested { "outside-nested" } else { "outside-existing" });
+    let sibling = tempfile::tempdir_in(fixture.path.parent().expect("repository parent"))
+        .expect("sibling directory");
+    let linked_path = sibling.path().canonicalize().expect("canonical sibling");
+    let linked_text = linked_path.to_str().expect("UTF-8 linked path");
+    git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        linked_text,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("outside worktree must be created");
+    let records = git_engine::list_worktrees(repo_path(&fixture)).expect("worktree records");
+    assert_eq!(records.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD);
+    let target = if nested { linked_path.join("nested") } else { linked_path.clone() };
+    let relative = target
+        .strip_prefix(fixture.path.parent().expect("repository parent"))
+        .expect("sibling relative path");
+    let expected = if nested {
+        "worktree path must be outside existing linked worktrees"
+    } else {
+        "worktree path is already used by a linked worktree"
+    };
+    for record in &records {
+        for input in [target.as_path(), relative] {
+            let error = git_engine::add_worktree_with_placement(
+                &record.path,
+                ORDER_SECOND_WORKTREE_NAME,
+                input.to_str().expect("UTF-8 target"),
+                ORDER_SECOND_BRANCH,
+                git_engine::WorktreePlacement::OutsideRepository,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect_err("registered worktree overlap must fail");
+            assert!(
+                matches!(error, Error::Worktree { operation: "add", detail } if detail == expected)
+            );
+        }
+    }
+    assert!(fixture.repo.find_branch(ORDER_SECOND_BRANCH, git2::BranchType::Local).is_err());
+    assert!(fixture.repo.find_worktree(ORDER_SECOND_WORKTREE_NAME).is_err());
+    assert!(linked_path.join("README.md").is_file());
+    if nested {
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn outside_worktree_existing_linked_path_has_an_accurate_error() {
+    assert_outside_worktree_overlap_error(false);
+}
+
+#[test]
+fn outside_worktree_nested_linked_path_has_an_accurate_error() {
+    assert_outside_worktree_overlap_error(true);
+}
+
+#[test]
+fn outside_worktree_main_checkout_and_metadata_keep_repository_error() {
+    let fixture = build_fixture("outside-main");
+    for target in [fixture.path.clone(), fixture.path.join(".git").join("new-worktree")] {
+        let error = git_engine::add_worktree_with_placement(
+            repo_path(&fixture),
+            FEATURE_WORKTREE_NAME,
+            target.to_str().expect("UTF-8 target"),
+            FEATURE_BRANCH,
+            git_engine::WorktreePlacement::OutsideRepository,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect_err("main checkout and metadata must be rejected");
+        assert!(matches!(error, Error::Worktree { operation: "add", detail }
+            if detail == "worktree path must be outside the repository"));
+    }
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).is_err());
+}
+
 #[test]
 fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
     let fixture = build_fixture("placement-rollback");

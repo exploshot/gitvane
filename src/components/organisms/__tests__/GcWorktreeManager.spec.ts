@@ -257,7 +257,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     const alert = wrapper.get('[data-ui="worktree-open.error"]')
     expect(alert.text()).toContain(failure.message)
-    expect(alert.text()).toContain(failure.code)
+    expect(alert.text()).toBe(failure.message)
     expect(workspace.repositoryTabFor(linked.path)).toBeNull()
   })
 
@@ -343,7 +343,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(commands.addWorktree).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alert"]').text()).toContain(WORKTREE_COPY.required)
+    expect(wrapper.get('[role="alert"]').text()).toBe(WORKTREE_COPY.required)
   })
 
   it.each(['remove', 'prune'] as const)('names the exact path in %s confirmation and cancels without mutation IPC', async (kind) => {
@@ -385,7 +385,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get(`[data-worktree-path="${linked.path}"] [data-worktree-remove]`).trigger('click')
     await button(wrapper, WORKTREE_COPY.confirm).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain(failure.code)
+    expect(wrapper.get('[role="alert"]').text()).toBe(failure.message)
     expect(wrapper.get('[role="alert"]').text()).toContain(failure.message)
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
@@ -508,7 +508,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     const alert = wrapper.get('[data-ui="worktree-action.error"]')
     expect(alert.text()).toContain(lockRefusal.message)
-    expect(alert.text()).toContain(lockRefusal.code)
+    expect(alert.text()).toBe(lockRefusal.message)
     expect(wrapper.find('[data-ui="worktree-action.notice"]').exists()).toBe(false)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   })

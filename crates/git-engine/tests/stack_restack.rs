@@ -7758,6 +7758,30 @@ fn skip_returns_a_carried_pause_owner_from_the_carry_tip_to_its_original() {
     let skipped = run_skip(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
 
     assert_skipped_owner_restores(&scenario, &skipped);
+    assert!(!skipped.steps.is_empty());
+    let skip_steps: Vec<_> = skipped
+        .steps
+        .iter()
+        .filter(|step| step.branch_name == BRANCH_D && step.state == StackStepState::Skipped)
+        .collect();
+    assert_eq!(skip_steps.len(), 1);
+    assert!(matches!(&skip_steps[0].action,
+        StackStepAction::RefUpdate { expected_oid, new_oid, .. }
+            if expected_oid == &scenario.original(BRANCH_D).to_string()
+                && new_oid == expected_oid));
+    let persisted = journal.recorded();
+    assert_eq!(persisted.steps, skipped.steps);
+    let restore = skipped
+        .steps
+        .iter()
+        .find(|step| {
+            step.branch_name == BRANCH_D
+                && step.state == StackStepState::Applied
+                && matches!(&step.action, StackStepAction::RefUpdate { expected_oid, new_oid, .. }
+                if expected_oid == &carried.to_string() && expected_oid != new_oid)
+        })
+        .expect("carried owner has an applied restore as well as a skipped marker");
+    assert!(restore.ordinal > skip_steps[0].ordinal);
 }
 
 #[test]

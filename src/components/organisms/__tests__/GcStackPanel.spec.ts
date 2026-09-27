@@ -290,7 +290,12 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
-  return wrapper.findAllComponents(GcStackNodeRow).filter((row) => row.props('trailingOid') === undefined)
+  return wrapper.findAllComponents(GcStackNodeRow).filter((row) => row.props('trailingOid') === undefined && !row.props('historical'))
+}
+
+function stackHistoryRows(wrapper: ReturnType<typeof panel>['wrapper']) {
+  const history = wrapper.get('[data-stack-operation-history]')
+  return wrapper.findAllComponents(GcStackNodeRow).filter((row) => history.element.contains(row.element))
 }
 
 async function appliedRestack(operation: StackOperation = stackOperationFixture()) {
@@ -683,7 +688,7 @@ describe('GcStackPanel', () => {
     expect(journalled.size).toBeGreaterThan(1)
     expect(new Set(journalled.values()).size).toBeGreaterThan(1)
 
-    const rows = stackRows(wrapper)
+    const rows = stackHistoryRows(wrapper)
     expect(rows.length).toBeGreaterThan(journalled.size)
     rows.forEach((row) => {
       const branchName = row.props('branchName') as string
@@ -715,7 +720,7 @@ describe('GcStackPanel', () => {
     )
     expect(journalled.size).toBeGreaterThan(0)
 
-    const rows = stackRows(wrapper)
+    const rows = stackHistoryRows(wrapper)
     expect(rows.length).toBeGreaterThan(journalled.size)
     rows.forEach((row) => {
       const branchName = row.props('branchName') as string
@@ -1604,6 +1609,12 @@ describe('GcStackPanel', () => {
     mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
 
     const { wrapper } = await importPreviewPanel(preview)
+    const imported = preview.stacks.map((stack) => ({
+      ...stack,
+      provenance: { kind: 'imported' as const, record: stackImportOutcomeFixture(preview).record },
+    }))
+    expect(imported.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(imported))
 
     const options = wrapper.findAll('[data-stack-import-membership-option]')
     expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
@@ -1699,4 +1710,207 @@ describe('GcStackPanel', () => {
     expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })
+})
+
+describe('stack QA regressions', () => {
+  it('NGG-909 exposes a skipped subtree and lets the user preview a retry', async () => {
+    const skippedOperation = stackOperationFixture()
+    const root = skippedOperation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined) throw new Error('Missing skipped root fixture')
+    root.state = 'skipped'
+    root.resolution = null
+    if (root.action.kind !== 'refUpdate') throw new Error('Missing ref update')
+    root.action.newOid = root.action.expectedOid
+    skippedOperation.steps = skippedOperation.steps.filter((step) => step.branchName !== 'feature/join')
+    const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
+    const { wrapper } = await appliedRestack(paused)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(skippedOperation))
+    await wrapper.get('[data-stack-skip]').trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('[data-stack-skipped]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map((row) => row.attributes('data-stack-skipped')))
+      .toEqual(['feature/b', 'feature/join', 'feature/d'])
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text())
+      .toContain('feature/b and 2 descendants')
+    expect(wrapper.get('[data-stack-operation-state="completed"]').classes()).not.toContain('bg-passed')
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_COPY.retrySkipped)
+    mockCommands.previewStackRestack.mockClear()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('NGG-909 excludes replayed descendants after skip (carried owner: %s)', async (carriedOwner) => {
+    const operation = stackOperationFixture()
+    expect(operation.steps.length).toBeGreaterThan(0)
+    const root = operation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined || root.action.kind !== 'refUpdate') throw new Error('Missing root ref update')
+    const skipped = {
+      ...root, ordinal: operation.steps.length, state: 'skipped' as const, resolution: null,
+      action: { ...root.action, newOid: root.action.expectedOid },
+    }
+    if (carriedOwner) {
+      operation.steps.push(skipped, {
+        ...root, ordinal: skipped.ordinal + 1, resolution: null,
+        action: { ...root.action, expectedOid: root.action.newOid, newOid: root.action.expectedOid },
+      })
+    } else {
+      operation.steps = operation.steps.filter((step) => step !== root)
+      operation.steps.push(skipped)
+    }
+    const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
+    const { wrapper } = await appliedRestack(paused)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(operation))
+    await wrapper.get('[data-stack-skip]').trigger('click')
+    await flushPromises()
+
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBe(diamondStackFixture().nodes.length)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped')))
+      .toEqual(['feature/b'])
+    const replayed = rows.find((row) => row.props('branchName') === 'feature/join')
+    if (replayed === undefined) throw new Error('Missing replayed descendant row')
+    expect(replayed.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+    expect(replayed.find('[data-stack-resolution-tier]').exists()).toBe(false)
+    const historyRows = stackHistoryRows(wrapper)
+    expect(historyRows).toHaveLength(rows.length)
+    const replayedHistory = historyRows.find((row) => row.props('branchName') === 'feature/join')
+    if (replayedHistory === undefined) throw new Error('Missing replayed descendant history row')
+    expect(replayedHistory.props('resolutionTier')).toBe('structural')
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text())
+      .toBe(STACK_COPY.completedWithSkipped('feature/b', 0))
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_COPY.retrySkipped)
+  })
+
+  it('NGG-912 names saved branches even after the stack has disappeared', async () => {
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
+      operationId: operation.id, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs, status: { kind: 'restorable' },
+    }]))
+    const { wrapper } = panel()
+    await flushPromises()
+    const title = wrapper.get('[data-stack-restore-title]')
+    expect(title.text()).toBe('Before restack of feature/b (1 branch)')
+    expect(title.text()).not.toContain(operation.id)
+    expect(title.text()).not.toContain(operation.stackId)
+    expect(title.attributes('title')).toContain(operation.id)
+  })
+
+  it('NGG-913 shows every import branch, parent and linked request before confirmation', async () => {
+    const stack = diamondStackFixture()
+    const preview = graphiteImportPreviewFixture({ stacks: [stack] })
+    const { wrapper } = await importPreviewPanel(preview)
+    const tree = wrapper.get(`[data-stack-import-tree="${stack.id}"]`)
+    expect(stack.nodes.length).toBeGreaterThan(0)
+    expect(stack.edges.length).toBeGreaterThan(stack.nodes.length)
+    expect(tree.findAll('[data-stack-import-node]')).toHaveLength(stack.nodes.length)
+    expect(tree.findAll('[data-stack-import-parent]')).toHaveLength(stack.edges.length)
+    expect(tree.text()).toContain('Trunk: main')
+    for (const edge of stack.edges) {
+      expect(tree.get(`[data-stack-import-node="${edge.childBranch}"]`).text())
+        .toContain(STACK_COPY.importParent(edge.parentBranch, edge.primary))
+    }
+    const bound = stack.nodes.filter((node) => node.providerBinding !== null)
+    expect(bound.length).toBeGreaterThan(0)
+    for (const node of bound) {
+      if (node.providerBinding === null) throw new Error('Missing binding')
+      expect(tree.get(`[data-stack-import-node="${node.branchName}"]`).text())
+        .toContain(STACK_COPY.importPreviewBindingHint(node.branchName, node.providerBinding.changeRequestNumber))
+    }
+    expect(tree.get('[data-stack-import-node="feature/a"]').text()).toContain('101')
+    expect(mockCommands.confirmStackImport).not.toHaveBeenCalled()
+  })
+
+  it('NGG-907 nests tree descendants before siblings and names every parent', async () => {
+    const stack = diamondStackFixture({
+      nodes: ['t/a', 't/b1', 't/b2', 't/c'].map((name) => stackNode(name, NODE_A_SHA)),
+      edges: [stackEdge('t/a', 'main', TRUNK_SHA), stackEdge('t/b1', 't/a', NODE_A_SHA),
+        stackEdge('t/b2', 't/a', NODE_A_SHA), stackEdge('t/c', 't/b1', NODE_A_SHA)],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = stackRows(wrapper)
+    expect(rows).toHaveLength(4)
+    expect(rows.map((row) => row.props('branchName'))).toEqual(['t/a', 't/b1', 't/c', 't/b2'])
+    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['0', '1', '2', '1'])
+    expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual(
+      ['main', 't/a', 't/b1', 't/a'].map(STACK_COPY.parentBranches),
+    )
+  })
+
+  it('NGG-907 keeps a diamond join and its descendants under the primary parent', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(stack.nodes.length)
+    expect(rows.map((row) => row.props('branchName'))).toEqual([
+      'feature/a', 'feature/b', 'feature/join', 'feature/d', 'feature/c',
+    ])
+    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['0', '1', '2', '3', '1'])
+    expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual([
+      'main', 'feature/a', 'feature/b, feature/c', 'feature/join', 'feature/a',
+    ].map(STACK_COPY.parentBranches))
+  })
+
+  it('NGG-908 distinguishes stacks on the same trunk by root branch', async () => {
+    const stacks = ['first/root', 'second/root'].map((branchName) => diamondStackFixture({
+      id: branchName,
+      nodes: [stackNode(branchName, NODE_A_SHA)],
+      edges: [stackEdge(branchName, 'main', TRUNK_SHA)],
+    }))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    const { wrapper } = panel()
+    await flushPromises()
+    const buttons = wrapper.findAll('[data-stack-id]')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].text()).toContain('first/root')
+    expect(buttons[1].text()).toContain('second/root')
+    for (const button of buttons) expect(button.get('[data-stack-trunk]').text()).toBe(STACK_COPY.trunkBranch('main'))
+  })
+
+  it('NGG-911 clears skipped-branch verdicts and rejects a preview started before the mutation', async () => {
+    const operation = pausedStackOperationFixture([stackPause('feature/c')])
+    const { wrapper, store } = await appliedRestack(operation)
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    let resolvePreview!: (value: { status: 'ok'; data: typeof preview }) => void
+    mockCommands.previewStackRestack.mockImplementationOnce(() => new Promise((resolve) => { resolvePreview = resolve }))
+    const pending = store.previewRestack(repoPath, stack)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(stackOperationFixture()))
+    expect(await store.skipNode(repoPath, operation.id, 'feature/c')).toBe(true)
+    resolvePreview(ok(preview))
+    expect(await pending).toBe(false)
+    await flushPromises()
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+    expect(store.stateFor(repoPath).preview).toBeNull()
+  })
+
+  it.each(['completed', 'aborted', 'paused'] as const)(
+    'NGG-911 does not invent unchanged verdicts from a %s operation journal', async (kind) => {
+      const { wrapper, store, operation } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
+      const rows = stackRows(wrapper)
+      expect(rows.length).toBeGreaterThan(0)
+      for (const row of rows) {
+        expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+        expect(row.find('[data-stack-resolution-tier]').exists()).toBe(false)
+      }
+      store.repoState(repoPath).restore = stackBackupRestoreFixture(operation.id, ['feature/b'])
+      await flushPromises()
+      expect(stackRows(wrapper)).toHaveLength(rows.length)
+      for (const row of stackRows(wrapper)) {
+        expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+      }
+    },
+  )
 })

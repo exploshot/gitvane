@@ -39,7 +39,9 @@ const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
 const DROPPED_STEP = 'Removed from resulting history'
 const CONFLICT_PANEL = 'section[aria-label="Resolve conflicts"]'
 const MERGED_TEXT = '[data-merged-editor] [data-merged-text]'
-const CONFLICT_STATES = ['data-conflict-idle', 'data-conflict-loading', 'data-conflict-error', 'data-conflict-empty', 'data-conflict-unselected']
+const CONFLICT_EMPTY = '[data-conflict-empty]'
+const CONFLICT_READY = '[data-conflict-ready]'
+const CONFLICT_STATES = ['data-conflict-idle', 'data-conflict-loading', 'data-conflict-error', 'data-conflict-empty', 'data-conflict-ready', 'data-conflict-unselected']
 const RECOVERY_ROW = '[data-rebase-recovery]'
 const ABORTED_PHASE = 'aborted'
 const SEQUENCER_ROOT = 'ngg-rebase-sequencers'
@@ -354,7 +356,7 @@ async function dragBranchOnto(sourceRef, targetRef) {
   }, targetRef)
 }
 
-async function resolveBuffer(content) {
+async function resolveBuffer(content, expectedState) {
   const editor = await browser.$('[data-merged-editor] [data-merged-text]')
   await editor.waitForDisplayed()
   await editor.setValue(content)
@@ -362,7 +364,7 @@ async function resolveBuffer(content) {
   const submit = await browser.$('[data-submit]')
   await submit.waitForEnabled()
   await submit.click()
-  await browser.$('[data-conflict-empty]').waitForDisplayed()
+  await browser.$(`${CONFLICT_PANEL} ${expectedState}`).waitForDisplayed()
 }
 
 async function prepareConflictingRebase() {
@@ -595,7 +597,7 @@ describe('real binary repository workflow', () => {
     await recovery.$('button=Inspect retained rebase').click()
     await waitForMergedEditor()
     assert.ok((await git('-C', sequencer, 'ls-files', '-u')).includes('rebase.txt'))
-    await resolveBuffer(RESOLVED_REBASE)
+    await resolveBuffer(RESOLVED_REBASE, CONFLICT_EMPTY)
     assert.equal((await git('-C', sequencer, 'ls-files', '-u')).trim(), '')
     assert.equal(await readFile(join(sequencer, 'rebase.txt'), 'utf8'), RESOLVED_REBASE)
     await panel.$('button=Continue rebase').waitForEnabled()
@@ -627,7 +629,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('rev-parse', 'MERGE_HEAD')).trim(), theirs)
     await browser.$('[data-integration-inspect-conflicts]').click()
     await browser.$('[data-integration-continue-merge]').waitForDisplayed()
-    await resolveBuffer(RESOLVED_MERGE)
+    await resolveBuffer(RESOLVED_MERGE, CONFLICT_READY)
     assert.equal((await git('ls-files', '-u')).trim(), '')
     assert.equal((await git('show', ':merge.txt')).trim(), RESOLVED_MERGE.trim())
     assert.equal(await readFile(join(repo, 'merge.txt'), 'utf8'), RESOLVED_MERGE)
@@ -661,7 +663,7 @@ describe('real binary repository workflow', () => {
     await refreshUntilHead(ours)
     await openSurface('conflicts')
     assert.equal(await browser.$('[data-integration-continue-merge]').isExisting(), false)
-    await resolveBuffer(RESOLVED_DIRECT_MERGE)
+    await resolveBuffer(RESOLVED_DIRECT_MERGE, CONFLICT_EMPTY)
     assert.equal((await git('ls-files', '-u')).trim(), '')
     assert.equal((await git('show', `:${DIRECT_MERGE_FILE}`)).trim(), RESOLVED_DIRECT_MERGE.trim())
     assert.equal(await readFile(join(repo, DIRECT_MERGE_FILE), 'utf8'), RESOLVED_DIRECT_MERGE)

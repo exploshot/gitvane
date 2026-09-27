@@ -21,6 +21,28 @@ fn manifest_uses_atomic_file_and_directory_sync() {
 }
 
 #[test]
+fn manifest_syncs_new_directory_entries_before_publication() {
+    let body = between(HISTORY_PURGE, "fn write_manifest(", "fn read_manifest(");
+    let root_creation =
+        body.find("fs::create_dir_all(manifest_root)").expect("manifest root created");
+    let common_directory_sync =
+        body.find("fs::File::open(repo.commondir())").expect("common directory opened for sync");
+    let manifest_directory_creation =
+        body.find("fs::create_dir_all(parent)").expect("manifest directory created");
+    let root_sync =
+        body.find("fs::File::open(manifest_root)").expect("manifest root opened for sync");
+    let publication = body.find("atomic_write::publish(&path, &bytes, true)").expect("publication");
+    assert!(
+        body[common_directory_sync..manifest_directory_creation].contains("directory.sync_all()")
+    );
+    assert!(body[root_sync..publication].contains("directory.sync_all()"));
+    assert!(root_creation < common_directory_sync);
+    assert!(common_directory_sync < manifest_directory_creation);
+    assert!(manifest_directory_creation < root_sync);
+    assert!(root_sync < publication);
+}
+
+#[test]
 fn branch_session_uses_atomic_create_new_publication() {
     let body = between(BRANCH_INTEGRATION, "fn write_session(", "fn remove_session(");
     assert!(body.contains("atomic_write::publish(&session_path(repo), &bytes, true)"));

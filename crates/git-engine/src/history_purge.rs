@@ -1470,7 +1470,15 @@ fn finalizing_path(repo: &Repository, id: &str) -> Result<std::path::PathBuf, Er
 fn write_manifest(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
     let path = manifest_path(repo, &manifest.purge_id)?;
     let parent = path.parent().ok_or_else(|| refused("manifest directory missing"))?;
+    let manifest_root = parent.parent().ok_or_else(|| refused("manifest root missing"))?;
+    fs::create_dir_all(manifest_root).map_err(|error| refused(error.to_string()))?;
+    fs::File::open(repo.commondir())
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| refused(error.to_string()))?;
     fs::create_dir_all(parent).map_err(|error| refused(error.to_string()))?;
+    fs::File::open(manifest_root)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| refused(error.to_string()))?;
     let bytes = serde_json::to_vec(manifest).map_err(|error| refused(error.to_string()))?;
     crate::atomic_write::publish(&path, &bytes, true).map_err(|error| refused(error.to_string()))
 }

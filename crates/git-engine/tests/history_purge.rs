@@ -19,6 +19,14 @@ const DEEP_LINEAR_HISTORY: usize = 8_192;
 const DEEP_PURGE_STACK_BYTES: &str = "262144";
 
 #[test]
+fn atomic_publication_contract_is_registered() {
+    let integration = include_str!("git-engine/main.rs");
+    let registration = "#[path = \"../atomic_publication_contract.rs\"]";
+    assert_eq!(integration.matches(registration).count(), 1);
+    assert!(integration.contains("mod atomic_publication_contract;"));
+}
+
+#[test]
 fn deep_linear_history_rewrites_without_recursive_parent_calls() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "deep_linear_history_worker", "--nocapture"])

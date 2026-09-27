@@ -345,6 +345,15 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["commitOid"]
     );
     check!(
+        MergeCleanup,
+        MergeCleanup {
+            branch_deleted: true,
+            worktree_removed: Some("/tmp/worktree".into()),
+            skipped_reason: None,
+        },
+        ["branchDeleted", "skippedReason", "worktreeRemoved"]
+    );
+    check!(
         PushRefspecRequest,
         PushRefspecRequest {
             remote_name: "origin".into(),

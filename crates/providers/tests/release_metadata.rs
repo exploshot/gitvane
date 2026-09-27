@@ -162,6 +162,7 @@ fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
 struct FakeHttp {
     response: Arc<Mutex<Option<ReleaseResponse>>>,
     requests: Arc<Mutex<Vec<(Url, HeaderMap)>>>,
+    schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
 struct FakeBody(VecDeque<Vec<u8>>);
@@ -182,11 +183,16 @@ impl FakeHttp {
                 body: Box::new(FakeBody(VecDeque::from([bytes.to_vec()]))),
             }))),
             requests: Arc::new(Mutex::new(Vec::new())),
+            schedule: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 }
 
 impl ReleaseHttp for FakeHttp {
+    fn request_schedule(&self) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
+        &self.schedule
+    }
+
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {
         Box::pin(async move {
             self.requests

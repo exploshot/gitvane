@@ -164,11 +164,12 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
           }
           return false
-        } finally {
-          if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
         }
       })()
       windowRegistrations.set(this, attempt)
+      void attempt.then(() => {
+        if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
+      })
       return attempt
     },
     async connect(draft: RemoteConnectDraft): Promise<RemoteConnectionCatalog | null> {

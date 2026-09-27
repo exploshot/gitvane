@@ -324,7 +324,8 @@ fn unstage_directory_restores_every_staged_entry_without_changing_worktree() {
     git_engine::unstage_file(directory.path().to_str().expect("UTF-8 path"), DIRECTORY)
         .expect("directory unstage");
 
-    let index = repo.index().expect("index");
+    let mut index = repo.index().expect("index");
+    index.read(true).expect("refresh index after unstage");
     let head = repo.head().expect("HEAD").peel_to_commit().expect("commit");
     let tree = head.tree().expect("tree");
     for path in [FIRST, SECOND, DELETED] {

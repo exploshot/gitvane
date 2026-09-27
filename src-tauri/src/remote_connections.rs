@@ -1377,6 +1377,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "review_partially_submitted" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
         "branch_removal_backup_ref_malformed" => Ok(IpcErrorCode::BranchRemovalBackupRefMalformed),
         "worktree_rollback_failed" => Ok(IpcErrorCode::WorktreeRollbackFailed),
+        "youtrack_rate_limited" => Ok(IpcErrorCode::YouTrackRateLimited),
         "worktree_removal_partially_succeeded" => {
             Ok(IpcErrorCode::WorktreeRemovalPartiallySucceeded)
         }

@@ -18,7 +18,11 @@ async fn configured_pull_policy_honours_caller_config() {
     if std::env::var_os(CALLER_PULL_CASE).is_none() {
         for (case, key, value) in [("rebase", "pull.rebase", "false"), ("ff", "pull.ff", "only")] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "configured_pull_policy_honours_caller_config", "--nocapture"])
+                .args([
+                    "--exact",
+                    "reads::configured_pull_policy_honours_caller_config",
+                    "--nocapture",
+                ])
                 .env(CALLER_PULL_CASE, case)
                 .env("GIT_CONFIG_COUNT", "1")
                 .env("GIT_CONFIG_KEY_0", key)

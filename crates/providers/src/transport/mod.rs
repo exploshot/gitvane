@@ -69,6 +69,7 @@ const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
+pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
     "provider job log redirect location is missing or malformed";
@@ -920,7 +921,7 @@ impl ApiClient {
             validate_page_url(endpoint, next, alternate_path)?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
-                return Err(invalid("pagination cursor repeated the provider page"));
+                return Err(invalid(REPEATED_PROVIDER_PAGE));
             }
         }
         let value = decode_response(response)?;

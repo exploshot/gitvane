@@ -19,13 +19,13 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1830),
+    'git-engine': ('git_engine_integration', 1838),
     'store': ('store_integration', 528),
     'ngg': ('ngg_integration', 390),
-    'providers': ('providers_integration', 577),
+    'providers': ('providers_integration', 578),
     'shared-types': ('shared_types_integration', 285),
-    'workspace-runtime': ('workspace_runtime_integration', 236),
-    'gitvane-cli': ('gitvane_cli_integration', 522),
+    'workspace-runtime': ('workspace_runtime_integration', 252),
+    'gitvane-cli': ('gitvane_cli_integration', 534),
 }
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
@@ -43,19 +43,19 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 249)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 265)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': 'a6b79796dbf9eb3b060462eda184dbd8f6d9bd862197bed933fdc8a156f05fb6',
+    'git-engine': '85821cf4f1ba1f4d672c5a822a30178edda46b9bc10e6696f5c300f0b769b225',
     'store': '87a31388a3e000a0a91836e36e791f9283bc72987a9c46d5201d39553f704078',
     'ngg': '8a547a9aa53b6af9c496586786a9e5ef938a74f9d9b1d5a1db978f272540694e',
-    'providers': 'eedd76875f42a7aaa1ff0055678bf9bc0dae719e3ed4dd2be0efb000fd5b839d',
+    'providers': '3e3a58e6dfaed63cb7b277a65fe00a378567d348193f145fdc0d846d9e9b06af',
     'shared-types': 'eafe92043b64e79b138f5620cfd7b21b2b1719a346e7686dd989d7f7e27db823',
-    'workspace-runtime': 'f986cb143c86fb03b96814b7655f93bfb9fb6e2fc9c4c8ae115e0a4c6fa2eebe',
-    'workspace-runtime+lease-test-support': '10a4052860a5bec6d51f351e17104128faec3c04d3410a0d1ba55f1985bbb019',
-    'gitvane-cli': 'c26b86088e57225ad62883954dd79444a423fc6518e749fda2729d84351068a3',
+    'workspace-runtime': 'd47ff07b8c4da57299962d45cc656716ae842dd1ba9f59b42b13d9eae887bf1f',
+    'workspace-runtime+lease-test-support': 'd49f8217b7bc312c58b1b32b3d4048f3c7d344d2eff4a1f373c8fa0080817e50',
+    'gitvane-cli': '941f961a616314b90121e3643c86c0cebcebd90e1411e9e3d4719d8592757742',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1829),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1837),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 527),
 }
 REQUIRED_TEST_NAMES = {
@@ -207,7 +207,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:
-            raise ValueError(f'{identity}: discovered test names differ from approved inventory')
+            raise ValueError(
+                f'{identity}: discovered test names differ from approved inventory; '
+                f'expected digest {expected_digest}, actual digest {actual_digest}, '
+                f'discovered count {len(names)}'
+            )
     print(f'lane population: {package} discovered {expected} tests')
 
 

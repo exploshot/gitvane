@@ -1037,6 +1037,28 @@ fn visible_graph_parents_batch(
                 }
             }
         }
+        let mut redundant = HashSet::new();
+        for (index, candidate) in visible.iter().enumerate() {
+            let candidate_oid = crate::validation::validated_oid(candidate)?;
+            for (other_index, other) in visible.iter().enumerate() {
+                if index == other_index {
+                    continue;
+                }
+                let other_oid = crate::validation::validated_oid(other)?;
+                if repo
+                    .graph_descendant_of(other_oid, candidate_oid)
+                    .map_err(|error| git_err(PAGE_OPERATION, error))?
+                {
+                    redundant.insert(index);
+                    break;
+                }
+            }
+        }
+        let visible = visible
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, parent)| (!redundant.contains(&index)).then_some(parent))
+            .collect();
         result.push(visible);
     }
     Ok(result)
@@ -1352,7 +1374,11 @@ fn read_matching_graph_parents(
     } else {
         None
     };
-    let mut matching_count = usize::from(next_match.is_some());
+    if next_match.is_none() {
+        let selected = roots.iter().copied().map(|root| (root, None)).collect();
+        return Ok((selected, Vec::new(), HashMap::new(), true, false));
+    }
+    let mut advance_match = false;
     let mut ancestry_done = false;
     for root in roots {
         let mut stack = vec![(*root, None)];
@@ -1360,25 +1386,31 @@ fn read_matching_graph_parents(
             if resolved.contains_key(&oid) {
                 continue;
             }
-            while !records.contains_key(&oid) && !ancestry_done && next_match.is_some() {
+            while !records.contains_key(&oid) && !ancestry_done {
                 if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
                     ancestry_done = true;
                     break;
                 }
-                let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
-                let matched = next_match == Some(record_oid);
-                records.insert(record_oid, (parents, matched));
-                record_times.insert(record_oid, record_time);
-                record_order.push(record_oid);
-                if matched {
-                    matching_order.insert(record_oid, matching_count);
+                if advance_match {
                     next_match = if matching.read_line_before(&mut matching_line, deadline)? {
                         Some(parse_walk_record(&matching_line)?.0)
                     } else {
                         None
                     };
-                    matching_count += usize::from(next_match.is_some());
+                    advance_match = false;
                 }
+                let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
+                let matched = next_match == Some(record_oid);
+                if matched {
+                    let order = matching_order.len();
+                    if matching_order.insert(record_oid, order).is_some() {
+                        return Err(invalid("filtered graph match appears more than once"));
+                    }
+                    advance_match = true;
+                }
+                records.insert(record_oid, (parents, matched));
+                record_times.insert(record_oid, record_time);
+                record_order.push(record_oid);
             }
             let Some((parents, matched)) = records.get(&oid) else {
                 resolved.insert(oid, None);
@@ -1458,7 +1490,13 @@ fn read_matching_graph_parents(
         return Err(invalid("filtered graph parent is absent from ancestry"));
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), HashMap::new(), next_match.is_none(), ancestry_done));
+        return Ok((
+            selected,
+            Vec::new(),
+            HashMap::new(),
+            next_match.is_none() && !advance_match,
+            ancestry_done,
+        ));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1649,7 +1687,7 @@ fn read_matching_graph_parents(
         deadline,
         selection_steps,
     )?;
-    Ok((selected, uncertain_roots, shared, next_match.is_none(), ancestry_done))
+    Ok((selected, uncertain_roots, shared, next_match.is_none() && !advance_match, ancestry_done))
 }
 
 fn first_shared_graph_parents(
@@ -1739,6 +1777,36 @@ fn first_shared_graph_parents(
         .enumerate()
         .map(|(index, oid)| (*oid, index))
         .collect::<HashMap<_, _>>();
+    let root_set = walk_roots.iter().copied().collect::<HashSet<_>>();
+    let mut aliases = HashMap::<Oid, Oid>::new();
+    let mut selection_parents = HashMap::<Oid, Vec<Oid>>::new();
+    for (index, oid) in record_order.iter().rev().enumerate() {
+        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+            return Err(invalid("filtered graph parent exceeds the page time budget"));
+        }
+        let (parents, matched) =
+            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+        let compact = parents
+            .iter()
+            .filter(|parent| records.contains_key(parent))
+            .map(|parent| {
+                aliases
+                    .get(parent)
+                    .copied()
+                    .ok_or_else(|| invalid("filtered graph ancestry parent has no alias"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !root_set.contains(oid) && !*matched {
+            if let [parent] = parents.as_slice() {
+                if let Some(alias) = aliases.get(parent) {
+                    aliases.insert(*oid, *alias);
+                    continue;
+                }
+            }
+        }
+        aliases.insert(*oid, *oid);
+        selection_parents.insert(*oid, compact);
+    }
     let roots = walk_roots.as_slice();
     let mask_words = roots.len().div_ceil(usize::BITS as usize);
     let mut reachable = HashMap::<Oid, Vec<usize>>::new();
@@ -1777,36 +1845,6 @@ fn first_shared_graph_parents(
                 scheduled.insert(*position, *parent);
             }
         }
-    }
-    let root_set = roots.iter().copied().collect::<HashSet<_>>();
-    let mut aliases = HashMap::<Oid, Oid>::new();
-    let mut selection_parents = HashMap::<Oid, Vec<Oid>>::new();
-    for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        let compact = parents
-            .iter()
-            .filter(|parent| records.contains_key(parent))
-            .map(|parent| {
-                aliases
-                    .get(parent)
-                    .copied()
-                    .ok_or_else(|| invalid("filtered graph ancestry parent has no alias"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if !root_set.contains(oid) && !*matched {
-            if let [parent] = parents.as_slice() {
-                if let Some(alias) = aliases.get(parent) {
-                    aliases.insert(*oid, *alias);
-                    continue;
-                }
-            }
-        }
-        aliases.insert(*oid, *oid);
-        selection_parents.insert(*oid, compact);
     }
     let mut indegree = HashMap::<Oid, Vec<usize>>::new();
     for (index, (oid, parents)) in selection_parents.iter().enumerate() {
@@ -1876,15 +1914,17 @@ fn first_shared_graph_parents(
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            if let Some(candidate) = suffix_matches.get(&oid) {
-                if let Some(candidate) = candidate {
-                    let time = record_times
-                        .get(candidate)
-                        .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
-                    sequence += 1;
-                    deferred_matches.insert((std::cmp::Reverse(*time), sequence), *candidate);
+            if pending.is_empty() {
+                if let Some(candidate) = suffix_matches.get(&oid) {
+                    if let Some(candidate) = candidate {
+                        let time = record_times
+                            .get(candidate)
+                            .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
+                        sequence += 1;
+                        deferred_matches.insert((std::cmp::Reverse(*time), sequence), *candidate);
+                    }
+                    continue;
                 }
-                continue;
             }
             visits += 1;
             *selection_steps += 1;

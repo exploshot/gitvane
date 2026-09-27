@@ -133,7 +133,6 @@ async fn retiring_start_releases_replacement_worker_after_join() {
     settled(&service).await;
     let (stopping, stopped) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    let extra_release = Arc::new(AtomicBool::new(false));
     let populated_workers;
     {
         let mut entries = service.entries.lock().expect("entries");
@@ -152,17 +151,15 @@ async fn retiring_start_releases_replacement_worker_after_join() {
         });
         entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
         for index in 1..MAX_PIN_LAYOUT_WORKERS {
-            let running = Arc::clone(&extra_release);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = Arc::clone(&cancel);
             let handle = std::thread::spawn(move || -> Result<()> {
-                while !running.load(Ordering::Acquire) {
+                while !worker_cancel.load(Ordering::Acquire) {
                     std::thread::yield_now();
                 }
                 Ok(())
             });
-            entry.pin_workers.insert(
-                format!("pin-{index}"),
-                PinWorker { cancel: Arc::new(AtomicBool::new(false)), handle },
-            );
+            entry.pin_workers.insert(format!("pin-{index}"), PinWorker { cancel, handle });
         }
         populated_workers = entry.pin_workers.len();
     }
@@ -211,7 +208,6 @@ async fn retiring_start_releases_replacement_worker_after_join() {
                 Some("0123456789abcdef0123456789abcdef01234567"),
             )
         })();
-        extra_release.store(true, Ordering::Release);
         let release_result = release.send(());
         result.recv_timeout(RETIREMENT_WAIT).expect("replacement start").expect("start succeeds");
         release_result.expect("release retired worker");

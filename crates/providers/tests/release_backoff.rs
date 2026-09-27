@@ -28,9 +28,14 @@ impl ReleaseBody for EmptyBody {
 
 struct RateLimitedHttp {
     requests: Arc<AtomicUsize>,
+    schedule: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl ReleaseHttp for RateLimitedHttp {
+    fn request_schedule(&self) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
+        &self.schedule
+    }
+
     fn get(&self, _request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {
@@ -58,7 +63,10 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
         ..DependencyInsightSettings::default()
     };
     let requests = Arc::new(AtomicUsize::new(0));
-    let transport = RegistryReleaseTransport::new(RateLimitedHttp { requests: requests.clone() });
+    let transport = RegistryReleaseTransport::new(RateLimitedHttp {
+        requests: requests.clone(),
+        schedule: tokio::sync::Mutex::new(None),
+    });
     let first =
         lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport).await;
     assert!(matches!(

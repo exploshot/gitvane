@@ -2,13 +2,14 @@
 
 The scripted WebdriverIO suite drives a debug GitVane binary through the
 embedded WebDriver server. It opens a disposable Git repository through the
-normal Open repository button, then covers hunk staging, commits, stash
-mutations, branch operations, and push and pull against a local bare remote.
-Stock `git` checks the index, worktree, refs, and remote state after each
-operation, including non-fast-forward push and divergent pull refusals. The
-fixture runner isolates application data and removes the repositories after
-the run. A missing initial commit or fewer than two changed hunks fails the
-test before any UI action.
+normal Open repository button, then covers hunk staging and unstaging, commits,
+stash mutations, branch operations, push and pull against a local bare remote,
+worktree creation and removal, history purge with undo and finalization,
+rebase conflict recovery, merge resolution, and cloning the local repository.
+Stock `git` checks refs, index, worktree, clone, and remote state, including
+non-fast-forward push and divergent pull refusals. The fixture runner isolates
+application data and removes the repositories after the run. A missing initial
+commit or fewer than two changed hunks fails before any UI action.
 
 The `wdio-webdriver` Cargo feature registers the embedded server only in debug
 builds. Release compilation with the feature is rejected. The feature also

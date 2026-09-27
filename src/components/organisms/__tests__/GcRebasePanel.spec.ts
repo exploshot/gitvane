@@ -9,7 +9,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
-import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
+import type { MergeConflict, RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
@@ -21,6 +21,14 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } }); commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] }) })
 
 const path = '/rebase-ui'
+const fileMode = 33188
+const encoder = new TextEncoder()
+const rebaseConflict: MergeConflict = {
+  path: 'rebase.txt', ancestor: null,
+  ours: { oid: 'ours', mode: fileMode, content: Array.from(encoder.encode('one\n')) },
+  theirs: { oid: 'theirs', mode: fileMode, content: Array.from(encoder.encode('two\n')) },
+  hunks: [],
+}
 const plan: RebasePlan = {
   upstreamOid: 'base', headOid: 'head', steps: [
     { action: 'pick', commitOid: 'one', message: null },
@@ -50,6 +58,9 @@ describe('GcRebasePanel', () => {
   it('opens the existing conflict resolver on the retained sequencer and keeps abort available', async () => {
     const recovery = { plan, execution: paused, phase: 'conflict', canContinue: true, canAbort: true, detail: 'Resolve files' }
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    commands.getMergeConflicts.mockImplementation(async (repoPath: string) => ({
+      status: 'ok', data: repoPath === paused.pause?.sequencerPath ? [rebaseConflict] : [],
+    }))
     const { wrapper } = panel(paused)
     await flushPromises()
     const resolvers = wrapper.findAllComponents(GcConflictResolutionPanel)
@@ -57,6 +68,7 @@ describe('GcRebasePanel', () => {
     expect(resolvers).toHaveLength(1)
     expect(resolvers[0]!.props('repoPath')).toBe(paused.pause!.sequencerPath)
     expect(commands.getMergeConflicts).toHaveBeenCalledWith(paused.pause!.sequencerPath)
+    expect(wrapper.find('[data-merged-editor]').exists()).toBe(true)
     expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
   })
   it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {

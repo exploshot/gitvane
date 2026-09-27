@@ -17,6 +17,7 @@ url = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+openssl = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

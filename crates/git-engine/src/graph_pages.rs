@@ -86,6 +86,11 @@ const CARRIED_GRAPH_RAILS: usize = 2;
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
+const MAX_GRAPH_PARENT_RECORDS: usize = 10_000;
+const MAX_GRAPH_PARENT_LOOKAHEAD: usize = 256;
+const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
+const FIRST_FILTERED_PARENT_COUNT: usize = 1;
+const MAX_SHARED_GRAPH_ROOT_OVERHEAD: usize = 16;
 const WALK_RECORD_SEPARATOR: char = ' ';
 const UNFORMATTED_COMMIT_TIME: i64 = 0;
 const REV_LIST_COMMAND: &str = "rev-list";
@@ -1744,29 +1749,46 @@ fn first_shared_graph_parents(
             }
         }
     }
+    let mut selection_visited = HashSet::new();
+    let mut candidate_descendants = HashMap::<Oid, HashSet<Oid>>::new();
+    let mut children = HashMap::<Oid, Vec<Oid>>::new();
+    for (oid, (parents, _)) in records {
+        for parent in parents {
+            children.entry(*parent).or_default().push(*oid);
+        }
+    }
+    let visit_budget = records.len() + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
+    let mut selection_steps = 0;
     for (root_index, root) in roots.iter().enumerate() {
         if let Some(Some(candidate)) = unique_matches.get(root) {
             selected.insert(*root, Some(*candidate));
             continue;
         }
-        let mut pending = vec![*root];
+        let mut pending = BTreeMap::new();
+        let root_position = record_positions
+            .get(root)
+            .ok_or_else(|| invalid("filtered graph ancestry root has no order"))?;
+        pending.insert(*root_position, *root);
         let mut visits = 0_usize;
         let mut winner = None;
         let mut suffixes = Vec::new();
-        while let Some(oid) = pending.pop() {
+        while let Some((_, oid)) = pending.pop_first() {
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
             visits += 1;
+            selection_steps += 1;
+            if selection_steps > visit_budget {
+                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
+            }
             let (parents, _) = records
                 .get(&oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            if pending.is_empty() {
-                suffixes.push(oid);
-            }
+            selection_visited.insert(oid);
+            suffixes.push(oid);
             if let Some(candidate) = suffix_matches.get(&oid) {
                 let blocked = candidate.is_some_and(|candidate| {
-                    pending.iter().any(|other| {
+                    pending.values().any(|other| {
                         graph_record_reaches(
                             *other,
                             candidate,
@@ -1782,7 +1804,7 @@ fn first_shared_graph_parents(
                 }
             }
             if let Some(Some(candidate)) = unique_matches.get(&oid) {
-                let blocked = pending.iter().any(|other| {
+                let blocked = pending.values().any(|other| {
                     graph_record_reaches(
                         *other,
                         *candidate,
@@ -1800,7 +1822,7 @@ fn first_shared_graph_parents(
                 winner = Some(candidate);
                 break;
             }
-            for parent in parents.iter().rev() {
+            for parent in parents {
                 let Some(counts) = indegree.get_mut(parent) else {
                     continue;
                 };
@@ -1812,12 +1834,39 @@ fn first_shared_graph_parents(
                 }
                 *count -= 1;
                 if *count == 0 {
-                    pending.push(*parent);
+                    let position = record_positions
+                        .get(parent)
+                        .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
+                    pending.insert(*position, *parent);
                 }
             }
         }
-        for suffix in suffixes {
-            suffix_matches.insert(suffix, winner);
+        if let Some(candidate) = winner {
+            if !candidate_descendants.contains_key(&candidate) {
+                let mut descendants = HashSet::new();
+                let mut pending_descendants = vec![candidate];
+                while let Some(descendant) = pending_descendants.pop() {
+                    if !descendants.insert(descendant) {
+                        continue;
+                    }
+                    if let Some(next) = children.get(&descendant) {
+                        pending_descendants.extend(next);
+                    }
+                }
+                candidate_descendants.insert(candidate, descendants);
+            }
+            let descendants = candidate_descendants
+                .get(&candidate)
+                .ok_or_else(|| invalid("filtered graph ancestry descendants are absent"))?;
+            for suffix in suffixes {
+                if selection_visited.contains(&suffix) && descendants.contains(&suffix) {
+                    suffix_matches.insert(suffix, Some(candidate));
+                }
+            }
+        } else {
+            for suffix in suffixes {
+                suffix_matches.insert(suffix, None);
+            }
         }
         suffix_matches.insert(*root, winner);
         selected.insert(*root, winner);

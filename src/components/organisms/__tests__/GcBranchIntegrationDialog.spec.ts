@@ -111,6 +111,30 @@ describe('branch integration recovery', () => {
 })
 
 describe('branch integration copy', () => {
+  it.each([true, false])('rejects unavailable fast-forward with branch-specific error copy when showMenu is %s', async showMenu => {
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(source, main.fullName, 'merge')
+    expect(commands.previewBranchIntegration).toHaveBeenCalledTimes(1)
+    expect(commands.previewBranchIntegration).toHaveBeenCalledWith('/repo', source.fullName)
+    expect(integration.choice?.candidate.fastForward).toBe(false)
+    expect(integration.choice?.candidate.blockedReason).toBeNull()
+    integration.showMenu = showMenu
+
+    await integration.run('fastForward')
+    await flushPromises()
+
+    const expected = 'Fast-forward is not possible: main is not a strict ancestor of feature.'
+    expect(integration.error).toBe(expected)
+    expect(dialog.get('[role="alert"]').text()).toBe(expected)
+    expect(commands.integrateBranches).not.toHaveBeenCalled()
+    expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
+    expect(integration.pending).toBe(false)
+    expect(integration.outcome).toBeNull()
+    if (showMenu) expect(integration.choice?.candidate.targetRef).toBe(main.fullName)
+    else expect(integration.choice).toBeNull()
+  })
+
   it.each(['merge', 'rebase'] as const)('shows a neutral fast-forward hint from the %s context action', async operation => {
     const integration = useBranchIntegrationStore()
     const dialog = mountDialog()

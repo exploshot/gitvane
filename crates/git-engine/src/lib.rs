@@ -8,9 +8,9 @@ mod change_token;
 mod checkout;
 #[cfg(unix)]
 mod clone_process;
+mod command_failure;
 mod commit;
 mod commit_graph;
-mod command_failure;
 mod conflicts;
 mod consequences;
 mod credentials;
@@ -106,6 +106,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint, MAX_STATS_PATHS};
+pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     pin_requires_reserved_lane, render_graph_page, render_stock_log, GraphPageLimits,
@@ -162,7 +163,8 @@ pub use rebase::{
 };
 pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{
-    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs, delete_remote_branch,
+    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs,
+    configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits, fetch_remote,
     fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, missing_review_commits,
     push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
@@ -207,7 +209,6 @@ pub use submodules::{
     update_submodule_to_recorded_commit,
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
-pub use git_environment::GitEnvironmentPolicy;
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use validation::is_canonical_oid;
 pub use watch_paths::{

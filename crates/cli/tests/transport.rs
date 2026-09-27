@@ -710,6 +710,48 @@ fn fetch_token_flags_match_git_for_local_path_and_file_url_remotes() {
 }
 
 #[test]
+fn caller_only_remote_with_token_matches_git_fetch() {
+    const CALLER: &str = "caller";
+    const URL_KEY: &str = "remote.caller.url";
+    const FETCH_KEY: &str = "remote.caller.fetch";
+    const TOKEN_KEY: &str = "GV_CALLER_FETCH_TOKEN";
+    let fixture = common::repository();
+    let bare_path = fixture.temp.path().join("caller-token.git");
+    let mut builder = git2::build::RepoBuilder::new();
+    builder.bare(true).clone(fixture.path.to_str().unwrap(), &bare_path).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let mapping = format!("+refs/heads/{branch}:refs/remotes/caller/{branch}");
+    let tracking = format!("refs/remotes/caller/{branch}");
+    let mut stock = ProcessCommand::new("git");
+    stock
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["fetch", CALLER])
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", URL_KEY)
+        .env("GIT_CONFIG_VALUE_0", &bare_path)
+        .env("GIT_CONFIG_KEY_1", FETCH_KEY)
+        .env("GIT_CONFIG_VALUE_1", &mapping);
+    let stock_output = stock.output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    fixture.repo.find_reference(&tracking).unwrap().delete().unwrap();
+    let mut gv = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+    gv.args(["--repo", fixture.path.to_str().unwrap(), "--json", "fetch", CALLER])
+        .args(["--token-env", TOKEN_KEY])
+        .env(TOKEN_KEY, "local-transport-token")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", URL_KEY)
+        .env("GIT_CONFIG_VALUE_0", &bare_path)
+        .env("GIT_CONFIG_KEY_1", FETCH_KEY)
+        .env("GIT_CONFIG_VALUE_1", &mapping);
+    let output = gv.output().unwrap();
+    assert_eq!(output.status.code(), stock_output.status.code(), "{output:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "fetch", "fetch");
+    assert_eq!(fixture.repo.refname_to_id(&tracking).unwrap(), fixture.head);
+}
+
+#[test]
 fn pull_fast_forwards_the_current_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

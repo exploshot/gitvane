@@ -1555,6 +1555,31 @@ pub fn remote_credential_identity(url: &str) -> Result<Option<RemoteIdentity>, E
     }
 }
 
+pub fn configured_remote_credential_identity(
+    repo_path: &str,
+    remote_name: &str,
+    intent: RemoteIntent,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Option<RemoteIdentity>, Error> {
+    let name = validated_remote_name(remote_name)?;
+    let url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        match intent {
+            RemoteIntent::Fetch => {
+                ssh_transport::effective_fetch_url(repo_path, &name, environment)?
+            }
+            RemoteIntent::Push => ssh_transport::effective_push_url(repo_path, &name, environment)?,
+        }
+    } else {
+        let repo = open_repository(repo_path)?;
+        let remote = find_remote(&repo, &name)?;
+        match intent {
+            RemoteIntent::Fetch => fetch_url(&remote)?.to_owned(),
+            RemoteIntent::Push => push_url(&remote)?.to_owned(),
+        }
+    };
+    remote_credential_identity(&url)
+}
+
 fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
     if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
         return local_path(path, url).map(Some);

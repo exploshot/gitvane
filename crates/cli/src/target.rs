@@ -47,7 +47,6 @@ const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
-const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
@@ -488,22 +487,12 @@ impl Local {
         let Some(name) = name else {
             return Err(Error::Validation { reason: TOKEN_UPSTREAM_MISSING.to_owned() }.into());
         };
-        let remotes = match intent {
-            git_engine::RemoteIntent::Fetch => git_engine::list_remotes(path)?
-                .into_iter()
-                .map(|remote| (remote.name, remote.sanitized_url))
-                .collect::<Vec<_>>(),
-            git_engine::RemoteIntent::Push => git_engine::list_remote_push_urls(path)?
-                .into_iter()
-                .map(|remote| (remote.name, remote.sanitized_url))
-                .collect::<Vec<_>>(),
-        };
-        let url = remotes
-            .into_iter()
-            .find(|(remote_name, _)| *remote_name == name)
-            .map(|(_, url)| url)
-            .ok_or_else(|| Error::Validation { reason: TOKEN_REMOTE_MISSING.to_owned() })?;
-        match git_engine::remote_credential_identity(&url)? {
+        match git_engine::configured_remote_credential_identity(
+            path,
+            &name,
+            intent,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )? {
             Some(remote) => Ok(Some(Arc::new(token.source(remote, intent)?))),
             None => Ok(None),
         }

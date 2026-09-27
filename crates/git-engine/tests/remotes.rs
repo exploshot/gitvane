@@ -180,6 +180,106 @@ fn caller_only_remote_pushes_like_stock_git() {
     assert_eq!(pushed.local_oid, target.refname_to_id(MAIN_REF).unwrap().to_string());
 }
 
+#[test]
+fn caller_only_remote_deletion_matches_stock_git() {
+    const TEST: &str = "caller_only_remote_deletion_matches_stock_git";
+    const CALLER: &str = "caller";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.caller.url", "placeholder".into())]);
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-only-delete");
+    let stock_path = fixture.root().join("stock-delete.git");
+    let stock = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(fixture.remote.path().to_str().unwrap(), &stock_path)
+        .unwrap();
+    let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    std::env::set_var("GIT_CONFIG_VALUE_0", &stock_path);
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path(&fixture))
+        .args(["push", CALLER, ":refs/heads/main"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert!(stock.find_reference(MAIN_REF).is_err());
+    stock.reference(MAIN_REF, oid, true, FIXTURE_REFLOG).unwrap();
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: CALLER.into(),
+            branch_name: MAIN_BRANCH.into(),
+            expected_remote_oid: Some(oid.to_string()),
+        },
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(outcome.deleted_remote_oid, oid.to_string());
+    assert!(stock.find_reference(MAIN_REF).is_err());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
+}
+
+#[test]
+fn caller_fetch_mapping_does_not_redirect_remote_deletion() {
+    const TEST: &str = "caller_fetch_mapping_does_not_redirect_remote_deletion";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[(ORIGIN_FETCH_CONFIG_KEY, ALIAS_FETCH_REFSPEC.into())]);
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-delete-mapping");
+    let stock_path = fixture.root().join("stock-delete-mapping.git");
+    let stock = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(fixture.remote.path().to_str().unwrap(), &stock_path)
+        .unwrap();
+    let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    std::env::set_var("GIT_CONFIG_COUNT", "2");
+    std::env::set_var("GIT_CONFIG_KEY_1", PUSH_URL_CONFIG_KEY);
+    std::env::set_var("GIT_CONFIG_VALUE_1", &stock_path);
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path(&fixture))
+        .args(["push", ORIGIN, ":refs/heads/main"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    assert!(stock.find_reference(MAIN_REF).is_err());
+    stock.reference(MAIN_REF, oid, true, FIXTURE_REFLOG).unwrap();
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &delete_request(&fixture),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(outcome.deleted_remote_oid, oid.to_string());
+    assert!(stock.find_reference(MAIN_REF).is_err());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
+}
+
+#[test]
+fn caller_push_credential_identity_uses_overridden_url() {
+    const TEST: &str = "caller_push_credential_identity_uses_overridden_url";
+    const URL: &str = "https://caller.example.invalid/repository.git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.origin.pushurl", URL.into())]);
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-credential-url");
+    let identity = git_engine::configured_remote_credential_identity(
+        repo_path(&fixture),
+        ORIGIN,
+        git_engine::RemoteIntent::Push,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap()
+    .unwrap();
+    let expected = git_engine::remote_credential_identity(URL).unwrap().unwrap();
+    assert_eq!(identity, expected);
+}
+
 fn caller_fetch_child(test: &str, values: &[(&str, String)]) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", test, "--nocapture"]);
@@ -1169,8 +1269,13 @@ fn delete_remote_branch_without_local_tracking_ref_uses_explicit_remote_and_bran
     assert!(fixture.local.find_reference(TRACKING_REF).is_err());
     let source = CountingCredentialSource::default();
 
-    let outcome = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect("explicit remote and branch identify the advertised branch");
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("explicit remote and branch identify the advertised branch");
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert!(fixture.remote.find_reference(MAIN_REF).is_err());
 }

@@ -1,5 +1,5 @@
 use shared_errors::Error;
-use shared_types::{JobId, JobPhase};
+use shared_types::{JobId, JobPhase, RebaseAction};
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -11,12 +11,120 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
+const REPLAY_STEP_COUNT: usize = 2;
+const EXPECTED_GRANTS: usize = 2;
+const SCOPE_ORDER_ATTEMPTS: usize = 64;
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
     let recorded = identity.as_str().to_owned();
     scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
     recorded
+}
+
+fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {
+    let workdir = repository.workdir().unwrap();
+    std::fs::write(workdir.join("file.txt"), contents).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("file.txt")).unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+    let signature = git2::Signature::now("Scope test", "scope@example.test").unwrap();
+    repository
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            contents,
+            &tree,
+            &parent.iter().collect::<Vec<_>>(),
+        )
+        .unwrap()
+}
+
+fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
+    let repository = git2::Repository::init(path).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "Scope test").unwrap();
+    config.set_str("user.email", "scope@example.test").unwrap();
+    let base = rebase_commit(&repository, "base\n");
+    rebase_commit(&repository, "one\n");
+    let head = rebase_commit(&repository, "two\n");
+    let mut plan =
+        git_engine::build_rebase_plan(path.to_str().unwrap(), &base.to_string(), &head.to_string())
+            .unwrap();
+    assert_eq!(plan.steps.len(), REPLAY_STEP_COUNT);
+    plan.steps[0].action = RebaseAction::Drop;
+    match git_engine::execute_rebase_plan(path.to_str().unwrap(), plan).unwrap_err() {
+        Error::RebaseConflict { sequencer_path, .. } => sequencer_path,
+        error => panic!("expected rebase conflict, got {error:?}"),
+    }
+}
+
+#[test]
+fn admitted_repository_conflict_sequencer_is_admitted() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    let source_identity = enroll(&scope, &source);
+
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+    assert!(scope.remove_repository_grant(&source_identity).unwrap());
+    assert!(matches!(
+        scope.validate_repository_admission(&admission),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[test]
+fn unreadable_grant_does_not_block_another_repositories_sequencer() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = (0..SCOPE_ORDER_ATTEMPTS)
+        .find_map(|_| {
+            let candidate = RepositoryScope::default();
+            enroll(&candidate, &stale);
+            enroll(&candidate, &source);
+            let entries = candidate.list().unwrap();
+            assert_eq!(entries.len(), EXPECTED_GRANTS);
+            (entries[0].1.canonical == stale).then_some(candidate)
+        })
+        .expect("could not place unreadable grant before the rebase source");
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+}
+
+#[test]
+fn forged_and_foreign_rebase_sequencers_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let foreign = root.path().join("foreign");
+    let foreign_sequencer = conflicted_rebase(&foreign);
+    let forged = root.path().join("forged");
+    git2::Repository::init(&forged).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+
+    let traversed = sequencer.join("..").join(sequencer.file_name().unwrap());
+    for refused in [&foreign_sequencer, &forged, &traversed] {
+        assert!(matches!(scope.admit(refused), Err(Error::RepositoryNotInSession { .. })));
+    }
+    #[cfg(unix)]
+    {
+        let alias = root.path().join("sequencer-alias");
+        std::os::unix::fs::symlink(&sequencer, &alias).unwrap();
+        assert!(matches!(scope.admit(&alias), Err(Error::RepositoryNotInSession { .. })));
+    }
 }
 
 #[cfg(unix)]

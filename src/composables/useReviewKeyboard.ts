@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { REVIEW_SHORTCUTS } from '@/constants/reviewShortcuts'
 import type { ReviewShortcutId } from '@/constants/reviewShortcuts'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
+import type { ReviewDensity } from '@/types/generated/bindings'
 
 export interface ReviewKeyboardHandlers {
   setMode: (mode: ReviewMode) => void
@@ -22,6 +23,9 @@ export interface ReviewKeyboardHandlers {
   maximizeDetailPane: () => void
   openShortcutSheet: () => void
   closePaneOrComposer: () => void
+  constellationActive?: () => boolean
+  setDensity?: (density: ReviewDensity) => void
+  markRead?: () => void
   enabled?: () => boolean
   composerOpen?: () => boolean
 }
@@ -51,6 +55,12 @@ const REVIEW_SHORTCUT_ACTIONS: Record<ReviewShortcutId, (handlers: ReviewKeyboar
   previousHunk: (handlers) => handlers.previousStep(),
 }
 
+const REVIEW_CONSTELLATION_DENSITY_SHORTCUTS: Partial<Record<ReviewShortcutId, ReviewDensity>> = {
+  modeFiles: '0.1x',
+  modeComments: '1x',
+  modeConstellation: '10x',
+}
+
 export const REVIEW_COMPOSER_ESCAPE_ID: ReviewShortcutId = 'closePaneOrComposer'
 
 const EDITABLE_TAGS: readonly string[] = ['INPUT', 'TEXTAREA', 'SELECT']
@@ -73,6 +83,17 @@ export function handleReviewKeyboardEvent(event: KeyboardEvent, handlers: Review
   if (id === null) return false
   const composerOpen = handlers.composerOpen !== undefined && handlers.composerOpen()
   if (composerOpen && id !== REVIEW_COMPOSER_ESCAPE_ID) return false
+  if (handlers.constellationActive?.()) {
+    const density = REVIEW_CONSTELLATION_DENSITY_SHORTCUTS[id]
+    if (density !== undefined && handlers.setDensity !== undefined) {
+      handlers.setDensity(density)
+      return true
+    }
+    if (id === 'maximizeDetailPane' && handlers.markRead !== undefined) {
+      handlers.markRead()
+      return true
+    }
+  }
   REVIEW_SHORTCUT_ACTIONS[id](handlers)
   return true
 }

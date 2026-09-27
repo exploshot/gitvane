@@ -102,6 +102,22 @@ describe('handleReviewKeyboardEvent', () => {
     expect(spy.calls.map((call) => call.mode)).toEqual(['files', 'constellation'])
   })
 
+  it('routes constellation density keys without switching review modes', () => {
+    const densities: string[] = []
+    const spy = recorder({ constellationActive: () => true, setDensity: density => densities.push(density) })
+    for (const key of ['1', '2', '3']) expect(handleReviewKeyboardEvent(press(key), spy.handlers)).toBe(true)
+    expect(densities).toEqual(['0.1x', '1x', '10x'])
+    expect(spy.calls).toHaveLength(0)
+  })
+
+  it('marks read with either case of M in the constellation', () => {
+    let marked = 0
+    const spy = recorder({ constellationActive: () => true, markRead: () => { marked += 1 } })
+    for (const key of ['m', 'M']) expect(handleReviewKeyboardEvent(press(key), spy.handlers)).toBe(true)
+    expect(marked).toBe(2)
+    expect(spy.calls).toHaveLength(0)
+  })
+
   it('reaches the constellation navigation handlers', () => {
     const navigation = boundShortcuts.filter((shortcut) => shortcut.group === 'navigation')
     expect(navigation.length).toBeGreaterThan(4)

@@ -118,7 +118,7 @@ describe('useReviewCanvasViewport', () => {
     watch(viewport.offset, () => { writes += 1 }, { flush: 'sync' })
     element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, clientX: 0, clientY: 0 }))
     for (let index = 1; index <= POINTERMOVE_COUNT; index += 1) {
-      element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientX: index * 10, clientY: 0 }))
+      element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientX: -index * 10, clientY: 0 }))
     }
     expect(writes).toBe(0)
     flushFrames()
@@ -191,15 +191,27 @@ describe('useReviewCanvasViewport', () => {
     expect(reviewCanvasRectIntersects(base, { left: 200, top: 200, width: 10, height: 10 })).toBe(false)
   })
 
-  it('clamps offset so the content can never be panned entirely off-screen', () => {
+  it('clamps oversized content to the viewport edges', () => {
     const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
     viewport.panBy(-1_000_000, -1_000_000)
-    expect(viewport.offset.value.x).toBeGreaterThan(-4000)
-    expect(viewport.offset.value.x + 4000 * viewport.zoom.value).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX)
-    expect(viewport.offset.value.y + 3000 * viewport.zoom.value).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX)
+    expect(viewport.offset.value).toEqual({ x: 1000 - 4000, y: 800 - 3000 })
+    viewport.panBy(1_000_000, 1_000_000)
+    expect(viewport.offset.value).toEqual({ x: 0, y: 0 })
+  })
+
+  it('keeps content smaller than the viewport centered on both axes', () => {
+    const viewport = useReviewCanvasViewport(() => ({ width: 400, height: 300 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 1000, 800)
+    expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
+    viewport.panBy(-1_000_000, 1_000_000)
+    expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
+    viewport.centerOn({ left: 0, top: 0, width: 100, height: 100 }, false, true)
+    expect(viewport.offset.value).toEqual({ x: 300, y: 250 })
   })
 
   it('does not move the viewport when the target is already fully visible', () => {

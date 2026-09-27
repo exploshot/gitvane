@@ -14,6 +14,7 @@ import type {
 export interface ReviewFoldGroup {
   id: string
   parentId: string
+  parentNodeId?: ReviewNodeId | null
   reviewPriority: ReviewPriority
   changeKind: ReviewChangeKind
   nodeIds: readonly ReviewNodeId[]
@@ -72,13 +73,43 @@ function priorityByNodeKey(analysis: ReviewAnalysis): Map<string, ReviewPriority
   return priorities
 }
 
+function fileRootNodes(file: ReviewFile): ReviewNodeId[] {
+  const tree = file.sectionTree
+  if (tree === null || tree.sections.length === 0) return [{ kind: 'file', fileId: file.id }]
+  const children = new Set(tree.branches.map(branch => branch.childId))
+  return tree.sections.filter(section => !children.has(section.id))
+    .sort((left, right) => left.ranking.orderRank - right.ranking.orderRank || left.id.localeCompare(right.id))
+    .map(section => ({ kind: 'section', fileId: file.id, sectionId: section.id }))
+}
+
 function computePrimaryNeighborKeys(analysis: ReviewAnalysis, priorities: ReadonlyMap<string, ReviewPriority>): Set<string> {
   const neighbors = new Set<string>()
-  for (const relation of analysis.relations) {
-    const fromKey = nodeKey(relation.fromNodeId)
-    const toKey = nodeKey(relation.toNodeId)
+  const connect = (from: ReviewNodeId, to: ReviewNodeId): void => {
+    const fromKey = nodeKey(from)
+    const toKey = nodeKey(to)
     if (priorities.get(toKey) === 'primary') neighbors.add(fromKey)
     if (priorities.get(fromKey) === 'primary') neighbors.add(toKey)
+  }
+  for (const relation of analysis.relations) connect(relation.fromNodeId, relation.toNodeId)
+  for (const file of analysis.files) {
+    for (const branch of file.sectionTree?.branches ?? []) {
+      connect(
+        { kind: 'section', fileId: file.id, sectionId: branch.parentId },
+        { kind: 'section', fileId: file.id, sectionId: branch.childId },
+      )
+    }
+  }
+  const rootsByFileId = new Map(analysis.files.map(file => [file.id, fileRootNodes(file)]))
+  for (const { tree } of analysis.fileTree) {
+    for (const branch of tree.branches) {
+      connect({ kind: 'file', fileId: branch.parentId }, { kind: 'file', fileId: branch.childId })
+      const parentRoots = rootsByFileId.get(branch.parentId)
+      const childRoots = rootsByFileId.get(branch.childId)
+      if (parentRoots === undefined || childRoots === undefined) throw new RangeError(branch.childId)
+      const parent = parentRoots[0]
+      if (parent === undefined) throw new RangeError(branch.parentId)
+      for (const child of childRoots) connect(parent, child)
+    }
   }
   return neighbors
 }
@@ -87,23 +118,18 @@ function computeSpineNodeKeys(analysis: ReviewAnalysis): Set<string> {
   const filesById = new Map(analysis.files.map((file) => [file.id, file]))
   const spine = new Set<string>()
   for (const stack of analysis.stacks) {
-    let bestKey: string | null = null
-    let bestRank = Number.POSITIVE_INFINITY
     for (const fileId of stack.fileIds) {
       const file = filesById.get(fileId)
       if (file === undefined) continue
-      if (file.ranking.role === 'contract' && file.ranking.orderRank < bestRank) {
-        bestRank = file.ranking.orderRank
-        bestKey = nodeKey({ kind: 'file', fileId: file.id })
+      if (file.ranking.role === 'contract') {
+        spine.add(nodeKey({ kind: 'file', fileId: file.id }))
       }
       for (const section of file.sectionTree?.sections ?? []) {
-        if (section.ranking.role === 'contract' && section.ranking.orderRank < bestRank) {
-          bestRank = section.ranking.orderRank
-          bestKey = nodeKey({ kind: 'section', fileId: file.id, sectionId: section.id })
+        if (section.ranking.role === 'contract') {
+          spine.add(nodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }))
         }
       }
     }
-    if (bestKey !== null) spine.add(bestKey)
   }
   return spine
 }
@@ -118,8 +144,20 @@ function folds(nodeId: ReviewNodeId, priority: ReviewPriority, density: ReviewDe
   return !context.primaryNeighborKeys.has(nodeKey(nodeId))
 }
 
-function groupKey(priority: ReviewPriority, kind: ReviewChangeKind): string {
-  return `${priority}:${kind}`
+function visibleParent(
+  id: string,
+  parents: ReadonlyMap<string, string>,
+  visible: ReadonlySet<string>,
+): string | null {
+  const visited = new Set([id])
+  let parent = parents.get(id)
+  while (parent !== undefined) {
+    if (visited.has(parent)) throw new RangeError(id)
+    if (visible.has(parent)) return parent
+    visited.add(parent)
+    parent = parents.get(parent)
+  }
+  return null
 }
 
 function emptyState(): DensityState {
@@ -143,7 +181,8 @@ function sectionFolds(
   if (tree === null) return { visible: [], groups: [], folded: 0 }
   const branchChildren = new Set(tree.branches.map((branch) => branch.childId))
   const visible: ReviewSection[] = []
-  const hidden = new Map<string, ReviewSection[]>()
+  const hiddenSections: ReviewSection[] = []
+  const parents = new Map(tree.branches.map((branch) => [branch.childId, branch.parentId]))
   for (const section of tree.sections) {
     const sectionNodeId: ReviewNodeId = { kind: 'section', fileId: file.id, sectionId: section.id }
     const hides = folds(sectionNodeId, section.reviewPriority, density, context)
@@ -152,10 +191,17 @@ function sectionFolds(
       visible.push(section)
       continue
     }
-    const key = groupKey(section.reviewPriority, section.changeKind)
-    const bucket = hidden.get(key) ?? []
-    bucket.push(section)
-    hidden.set(key, bucket)
+    hiddenSections.push(section)
+  }
+  const hidden = new Map<string, ReviewSection[]>()
+  const visibleIds = new Set(visible.map((section) => section.id))
+  for (const section of hiddenSections) {
+    const parent = visibleParent(section.id, parents, visibleIds)
+    const key = parent === null ? nodeKey({ kind: 'file', fileId: file.id })
+      : nodeKey({ kind: 'section', fileId: file.id, sectionId: parent })
+    const bucket = hidden.get(key)
+    if (bucket === undefined) hidden.set(key, [section])
+    else bucket.push(section)
   }
   const groups: ReviewFoldGroup[] = []
   let folded = 0
@@ -164,8 +210,13 @@ function sectionFolds(
     if (first === undefined) continue
     folded += sections.length
     groups.push({
-      id: `${file.id}:${key}`,
+      id: key,
       parentId: file.id,
+      parentNodeId: (() => {
+        const parent = visibleParent(first.id, parents, visibleIds)
+        return parent === null ? { kind: 'file' as const, fileId: file.id }
+          : { kind: 'section' as const, fileId: file.id, sectionId: parent }
+      })(),
       reviewPriority: first.reviewPriority,
       changeKind: first.changeKind,
       nodeIds: sections.map((section) => ({ kind: 'section', fileId: file.id, sectionId: section.id })),
@@ -186,12 +237,14 @@ function fileFolds(
   const groups: ReviewFoldGroup[] = []
   for (const stack of analysis.stacks) {
     const branchChildren = new Set((treesByStackId.get(stack.id)?.tree.branches ?? []).map((branch) => branch.childId))
+    const parents = new Map((treesByStackId.get(stack.id)?.tree.branches ?? []).map((branch) => [branch.childId, branch.parentId]))
+    const visibleIds = new Set(stack.fileIds.filter((id) => !hiddenFileIds.has(id)))
     const hidden = new Map<string, ReviewFile[]>()
     for (const fileId of stack.fileIds) {
       if (!hiddenFileIds.has(fileId)) continue
       const file = filesById.get(fileId)
       if (file === undefined) continue
-      const key = groupKey(file.reviewPriority, file.changeKind)
+      const key = visibleParent(file.id, parents, visibleIds) ?? stack.id
       const bucket = hidden.get(key) ?? []
       bucket.push(file)
       hidden.set(key, bucket)
@@ -201,10 +254,15 @@ function fileFolds(
       if (first === undefined) continue
       groups.push({
         id: `${stack.id}:${key}`,
-        parentId: stack.id,
+        parentId: key,
+        parentNodeId: visibleIds.has(key) ? { kind: 'file', fileId: key } : null,
         reviewPriority: first.reviewPriority,
         changeKind: first.changeKind,
-        nodeIds: files.map((file) => ({ kind: 'file', fileId: file.id })),
+        nodeIds: files.flatMap((file): ReviewNodeId[] => {
+          const sections = file.sectionTree?.sections ?? []
+          return sections.length === 0 ? [{ kind: 'file', fileId: file.id }]
+            : sections.map((section) => ({ kind: 'section', fileId: file.id, sectionId: section.id }))
+        }),
         branchCount: files.filter((file) => branchChildren.has(file.id)).length,
         sectionCount: files.reduce((total, file) => total + fileSectionCount(file), 0),
         changedLineCount: files.reduce((total, file) => total + fileChangedLines(file), 0),
@@ -214,50 +272,61 @@ function fileFolds(
   return groups
 }
 
+export function computeReviewDensity(
+  analysis: ReviewAnalysis | null,
+  density: ReviewDensity,
+  expandedNodes: readonly ReviewNodeId[] = [],
+): DensityState {
+  const current = analysis
+  if (current === null) return emptyState()
+  const chosen = density
+  const unfolded = new Set(expandedNodes.map(nodeKey))
+  const priorities = priorityByNodeKey(current)
+  const context: FoldContext = {
+    primaryNeighborKeys: computePrimaryNeighborKeys(current, priorities),
+    spineNodeKeys: computeSpineNodeKeys(current),
+  }
+  const visibleFiles: ReviewFile[] = []
+  const hiddenFileIds = new Set<string>()
+  for (const file of current.files) {
+    const fileNodeId: ReviewNodeId = { kind: 'file', fileId: file.id }
+    const hasVisibleSection = (file.sectionTree?.sections ?? []).some((section) => {
+      const sectionNodeId: ReviewNodeId = { kind: 'section', fileId: file.id, sectionId: section.id }
+      return !folds(sectionNodeId, section.reviewPriority, chosen, context) || unfolded.has(nodeKey(sectionNodeId))
+    })
+    const hides = folds(fileNodeId, file.reviewPriority, chosen, context)
+      && !unfolded.has(nodeKey(fileNodeId)) && !hasVisibleSection
+    if (hides) hiddenFileIds.add(file.id)
+    else visibleFiles.push(file)
+  }
+  const visibleSections = new Map<string, readonly ReviewSection[]>()
+  const foldGroups: ReviewFoldGroup[] = [...fileFolds(current, hiddenFileIds)]
+  let foldedCount = current.files.filter((file) => hiddenFileIds.has(file.id))
+    .reduce((total, file) => total + Math.max(1, fileSectionCount(file)), 0)
+  let visibleCount = 0
+  for (const file of visibleFiles) {
+    const outcome = sectionFolds(file, chosen, unfolded, context)
+    visibleSections.set(file.id, outcome.visible)
+    foldGroups.push(...outcome.groups)
+    foldedCount += outcome.folded
+    visibleCount += fileSectionCount(file) === 0 ? 1 : outcome.visible.length
+  }
+  return {
+    visibleFileIds: new Set(visibleFiles.map((file) => file.id)),
+    visibleFiles,
+    visibleSections,
+    foldGroups,
+    foldedCount,
+    visibleCount,
+  }
+}
+
 export function useReviewDensity(
   analysis: () => ReviewAnalysis | null,
   density: () => ReviewDensity,
   expandedNodes: () => readonly ReviewNodeId[],
 ): ReviewDensityView {
-  const state = computed<DensityState>(() => {
-    const current = analysis()
-    if (current === null) return emptyState()
-    const chosen = density()
-    const unfolded = new Set(expandedNodes().map(nodeKey))
-    const priorities = priorityByNodeKey(current)
-    const context: FoldContext = {
-      primaryNeighborKeys: computePrimaryNeighborKeys(current, priorities),
-      spineNodeKeys: computeSpineNodeKeys(current),
-    }
-    const visibleFiles: ReviewFile[] = []
-    const hiddenFileIds = new Set<string>()
-    for (const file of current.files) {
-      const fileNodeId: ReviewNodeId = { kind: 'file', fileId: file.id }
-      const hides = folds(fileNodeId, file.reviewPriority, chosen, context)
-        && !unfolded.has(nodeKey(fileNodeId))
-      if (hides) hiddenFileIds.add(file.id)
-      else visibleFiles.push(file)
-    }
-    const visibleSections = new Map<string, readonly ReviewSection[]>()
-    const foldGroups: ReviewFoldGroup[] = [...fileFolds(current, hiddenFileIds)]
-    let foldedCount = hiddenFileIds.size
-    let visibleCount = visibleFiles.length
-    for (const file of visibleFiles) {
-      const outcome = sectionFolds(file, chosen, unfolded, context)
-      visibleSections.set(file.id, outcome.visible)
-      foldGroups.push(...outcome.groups)
-      foldedCount += outcome.folded
-      visibleCount += outcome.visible.length
-    }
-    return {
-      visibleFileIds: new Set(visibleFiles.map((file) => file.id)),
-      visibleFiles,
-      visibleSections,
-      foldGroups,
-      foldedCount,
-      visibleCount,
-    }
-  })
+  const state = computed(() => computeReviewDensity(analysis(), density(), expandedNodes()))
 
   return {
     visibleFileIds: computed(() => state.value.visibleFileIds),

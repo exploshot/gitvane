@@ -9,6 +9,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
+import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
 import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
 import { useReviewPaneLayout } from '@/composables/useReviewPaneLayout'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
@@ -28,9 +29,10 @@ import {
 } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
-import type { DiffFile, ProviderReviewComment, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
+import type { DiffFile, ProviderReviewComment, ReviewAnalysis, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
+  analysis?: ReviewAnalysis | null
   contentTitle?: string
   diff: DiffFile | null
   reviewNodeId?: ReviewNodeId | null
@@ -50,6 +52,7 @@ const props = withDefaults(defineProps<{
   animationOrigin?: { left: number; top: number; width: number; height: number } | null
   maximizeOnMount?: boolean
 }>(), {
+  analysis: null,
   reviewNodeId: null,
   recovery: null,
   recovering: false,
@@ -63,7 +66,7 @@ const props = withDefaults(defineProps<{
   animationOrigin: null,
   maximizeOnMount: false,
 })
-const emit = defineEmits<{ close: []; retry: []; recover: [] }>()
+const emit = defineEmits<{ close: []; retry: []; recover: []; selectNode: [node: ReviewNodeId] }>()
 
 const marks = useReviewMarksStore()
 const reviewMarkStatus = computed(() => props.reviewNodeId === null ? 'unreviewed' : marks.status(props.reviewNodeId))
@@ -303,6 +306,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
         :aria-busy="loading"
       >
         <slot name="content">
+          <GcReviewSectionContext v-if="analysis && reviewNodeId" :analysis="analysis" :node-id="reviewNodeId" @select-node="emit('selectNode', $event)" />
           <div
             v-if="loading"
             class="review-detail-pane-busy"
@@ -462,7 +466,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
   cursor: pointer;
 }
 .review-detail-pane-icon-button:hover { color: var(--gc-tx); }
-.review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; }
 .review-detail-pane-diff { flex: 1; min-height: 0; }
 .review-detail-pane-busy { display: grid; gap: var(--gc-size-10); padding: var(--gc-size-8); }
 .review-detail-pane-busy p { color: var(--gc-tx3); font-size: var(--gc-size-11); }

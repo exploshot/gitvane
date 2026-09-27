@@ -86,7 +86,7 @@ describe('useReviewDensity', () => {
     const detailed = view('10x')
     expect(detailed.foldedCount.value).toBe(0)
     expect(detailed.foldGroups.value).toHaveLength(0)
-    expect(detailed.visibleCount.value).toBe(plan.files.length + sections)
+    expect(detailed.visibleCount.value).toBe(sections)
   })
 
   it('folds every noise node at the balanced density', () => {
@@ -99,8 +99,8 @@ describe('useReviewDensity', () => {
       .map((current) => current.id))
     expect(balanced.visibleSections.value.get('runtime')?.map((section) => section.id)).toEqual(['handler'])
     expect(balanced.foldGroups.value.map((group) => group.id)).toEqual([
-      'request-path:skim:generated',
-      'runtime:skim:imports',
+      'request-path:request-path',
+      'file:runtime',
     ])
     expect(balanced.foldedCount.value).toBe(noiseFiles.length + 1)
   })
@@ -129,8 +129,8 @@ describe('useReviewDensity', () => {
     const plan = analysis()
     const generated = plan.files.find((current) => current.id === 'generated')
     expect(generated).toBeDefined()
-    const group = view('1x').foldGroups.value.find((candidate) => candidate.id === 'request-path:skim:generated')
-    expect(group?.nodeIds).toEqual([{ kind: 'file', fileId: 'generated' }])
+    const group = view('1x').foldGroups.value.find((candidate) => candidate.id === 'request-path:request-path')
+    expect(group?.nodeIds).toEqual([{ kind: 'section', fileId: 'generated', sectionId: 'bundle' }])
     expect(group?.sectionCount).toBe(generated?.sectionTree?.sections.length)
     expect(group?.changedLineCount).toBe(3)
   })

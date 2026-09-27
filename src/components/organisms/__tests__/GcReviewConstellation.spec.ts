@@ -8,13 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CANVAS_ARIA,
-  REVIEW_CANVAS_NODE_COPY,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_DENSITY_COPY,
   REVIEW_RECOVERY_COPY,
@@ -32,6 +32,7 @@ import {
   REVIEW_CANVAS_ZOOM_STEP,
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
+import { REVIEW_CONSTELLATION_DESIGN_COPY } from '@/constants/reviewConstellation'
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { pointerEvent } from '@/tests/support/pointerEvents'
@@ -53,7 +54,7 @@ const TREMBLE_PX = 2
 const WHEEL_DELTA_PX = 100
 const DIFF_SCROLL_HEIGHT_PX = 1000
 const DIFF_CLIENT_HEIGHT_PX = 200
-const LARGE_FILE_COUNT = 60
+const LARGE_FILE_COUNT = 72
 const PERCENT = 100
 
 function constellationDeclarations(selector: string): Record<string, string> {
@@ -374,41 +375,42 @@ function lastAnchor(wrapper: Canvas) {
 }
 
 describe('GcReviewConstellation', () => {
-  it('draws one card per visible section and one arrowed edge per parented node', () => {
+  it('draws section trees with the entry at the bottom and labelled arrows to children', () => {
     const expected = visible('10x')
-    expect(expected.files.length).toBeGreaterThan(1)
-    expect(expected.sections.length).toBeGreaterThan(expected.files.length)
+    expect(expected.sections).toHaveLength(4)
     const wrapper = canvas()
-    const cards = wrapper.findAll('[data-review-canvas-card]')
-    expect(cards).toHaveLength(expected.sections.length)
-    expect(wrapper.findAll('[data-review-canvas-file]')).toHaveLength(expected.files.length)
-    const nodes = wrapper.findAll('[data-review-canvas-node]')
+    expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-review-canvas-file]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-review-canvas-node]')).toHaveLength(4)
     const edges = wrapper.findAll('.review-constellation-edge')
-    expect(nodes.length).toBe(expected.files.length + expected.sections.length)
-    expect(edges).toHaveLength(expected.sections.length)
-    expect(edges.every((edge) => edge.attributes('marker-end') === 'url(#review-constellation-arrow)')).toBe(true)
-    expect(wrapper.findAll('#review-constellation-arrow')).toHaveLength(1)
+    expect(edges).toHaveLength(1)
+    expect(edges[0]?.attributes('marker-end')).toBe('url(#review-constellation-arrow)')
+    const root = wrapper.get('[data-review-canvas-node="section:runtime:handler"]').element as HTMLElement
+    const child = wrapper.get('[data-review-canvas-node="section:runtime:validation"]').element as HTMLElement
+    expect(parseFloat(root.style.top)).toBeGreaterThan(parseFloat(child.style.top))
+    expect(wrapper.text()).toContain('Review validation after the request handler.')
   })
 
-  it('shows the file path and its tree or source choice on every root node', () => {
+  it('offers tree and Source-order as canvas layouts', async () => {
     const wrapper = canvas()
-    const root = wrapper.get('[data-review-canvas-file="runtime"]')
-    expect(root.text()).toContain('src/request.ts')
-    const toggle = root.get(`[aria-label="${REVIEW_CONSTELLATION_COPY.viewToggle('src/request.ts')}"]`)
+    const toggle = wrapper.get(`[aria-label="${REVIEW_CONSTELLATION_DESIGN_COPY.layout}"]`)
     const buttons = toggle.findAll('button')
     expect(buttons).toHaveLength(2)
     expect(buttons[0]?.attributes('aria-pressed')).toBe('true')
-    expect(buttons[1]?.attributes('aria-pressed')).toBe('false')
+    expect(buttons[1]?.text()).toBe(REVIEW_CONSTELLATION_DESIGN_COPY.sourceOrder)
+    await buttons[1]?.trigger('click')
+    expect(buttons[1]?.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.review-stack-label.source')).toHaveLength(3)
+    expect(wrapper.findAll('.review-constellation-edge')).toHaveLength(0)
   })
 
-  it('opens the exact diff when a file asks for its source', async () => {
+  it('keeps global review numbering when switching to Source-order', async () => {
     const wrapper = canvas()
-    const root = wrapper.get('[data-review-canvas-file="runtime"]')
-    const source = root.findAll('button').find((button) => button.text() === REVIEW_CONSTELLATION_COPY.sourceView)
-    expect(source).toBeDefined()
-    await source?.trigger('click')
-    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
-    expect(wrapper.get('[data-review-canvas-file="runtime"]').findAll('button')[1]?.attributes('aria-pressed')).toBe('true')
+    await wrapper.get(`[aria-label="${REVIEW_CONSTELLATION_DESIGN_COPY.layout}"]`).findAll('button')[1]?.trigger('click')
+    expect(wrapper.findAll('.review-canvas-step-number').map(node => node.text())).toEqual(['1', '2', '3', '4'])
+    await card(wrapper, 'guide').get('.review-canvas-surface').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('guide')?.changedLineRanges[0])
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, 4))
   })
 
   it('counts the steps and starts on the first one', () => {
@@ -470,11 +472,11 @@ describe('GcReviewConstellation', () => {
   it('unfolds every node behind a fold card', async () => {
     const folded = visible('1x')
     expect(folded.foldGroups.length).toBeGreaterThan(0)
-    const group = folded.foldGroups[0]
-    expect(group).toBeDefined()
-    if (group === undefined) return
     const wrapper = canvas('1x')
-    const fold = wrapper.get(`[data-review-fold="${group.id}"]`)
+    const fold = wrapper.findAllComponents(GcReviewFoldCard)[0]
+    expect(fold).toBeDefined()
+    if (fold === undefined) throw new Error('Missing fold card')
+    const group = fold.props('group')
     expect(group.nodeIds.length).toBeGreaterThan(0)
     expect(fold.text()).toContain(REVIEW_ANALYSIS_COPY.foldCardSummary(group.sectionCount, group.changedLineCount))
     await fold.trigger('click')
@@ -496,23 +498,27 @@ describe('GcReviewConstellation', () => {
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x', densityBusy: true } })
     const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="radio"]')
+    expect(options).toHaveLength(3)
     expect(options.every((option) => option.attributes('disabled') !== undefined)).toBe(true)
     await options[1]?.trigger('click')
     expect(wrapper.emitted('setDensity')).toBeUndefined()
   })
 
-  it('keeps only the selected stack files on the canvas', () => {
+  it('keeps the selected stack on the standard canvas and the whole PR in Skim', async () => {
     const plan = analysis()
-    const scoped = mount(GcReviewConstellation, {
-      props: {
-        analysis: { ...plan, stacks: [reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] }), ...plan.stacks] },
-        density: '10x',
-        selectedStackId: 'docs-only',
-      },
+    const stacks = [
+      reviewStack({ id: 'runtime-only', title: 'Runtime', explanation: 'Runtime first.', fileIds: ['runtime'] }),
+      reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] }),
+      reviewStack({ id: 'bundle-only', title: 'Bundle', explanation: 'Generated output.', fileIds: ['bundle'] }),
+    ]
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: { ...plan, stacks }, density: '10x', selectedStackId: 'docs-only' },
     })
-    const files = scoped.findAll('[data-review-canvas-file]')
-    expect(files).toHaveLength(1)
-    expect(files[0]?.attributes('data-review-canvas-file')).toBe('docs')
+    expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(1)
+    expect(card(wrapper, 'guide').attributes('aria-current')).toBe('step')
+    await wrapper.setProps({ density: '0.1x' })
+    expect(wrapper.find('.review-stack-label').exists()).toBe(true)
+    expect(card(wrapper, 'handler').exists()).toBe(true)
   })
 
   it('selects the first planned section when a stack is chosen', async () => {
@@ -522,7 +528,7 @@ describe('GcReviewConstellation', () => {
       props: {
         analysis: {
           ...plan,
-          stacks: [stack, ...plan.stacks],
+          stacks: [stack],
           fileTree: [{ stackId: stack.id, tree: { branches: [
             { parentId: 'runtime', childId: 'docs', order: 0, explanation: 'Read the guide after the handler.' },
             { parentId: 'docs', childId: 'bundle', order: 0, explanation: 'Check generated output last.' },
@@ -534,7 +540,7 @@ describe('GcReviewConstellation', () => {
     await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
     await nextTick()
     expect(wrapper.emitted('selectStack')?.[0]).toEqual([stack])
-    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('handler')?.changedLineRanges[0])
     await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
     await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
     await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
@@ -588,7 +594,7 @@ describe('GcReviewConstellation', () => {
   it('mounts only the nodes near the viewport once the graph passes the windowing threshold', async () => {
     const plan = largeAnalysis()
     const expected = visible('10x', plan)
-    const total = expected.files.length + expected.sections.length
+    const total = expected.sections.length
     expect(total).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
@@ -596,12 +602,12 @@ describe('GcReviewConstellation', () => {
     expect(rendered.length).toBeGreaterThan(0)
     expect(rendered.length).toBeLessThan(total)
     expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
-    expect(wrapper.find('[data-review-canvas-file="file-0"]').exists()).toBe(true)
-    expect(wrapper.find(`[data-review-canvas-file="file-${LARGE_FILE_COUNT - 1}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-review-canvas-node="section:file-0:section-0"]').exists()).toBe(true)
+    expect(wrapper.find(`[data-review-canvas-node="section:file-${LARGE_FILE_COUNT - 1}:section-${LARGE_FILE_COUNT - 1}"]`).exists()).toBe(false)
     expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
   })
 
-  it('NGG-934 contains overflowing stacks above the docked minimap through fit, step navigation and collapse', async () => {
+  it('NGG-934 contains overflowing stacks with the minimap inside the canvas through navigation', async () => {
     const plan = largeAnalysis()
     plan.stacks = plan.files.map((file) => reviewStack({
       id: `stack-${file.id}`,
@@ -612,9 +618,6 @@ describe('GcReviewConstellation', () => {
     plan.fileTree = plan.stacks.map((stack) => ({ stackId: stack.id, tree: { branches: [] } }))
     expect(plan.files.length).toBeGreaterThanOrEqual(REVIEW_CANVAS_MINIMAP.minNodes)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
-    await nextTick()
-    const minimap = wrapper.get('.review-canvas-minimap')
-    const stacks = wrapper.get('.review-rail-stacks')
     expect(constellationDeclarations('.review-constellation')).toMatchObject({
       display: 'grid', height: '100%', 'min-height': '0', 'grid-template-rows': 'minmax(0, 1fr)',
     })
@@ -624,16 +627,13 @@ describe('GcReviewConstellation', () => {
     expect(constellationDeclarations('.review-rail-stacks')).toMatchObject({
       'min-height': '0', flex: '1 1 auto', 'overflow-y': 'auto',
     })
-    expect(minimap.classes()).toContain('review-canvas-minimap-slot')
     expect(constellationDeclarations('.review-canvas-minimap-slot')).toMatchObject({
-      flex: 'none', background: 'var(--gc-panel)',
+      position: 'absolute', background: 'var(--gc-panel)',
     })
-    expect(stacks.element.contains(minimap.element)).toBe(false)
-    expect(stacks.findAll('[data-review-stack]')).toHaveLength(LARGE_FILE_COUNT + 1)
-    expect(stacks.element.previousElementSibling).toBe(wrapper.get('.review-rail-density').element)
-    expect(stacks.element.nextElementSibling).toBe(minimap.element)
-    expect(minimap.element.closest('.review-rail')).toBe(wrapper.get('.review-rail').element)
-    expect(minimap.element.closest('.review-canvas')).toBeNull()
+    await nextTick()
+    const minimap = wrapper.get('.review-canvas-minimap')
+    expect(minimap.element.closest('.review-canvas')).toBe(canvasElement(wrapper))
+    expect(minimap.element.closest('.review-rail')).toBeNull()
     api(wrapper).zoomToFit()
     await nextTick()
     api(wrapper).nextFile()
@@ -641,16 +641,12 @@ describe('GcReviewConstellation', () => {
     const toggle = minimap.get('button')
     const surface = minimap.get('.review-canvas-minimap-surface')
     expect(toggle.attributes('aria-expanded')).toBe('true')
-    expect((surface.element as SVGSVGElement).style.display).toBe('')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect((surface.element as SVGSVGElement).style.display).toBe('none')
-    expect(stacks.findAll('[data-review-stack]')).toHaveLength(LARGE_FILE_COUNT + 1)
-    expect(stacks.element.nextElementSibling).toBe(minimap.element)
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect((surface.element as SVGSVGElement).style.display).toBe('')
-    expect(minimap.element.closest('.review-canvas')).toBeNull()
   })
 
   it('pans the stage from a canvas drag and captures the pointer', async () => {
@@ -658,13 +654,16 @@ describe('GcReviewConstellation', () => {
     const element = canvasElement(wrapper)
     const capture = vi.fn()
     element.setPointerCapture = capture
-    expect(stageTransform(wrapper)).toContain('translate(0px, 0px)')
+    await nextTick()
+    const initial = stageTranslate(wrapper)
     element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X, clientY: DRAG_ORIGIN_Y, buttons: 1 }))
     element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
     element.dispatchEvent(pointerEvent('pointerup', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
     await nextTick()
     expect(capture).toHaveBeenCalledWith(POINTER_ID)
-    expect(stageTransform(wrapper)).toContain(`translate(${DRAG_DISTANCE_X}px, ${DRAG_DISTANCE_Y}px)`)
+    const moved = stageTranslate(wrapper)
+    expect(moved.x).toBeCloseTo(Math.min(0, initial.x + DRAG_DISTANCE_X))
+    expect(moved.y).toBeCloseTo(initial.y + DRAG_DISTANCE_Y)
   })
 
   it('keeps a tremble under the drag threshold from stealing the card click', async () => {
@@ -693,14 +692,14 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
     const zoomedTranslate = stageTranslate(wrapper)
-    const pan = wheelEvent(WHEEL_DELTA_PX, false)
+    const pan = wheelEvent(-WHEEL_DELTA_PX, false)
     element.dispatchEvent(pan)
     await nextTick()
     expect(pan.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
     const pannedTranslate = stageTranslate(wrapper)
     expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
-    expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
+    expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y + WHEEL_DELTA_PX)
   })
 
   it('scales card boxes and text together around the pointer without CSS zoom', async () => {
@@ -745,13 +744,13 @@ describe('GcReviewConstellation', () => {
 
   it('drives relation-edge opacity through a custom property so the active class always wins', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysisWithRelation(), density: '10x' } })
-    await wrapper.get('[data-review-canvas-node="file:runtime"]').trigger('mouseenter')
+    await wrapper.get('[data-review-canvas-node="section:runtime:handler"]').trigger('mouseenter')
     const edge = wrapper.get('.review-constellation-relation-edge')
     const style = edge.attributes('style') ?? ''
     expect(style).not.toMatch(/(?:^|;)\s*opacity\s*:/)
     expect(style).toContain(`${REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR}:`)
     expect(style).toContain(String(reviewRelationKindOpacity(RELATION_EDGE_TEST_KIND)))
-    const runtimeNode = wrapper.get('[data-review-canvas-node="file:runtime"]')
+    const runtimeNode = wrapper.get('[data-review-canvas-node="section:runtime:handler"]')
     await runtimeNode.trigger('mouseenter')
     expect(edge.classes()).toContain('active')
     expect(edge.attributes('style')).toBe(style)
@@ -870,8 +869,8 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     expect(consumed.defaultPrevented).toBe(false)
     expect(stageTransform(wrapper)).toBe(resting)
-    viewport.scrollTop = DIFF_SCROLL_HEIGHT_PX - DIFF_CLIENT_HEIGHT_PX
-    const overflowing = wheelEvent(WHEEL_DELTA_PX, false)
+    viewport.scrollTop = 0
+    const overflowing = wheelEvent(-WHEEL_DELTA_PX, false)
     viewport.dispatchEvent(overflowing)
     await nextTick()
     expect(overflowing.defaultPrevented).toBe(true)
@@ -889,19 +888,13 @@ describe('GcReviewConstellation', () => {
     expect(stageTransform(wrapper)).toBe(panned)
   })
 
-  it('steps through the anchors of an expanded node before it moves to the next node', async () => {
-    const handler = sectionOf('handler')
-    expect(handler?.changedLineRanges.length).toBeGreaterThan(1)
-    const total = visible('10x').sections.length
+  it('steps to the next section even when the current expanded section has multiple anchors', async () => {
+    expect(sectionOf('handler')?.changedLineRanges).toHaveLength(2)
     const wrapper = canvas()
     await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
     await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
-    expect(lastAnchor(wrapper)).toEqual(handler?.changedLineRanges[1])
-    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.anchorPosition(2, handler?.changedLineRanges.length ?? 0))
-    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, total))
-    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
     expect(lastAnchor(wrapper)).toEqual(sectionOf('validation')?.changedLineRanges[0])
-    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, total))
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, 4))
   })
 
   it('crosses into the next stack when the last node of the selected one is stepped past', async () => {
@@ -911,14 +904,14 @@ describe('GcReviewConstellation', () => {
       reviewStack({ id: 'bundle-only', title: 'Bundle', explanation: 'Only the bundle.', fileIds: ['bundle'] }),
     ]
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: { ...plan, stacks }, density: '10x', selectedStackId: 'docs-only' },
+      props: { analysis: { ...plan, files: plan.files.filter(file => file.id !== 'runtime'), stacks }, density: '10x', selectedStackId: 'docs-only' },
     })
     expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(1)
     const guide = card(wrapper, 'guide')
     expect(guide.get('.review-canvas-step-prev').attributes('disabled')).toBeDefined()
     await guide.get('.review-canvas-step-next').trigger('click')
     expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
-    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.crossToStack('Bundle'))
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Output', 2, 2))
   })
 })
 
@@ -935,7 +928,7 @@ describe('constellation QA regressions', () => {
     expect(tiles).toHaveLength(nodes.length)
     expect(wrapper.findAll('.review-canvas-surface')).toHaveLength(0)
     expect(wrapper.findAll('.review-fold-badges')).toHaveLength(0)
-    expect(wrapper.findAll('.review-constellation-view')).toHaveLength(0)
+    expect(wrapper.findAll('.review-constellation-view')).toHaveLength(1)
     const section = wrapper.get('[data-review-canvas-node="section:runtime:handler"] .review-canvas-tile')
     expect(section.attributes('aria-label')).toBe(sectionOf('handler')?.title)
     await section.trigger('click')
@@ -956,13 +949,13 @@ describe('constellation QA regressions', () => {
     expect(plan.relations.length).toBeGreaterThan(1)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
-    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
-    const runtime = wrapper.get('[data-review-canvas-node="file:runtime"]')
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
+    const runtime = wrapper.get('[data-review-canvas-node="section:runtime:handler"]')
     await runtime.trigger('mouseenter')
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
     expect(wrapper.get('.review-constellation-relation-edge').classes()).toContain('active')
     await runtime.trigger('mouseleave')
-    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
   })
 
   it('omits a focused relation when both endpoints are outside the actual viewport', async () => {
@@ -977,22 +970,22 @@ describe('constellation QA regressions', () => {
     expect(plan.files.length).toBeGreaterThanOrEqual(REVIEW_CANVAS_MINIMAP.minNodes)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
-    await wrapper.get('[data-review-canvas-node="file:file-0"]').trigger('mouseenter')
+    await wrapper.get('[data-review-canvas-node="section:file-0:section-0"]').trigger('mouseenter')
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
-    canvasElement(wrapper).dispatchEvent(wheelEvent(100000, false))
+    canvasElement(wrapper).dispatchEvent(new WheelEvent('wheel', { deltaX: 100000, bubbles: true, cancelable: true }))
     await nextTick()
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
   })
 
   it('bounds mounted compact cards while keeping the last selected step accessible in the fitted overview', async () => {
-    const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES }, (_, index) => largeFile(index))
+    const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES + 2 }, (_, index) => largeFile(index))
     const plan = {
       ...largeAnalysis(),
       files,
       stacks: [reviewStack({ id: 'everything', title: 'Everything', explanation: 'Overview.', fileIds: files.map((file) => file.id) })],
     }
     const expected = visible('10x', plan)
-    const population = expected.files.length + expected.sections.length
+    const population = expected.sections.length
     expect(population).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_NODES)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
@@ -1113,20 +1106,19 @@ describe('constellation QA regressions', () => {
     expect(assertReadableTiles().some((tile) => tile.find('span').exists())).toBe(true)
   })
 
-  it('selects the next stack explicitly instead of jumping across the all-stack canvas', async () => {
+  it('steps across stacks on the all-stack canvas without resetting global position', async () => {
     const plan = analysis()
     const stacks = [
       reviewStack({ id: 'runtime-only', title: 'Runtime', explanation: 'Runtime first.', fileIds: ['runtime'] }),
       reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Guide next.', fileIds: ['docs'] }),
+      reviewStack({ id: 'bundle-only', title: 'Bundle', explanation: 'Output last.', fileIds: ['bundle'] }),
     ]
     const wrapper = mount(GcReviewConstellation, { props: { analysis: { ...plan, stacks }, density: '10x' } })
-    const current = wrapper.get('[data-review-canvas-node="section:runtime:handler"]')
-    expect(current.attributes('aria-selected')).toBe('true')
     api(wrapper).nextFile()
     await nextTick()
-    expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
-    expect(current.attributes('aria-selected')).toBe('true')
-    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.crossToStack('Docs'))
+    expect(wrapper.get('[aria-current="step"]').attributes('data-review-canvas-card')).toBe('guide')
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, 4))
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Guide', 3, 4))
   })
 
   it('starts at the first tree step when the next stack replaces a nonzero step index', async () => {
@@ -1146,7 +1138,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(2)
     expect(wrapper.get('[data-review-canvas-node="section:docs:guide"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, 2))
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, 4))
   })
 
   it('aligns rendered pan offsets to device pixels at native scale', async () => {

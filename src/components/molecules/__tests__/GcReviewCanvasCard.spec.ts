@@ -33,19 +33,13 @@ function card() {
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewCanvasCard', () => {
-  it('shows the file path, anchors and diffstat, with the explanation demoted', () => {
+  it('shows the title and source location with explanation in the accessible label', () => {
     const wrapper = card()
-
-    expect(wrapper.get('.review-canvas-basename').text()).toBe('request.ts')
-    expect(wrapper.get('.review-canvas-dirname').text()).toBe('src/server')
-    expect(wrapper.get('.review-canvas-added').text()).toBe('+18')
-    expect(wrapper.get('.review-canvas-removed').text()).toContain('2')
-
-    const surfaceLabel = wrapper.get('[aria-label]').attributes('aria-label') ?? ''
-    expect(surfaceLabel).toContain(section().title)
-
+    expect(wrapper.get('.review-canvas-path').text()).toBe('src/server/request.ts:10')
+    expect(wrapper.get('.review-canvas-path').attributes('title')).toBe('src/server/request.ts:10')
+    expect(wrapper.get('.review-canvas-surface').attributes('aria-label')).toContain(section().explanation)
     expect(wrapper.get('.review-canvas-title').text()).toBe(section().title)
-    expect(wrapper.get('.review-canvas-explanation').text()).toBe(section().explanation)
+    expect(wrapper.find('.review-canvas-explanation').exists()).toBe(false)
   })
 
   it('exposes step and expand affordances without implementing their behaviour', async () => {

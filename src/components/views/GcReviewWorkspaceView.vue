@@ -22,7 +22,7 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import type { DiffFile, ReviewAnchor, ReviewFile, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
@@ -55,7 +55,7 @@ function openDependencyDetails(anchor: HTMLElement | null): void {
   dependencyPaneOpen.value = true
 }
 const dependencyInsights = useDependencyInsightsStore()
-const detailPaneOpen = ref(false)
+const detailPaneOpen = ref(true)
 const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
@@ -70,13 +70,8 @@ watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyI
 watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as const, ([scope, review]) => {
   if (scope !== undefined && review !== undefined) void marks.activate(review, scope)
 }, { immediate: true })
-const detailReviewNodeId = computed(() => {
-  const diff = detailDiffOverride.value ?? analysis.selectedDiff
-  const path = diff?.newPath ?? diff?.oldPath
-  if (path === null || path === undefined) return null
-  const file = analysis.active.analysis?.files.find(candidate => candidate.path === path || candidate.previousPath === path)
-  return file === undefined ? null : { kind: 'file' as const, fileId: file.id }
-})
+const detailReviewNodeId = ref<ReviewNodeId | null>(null)
+watch(() => analysis.active.analysis?.scope, () => { detailReviewNodeId.value = null })
 const account = computed(() => providers.accounts.find(account => account.connectionId === providerTab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
@@ -159,6 +154,19 @@ function fileIdForAnchor(anchor: ReviewAnchor): string | null {
     .find((candidate) => candidate.path === anchor.filePath || candidate.previousPath === anchor.filePath)
   return file?.id ?? null
 }
+function selectReviewNode(node: ReviewNodeId): void {
+  dependencyPaneOpen.value = false
+  dependencyInsights.clearSelection()
+  detailMaximizeOnOpen.value = false
+  detailAnimationOrigin.value = null
+  openDetailPane()
+  detailDiffOverride.value = null
+  detailAnchorOverride.value = null
+  detailReviewNodeId.value = node
+  const file = analysis.active.analysis?.files.find(file => file.id === node.fileId)
+  const section = node.kind === 'section' ? file?.sectionTree?.sections.find(section => section.id === node.sectionId) : null
+  if (section === null || section === undefined || section.changedLineRanges.length === 0) analysis.clearSelectedDiff()
+}
 function selectAnchor(anchor: ReviewAnchor): void {
   if (!record.value) return
   record.value.selectedPath = anchor.filePath
@@ -215,6 +223,9 @@ function maximizeDetailPane(): void {
   detailPane.value?.toggleMaximized()
 }
 useReviewKeyboard({
+  constellationActive: () => mode.value === 'constellation',
+  setDensity: (density) => constellation.value?.chooseDensity(density),
+  markRead: () => constellation.value?.markCurrentRead(),
   setMode,
   showComments,
   nextStep: () => constellation.value?.nextStep(),
@@ -276,7 +287,7 @@ watch(() => analysis.active.analysis?.stacks, (stacks) => {
   selectedStackId.value = stacks[0]?.id ?? null
 }, { immediate: true })
 watch(mode, (next) => {
-  if (next === 'constellation') return
+  if (next === 'constellation') { detailPaneOpen.value = true; return }
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   detailPaneOpen.value = false
@@ -416,7 +427,9 @@ watch(mode, (next) => {
                 :local-analysis-mode="localAnalysisMode"
                 @dependency-details="openDependencyDetails"
                 @open-detail="openDetailFromCanvas"
+                @request-file-diffs="analysis.requestVisibleFileDiffs"
                 @select-anchor="selectAnchor"
+                @select-node="selectReviewNode"
                 @set-density="analysis.updateDensity"
                 @set-node-expanded="analysis.updateNodeExpanded"
                 @select-stack="selectStack"
@@ -429,6 +442,8 @@ watch(mode, (next) => {
                     ref="detailPane"
                     :diff="detailDiffOverride ?? analysis.selectedDiff"
                     :review-node-id="detailReviewNodeId"
+                    :analysis="analysis.active.analysis"
+                    @select-node="constellation?.selectNode($event)"
                     :anchor="detailDiffOverride === null ? analysis.selectedAnchor : detailAnchorOverride"
                     :loading="detailDiffOverride === null && analysis.diffLoading"
                     :error="detailDiffOverride === null ? analysis.diffError : null"

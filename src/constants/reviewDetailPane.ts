@@ -18,6 +18,18 @@ export const REVIEW_DETAIL_PANE_SPLITTER_STEP_PX = 16
 export const REVIEW_DETAIL_PANE_SPLITTER_SHIFT_STEP_PX = 64
 
 export const REVIEW_DETAIL_PANE_COPY = {
+  why: 'Why this change',
+  reachedFrom: 'Reached from',
+  leadsTo: 'Leads to',
+  root: 'Entry point of this review tree',
+  ranking: 'Ranking',
+  role: 'Role',
+  order: 'Order',
+  relations: 'Relations',
+  files: 'Files in this stack',
+  folded: (count: number) => `${count} folded`,
+  fileChanges: (added: number, removed: number) => `+${added} / −${removed}`,
+  lineRange: (start: number, end: number) => `${start}–${end}`,
   splitterLabel: 'Resize review pane',
   markReviewed: 'Mark reviewed',
   collapse: 'Collapse review pane',
@@ -29,7 +41,7 @@ export const REVIEW_DETAIL_PANE_COPY = {
   loading: 'Loading diff…',
   empty: 'Select a change to review its diff.',
   unmarkReviewed: 'Clear reviewed mark',
-  reviewedAtOlderHead: 'Reviewed at an older head',
+  reviewedAtOlderHead: 'Needs re-check · reviewed at an older head',
   reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
   markFailed: 'Could not update reviewed mark.',
   openFullDiff: 'Open full diff',
@@ -49,3 +61,20 @@ export const REVIEW_DETAIL_PANE_ICONS = {
   restore: 'minimize2',
   close: 'x',
 } as const satisfies Record<string, IconName>
+
+export const REVIEW_ROLE_LABELS = {
+  contract: 'Contract', core: 'Core', caller: 'Caller', test: 'Test',
+  derived: 'Derived', isolated: 'Isolated',
+} as const
+
+export const REVIEW_SIGNAL_LABELS = {
+  definesChangedSymbol: 'Defines changed symbol', publicSurface: 'Public surface',
+  fanOut: 'Fan-out', changeKindRank: 'Change kind', changedLineBucket: 'Changed lines',
+  isolatedNode: 'Isolated', testOnly: 'Tests only', formattingOnly: 'Formatting only',
+  generatedOrLockfile: 'Generated or lockfile',
+} as const
+
+export const REVIEW_RELATION_LABELS = {
+  symbolDefUse: 'Symbol use', moduleImport: 'Module import', testSubject: 'Test subject',
+  generatedFrom: 'Generated from', configConsumer: 'Configuration consumer', siblingPath: 'Sibling path',
+} as const

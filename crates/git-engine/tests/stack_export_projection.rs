@@ -458,7 +458,7 @@ fn fork_uses_lowest_open_pr_number_by_default() {
     let candidate = fork_stack();
     assert_eq!(candidate.edges.len(), 3);
     assert_eq!(candidate.edges[1].child_branch, BRANCH_B);
-    assert!(PR_FAN_B > PR_C);
+    const { assert!(PR_FAN_B > PR_C) };
     let projection = project(&candidate);
 
     assert_eq!(

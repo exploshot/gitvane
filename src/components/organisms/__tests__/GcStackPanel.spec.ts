@@ -1871,6 +1871,7 @@ describe('stack QA regressions', () => {
   })
 
   it.each([false, true])('NGG-909 excludes replayed descendants after skip (carried owner: %s)', async (carriedOwner) => {
+    mockCommands.reconcileStack.mockResolvedValue(ipcFailure())
     const operation = stackOperationFixture()
     expect(operation.steps.length).toBeGreaterThan(0)
     const root = operation.steps.find((step) => step.branchName === 'feature/b')
@@ -1897,6 +1898,8 @@ describe('stack QA regressions', () => {
     const rows = stackRows(wrapper)
     expect(rows.length).toBe(diamondStackFixture().nodes.length)
     expect(rows.length).toBeGreaterThan(0)
+    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
+    for (const row of rows) expect(row.props('verdict')).toBeNull()
     expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped')))
       .toEqual(['feature/b'])
     const replayed = rows.find((row) => row.props('branchName') === 'feature/join')
@@ -2007,6 +2010,7 @@ describe('stack QA regressions', () => {
   })
 
   it('NGG-911 clears skipped-branch verdicts and rejects a preview started before the mutation', async () => {
+    mockCommands.reconcileStack.mockResolvedValue(ipcFailure())
     const operation = pausedStackOperationFixture([stackPause('feature/c')])
     const { wrapper, store } = await appliedRestack(operation)
     const stack = diamondStackFixture()
@@ -2021,24 +2025,36 @@ describe('stack QA regressions', () => {
     await flushPromises()
     const rows = stackRows(wrapper)
     expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
+    expect(rows).toHaveLength(stack.nodes.length)
+    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
+    for (const row of rows) {
+      expect(row.props('verdict')).toBeNull()
+      expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
+      expect(row.find('[data-stack-resolution-tier]').exists()).toBe(false)
+    }
     expect(store.stateFor(repoPath).preview).toBeNull()
   })
 
   it.each(['completed', 'aborted', 'paused'] as const)(
     'NGG-911 does not invent unchanged verdicts from a %s operation journal', async (kind) => {
+      mockCommands.reconcileStack.mockResolvedValue(ipcFailure())
       const { wrapper, store, operation } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
+      expect(rows).toHaveLength(diamondStackFixture().nodes.length)
+      expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
       for (const row of rows) {
-        expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
+        expect(row.props('verdict')).toBeNull()
+        expect(row.get('[data-stack-current-state]').text()).toBe(kind === 'paused' && row.props('branchName') === 'feature/c' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
         expect(row.find('[data-stack-resolution-tier]').exists()).toBe(false)
       }
       store.repoState(repoPath).restore = stackBackupRestoreFixture(operation.id, ['feature/b'])
       await flushPromises()
       expect(stackRows(wrapper)).toHaveLength(rows.length)
       for (const row of stackRows(wrapper)) {
-        expect(row.get('[data-stack-current-state]').text()).toBe(row.props('outcome') === 'conflicted' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
+        expect(row.props('verdict')).toBeNull()
+        expect(row.get('[data-stack-current-state]').text()).toBe(kind === 'paused' && row.props('branchName') === 'feature/c' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
+        expect(row.find('[data-stack-resolution-tier]').exists()).toBe(false)
       }
     },
   )

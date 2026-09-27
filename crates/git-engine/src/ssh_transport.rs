@@ -45,6 +45,7 @@ const PUSH: &str = "push";
 const LS_REMOTE: &str = "ls-remote";
 const REMOTE: &str = "remote";
 const GET_URL: &str = "get-url";
+const GET_URL_FLAG: &str = "--get-url";
 const ALL_URLS_FLAG: &str = "--all";
 const PUSH_URLS_FLAG: &str = "--push";
 const SSH_CONFIG_QUERY: &str = "-G";
@@ -220,7 +221,7 @@ pub(super) fn effective_fetch_url(
                 && detail == NO_SUCH_REMOTE =>
         {
             let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
-            command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
+            command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(remote_name);
             let output = run_url_lookup(&mut command, LS_REMOTE)?;
             parse_urls(output.stdout)?
         }

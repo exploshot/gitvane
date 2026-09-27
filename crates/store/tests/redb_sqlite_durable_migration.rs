@@ -357,8 +357,9 @@ fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
 }
 
 #[test]
-fn legacy_import_stops_before_reading_later_rows_after_sql_conflict() {
+fn legacy_import_stops_within_a_table_larger_than_the_channel_capacity() {
     const ROWS_BEYOND_RENDEZVOUS: usize = 16;
+    const CONFLICT_ROW_INDEX: usize = ROWS_BEYOND_RENDEZVOUS / 2;
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
     let write = database.begin_write().unwrap();
@@ -380,8 +381,8 @@ fn legacy_import_stops_before_reading_later_rows_after_sql_conflict() {
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
     connection
         .execute(
-            "INSERT INTO durable_app_settings (record_key, payload) VALUES (?1, ?2)",
-            (store::APP_SETTINGS_CURRENT_KEY, vec![255_u8]),
+            "INSERT INTO durable_account_registry (record_key, payload) VALUES (?1, ?2)",
+            (format!("registry-{CONFLICT_ROW_INDEX:02}"), vec![255_u8]),
         )
         .unwrap();
     let error = store::migrate_legacy_durable_state(&database, &sql, &path).unwrap_err();

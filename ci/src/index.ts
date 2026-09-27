@@ -127,6 +127,7 @@ const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
 const MUSL_PLATFORMS: Record<string, Platform | undefined> = { 'aarch64-unknown-linux-musl': 'linux/arm64' as Platform, 'x86_64-unknown-linux-musl': 'linux/amd64' as Platform }
+const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { 'aarch64-unknown-linux-musl': '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
 const MUSL_GATED_TEST = 'ssh_owned_process'
@@ -273,12 +274,18 @@ export class Ci {
     return platform
   }
 
+  private withMuslCFlags(container: Container, target: string): Container {
+    const cflags = MUSL_TARGET_CFLAGS[target]
+    if (cflags === undefined) return container
+    return container.withEnvVariable(`CFLAGS_${target.replaceAll('-', '_')}`, cflags)
+  }
+
   private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs: number): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
     const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
-    const container = this.withInstalledToolchain(packaged, source)
+    const container = this.withMuslCFlags(this.withInstalledToolchain(packaged, source), target)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')

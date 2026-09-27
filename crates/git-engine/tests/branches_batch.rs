@@ -578,6 +578,44 @@ fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
 }
 
 #[test]
+fn long_merge_side_uses_shared_boundary_without_per_commit_ancestry_queries() {
+    const SIDE_LENGTH: usize = 256;
+
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let fork = fixture.commit("fork", &[&root]);
+    let base = fixture.commit("base", &[&fork]);
+    let upstream = fixture.commit("upstream", &[&base]);
+    let mut side = fixture.commit("side-0", &[&fork]);
+    for index in 1..SIDE_LENGTH {
+        side = fixture.commit(&format!("side-{index}"), &[&side]);
+    }
+    let merged = fixture.commit("merged", &[&upstream, &side]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("merged", &merged);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "merged").expect("merged branch");
+    assert_eq!((branch.ahead, branch.behind), ((SIDE_LENGTH + 1) as u32, 0));
+
+    let source = include_str!("../src/branches.rs");
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let mut calls = CountCalls::default();
+    calls.visit_file(&file);
+    assert_eq!(calls.descendant_checks, 0);
+}
+
+#[test]
 fn criss_cross_merge_bases_prune_corrupt_shared_history() {
     let fixture = Fixture::new();
     let root = fixture.commit("root", &[]);
@@ -609,8 +647,8 @@ fn criss_cross_merge_bases_prune_corrupt_shared_history() {
     let file = syn::parse_file(source).expect("branch source must parse");
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
-    assert_eq!(calls.merge_base_queries, 1);
-    assert_eq!(calls.descendant_checks, 1);
+    assert_eq!(calls.merge_base_queries, 2);
+    assert_eq!(calls.descendant_checks, 0);
 }
 
 #[test]
@@ -682,8 +720,8 @@ fn divergent_branch_listing_uses_bounded_traversal() {
     let file = syn::parse_file(source).expect("branch source must parse");
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
-    assert_eq!(calls.merge_base_queries, 1);
-    assert_eq!(calls.descendant_checks, 1);
+    assert_eq!(calls.merge_base_queries, 2);
+    assert_eq!(calls.descendant_checks, 0);
     assert_eq!(calls.unbounded_walks, 0);
 
     let tests = syn::parse_file(include_str!("branches_batch.rs")).expect("test source must parse");

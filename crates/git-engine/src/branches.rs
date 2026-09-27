@@ -289,7 +289,6 @@ struct Reachability {
     parents: Vec<Oid>,
     missing: Option<git2::Error>,
     loaded: bool,
-    crossed_merge: bool,
 }
 
 struct KnownHistory {
@@ -357,6 +356,8 @@ fn collect_reachability(
     incomplete_counts: &HashMap<usize, (u32, u32)>,
 ) -> Result<HashMap<Oid, Reachability>, Error> {
     let word_bits = u64::BITS as usize;
+    let mut shared_bases = shared_bases.clone();
+    let mut merge_boundaries: HashMap<(Oid, Oid), Vec<Oid>> = HashMap::new();
     let mut states = HashMap::new();
     let mut ready = VecDeque::new();
     let mut queued = HashSet::new();
@@ -369,7 +370,6 @@ fn collect_reachability(
             parents: Vec::new(),
             missing: None,
             loaded: false,
-            crossed_merge: false,
         });
         state.mask[index / word_bits] |= 1_u64 << (index % word_bits);
         if queued.insert(*tip) {
@@ -386,30 +386,6 @@ fn collect_reachability(
         if let Some(mask) = shared_bases.get(&oid) {
             for (word, shared) in state.mask.iter_mut().zip(mask) {
                 *word |= *shared;
-            }
-        }
-        if state.crossed_merge {
-            let candidate_mask = state.mask.clone();
-            for (word_index, bits) in candidate_mask.into_iter().enumerate() {
-                let mut remaining = bits;
-                while remaining != 0 {
-                    let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
-                    remaining &= remaining - 1;
-                    let pair_index = tip_index / 2;
-                    let opposite = tip_index ^ 1;
-                    if state.mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
-                        continue;
-                    }
-                    for base in &pair_bases[pair_index] {
-                        if repo
-                            .graph_descendant_of(*base, oid)
-                            .map_err(|err| git_err("branches_shared_ancestor", err))?
-                        {
-                            state.mask[opposite / word_bits] |= 1_u64 << (opposite % word_bits);
-                            break;
-                        }
-                    }
-                }
             }
         }
         let active = state.mask.iter().enumerate().any(|(word_index, &bits)| {
@@ -437,23 +413,58 @@ fn collect_reachability(
         }
         let parents = state.parents.clone();
         let mask = state.mask.clone();
-        let crossed_merge = state.crossed_merge || parents.len() > 1;
+        if parents.len() > 1 {
+            for (word_index, &bits) in mask.iter().enumerate() {
+                let mut remaining = bits;
+                while remaining != 0 {
+                    let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    let pair_index = tip_index / 2;
+                    let opposite = tip_index ^ 1;
+                    if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
+                        continue;
+                    }
+                    for base in &pair_bases[pair_index] {
+                        for parent in &parents {
+                            let boundaries = match merge_boundaries.entry((*base, *parent)) {
+                                std::collections::hash_map::Entry::Occupied(entry) => entry.get(),
+                                std::collections::hash_map::Entry::Vacant(entry) => {
+                                    let bases = match repo.merge_bases(*base, *parent) {
+                                        Ok(bases) => bases.iter().copied().collect(),
+                                        Err(err) if err.code() == ErrorCode::NotFound => Vec::new(),
+                                        Err(err) => {
+                                            return Err(git_err("branches_merge_boundary", err));
+                                        }
+                                    };
+                                    entry.insert(bases)
+                                }
+                            };
+                            for &boundary in boundaries {
+                                let boundary_mask = shared_bases
+                                    .entry(boundary)
+                                    .or_insert_with(|| vec![0_u64; word_count]);
+                                for index in [tip_index, opposite] {
+                                    boundary_mask[index / word_bits] |=
+                                        1_u64 << (index % word_bits);
+                                }
+                                mark_existing_shared(&mut states, boundary, boundary_mask);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for parent in parents {
             let state = states.entry(parent).or_insert_with(|| Reachability {
                 mask: vec![0_u64; word_count],
                 parents: Vec::new(),
                 missing: None,
                 loaded: false,
-                crossed_merge: false,
             });
             let mut changed = false;
             for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
                 changed |= *parent_word & *word != *word;
                 *parent_word |= *word;
-            }
-            if crossed_merge && !state.crossed_merge {
-                state.crossed_merge = true;
-                changed = true;
             }
             if changed && queued.insert(parent) {
                 ready.push_back(parent);
@@ -462,4 +473,21 @@ fn collect_reachability(
     }
 
     Ok(states)
+}
+
+fn mark_existing_shared(states: &mut HashMap<Oid, Reachability>, boundary: Oid, mask: &[u64]) {
+    let mut pending = vec![boundary];
+    while let Some(oid) = pending.pop() {
+        let Some(state) = states.get_mut(&oid) else {
+            continue;
+        };
+        let mut changed = false;
+        for (word, shared) in state.mask.iter_mut().zip(mask) {
+            changed |= *word & *shared != *shared;
+            *word |= *shared;
+        }
+        if changed {
+            pending.extend(&state.parents);
+        }
+    }
 }

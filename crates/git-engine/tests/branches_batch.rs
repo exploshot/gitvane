@@ -511,6 +511,32 @@ fn shared_merge_parent_propagates_upstream_reachability_to_direct_parent() {
 }
 
 #[test]
+fn merge_parent_skipping_base_parent_does_not_count_shared_root() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    let upstream = fixture.commit("upstream", &[&base]);
+    let local = fixture.commit("local", &[&base, &root]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (1, 1));
+}
+
+#[test]
 fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
     let fixture = Fixture::new();
     let root = fixture.commit("root", &[]);
@@ -584,7 +610,7 @@ fn criss_cross_merge_bases_prune_corrupt_shared_history() {
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
     assert_eq!(calls.merge_base_queries, 1);
-    assert_eq!(calls.descendant_checks, 0);
+    assert_eq!(calls.descendant_checks, 1);
 }
 
 #[test]
@@ -657,7 +683,7 @@ fn divergent_branch_listing_uses_bounded_traversal() {
     let mut calls = CountCalls::default();
     calls.visit_file(&file);
     assert_eq!(calls.merge_base_queries, 1);
-    assert_eq!(calls.descendant_checks, 0);
+    assert_eq!(calls.descendant_checks, 1);
     assert_eq!(calls.unbounded_walks, 0);
 
     let tests = syn::parse_file(include_str!("branches_batch.rs")).expect("test source must parse");

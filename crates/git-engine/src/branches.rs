@@ -161,6 +161,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
 
     let mut connections = vec![Vec::new(); tips.len()];
     let mut shared_bases: HashMap<Oid, Vec<u64>> = HashMap::new();
+    let mut pair_bases = vec![Vec::new(); active.len()];
     let mut incomplete_counts = HashMap::new();
     let mut known_histories = HashMap::new();
     for (pair_index, &(local, upstream)) in endpoints.iter().enumerate() {
@@ -194,6 +195,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
             Err(err) => return Err(git_err("branches_merge_bases", err)),
         };
         for base in bases.iter() {
+            pair_bases[pair_index].push(*base);
             let mask = shared_bases.entry(*base).or_insert_with(|| vec![0_u64; word_count]);
             for tip in [local, upstream] {
                 mask[tip / word_bits] |= 1_u64 << (tip % word_bits);
@@ -207,6 +209,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         word_count,
         &connections,
         &shared_bases,
+        &pair_bases,
         &incomplete_counts,
     )?;
     let mut signatures = HashMap::new();
@@ -286,6 +289,7 @@ struct Reachability {
     parents: Vec<Oid>,
     missing: Option<git2::Error>,
     loaded: bool,
+    crossed_merge: bool,
 }
 
 struct KnownHistory {
@@ -349,6 +353,7 @@ fn collect_reachability(
     word_count: usize,
     connections: &[Vec<(usize, usize, bool)>],
     shared_bases: &HashMap<Oid, Vec<u64>>,
+    pair_bases: &[Vec<Oid>],
     incomplete_counts: &HashMap<usize, (u32, u32)>,
 ) -> Result<HashMap<Oid, Reachability>, Error> {
     let word_bits = u64::BITS as usize;
@@ -364,6 +369,7 @@ fn collect_reachability(
             parents: Vec::new(),
             missing: None,
             loaded: false,
+            crossed_merge: false,
         });
         state.mask[index / word_bits] |= 1_u64 << (index % word_bits);
         if queued.insert(*tip) {
@@ -380,6 +386,30 @@ fn collect_reachability(
         if let Some(mask) = shared_bases.get(&oid) {
             for (word, shared) in state.mask.iter_mut().zip(mask) {
                 *word |= *shared;
+            }
+        }
+        if state.crossed_merge {
+            let candidate_mask = state.mask.clone();
+            for (word_index, bits) in candidate_mask.into_iter().enumerate() {
+                let mut remaining = bits;
+                while remaining != 0 {
+                    let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    let pair_index = tip_index / 2;
+                    let opposite = tip_index ^ 1;
+                    if state.mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
+                        continue;
+                    }
+                    for base in &pair_bases[pair_index] {
+                        if repo
+                            .graph_descendant_of(*base, oid)
+                            .map_err(|err| git_err("branches_shared_ancestor", err))?
+                        {
+                            state.mask[opposite / word_bits] |= 1_u64 << (opposite % word_bits);
+                            break;
+                        }
+                    }
+                }
             }
         }
         let active = state.mask.iter().enumerate().any(|(word_index, &bits)| {
@@ -406,23 +436,24 @@ fn collect_reachability(
             state.loaded = true;
         }
         let parents = state.parents.clone();
-        let mut mask = state.mask.clone();
-        if let Some(shared) = shared_bases.get(&oid) {
-            for (word, resolved) in mask.iter_mut().zip(shared) {
-                *word &= !*resolved;
-            }
-        }
+        let mask = state.mask.clone();
+        let crossed_merge = state.crossed_merge || parents.len() > 1;
         for parent in parents {
             let state = states.entry(parent).or_insert_with(|| Reachability {
                 mask: vec![0_u64; word_count],
                 parents: Vec::new(),
                 missing: None,
                 loaded: false,
+                crossed_merge: false,
             });
             let mut changed = false;
             for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
                 changed |= *parent_word & *word != *word;
                 *parent_word |= *word;
+            }
+            if crossed_merge && !state.crossed_merge {
+                state.crossed_merge = true;
+                changed = true;
             }
             if changed && queued.insert(parent) {
                 ready.push_back(parent);

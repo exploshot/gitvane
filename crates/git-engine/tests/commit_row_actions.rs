@@ -10,8 +10,7 @@ use shared_types::CheckoutRequest;
 use tempfile::TempDir;
 
 #[cfg(unix)]
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
+use crate::common::script_fixture;
 
 const FILE: &str = "history.txt";
 const INITIAL: &str = "initial\n";

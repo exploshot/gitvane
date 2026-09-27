@@ -4,7 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use providers::contract::dto::{DraftComment, ReviewVerdict};
+use crate::provider_adapter::ReviewSubmission;
+use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
@@ -36,13 +37,7 @@ pub trait ReviewDraftProvider {
     fn submit_review(
         &self,
         repository: ProviderRepository,
-        number: u64,
-        base_oid: String,
-        expected_head: String,
-        expected_base: String,
-        verdict: ReviewVerdict,
-        body: String,
-        comments: Vec<DraftComment>,
+        submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt>;
 }
 
@@ -374,13 +369,14 @@ pub async fn submit_review_draft_within(
         provider_timeout,
         provider.submit_review(
             request.repository,
-            request.number,
-            draft.base_oid.as_str().to_string(),
-            draft.head_oid.as_str().to_string(),
-            draft.base_oid.as_str().to_string(),
-            verdict,
-            draft.body,
-            comments,
+            ReviewSubmission {
+                number: request.number,
+                expected_head: draft.head_oid.as_str().to_string(),
+                expected_base: Some(draft.base_oid.as_str().to_string()),
+                verdict,
+                body: draft.body,
+                comments,
+            },
         ),
     )
     .await;

@@ -19,13 +19,13 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1727),
-    'store': ('store_integration', 516),
-    'ngg': ('ngg_integration', 387),
-    'providers': ('providers_integration', 573),
-    'shared-types': ('shared_types_integration', 277),
-    'workspace-runtime': ('workspace_runtime_integration', 231),
-    'gitvane-cli': ('gitvane_cli_integration', 513),
+    'git-engine': ('git_engine_integration', 1746),
+    'store': ('store_integration', 523),
+    'ngg': ('ngg_integration', 389),
+    'providers': ('providers_integration', 569),
+    'shared-types': ('shared_types_integration', 278),
+    'workspace-runtime': ('workspace_runtime_integration', 234),
+    'gitvane-cli': ('gitvane_cli_integration', 515),
 }
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
@@ -37,28 +37,26 @@ RESTORED_COMMIT_ROW_TESTS = (
     'dirty_checkout_refuses_without_changing_head_or_bytes',
     'empty_commit_does_not_export_a_header_only_patch',
     'failed_partial_worktree_add_removes_filter_created_content',
-    'failed_worktree_add_preserves_a_replacement_target',
-    'failed_worktree_add_preserves_content_created_by_an_external_filter',
     'failed_worktree_checkout_removes_directory_registration_and_branch',
     'failed_worktree_rollback_preserves_original_and_cleanup_errors',
     'generated_commit_patch_contains_a_real_diff',
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 243)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 246)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '6bc677aa24276d4ffbbbbfe348d1a32ae5bcdfc6eeb097783647716ce3343275',
-    'store': '94a71175f9100284651322ca33dbaa01af3b36f0518438f4f385a676a46188af',
-    'ngg': '84e578afb1dbec39e3397fea3d855907d5b34419b0a6a1c1287431c96744c2d8',
-    'providers': 'd05fb2e76436835087f079d841cd511b09a2c0be6080a12460103ddcb86fa9aa',
-    'shared-types': '67c3ca4d398096c7ff93137727ee93cc69788585f72e7e613d29fd85c8014b4f',
-    'workspace-runtime': '63cb1cfce55f128406ca93e0acd0bf971992ff3869396c03e88bb5580245a95d',
-    'workspace-runtime+lease-test-support': 'bb66ff5cdf6588a3254c57ca4a13937e5c2ace3bec8ab40079e088a89196821b',
-    'gitvane-cli': '42f61a258859cf96cf397a33cdffebd3473ccf1ef4d7a1a8743b8c83de1c8445',
+    'git-engine': '59a16ede7a737625a4d61a90380da0e624c3e3cf21efc5918c0e51e3e7e81ba9',
+    'store': '46d98de4b7d02bae16c4acab7a32c11a896ef6c3f565397ed5d5908ef32e4c14',
+    'ngg': '8fb9e25304163e1732b50768db5238cba18456e355d0461083b701ae29a7d515',
+    'providers': '3d9de454857d464d8c05ab441d1ee3cffe5b46676b0ca480547e885024097b27',
+    'shared-types': '3e9005ecc77f4882455b4f698d11c558a4ab1ad49307d6d7dad46877258236f4',
+    'workspace-runtime': '76b678c804baf537c28496dc7c4c55b11834ee10c14845fb79e858d81403f604',
+    'workspace-runtime+lease-test-support': '1cc30f86361c33121efd415422b93d3325a41da5e331ef85b936b33f637cca23',
+    'gitvane-cli': 'e574a70e7f933ae158e966034eb348afe7fd916de1aca4b8f6feeb9afc7dcec7',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1726),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 515),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1745),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 522),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -195,11 +193,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         )
     if len(set(names)) != expected:
         raise ValueError(f'{package}: discovered test names are not unique')
-    if package == 'git-engine':
-        assert_restored_commit_row_tests(names)
     missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
     if missing:
         raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
+    if package == 'git-engine':
+        assert_restored_commit_row_tests(names)
     if skip is None:
         identity = package if features is None else f'{package}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)

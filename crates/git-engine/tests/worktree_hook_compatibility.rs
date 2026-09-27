@@ -2,8 +2,7 @@
 
 use std::{env, path::Path, process::Command};
 
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
+use crate::common::script_fixture;
 
 const GIT: &str = "git";
 const EXPECTED_ADD_PATH_COUNT: usize = 3;

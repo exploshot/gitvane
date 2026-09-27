@@ -1,9 +1,7 @@
+use crate::guarded_mutation_execution::execute_mutation;
 use shared_types::{
     DestructiveOperation, HistoryEdit, ResetMode, ResetRequest, RevertRequest, TagCreateRequest,
 };
-#[path = "common/guarded_mutation_execution.rs"]
-mod guarded_mutation_execution;
-use guarded_mutation_execution::execute_mutation;
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::MutationOperation;

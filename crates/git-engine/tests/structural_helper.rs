@@ -1,9 +1,8 @@
 #![cfg(unix)]
 
+use crate::common::script_fixture;
 use std::fs;
 use std::io::Write;
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;

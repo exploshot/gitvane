@@ -1,15 +1,3 @@
-#[path = "../common/mod.rs"]
-pub mod common;
-#[path = "../stack_interop_support/mod.rs"]
-pub mod stack_interop_support;
-#[path = "../stack_acceptance_fixtures/mod.rs"]
-mod stack_acceptance_fixtures;
-#[path = "../../src/credentials.rs"]
-pub mod credentials;
-#[path = "../../src/ref_prefixes.rs"]
-mod ref_prefixes;
-#[path = "../../src/path_identity.rs"]
-mod path_identity;
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
 #[path = "../anchor_source.rs"]
@@ -46,10 +34,6 @@ mod cleanup_structure;
 mod clone_process;
 #[path = "../commit.rs"]
 mod commit;
-#[path = "../commit_subprocess_environment.rs"]
-mod commit_subprocess_environment;
-#[path = "../commit_row_actions.rs"]
-mod commit_row_actions;
 #[path = "../commit_graph.rs"]
 mod commit_graph;
 #[path = "../commit_graph_order_cap.rs"]
@@ -60,8 +44,16 @@ mod commit_graph_window;
 mod commit_hook_output;
 #[path = "../commit_identity.rs"]
 mod commit_identity;
+#[path = "../commit_process_dates.rs"]
+mod commit_process_dates;
+#[path = "../commit_row_actions.rs"]
+mod commit_row_actions;
+#[path = "../commit_subprocess_environment.rs"]
+mod commit_subprocess_environment;
 #[path = "../commit_timezone.rs"]
 mod commit_timezone;
+#[path = "../common/mod.rs"]
+pub mod common;
 #[path = "../conflict_checkout_safety.rs"]
 mod conflict_checkout_safety;
 #[path = "../conflict_collector_structure.rs"]
@@ -78,6 +70,8 @@ mod conflicts_pathspec;
 mod consequences;
 #[path = "../credential_contract.rs"]
 mod credential_contract;
+#[path = "../../src/credentials.rs"]
+pub mod credentials;
 #[path = "../diff_cancellation.rs"]
 mod diff_cancellation;
 #[path = "../diff_context.rs"]
@@ -146,6 +140,8 @@ mod mode_evidence;
 mod network_timeouts;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
+#[path = "../../src/path_identity.rs"]
+mod path_identity;
 #[path = "../persisted_history_layout.rs"]
 mod persisted_history_layout;
 #[path = "../pre_push_hook.rs"]
@@ -166,6 +162,8 @@ mod rebase_ignored;
 mod rebase_recovery;
 #[path = "../rebase_sequencer.rs"]
 mod rebase_sequencer;
+#[path = "../../src/ref_prefixes.rs"]
+mod ref_prefixes;
 #[path = "../ref_snapshot.rs"]
 mod ref_snapshot;
 #[path = "../remote_guard.rs"]
@@ -200,6 +198,8 @@ mod seed_header_snapshot;
 mod ssh_terminal_handoff;
 #[path = "../ssh_transport.rs"]
 mod ssh_transport;
+#[path = "../stack_acceptance_fixtures/mod.rs"]
+mod stack_acceptance_fixtures;
 #[path = "../stack_acceptance_matrix.rs"]
 mod stack_acceptance_matrix;
 #[path = "../stack_export_projection.rs"]
@@ -212,6 +212,8 @@ mod stack_interop_gh_stack;
 mod stack_interop_git_butler;
 #[path = "../stack_interop_graphite.rs"]
 mod stack_interop_graphite;
+#[path = "../stack_interop_support/mod.rs"]
+pub mod stack_interop_support;
 #[path = "../stack_merge_detection.rs"]
 mod stack_merge_detection;
 #[path = "../stack_push.rs"]

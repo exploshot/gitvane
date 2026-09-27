@@ -21,7 +21,7 @@ const DEEP_PURGE_STACK_BYTES: &str = "262144";
 #[test]
 fn deep_linear_history_rewrites_without_recursive_parent_calls() {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "deep_linear_history_worker", "--nocapture"])
+        .args(["--exact", "history_purge::deep_linear_history_worker", "--nocapture"])
         .env("GV_DEEP_PURGE_WORKER", "1")
         .env("RUST_MIN_STACK", DEEP_PURGE_STACK_BYTES)
         .output()

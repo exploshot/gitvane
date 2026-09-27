@@ -72,10 +72,10 @@ fn credential_fixture_leaves_parent_environment_untouched() {
         assert_eq!(std::env::var("GIT_CONFIG_NOSYSTEM").unwrap(), "1");
         return;
     }
-    let before: Vec<_> = KEYS.iter().map(|key| std::env::var_os(key)).collect();
+    let before: Vec<_> = KEYS.iter().map(std::env::var_os).collect();
     let temp = tempfile::tempdir().unwrap();
     assert!(!isolated_test(temp.path()));
-    let after: Vec<_> = KEYS.iter().map(|key| std::env::var_os(key)).collect();
+    let after: Vec<_> = KEYS.iter().map(std::env::var_os).collect();
     assert_eq!(before, after);
 }
 

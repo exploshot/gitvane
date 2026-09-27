@@ -2,8 +2,7 @@
 
 use std::{path::Path, process::Command};
 
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
+use crate::common::script_fixture;
 
 const FILTERED_FILE: &str = "payload.bin";
 const FILTERED_CONTENT: &str = "smudged\n";

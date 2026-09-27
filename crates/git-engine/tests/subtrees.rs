@@ -240,7 +240,7 @@ fn non_utf8_commit_message_is_skipped_not_fatal() {
         .repository
         .commit_create_buffer(&author, &author, "root commit\n", &tree, &[&parent])
         .unwrap();
-    let mut bytes = buffer.as_ref().to_vec();
+    let mut bytes = buffer.to_vec();
     let separator = b"\n\n";
     let position = bytes
         .windows(separator.len())
@@ -281,7 +281,7 @@ fn latin1_body_with_valid_trailers_is_discovered() {
         .repository
         .commit_create_buffer(&author, &author, &summary, &tree, &[&parent])
         .unwrap();
-    let mut bytes = buffer.as_ref().to_vec();
+    let mut bytes = buffer.to_vec();
     let marker = placeholder.as_bytes();
     let marker_position = bytes
         .windows(marker.len())

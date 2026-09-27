@@ -24,8 +24,7 @@ use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 use tempfile::TempDir;
 
 #[cfg(unix)]
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
+use crate::common::script_fixture;
 
 const BASE_REF: &str = "refs/heads/base";
 const HEAD_REF: &str = "refs/heads/head";

@@ -2,7 +2,6 @@ use std::path::Path;
 
 use providers::contract::{
     auth::{ApiToken, OsApiCredentialStore},
-    dto::{DraftComment, ReviewVerdict},
     identity,
     time::SystemClock,
 };
@@ -276,28 +275,11 @@ impl ReviewDraftProvider for HeadlessConnection {
     fn submit_review(
         &self,
         repository: ProviderRepository,
-        number: u64,
-        expected_head: String,
-        expected_base: String,
-        verdict: ReviewVerdict,
-        body: String,
-        comments: Vec<DraftComment>,
+        submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
         Box::pin(async move {
-            provider_adapter::submit_review(
-                &self.adapter,
-                self.can_review,
-                &repository,
-                ReviewSubmission {
-                    number,
-                    expected_head,
-                    expected_base: Some(expected_base),
-                    verdict,
-                    body,
-                    comments,
-                },
-            )
-            .await
+            provider_adapter::submit_review(&self.adapter, self.can_review, &repository, submission)
+                .await
         })
     }
 }

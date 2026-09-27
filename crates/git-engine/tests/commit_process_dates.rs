@@ -23,7 +23,7 @@ const MESSAGE: &str = "ignore process dates";
 
 fn isolated_case(case: &str) {
     let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", "process_date_child", "--nocapture"])
+        .args(["--ignored", "--exact", "commit_process_dates::process_date_child", "--nocapture"])
         .env(CHILD_CASE, case)
         .env(AUTHOR_DATE_ENV, PROCESS_AUTHOR_DATE)
         .env(COMMITTER_DATE_ENV, PROCESS_COMMITTER_DATE)

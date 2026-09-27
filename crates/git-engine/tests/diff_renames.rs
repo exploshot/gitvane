@@ -1,5 +1,6 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git2::{Oid, Repository, Signature};
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
@@ -232,7 +233,7 @@ fn selected_tree_to_workdir_addition_does_not_read_unrelated_file_content() {
 }
 
 #[test]
-fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
+fn selected_staged_rename_retains_edited_hunk_from_either_path() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();

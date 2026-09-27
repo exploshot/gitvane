@@ -131,3 +131,5 @@ mod subtree_merge_conflict_error;
 mod unused_ipc_commands;
 #[path = "../worker_channel_bindings.rs"]
 mod worker_channel_bindings;
+#[path = "../worktree_rollback_error.rs"]
+mod worktree_rollback_error;

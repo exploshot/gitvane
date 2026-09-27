@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
-#[path = "common/script_fixture.rs"]
-mod script_fixture;
+use crate::common::script_fixture;
 
 use std::path::Path;
 

@@ -7,7 +7,6 @@ use gitvane_core::review_drafts::{
     save_review_draft_impl, submit_review_draft_impl, ConnectedAccountIdentity,
     ReviewDraftProvider, ReviewProviderFuture,
 };
-use providers::contract::dto::{DraftComment, ReviewVerdict};
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
@@ -32,25 +31,9 @@ impl ReviewDraftProvider for ProviderService {
     fn submit_review(
         &self,
         repository: ProviderRepository,
-        number: u64,
-        expected_head: String,
-        expected_base: String,
-        verdict: ReviewVerdict,
-        body: String,
-        comments: Vec<DraftComment>,
+        submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
-        Box::pin(submit_review_to_provider(
-            self,
-            repository,
-            ReviewSubmission {
-                number,
-                expected_head,
-                expected_base: Some(expected_base),
-                verdict,
-                body,
-                comments,
-            },
-        ))
+        Box::pin(submit_review_to_provider(self, repository, submission))
     }
 }
 

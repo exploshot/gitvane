@@ -221,7 +221,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'test_auto_scale_ui.py'", lane.group(1))
         self.assertIn("'test_auto_scale_incus.py'", lane.group(1))
         self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
-        suite = unittest.defaultTestLoader.discover(str(ROOT / 'tools/e2e/tests'))
+        suite = unittest.TestLoader().discover(str(ROOT / 'tools/e2e/tests'))
         pending = [suite]
         discovered = set()
         while pending:

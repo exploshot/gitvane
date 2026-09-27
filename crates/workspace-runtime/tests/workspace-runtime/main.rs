@@ -10,6 +10,8 @@ mod credential_settlement;
 mod dependency_boundary;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
+#[path = "../common/guarded_mutation_execution.rs"]
+mod guarded_mutation_execution;
 #[path = "../guarded_transport.rs"]
 mod guarded_transport;
 #[path = "../history_registry.rs"]

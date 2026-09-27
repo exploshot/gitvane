@@ -234,7 +234,7 @@ fn tracking_snapshot_propagates_ambiguous_remote_name_failure() {
     let remote_path = fixture.remote.path().to_str().unwrap();
     fixture.local.remote(AMBIGUOUS_REMOTE, remote_path).unwrap();
     fixture.local.config().unwrap().set_str(AMBIGUOUS_REMOTE_FETCH_KEY, FETCH_REFSPEC).unwrap();
-    let lookup_error = fixture.local.branch_remote_name(TRACKING_REF).unwrap_err();
+    let lookup_error = fixture.local.branch_remote_name(TRACKING_REF).err().unwrap();
     assert_eq!(lookup_error.code(), git2::ErrorCode::Ambiguous);
 
     let error =

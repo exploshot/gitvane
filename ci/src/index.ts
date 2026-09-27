@@ -1110,7 +1110,7 @@ export class Ci {
     const target = await this.nativeLinuxTauriTarget()
     const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
       'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
-    const runtime = this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
+    return this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
       .withDirectory('/bundle', builder.directory(`${CARGO_TARGET_PATH}/${target}/debug/bundle/deb`))
       .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
       .withWorkdir('/src/tools/tauri-wdio')
@@ -1120,7 +1120,7 @@ export class Ci {
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
       .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$"); test "$#" -eq 1; export GITVANE_E2E_APP_BINARY="$1"; dbus-run-session -- xvfb-run -a node run.mjs'])
-    return runtime.stdout()
+      .stdout()
   }
 
   @func()

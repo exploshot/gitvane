@@ -1,7 +1,5 @@
+use crate::guarded_mutation_execution::execute_mutation;
 use shared_errors::Error;
-#[path = "common/guarded_mutation_execution.rs"]
-mod guarded_mutation_execution;
-use guarded_mutation_execution::execute_mutation;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
     DiffTarget, JobId, JobPhase, Signature,

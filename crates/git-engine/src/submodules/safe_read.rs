@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 
-use crate::submodules::limits::READ_CHUNK_BYTES;
+use super::limits::READ_CHUNK_BYTES;
 
 pub(super) const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";

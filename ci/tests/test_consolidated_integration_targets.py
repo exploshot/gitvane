@@ -8,10 +8,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 132),
+    'crates/git-engine': ('git-engine', 135),
     'crates/store': ('store', 84),
-    'src-tauri': ('ngg', 64),
-    'crates/providers': ('providers', 39),
+    'src-tauri': ('ngg', 65),
+    'crates/providers': ('providers', 38),
     'crates/shared-types': ('shared-types', 45),
     'crates/workspace-runtime': ('workspace-runtime', 32),
     'crates/cli': ('cli', 37),
@@ -59,7 +59,6 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
     def test_self_spawning_workers_use_their_discovered_names(self):
         cases = {
             'crates/git-engine/tests/rebase_application.rs': 'restart_continuation_worker',
-            'crates/git-engine/tests/commit.rs': 'hook_output_child',
             'crates/git-engine/tests/clone_process.rs': 'clone_process_repository_helper',
             'crates/store/tests/cache_roles.rs':
                 'cache_roles_are_process_scoped_and_cleanup_retains_live_owner',
@@ -67,7 +66,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 'failed_delivery_retires_subscription_and_owner_can_subscribe_again',
             'src-tauri/tests/local_clone.rs': 'local_clone_repository_helper',
         }
-        self.assertEqual(len(cases), 6)
+        self.assertEqual(len(cases), 5)
         for source, worker in cases.items():
             with self.subTest(source=source):
                 text = (ROOT / source).read_text()

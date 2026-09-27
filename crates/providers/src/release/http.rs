@@ -2,14 +2,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Result};
 use shared_types::dependency_insights::Ecosystem;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{rejected, ReleaseFuture, ReleaseRequest, ReleaseTransport};
+use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 
 pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 2] = ["https://crates.io", "https://registry.npmjs.org"];
 pub const RELEASE_USER_AGENT: &str =
@@ -257,7 +257,10 @@ pub fn release_retry_delay_seconds(
     headers: &HeaderMap,
 ) -> Result<(Option<u64>, u64)> {
     let retry_after_seconds = retry_after(ecosystem, headers)?;
-    let seconds = retry_after_seconds.map_or(FALLBACK_RETRY_DELAY_SECONDS, std::convert::identity);
+    let seconds = match retry_after_seconds {
+        Some(seconds) => seconds,
+        None => FALLBACK_RETRY_DELAY_SECONDS,
+    };
     Ok((
         retry_after_seconds,
         seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS),

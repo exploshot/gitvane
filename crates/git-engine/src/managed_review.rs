@@ -388,6 +388,7 @@ struct DiskUsage {
 thread_local! {
     static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
     static STAT_COUNT: Cell<usize> = const { Cell::new(0) };
+    static PAIR_VERIFICATION_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 fn record_stat<T, E>(
     operation: impl FnOnce() -> std::result::Result<T, E>,
@@ -400,6 +401,16 @@ fn record_stat<T, E>(
 #[cfg(debug_assertions)]
 pub fn managed_review_stat_count() -> usize {
     STAT_COUNT.with(Cell::get)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_pair_verification_count() -> usize {
+    PAIR_VERIFICATION_COUNT.with(Cell::get)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_usage_stat_count() -> usize {
+    usage_cache::stat_count()
 }
 
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
@@ -854,11 +865,7 @@ pub fn with_managed_review_repository_controlled<T>(
     if !pinned(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    for oid in [request.base, request.head] {
-        control.check()?;
-        repo.find_commit(oid).map_err(|_| refused(Rejection::MissingCommit))?;
-    }
-    usage_cache::check(&path, &directory)?;
+    usage_cache::check(&path, &directory, &repo, request, control)?;
     control.check()?;
     let result = operation(&path)?;
     if successful_analysis {
@@ -1082,6 +1089,8 @@ fn verify_pair(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    #[cfg(debug_assertions)]
+    PAIR_VERIFICATION_COUNT.with(|count| count.set(count.get() + 1));
     for oid in [request.base, request.head] {
         collect_commit(repo, oid, control)?;
     }

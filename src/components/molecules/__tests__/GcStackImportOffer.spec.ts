@@ -6,7 +6,7 @@ import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
-import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, partiallyRetainedImportPreviewFixture } from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
 const mockPreviewStackImport = vi.hoisted(() => vi.fn())
@@ -232,11 +232,11 @@ describe('foreign stack import offer priority', () => {
 
   it('NGG-937 separates retained badges and counts only groups with importable branches', async () => {
     const state = useStacksStore().repoState(REPO_PATH)
-    const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
+    const preview = partiallyRetainedImportPreviewFixture()
     expect(preview.stacks).toHaveLength(2)
     const retained = preview.stacks[0]!
-    expect(retained.nodes.length).toBeGreaterThan(0)
-    expect(preview.stacks[1]!.nodes.length).toBeGreaterThan(0)
+    expect(retained.nodes).toHaveLength(3)
+    expect(preview.stacks[1]!.nodes).toHaveLength(1)
     state.stacks = [retained]
     state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
@@ -244,7 +244,7 @@ describe('foreign stack import offer priority', () => {
 
     expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(1))
     expect(wrapper.findAll('[data-stack-import-tree]')).toHaveLength(2)
-    expect(wrapper.findAll('[data-stack-import-retained]')).toHaveLength(retained.nodes.length)
+    expect(wrapper.findAll('[data-stack-import-retained]')).toHaveLength(3)
     for (const node of retained.nodes) {
       expect(wrapper.get(`[data-stack-import-retained="${node.branchName}"]`).classes()).toContain('ml-gc-4')
     }
@@ -252,10 +252,14 @@ describe('foreign stack import offer priority', () => {
     state.stacks = [{ ...retained, nodes: retained.nodes.slice(1) }]
     await flushPromises()
     expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(2))
+    expect(wrapper.findAll('[data-stack-import-retained]').map((badge) => badge.attributes('data-stack-import-retained')))
+      .toEqual(['feature/b', 'feature/c'])
+    expect(wrapper.find('[data-stack-import-retained="feature/a"]').exists()).toBe(false)
 
     state.stacks = preview.stacks
     await flushPromises()
     expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(0))
+    expect(wrapper.findAll('[data-stack-import-retained]')).toHaveLength(4)
   })
 
   it.each([1, 3])('NGG-926 describes %i membership branches with matching grammar', async (count) => {

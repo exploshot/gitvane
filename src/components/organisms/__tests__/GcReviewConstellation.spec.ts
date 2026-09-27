@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { config, enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { parse } from 'postcss'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -51,6 +55,18 @@ const DIFF_SCROLL_HEIGHT_PX = 1000
 const DIFF_CLIENT_HEIGHT_PX = 200
 const LARGE_FILE_COUNT = 60
 const PERCENT = 100
+
+function constellationDeclarations(selector: string): Record<string, string> {
+  const source = readFileSync(resolve('src/components/organisms/GcReviewConstellation.vue'), 'utf8')
+  const css = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
+  if (css === undefined) throw new Error('Missing constellation scoped styles')
+  const declarations: Record<string, string> = {}
+  parse(css).walkRules(selector, (rule) => {
+    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value })
+  })
+  if (Object.keys(declarations).length === 0) throw new Error(`Missing CSS rule: ${selector}`)
+  return declarations
+}
 
 function resizeEntry(target: Element): ResizeObserverEntry {
   return {
@@ -585,7 +601,7 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
   })
 
-  it('docks the minimap outside the viewport through fit, step navigation and collapse', async () => {
+  it('NGG-934 contains overflowing stacks above the docked minimap through fit, step navigation and collapse', async () => {
     const plan = largeAnalysis()
     plan.stacks = plan.files.map((file) => reviewStack({
       id: `stack-${file.id}`,
@@ -599,6 +615,20 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     const minimap = wrapper.get('.review-canvas-minimap')
     const stacks = wrapper.get('.review-rail-stacks')
+    expect(constellationDeclarations('.review-constellation')).toMatchObject({
+      display: 'grid', height: '100%', 'min-height': '0', 'grid-template-rows': 'minmax(0, 1fr)',
+    })
+    expect(constellationDeclarations('.review-rail')).toMatchObject({
+      display: 'flex', 'flex-direction': 'column', 'min-height': '0',
+    })
+    expect(constellationDeclarations('.review-rail-stacks')).toMatchObject({
+      'min-height': '0', flex: '1 1 auto', 'overflow-y': 'auto',
+    })
+    expect(minimap.classes()).toContain('review-canvas-minimap-slot')
+    expect(constellationDeclarations('.review-canvas-minimap-slot')).toMatchObject({
+      flex: 'none', background: 'var(--gc-panel)',
+    })
+    expect(stacks.element.contains(minimap.element)).toBe(false)
     expect(stacks.findAll('[data-review-stack]')).toHaveLength(LARGE_FILE_COUNT + 1)
     expect(stacks.element.previousElementSibling).toBe(wrapper.get('.review-rail-density').element)
     expect(stacks.element.nextElementSibling).toBe(minimap.element)

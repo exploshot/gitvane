@@ -367,6 +367,23 @@ export function graphiteImportPreviewFixture(overrides: Partial<StackImportPrevi
 
 export const STACK_IMPORTED_AT_UNIX_MS = 1_788_512_400_000
 
+export function partiallyRetainedImportPreviewFixture(): StackImportPreview {
+  const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
+  const retained = preview.stacks[0]
+  if (retained === undefined) throw new Error('Missing retained import fixture stack')
+  retained.nodes = [
+    stackNode('feature/a', NODE_A_SHA),
+    stackNode('feature/b', NODE_B_SHA),
+    stackNode('feature/c', NODE_C_SHA),
+  ]
+  retained.edges = [
+    stackEdge('feature/a', 'main', TRUNK_SHA),
+    stackEdge('feature/b', 'feature/a', NODE_A_SHA),
+    stackEdge('feature/c', 'feature/b', NODE_B_SHA),
+  ]
+  return preview
+}
+
 export function stackImportOutcomeFixture(preview: StackImportPreview): StackImportOutcome {
   return {
     record: { snapshot: preview.snapshot, importedAtUnixMs: STACK_IMPORTED_AT_UNIX_MS },

@@ -257,7 +257,7 @@ fn externally_amended_tip_is_reported_for_that_node_only() {
 }
 
 #[test]
-fn deleted_branch_fails_reconciliation_with_the_missing_ref() {
+fn deleted_branch_reconciles_as_orphaned_without_hiding_live_nodes() {
     let fixture = BareRemoteFixture::new("stack-deleted");
     let repo = &fixture.local;
     linear(repo);
@@ -267,12 +267,12 @@ fn deleted_branch_fails_reconciliation_with_the_missing_ref() {
 
     repo.find_reference(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap().delete().unwrap();
 
-    match stacks.reconcile(&validated).unwrap_err() {
-        Error::GitRefNotFound { git_ref, .. } => {
-            assert_eq!(git_ref, format!("{REF_PREFIX}{BRANCH_B}"))
-        }
-        other => panic!("expected a missing ref: {other:?}"),
-    }
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcome(&outcomes, BRANCH_B), StackNodeOutcome::Orphaned);
+    assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::Orphaned);
+    assert!(matches!(stacks.observed_branch_tips(&validated), Err(Error::GitRefNotFound { .. })));
 }
 
 #[test]
@@ -641,4 +641,39 @@ fn provider_links_are_validated_as_untrusted_input() {
         stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &cyclic).unwrap();
     assert!(cyclic_discovery.stacks.is_empty());
     assert!(cyclic_discovery.rejected.is_empty());
+}
+
+#[test]
+fn reconciliation_of_a_deleted_join_parent_keeps_live_sibling_outcomes() {
+    let fixture = BareRemoteFixture::new("stack-orphaned-join");
+    let repo = &fixture.local;
+    let a = branch_commit(repo, BRANCH_A, &[main_tip(repo)]);
+    let b = branch_commit(repo, BRANCH_B, &[a]);
+    let c = branch_commit(repo, BRANCH_C, &[a]);
+    branch_commit(repo, BRANCH_D, &[b, c]);
+    let stacks = open(&fixture);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    repo.find_reference(&format!("{REF_PREFIX}{BRANCH_C}")).unwrap().delete().unwrap();
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), 4);
+    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcome(&outcomes, BRANCH_B), StackNodeOutcome::InSync);
+    assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::Orphaned);
+    assert_eq!(outcome(&outcomes, BRANCH_D), StackNodeOutcome::Orphaned);
+}
+
+#[test]
+fn reconciliation_does_not_treat_corrupt_refs_as_deleted_branches() {
+    let fixture = BareRemoteFixture::new("stack-corrupt-ref");
+    linear(&fixture.local);
+    let validated =
+        only_stack(open(&fixture).discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    std::fs::write(
+        fixture.local.path().join(format!("{REF_PREFIX}{BRANCH_B}")),
+        b"not-an-object-id\n",
+    )
+    .unwrap();
+    let error = open(&fixture).reconcile(&validated).unwrap_err();
+    assert!(!matches!(error, Error::GitRefNotFound { .. }));
 }

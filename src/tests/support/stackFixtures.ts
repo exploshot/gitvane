@@ -180,6 +180,7 @@ export function stackPreviewFixture(stackId: string, nodes: StackNodePreview[]):
   return {
     stackId,
     operationKind: 'restack',
+    rootBranch: null,
     affectedRefs: nodes.map((node) => ({
       refName: `refs/heads/${node.branchName}`,
       currentOid: previewEdgeCurrentOid(node.branchName),

@@ -17,7 +17,7 @@ use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
     StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
     StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackOperation, StackPreview,
-    StackProviderProjection, StackRestorePoint, StackSubmissionPreview,
+    StackProviderProjection, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use tauri::State;
@@ -174,20 +174,49 @@ pub async fn get_stack_impl(
         .map_err(stack_read_error)
 }
 
+pub async fn reconcile_stack_impl(
+    repo_path: String,
+    stack: Stack,
+) -> Result<Vec<StackReconciliation>, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| {
+            gitvane_core::stack_commands::reconcile_stack_impl(
+                &STACK_SERVICES,
+                target,
+                stack,
+                identity_path,
+            )
+        },
+    )
+    .await
+}
+
 pub async fn preview_stack_restack_impl(
     repo_path: String,
     stack: Stack,
+) -> Result<StackPreview, IpcError> {
+    preview_stack_subtree_restack_impl(repo_path, stack, None).await
+}
+
+pub async fn preview_stack_subtree_restack_impl(
+    repo_path: String,
+    stack: Stack,
+    root_branch: Option<String>,
 ) -> Result<StackPreview, IpcError> {
     let target = repo_path.clone();
     dispatch::run_repository_identity_operation(
         repo_path,
         GitOperationKind::Read,
         move |identity_path| {
-            gitvane_core::stack_commands::preview_stack_restack_impl(
+            gitvane_core::stack_commands::preview_stack_subtree_restack_impl(
                 &STACK_SERVICES,
                 target,
                 stack,
                 identity_path,
+                root_branch,
             )
         },
     )
@@ -628,11 +657,21 @@ pub async fn get_stack(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn reconcile_stack(
+    repo_path: String,
+    stack: Stack,
+) -> Result<Vec<StackReconciliation>, IpcError> {
+    reconcile_stack_impl(repo_path, stack).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn preview_stack_restack(
     repo_path: String,
     stack: Stack,
+    root_branch: Option<String>,
 ) -> Result<StackPreview, IpcError> {
-    preview_stack_restack_impl(repo_path, stack).await
+    preview_stack_subtree_restack_impl(repo_path, stack, root_branch).await
 }
 
 #[tauri::command]

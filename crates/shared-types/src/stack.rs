@@ -528,6 +528,8 @@ pub struct StackOperation {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSubmissionPreviewRequest {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub repo_path: String,
     pub stack_id: StackId,
 }
@@ -656,6 +658,8 @@ pub enum StackSubmissionAction {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSubmissionPreview {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub repository_identity: String,
     pub stack_id: StackId,
     pub stack_schema_version: u32,
@@ -799,6 +803,8 @@ pub struct StackPreviewEdge {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackPreview {
+    #[serde(default)]
+    pub root_branch: Option<String>,
     pub stack_id: StackId,
     pub operation_kind: StackOperationKind,
     pub affected_refs: Vec<StackAffectedRef>,

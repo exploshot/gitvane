@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
 import type { Stack } from '@/types/generated/bindings'
 
-function tree(edges: [string, string, boolean?][]): Pick<Stack, 'nodes' | 'edges' | 'trunkBranch'> {
+function tree(edges: [string, string, boolean?][]): Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'> {
   return {
     trunkBranch: 'main',
+    nativeChainOverrides: [],
     nodes: [...new Set(edges.map(([child]) => child))].map((branchName) => ({ branchName, tipOid: branchName, providerBinding: null })),
     edges: edges.map(([childBranch, parentBranch, primary = true]) => ({ childBranch, parentBranch, primary, forkOid: parentBranch })),
   }
@@ -34,6 +35,25 @@ describe('computeStackLaneLayout', () => {
       .toEqual({ d: 0, b: 0, c: 1, a: 0, e: 1, main: 0 })
     const fanout = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['d', 'a']]))
     expect(fanout.rows.map((row) => row.lane)).toEqual([0, 1, 2, 0, 0])
+  })
+
+  it('continues the overridden native child without changing rows or restack steps', () => {
+    const original = computeStackLaneLayout(fork)
+    const layout = computeStackLaneLayout({ ...fork, nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'c' }] })
+    expect(layout.rows.map(({ branchName, step }) => ({ branchName, step })))
+      .toEqual(original.rows.map(({ branchName, step }) => ({ branchName, step })))
+    expect(Object.fromEntries(layout.rows.map((row) => [row.branchName, row.lane])))
+      .toEqual({ d: 1, b: 1, c: 0, a: 0, e: 1, main: 0 })
+  })
+
+  it('does not continue a secondary or unrelated child named by a rejected override', () => {
+    const stack = tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['join', 'b'], ['join', 'c', false]])
+    const original = computeStackLaneLayout(stack)
+    const layout = computeStackLaneLayout({ ...stack, nativeChainOverrides: [
+      { forkBranch: 'a', nativeChildBranch: 'join' },
+      { forkBranch: 'c', nativeChildBranch: 'join' },
+    ] })
+    expect(layout).toEqual(original)
   })
 
   it('routes secondary parents through their own free lane with normalized intervals', () => {

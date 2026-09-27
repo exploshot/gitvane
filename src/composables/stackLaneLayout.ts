@@ -9,6 +9,7 @@ export interface StackLaneRow {
   step: number | null
   lane: number
   row: number
+  level: number
   descendantCount: number
   collapsed: boolean
 }
@@ -31,7 +32,7 @@ export interface StackLaneLayout {
 }
 
 export function computeStackLaneLayout(
-  stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch'>,
+  stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'>,
   collapsedBranches: ReadonlySet<string> = new Set(),
 ): StackLaneLayout {
   const nodes = new Map(stack.nodes.map((node) => [node.branchName, node]))
@@ -55,36 +56,43 @@ export function computeStackLaneLayout(
     .map((node, index) => [node.branchName, index + 1]))
   const descendants = new Map<string, number>()
   const visible: string[] = []
-  function walk(branchName: string, hidden: boolean): number {
+  const levels = new Map<string, number>()
+  function walk(branchName: string, hidden: boolean, level: number): number {
     if (active.has(branchName)) throw new Error(STACK_GRAPH_COPY.cycle)
     if (visited.has(branchName)) return 0
     if (branchName !== stack.trunkBranch && !nodes.has(branchName)) throw new Error(STACK_GRAPH_COPY.missingBranch)
+    levels.set(branchName, level)
     active.add(branchName)
     visited.add(branchName)
     let count = 0
     for (const child of children.get(branchName) ?? []) {
-      count += 1 + walk(child, hidden || collapsedBranches.has(branchName))
+      count += 1 + walk(child, hidden || collapsedBranches.has(branchName), level + 1)
     }
     descendants.set(branchName, count)
     if (!hidden) visible.push(branchName)
     active.delete(branchName)
     return count
   }
-  walk(stack.trunkBranch, false)
+  walk(stack.trunkBranch, false, STACK_GRAPH.rootLevel)
   visible.splice(visible.indexOf(stack.trunkBranch), 1)
-  orphanRoots.forEach((branchName) => walk(branchName, false))
+  orphanRoots.forEach((branchName) => walk(branchName, false, STACK_GRAPH.rootLevel))
   visible.push(stack.trunkBranch)
   if (stack.nodes.some((node) => !visited.has(node.branchName))) throw new Error(STACK_GRAPH_COPY.cycle)
-  const rows: StackLaneRow[] = visible.map((branchName, row) => ({
-    branchName,
-    node: nodes.get(branchName) ?? null,
-    parentBranch: parents.get(branchName) ?? null,
-    step: steps.get(branchName) ?? null,
-    row,
-    lane: 0,
-    descendantCount: descendants.get(branchName) ?? 0,
-    collapsed: collapsedBranches.has(branchName),
-  }))
+  const rows: StackLaneRow[] = visible.map((branchName, row) => {
+    const level = levels.get(branchName)
+    if (level === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
+    return {
+      branchName,
+      node: nodes.get(branchName) ?? null,
+      parentBranch: parents.get(branchName) ?? null,
+      step: steps.get(branchName) ?? null,
+      row,
+      level,
+      lane: 0,
+      descendantCount: descendants.get(branchName) ?? 0,
+      collapsed: collapsedBranches.has(branchName),
+    }
+  })
   const rowByBranch = new Map(rows.map((row) => [row.branchName, row]))
   const busy: [number, number][][] = []
   function reserve(lane: number, start: number, end: number): number {
@@ -105,8 +113,12 @@ export function computeStackLaneLayout(
     if (parent === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
     const visibleChildren = (children.get(branchName) ?? [])
       .map((child) => rowByBranch.get(child)).filter((row): row is StackLaneRow => row !== undefined)
-    visibleChildren.forEach((child, index) => {
-      child.lane = index === 0 ? reserve(parent.lane, child.row, parent.row)
+    const override = stack.nativeChainOverrides.find((entry) => entry.forkBranch === branchName)
+    const continuation = visibleChildren.find((child) => child.branchName === override?.nativeChildBranch)
+      ?? visibleChildren[0]
+    if (continuation !== undefined) reserve(parent.lane, continuation.row, parent.row)
+    visibleChildren.forEach((child) => {
+      child.lane = child === continuation ? parent.lane
         : lowest(STACK_GRAPH.firstForkLane, child.row, parent.row)
     })
     visibleChildren.forEach((child) => place(child.branchName))

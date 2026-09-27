@@ -941,11 +941,16 @@ pub(super) fn drive<'a>(
     trunk_tip: Oid,
     lines: &'a [RestackLine],
     cancellation: &dyn StackRestackCancellation,
+    selected: &BTreeSet<String>,
 ) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
     let mut requested = false;
     for (index, line) in lines.iter().enumerate() {
+        if !selected.contains(&line.branch_name) {
+            outcomes.push(LineOutcome { line, outcome: Outcome::Unchanged(line.original_tip) });
+            continue;
+        }
         if !requested {
             requested = cancellation.cancellation_requested()?;
         }
@@ -953,7 +958,7 @@ pub(super) fn drive<'a>(
             LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),
             LineBase::Ready { parent_tip, secondary_tip, carry } => {
                 if requested && !unchanged(line, parent_tip, secondary_tip) {
-                    return suspend(lines, index, outcomes, stops);
+                    return suspend(lines, index, outcomes, stops, selected);
                 }
                 let owner = carry.as_ref().map(|carry| carry.owner.clone());
                 let outcome = replay_line(
@@ -980,12 +985,17 @@ fn suspend<'a>(
     index: usize,
     mut outcomes: Vec<LineOutcome<'a>>,
     mut stops: Stops,
+    selected: &BTreeSet<String>,
 ) -> Result<Driven<'a>, Error> {
     let remaining = lines.get(index..).ok_or_else(missing_line)?;
     let (suspended, blocked) = remaining.split_first().ok_or_else(missing_line)?;
     stops.record(&suspended.branch_name, &Outcome::Suspended, None)?;
     outcomes.push(LineOutcome { line: suspended, outcome: Outcome::Suspended });
     for line in blocked {
+        if !selected.contains(&line.branch_name) {
+            outcomes.push(LineOutcome { line, outcome: Outcome::Unchanged(line.original_tip) });
+            continue;
+        }
         stops.record(&line.branch_name, &Outcome::Blocked, Some(&suspended.branch_name))?;
         outcomes.push(LineOutcome { line, outcome: Outcome::Blocked });
     }

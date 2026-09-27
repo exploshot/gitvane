@@ -228,13 +228,18 @@ function navigationView(branchName: string, gateOpen: boolean | null): StackNavi
   }
 }
 
-function submissionPreviewFixture(stackId: string): StackSubmissionPreview {
+function submissionPreviewFixture(stack: Stack): StackSubmissionPreview {
+  const stackId = stack.id
   const binding = providerBinding(17, 'main')
   const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: binding }
   return {
     repositoryIdentity: 'repo', stackId, stackSchemaVersion: 1, trunkBranch: 'main', remoteName: 'origin',
+    rootBranch: null,
     layersBottomToTop: [layer],
-    observedRemoteTips: [{ branchName: layer.branchName, tip: { kind: 'atOid', oid: NODE_B_SHA } }],
+    observedRemoteTips: stack.nodes.map((node) => ({
+      branchName: node.branchName,
+      tip: { kind: 'atOid', oid: node.branchName === layer.branchName ? NODE_B_SHA : node.tipOid },
+    })),
     providerSyncSteps: [],
     plannedActions: [
       { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: NODE_B_SHA } },
@@ -513,7 +518,7 @@ describe('GcStackPanel', () => {
   it('no push or provider write before confirm', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
-    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     mockCommands.confirmStackSubmission.mockResolvedValue(ok(submissionReceiptFixture()))
     const { wrapper } = panel()
     await flushPromises()
@@ -534,7 +539,7 @@ describe('GcStackPanel', () => {
     const stack = diamondStackFixture()
     const receipt = submissionReceiptFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
-    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     mockCommands.confirmStackSubmission.mockResolvedValue(ok(receipt))
     const { wrapper } = panel()
     await flushPromises()
@@ -551,7 +556,7 @@ describe('GcStackPanel', () => {
   it('cancel clears the submission preview through the store action', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
-    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     const { wrapper, store } = panel()
     await flushPromises()
     await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
@@ -1373,7 +1378,7 @@ describe('GcStackPanel', () => {
     const afterRows = wrapper.findAll('[data-stack-node]').map((row) => row.attributes('data-stack-node'))
     expect(afterRows.length).toBeGreaterThan(0)
     expect(store.stateFor(repoPath).selectedStackId).toBe(stackTwo.id)
-    expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stackTwo)
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stackTwo, null)
     expect(new Set(afterRows)).toEqual(new Set(stackTwo.nodes.map((node) => node.branchName)))
     expect(wrapper.find('[data-ui="stacks.restack-preview"]').exists()).toBe(true)
     expect(mutatingCalls()).toBe(0)
@@ -2033,7 +2038,7 @@ describe('stack QA regressions', () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
-    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     const { wrapper } = panel()
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')

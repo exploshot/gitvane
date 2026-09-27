@@ -236,6 +236,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::list_dropped_entity_changes,
             stack_commands::mark_dropped_entity_change_reviewed,
             stack_commands::get_stack,
+            stack_commands::reconcile_stack,
             stack_commands::preview_stack_restack,
             stack_commands::apply_stack_restack,
             stack_commands::preview_stack_submission,

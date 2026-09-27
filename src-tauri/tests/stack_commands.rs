@@ -27,8 +27,8 @@ mod stack_test_ops {
 
     use gitvane_core::stack_commands::STACK_SERVICES;
     use ngg::error::IpcError;
-    use ngg::ipc::dispatch::{self, GitOperationKind};
-    use shared_types::{Stack, StackReconciliation};
+    use ngg::ipc::dispatch;
+    use shared_types::Stack;
 
     pub async fn create_stack_impl(
         store: Arc<store::SqlStore>,
@@ -84,26 +84,6 @@ mod stack_test_ops {
                 &context,
             )
         })
-        .await
-    }
-
-    pub async fn reconcile_stack_impl(
-        repo_path: String,
-        stack: Stack,
-    ) -> Result<Vec<StackReconciliation>, IpcError> {
-        let target = repo_path.clone();
-        dispatch::run_repository_identity_operation(
-            repo_path,
-            GitOperationKind::Read,
-            move |identity_path| {
-                gitvane_core::stack_commands::reconcile_stack_impl(
-                    &STACK_SERVICES,
-                    target,
-                    stack,
-                    identity_path,
-                )
-            },
-        )
         .await
     }
 }
@@ -1545,7 +1525,8 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
     let repo_path = path.to_str().unwrap().to_string();
 
     let reconciliations =
-        stack_test_ops::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
+        ngg::stack_commands::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
+    assert_eq!(stack.nodes.len(), 2);
     assert_eq!(reconciliations.len(), stack.nodes.len());
     assert!(reconciliations
         .iter()
@@ -1553,7 +1534,7 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
 
     let mut mismatched = stack;
     mismatched.repository_identity = TEST_IDENTITY.to_string();
-    let error = stack_test_ops::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
+    let error = ngg::stack_commands::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Stack));
     assert!(matches!(
         error.refusal,
@@ -3487,4 +3468,27 @@ async fn a_failed_completion_write_leaves_the_operation_incomplete_and_a_retry_c
         git(path, &["merge-base", TRUNK_BRANCH, BRANCH_A])
     );
     assert_eq!(edge_fork(&persisted, BRANCH_B, BRANCH_A), edge_fork(&stack, BRANCH_B, BRANCH_A));
+}
+
+#[tokio::test]
+async fn reconcile_stack_exposes_deleted_nodes_and_parents_as_orphaned() {
+    for branch in [BRANCH_A, BRANCH_B] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let stack = build_linear_two_node_stack(path);
+        enroll(path);
+        git(path, &["branch", "-D", branch]);
+        let outcomes =
+            ngg::stack_commands::reconcile_stack_impl(path.to_str().unwrap().to_string(), stack)
+                .await
+                .unwrap();
+        assert_eq!(outcomes.len(), 2);
+        let a = outcomes.iter().find(|entry| entry.branch_name == BRANCH_A).unwrap();
+        let b = outcomes.iter().find(|entry| entry.branch_name == BRANCH_B).unwrap();
+        assert_eq!(b.outcome, StackNodeOutcome::Orphaned);
+        assert_eq!(
+            a.outcome,
+            if branch == BRANCH_A { StackNodeOutcome::Orphaned } else { StackNodeOutcome::InSync }
+        );
+    }
 }

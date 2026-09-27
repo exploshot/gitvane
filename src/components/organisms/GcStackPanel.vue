@@ -16,7 +16,7 @@ import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPr
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { UI_LOCALE } from '@/constants/locale'
-import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackRootLabel, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
+import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackRootLabel, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -96,11 +96,12 @@ function shapeLabel(candidate: Stack): string {
 }
 
 function nodeOutcome(branchName: string): StackNodeOutcome['kind'] | null {
+  if (showRestackPreview.value && nodeVerdict(branchName) !== null) return null
   if (pauses.value.some((pause) => pause.branchName === branchName && pause.reason === 'conflict')) return 'conflicted'
-  if (nodeJoin(branchName)?.gateOpen === false) return 'joinBlocked'
   const merged = state.value.upstreamMergeBanner
   if (merged?.stackId === stack.value?.id && merged.edge.childBranch === branchName && merged.detection.kind === 'merged') return 'parentMerged'
-  return null
+  const reconciled = stack.value === null ? null : state.value.reconciliationByStack[stack.value.id]?.find((entry) => entry.branchName === branchName)?.outcome.kind
+  return reconciled ?? (nodeJoin(branchName)?.gateOpen === false ? 'joinBlocked' : null)
 }
 
 const nodeColors = computed(() => Object.fromEntries(orderedNodes.value.flatMap((node) => {
@@ -130,10 +131,14 @@ watch(() => props.repoPath, async (repoPath) => {
   await stacks.checkUpstreamMerges(repoPath, branchTips.value)
 }, { immediate: true })
 
-watch(() => stack.value?.id ?? null, async (stackId) => {
-  if (props.repoPath === null || stackId === null || stack.value === null) return
+watch([stack, branchTips], async () => {
+  if (props.repoPath === null || stack.value === null) return
   await stacks.loadJoinNavigation(props.repoPath, stack.value)
-}, { immediate: true })
+}, { immediate: true, deep: true })
+
+watch([stack, branchTips, () => state.value.operation?.updatedAtUnixMs], async () => {
+  if (props.repoPath !== null && stack.value !== null) await stacks.reconcile(props.repoPath, stack.value)
+}, { immediate: true, deep: true })
 
 const orderedNodes = computed(() => stack.value === null ? [] : orderStackTreeNodes(stack.value))
 watch(() => stack.value?.id, () => {
@@ -287,11 +292,11 @@ async function selectStack(stackId: string): Promise<void> {
   stacks.selectStack(props.repoPath, stackId)
 }
 
-async function buildPreview(): Promise<void> {
+async function buildPreview(rootBranch: string | null = null): Promise<void> {
   if (props.repoPath === null || stack.value === null) return
   stacks.cancelSubmissionPreview(props.repoPath)
   previewDismissed.value = false
-  await stacks.previewRestack(props.repoPath, stack.value)
+  await stacks.previewRestack(props.repoPath, stack.value, rootBranch)
 }
 
 async function applyRestack(): Promise<void> {
@@ -299,10 +304,10 @@ async function applyRestack(): Promise<void> {
   await stacks.applyRestack(props.repoPath, stack.value, state.value.preview)
 }
 
-async function previewSubmission(): Promise<void> {
+async function previewSubmission(rootBranch: string | null = null): Promise<void> {
   if (props.repoPath === null || stack.value === null) return
   previewDismissed.value = true
-  await stacks.previewSubmission(props.repoPath, stack.value)
+  await stacks.previewSubmission(props.repoPath, stack.value, rootBranch)
 }
 
 async function confirmSubmission(): Promise<void> {
@@ -428,19 +433,22 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         </div><div class="sp-tools">
               <GcButton
                 data-stack-build-preview :disabled="previewBusy || mutationBusy"
-                @click="buildPreview"
+                @click="buildPreview()"
               >
                 {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : skippedRows.size > 0 ? STACK_COPY.retrySkipped : STACK_COPY.buildPreview }}
               </GcButton>
               <GcButton
                 data-stack-submission-preview-open
                 :disabled="previewBusy || mutationBusy"
-                @click="previewSubmission"
+                @click="previewSubmission()"
               >
                 {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
               </GcButton>
           <GcButton :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
         </div></header>
+        <p v-if="state.reconciliationErrors[stack.id]" role="alert" data-stack-reconciliation-error>{{ errorMessage(state.reconciliationErrors[stack.id]) }}</p>
+        <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
+        <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
           <GcStackLaneGraph :stack="stack" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
@@ -501,7 +509,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <table v-if="operation.steps.length > 0" data-stack-step-table class="sp-table">
                 <caption>{{ STACK_VIEW_COPY.steps }}</caption>
                 <thead><tr><th>{{ STACK_VIEW_COPY.step }}</th><th>{{ STACK_VIEW_COPY.branch }}</th><th>{{ STACK_VIEW_COPY.action }}</th><th>{{ STACK_VIEW_COPY.state }}</th></tr></thead>
-                <tbody><tr v-for="step in operation.steps" :key="step.ordinal"><td>{{ step.ordinal + 1 }}</td><td>{{ step.branchName }}</td><td>{{ STACK_ACTION_LABELS[step.action.kind] }}</td><td>{{ STACK_STEP_LABELS[step.state] }}</td></tr></tbody>
+                <tbody><tr v-for="step in operation.steps" :key="step.ordinal"><td>{{ step.ordinal + 1 }}</td><td>{{ step.branchName }}</td><td>{{ STACK_ACTION_LABELS[step.action.kind] }}</td><td>{{ isStackScopeExclusion(operation, step) ? STACK_VIEW_COPY.outsideSubtree : STACK_STEP_LABELS[step.state] }}</td></tr></tbody>
               </table>
               <GcStatusPill
                 :data-stack-operation-state="operation.state.kind"
@@ -598,6 +606,10 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <dt>{{ STACK_VIEW_COPY.subtree }}</dt><dd>{{ selectedSubtreeSize }}</dd>
               <template v-if="selectedNode.providerBinding"><dt>{{ STACK_VIEW_COPY.pullRequest }}</dt><dd>{{ selectedNode.providerBinding.provider }} #{{ selectedNode.providerBinding.changeRequestNumber }} · {{ selectedNode.providerBinding.state }}</dd><dt>{{ STACK_VIEW_COPY.base }}</dt><dd>{{ selectedNode.providerBinding.targetBranch }}</dd></template>
             </dl>
+            <div class="sp-tools">
+              <GcButton data-stack-restack-subtree :disabled="previewBusy || mutationBusy" @click="buildPreview(selectedNode.branchName)">{{ STACK_VIEW_COPY.restackSubtree }}</GcButton>
+              <GcButton data-stack-submit-subtree :disabled="previewBusy || mutationBusy" @click="previewSubmission(selectedNode.branchName)">{{ STACK_VIEW_COPY.submitSubtree }}</GcButton>
+            </div>
             <p>{{ STACK_VIEW_COPY.walk(walkPosition + 1, orderedNodes.length) }}</p>
             <div class="sp-tools"><GcButton data-stack-walk-prev :disabled="walkPosition <= 0" @click="walkBranch(-1)">{{ STACK_VIEW_COPY.previous }}</GcButton><GcButton data-stack-walk-next :disabled="walkPosition >= orderedNodes.length - 1" @click="walkBranch(1)">{{ STACK_VIEW_COPY.next }}</GcButton></div>
           </template>

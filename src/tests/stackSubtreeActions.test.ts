@@ -1,0 +1,105 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
+import { useStacksStore } from '@/stores/stacks'
+import { diamondStackFixture, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
+import type { StackSubmissionPreview } from '@/types/generated/bindings'
+
+const mocks = vi.hoisted(() => ({ previewStackRestack: vi.fn(), applyStackRestack: vi.fn(), previewStackSubmission: vi.fn(), confirmStackSubmission: vi.fn() }))
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mocks) }
+})
+const repoPath = '/qa/subtree'
+const rootBranch = 'feature/b'
+const stack = diamondStackFixture()
+function setup() {
+  const store = useStacksStore()
+  store.repoState(repoPath).stacks = [stack]
+  store.selectStack(repoPath, stack.id)
+  return store
+}
+function submissionPreview(): StackSubmissionPreview {
+  const layer = { branchName: rootBranch, tipOid: 'a'.repeat(40), providerBinding: null }
+  return {
+    rootBranch, repositoryIdentity: stack.repositoryIdentity, stackId: stack.id,
+    stackSchemaVersion: stack.schemaVersion, trunkBranch: stack.trunkBranch, remoteName: 'origin',
+    layersBottomToTop: [layer], observedRemoteTips: stack.nodes.map((node) => ({ branchName: node.branchName, tip: { kind: 'absent' } })),
+    providerSyncSteps: [], plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'absent' } }],
+    providerProjection: { stackId: stack.id, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+  }
+}
+beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks() })
+
+describe('subtree stack actions', () => {
+  it('distinguishes durable subtree exclusions from user skips', () => {
+    const operation = stackOperationFixture({ steps: [] })
+    const excluded = {
+      ordinal: 0, branchName: 'feature/a', state: 'skipped' as const, resolution: null, resolutionDetail: null,
+      action: { kind: 'refUpdate' as const, refName: 'refs/heads/feature/a', expectedOid: 'a'.repeat(40), newOid: 'a'.repeat(40), backupRef: `refs/ngg/stack-scope-excluded/${operation.id}/feature/a` },
+    }
+    const skipped = {
+      ...excluded, ordinal: 1, branchName: rootBranch,
+      action: { ...excluded.action, refName: `refs/heads/${rootBranch}`, backupRef: `refs/ngg/stack-backup/${operation.id}/${rootBranch}` },
+    }
+    operation.steps = [excluded, skipped]
+    expect(isStackScopeExclusion(operation, excluded)).toBe(true)
+    expect(isStackScopeExclusion(operation, skipped)).toBe(false)
+    const result = skippedStackBranches(operation, stack)
+    expect(result.roots).toEqual([rootBranch])
+    expect([...result.branches]).toEqual([rootBranch, 'feature/join', 'feature/d'])
+  })
+
+  it('does not mark an excluded join subtree skipped through its secondary parent', () => {
+    const operation = stackOperationFixture({ steps: [] })
+    const skippedBranch = 'feature/c'
+    operation.steps = [skippedBranch, 'feature/join', 'feature/d'].map((branchName, ordinal) => ({
+      ordinal, branchName, state: 'skipped', resolution: null, resolutionDetail: null,
+      action: {
+        kind: 'refUpdate', refName: `refs/heads/${branchName}`, expectedOid: 'a'.repeat(40), newOid: 'a'.repeat(40),
+        backupRef: `refs/ngg/${branchName === skippedBranch ? 'stack-backup' : 'stack-scope-excluded'}/${operation.id}/${branchName}`,
+      },
+    }))
+    const result = skippedStackBranches(operation, stack)
+    expect(result.roots).toEqual([skippedBranch])
+    expect([...result.branches]).toEqual([skippedBranch])
+  })
+
+  it('carries scope through restack preview and apply while retaining full stack topology', async () => {
+    const store = setup()
+    const preview = { ...stackPreviewFixture(stack.id, [stackNodePreview(rootBranch, 'clean')]), rootBranch }
+    mocks.previewStackRestack.mockResolvedValue({ status: 'ok', data: preview })
+    expect(await store.previewRestack(repoPath, stack, rootBranch)).toBe(true)
+    expect(mocks.previewStackRestack).toHaveBeenCalledWith(repoPath, stack, rootBranch)
+    mocks.applyStackRestack.mockResolvedValue({ status: 'ok', data: stackOperationFixture() })
+    vi.spyOn(store, 'load').mockResolvedValue(undefined)
+    vi.spyOn(store, 'loadRestorePoints').mockResolvedValue(undefined)
+    vi.spyOn(store, 'afterMutation').mockResolvedValue(undefined)
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+    expect(mocks.applyStackRestack).toHaveBeenCalledWith(repoPath, stack, preview, expect.any(Object))
+    expect(store.stateFor(repoPath).stacks[0].nodes).toHaveLength(stack.nodes.length)
+  })
+
+  it('carries subtree scope through submission preview and confirmation', async () => {
+    const store = setup()
+    const preview = submissionPreview()
+    mocks.previewStackSubmission.mockResolvedValue({ status: 'ok', data: preview })
+    expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(true)
+    expect(mocks.previewStackSubmission).toHaveBeenCalledWith({ repoPath, stackId: stack.id, rootBranch })
+    mocks.confirmStackSubmission.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
+    const rendered = store.stateFor(repoPath).submissionPreview
+    expect(rendered).not.toBeNull()
+    await store.confirmSubmission(repoPath, rendered!)
+    expect(mocks.confirmStackSubmission).toHaveBeenCalledWith({ repoPath, preview }, expect.any(Object))
+  })
+
+  it('rejects whole-stack responses to scoped preview requests', async () => {
+    const store = setup()
+    mocks.previewStackRestack.mockResolvedValue({ status: 'ok', data: stackPreviewFixture(stack.id, [stackNodePreview(rootBranch, 'clean')]) })
+    mocks.previewStackSubmission.mockResolvedValue({ status: 'ok', data: { ...submissionPreview(), rootBranch: null } })
+    expect(await store.previewRestack(repoPath, stack, rootBranch)).toBe(false)
+    expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(false)
+    expect(store.stateFor(repoPath).previewError?.code).toBe('validation')
+    expect(store.stateFor(repoPath).submissionPreviewError?.code).toBe('validation')
+  })
+})

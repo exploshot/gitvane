@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Stack } from '@/types/generated/bindings'
-import { computeStackLaneLayout, type StackLaneEdge } from '@/composables/stackLaneLayout'
+import { computeStackLaneLayout, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 
 const props = withDefaults(defineProps<{
@@ -13,8 +13,14 @@ const props = withDefaults(defineProps<{
 }>(), { compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableBranches: () => [] })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
-watch(() => props.stack.id, () => { collapsed.value = new Set() })
+const graph = ref<HTMLElement | null>(null)
+const focusedBranch = ref<string | null>(null)
+watch(() => props.stack.id, () => {
+  collapsed.value = new Set()
+  focusedBranch.value = null
+})
 watch(() => props.selectedBranch, (branchName) => {
+  focusedBranch.value = branchName
   if (branchName === null) return
   const next = new Set(collapsed.value)
   const visited = new Set<string>()
@@ -27,6 +33,41 @@ watch(() => props.selectedBranch, (branchName) => {
   collapsed.value = next
 })
 const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value))
+const tabBranch = computed(() => {
+  const preferred = focusedBranch.value ?? props.selectedBranch
+  return layout.value.rows.find((row) => row.branchName === preferred)?.branchName
+    ?? layout.value.rows[0]?.branchName
+})
+async function focusBranch(branchName: string): Promise<void> {
+  focusedBranch.value = branchName
+  await nextTick()
+  const rows = graph.value?.querySelectorAll<HTMLElement>('[data-branch]')
+  const target = Array.from(rows ?? []).find((row) => row.dataset.branch === branchName)
+  target?.focus()
+}
+function onKeydown(event: KeyboardEvent, row: StackLaneRow): void {
+  if (event.target !== event.currentTarget) return
+  let target: string | undefined
+  switch (event.key) {
+    case 'ArrowUp': target = layout.value.rows[row.row - 1]?.branchName; break
+    case 'ArrowDown': target = layout.value.rows[row.row + 1]?.branchName; break
+    case 'Home': target = layout.value.rows[0]?.branchName; break
+    case 'End': target = layout.value.rows.at(-1)?.branchName; break
+    case 'ArrowLeft':
+      if (row.descendantCount > 0 && !row.collapsed) toggle(row.branchName)
+      else target = layout.value.rows.find((candidate) => candidate.branchName === row.parentBranch)?.branchName
+      break
+    case 'ArrowRight':
+      if (row.collapsed) toggle(row.branchName)
+      else target = props.stack.edges.find((edge) => edge.primary && edge.parentBranch === row.branchName)?.childBranch
+      break
+    case 'Enter':
+    case ' ': emit('select', row.branchName); break
+    default: return
+  }
+  event.preventDefault()
+  void focusBranch(target ?? row.branchName)
+}
 const width = computed(() => STACK_GRAPH.inset * 2 + (layout.value.laneCount - 1) * STACK_GRAPH.laneWidth)
 const height = computed(() => layout.value.rows.length * STACK_GRAPH.rowHeight)
 const x = (lane: number) => STACK_GRAPH.inset + lane * STACK_GRAPH.laneWidth
@@ -48,18 +89,19 @@ function toggle(branchName: string): void {
     emit('select', branchName)
   }
   collapsed.value = next
+  void focusBranch(branchName)
 }
 </script>
 
 <template>
-  <section class="stack-lane-graph" :class="{ 'is-compact': compact }" :aria-label="STACK_GRAPH_COPY.label">
-    <div v-if="!compact" class="stack-lane-graph__header" :style="{ '--lane-width': `${width}px` }">
-      <span class="stack-lane-graph__step">{{ STACK_GRAPH_COPY.step }}</span>
-      <span class="stack-lane-graph__branch">{{ STACK_GRAPH_COPY.branch }}</span>
-      <span class="stack-lane-graph__state">{{ STACK_GRAPH_COPY.state }}</span>
-      <span v-if="$slots.details" class="stack-lane-graph__details">{{ STACK_GRAPH_COPY.details }}</span>
+  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact }" :aria-label="STACK_GRAPH_COPY.label">
+    <div v-if="!compact" role="row" class="stack-lane-graph__header" :style="{ '--lane-width': `${width}px` }">
+      <span role="columnheader" class="stack-lane-graph__step">{{ STACK_GRAPH_COPY.step }}</span>
+      <span role="columnheader" class="stack-lane-graph__branch">{{ STACK_GRAPH_COPY.branch }}</span>
+      <span role="columnheader" class="stack-lane-graph__state">{{ STACK_GRAPH_COPY.state }}</span>
+      <span v-if="$slots.details" role="columnheader" class="stack-lane-graph__details">{{ STACK_GRAPH_COPY.details }}</span>
     </div>
-    <div class="stack-lane-graph__body" :style="{ '--lane-width': `${width}px`, '--row-height': `${STACK_GRAPH.rowHeight}px` }">
+    <div role="rowgroup" class="stack-lane-graph__body" :style="{ '--lane-width': `${width}px`, '--row-height': `${STACK_GRAPH.rowHeight}px` }">
       <svg class="stack-lane-graph__lanes" :width="width" :height="height" aria-hidden="true">
         <path v-for="edge in layout.edges" :key="`${edge.childBranch}:${edge.parentBranch}`"
           :d="path(edge)" class="stack-lane-graph__edge"
@@ -71,17 +113,21 @@ function toggle(branchName: string): void {
       </svg>
       <div v-for="row in layout.rows" :key="row.branchName" class="stack-lane-graph__row"
         :class="{ 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.node === null }"
-        :data-branch="row.branchName">
-        <span class="stack-lane-graph__step">{{ row.step }}</span>
-        <div class="stack-lane-graph__branch">
-          <button v-if="row.descendantCount > 0" class="stack-lane-graph__toggle" type="button"
+        :data-branch="row.branchName" role="row" :aria-level="row.level"
+        :aria-selected="selectedBranch === row.branchName"
+        :aria-expanded="row.descendantCount > 0 ? !row.collapsed : undefined"
+        :tabindex="tabBranch === row.branchName ? 0 : -1"
+        @focus="focusedBranch = row.branchName" @keydown="onKeydown($event, row)">
+        <span role="gridcell" class="stack-lane-graph__step">{{ row.step }}</span>
+        <div role="gridcell" class="stack-lane-graph__branch">
+          <button v-if="row.descendantCount > 0" class="stack-lane-graph__toggle" type="button" tabindex="-1"
             :aria-label="row.collapsed ? STACK_GRAPH_COPY.expand : STACK_GRAPH_COPY.collapse"
             :aria-expanded="!row.collapsed" @click="toggle(row.branchName)">{{ row.collapsed ? '▸' : '▾' }}</button>
-          <button class="stack-lane-graph__name" type="button" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="emit('select', row.branchName)">{{ row.branchName }}</button>
+          <button class="stack-lane-graph__name" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">{{ row.branchName }}</button>
           <span v-if="row.collapsed" class="stack-lane-graph__folded">+{{ row.descendantCount }} {{ STACK_GRAPH_COPY.folded }}</span>
         </div>
-        <div v-if="!compact || $slots.state" class="stack-lane-graph__state"><slot name="state" :row="row"><span v-if="row.node === null">{{ STACK_GRAPH_COPY.trunk }}</span></slot></div>
-        <div v-if="$slots.details" class="stack-lane-graph__details"><slot name="details" :row="row" /></div>
+        <div v-if="!compact || $slots.state" role="gridcell" class="stack-lane-graph__state"><slot name="state" :row="row"><span v-if="row.node === null">{{ STACK_GRAPH_COPY.trunk }}</span></slot></div>
+        <div v-if="$slots.details" role="gridcell" class="stack-lane-graph__details"><slot name="details" :row="row" /></div>
       </div>
     </div>
     <p v-if="!compact" class="stack-lane-graph__legend">{{ STACK_GRAPH_COPY.legend }}</p>
@@ -100,6 +146,7 @@ function toggle(branchName: string): void {
 .stack-lane-graph__node.is-selected { fill: var(--node-color, var(--gc-ac2)); }
 .stack-lane-graph__node.is-unimportable { stroke: var(--gc-red); }
 .stack-lane-graph__row { display: flex; align-items: center; height: var(--row-height); border-bottom: 1px solid var(--gc-bd); gap: 8px; font-size: 11px; }
+.stack-lane-graph__row:focus-visible { outline: 2px solid var(--gc-ac2); outline-offset: -2px; }
 .stack-lane-graph__row.is-selected { background: var(--gc-acbg); }
 .stack-lane-graph__step { width: 20px; flex-shrink: 0; text-align: center; opacity: .5; font-family: monospace; }
 .stack-lane-graph__branch { display: flex; align-items: center; gap: 5px; padding-left: var(--lane-width); flex: 1; min-width: 0; }

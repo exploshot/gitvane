@@ -580,16 +580,31 @@ fn stacks_for_repository(
 }
 
 pub fn preview_stack_restack_impl(
+    services: &StackServices,
+    repo_path: String,
+    stack: Stack,
+    identity_path: PathBuf,
+) -> shared_errors::Result<StackPreview> {
+    preview_stack_subtree_restack_impl(services, repo_path, stack, identity_path, None)
+}
+
+pub fn preview_stack_subtree_restack_impl(
     _services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
+    root_branch: Option<String>,
 ) -> shared_errors::Result<StackPreview> {
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
     let validated = validated_stack(&target, &stack)?;
-    git_engine::preview_restack(&target, &validated, git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS)
+    git_engine::preview_subtree_restack(
+        &target,
+        &validated,
+        git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        root_branch.as_deref(),
+    )
 }
 
 pub fn apply_stack_restack_impl(

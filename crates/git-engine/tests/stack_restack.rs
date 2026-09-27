@@ -9060,3 +9060,188 @@ fn a_declined_structural_path_leaves_every_index_conflict_for_the_pause() {
     assert_eq!(pauses.len(), scenario.validated.ordered_nodes().len());
     assert_eq!(pauses[0].conflicted_paths, vec![FIRST_PATH.to_string(), SECOND_PATH.to_string()]);
 }
+
+#[test]
+fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
+    let mut scenario = forked_scenario("subtree-restack");
+    let parent = branch_commit(scenario.repo(), BRANCH_A, scenario.original(BRANCH_A));
+    let mut stack = scenario.validated.stack().clone();
+    stack.nodes.iter_mut().find(|node| node.branch_name == BRANCH_A).unwrap().tip_oid =
+        parent.to_string();
+    let repository =
+        StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    scenario.validated = validate_stack(&stack, &repository).unwrap();
+    let preview = git_engine::preview_subtree_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+        Some(BRANCH_B),
+    )
+    .unwrap();
+    assert_eq!(preview.root_branch.as_deref(), Some(BRANCH_B));
+    assert_eq!(preview.affected_refs.len(), 2);
+    assert!(preview
+        .affected_refs
+        .iter()
+        .all(|entry| entry.ref_name == format!("{REF_PREFIX}{BRANCH_B}")
+            || entry.ref_name == format!("{REF_PREFIX}{BRANCH_D}")));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_restack(
+        context(scenario.repo_path(), &scenario.pause_root()),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let exclusions: Vec<_> = operation
+        .steps
+        .iter()
+        .filter(|step| git_engine::stack_step_excluded_from_restack(&operation.id, step))
+        .collect();
+    assert_eq!(exclusions.len(), 2);
+    assert_eq!(
+        exclusions.iter().map(|step| step.branch_name.as_str()).collect::<Vec<_>>(),
+        vec![BRANCH_A, BRANCH_C]
+    );
+    let encoded = serde_json::to_string(&operation).unwrap();
+    let decoded: StackOperation = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, operation);
+    for step in exclusions {
+        assert!(matches!(&step.action, StackStepAction::RefUpdate { backup_ref, .. }
+            if backup_ref == &format!("{}{}/{}", git_engine::STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX, operation.id.as_str(), step.branch_name)));
+        assert!(!git_engine::stack_step_excluded_from_restack(
+            &StackOperationId::new("other-operation".to_string()),
+            step
+        ));
+    }
+    assert_eq!(tip(scenario.repo(), BRANCH_A), parent);
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+    assert_ne!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_ne!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+}
+
+#[test]
+fn subtree_restack_rejects_an_unknown_root() {
+    let scenario = forked_scenario("unknown-subtree");
+    assert!(git_engine::preview_subtree_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+        Some("missing")
+    )
+    .is_err());
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn subtree_restack_recovers_cancelled_scope_without_replaying_siblings() {
+    let mut scenario = forked_scenario("subtree-cancel-recovery");
+    let parent = branch_commit(scenario.repo(), BRANCH_A, scenario.original(BRANCH_A));
+    let mut stack = scenario.validated.stack().clone();
+    stack.nodes.iter_mut().find(|node| node.branch_name == BRANCH_A).unwrap().tip_oid =
+        parent.to_string();
+    let repository =
+        StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    scenario.validated = validate_stack(&stack, &repository).unwrap();
+    let preview = git_engine::preview_subtree_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+        Some(BRANCH_B),
+    )
+    .unwrap();
+    let mut journal = RecordingJournal::default();
+    let result = apply_restack(
+        context(scenario.repo_path(), &scenario.pause_root()),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &CancelAfter::new(CANCEL_BEFORE_FIRST_NODE),
+        &mut journal,
+    );
+    assert!(result.is_err());
+    let mut operation = journal.operation.clone().unwrap();
+    assert_eq!(paused(&operation).len(), 1);
+    assert_eq!(paused(&operation)[0].blocked_descendants, vec![BRANCH_D.to_string()]);
+    operation.state = StackOperationState::Running;
+    journal.operation = Some(operation.clone());
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(tip(scenario.repo(), BRANCH_A), parent);
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+    assert_ne!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_ne!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+}
+
+#[test]
+fn subtree_conflict_continue_and_skip_preserve_parent_and_sibling_refs() {
+    let mut completed_paths = Vec::new();
+    for skip in [false, true] {
+        let mut scenario = conflicted_tree_scenario("subtree-conflict");
+        let parent = branch_file_commit(
+            scenario.repo(),
+            BRANCH_A,
+            scenario.original(BRANCH_A),
+            TRACKED_FILE,
+            TRUNK_CONTENT,
+        );
+        let mut stack = scenario.validated.stack().clone();
+        stack.nodes.iter_mut().find(|node| node.branch_name == BRANCH_A).unwrap().tip_oid =
+            parent.to_string();
+        let repository =
+            StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+        scenario.validated = validate_stack(&stack, &repository).unwrap();
+        let preview = git_engine::preview_subtree_restack(
+            scenario.repo_path(),
+            &scenario.validated,
+            STACK_RESTACK_MAX_REPLAY_COMMITS,
+            Some(BRANCH_B),
+        )
+        .unwrap();
+        assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::NeedsResolution);
+        let mut journal = RecordingJournal::default();
+        let operation = apply_restack(
+            context(scenario.repo_path(), &scenario.pause_root()),
+            &scenario.operation_id(),
+            &scenario.validated,
+            &preview,
+            &(),
+            &mut journal,
+        )
+        .unwrap();
+        assert_eq!(paused(&operation).len(), 1);
+        let completed = if skip {
+            run_skip(&scenario, &operation, BRANCH_B, &mut journal).unwrap()
+        } else {
+            resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+            run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap()
+        };
+        assert_eq!(completed.state, StackOperationState::Completed);
+        let excluded: Vec<_> = completed
+            .steps
+            .iter()
+            .filter(|step| git_engine::stack_step_excluded_from_restack(&completed.id, step))
+            .collect();
+        assert_eq!(excluded.len(), 2);
+        assert!(excluded.iter().all(|step| step.branch_name != BRANCH_B));
+        if skip {
+            let user_skip = completed
+                .steps
+                .iter()
+                .find(|step| step.branch_name == BRANCH_B && step.state == StackStepState::Skipped)
+                .unwrap();
+            assert!(
+                matches!(&user_skip.action, StackStepAction::RefUpdate { expected_oid, new_oid, backup_ref, .. }
+                if expected_oid == new_oid && backup_ref == &format!("{}{}/{}", STACK_RESTACK_BACKUP_REF_PREFIX, completed.id.as_str(), BRANCH_B))
+            );
+            assert!(!git_engine::stack_step_excluded_from_restack(&completed.id, user_skip));
+        }
+        assert_eq!(tip(scenario.repo(), BRANCH_A), parent);
+        assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+        completed_paths.push(skip);
+    }
+    assert_eq!(completed_paths, vec![false, true]);
+}

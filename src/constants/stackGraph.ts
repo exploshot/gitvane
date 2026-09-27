@@ -4,6 +4,7 @@ export const STACK_GRAPH = {
   inset: 18,
   nodeRadius: 5,
   firstForkLane: 1,
+  rootLevel: 1,
 } as const
 
 export const STACK_GRAPH_COPY = {

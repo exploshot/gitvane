@@ -5,6 +5,71 @@ import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { diamondStackFixture } from '@/tests/support/stackFixtures'
 
 describe('GcStackLaneGraph', () => {
+  it('exposes a treegrid with primary-parent levels, selection and one tab stop', () => {
+    const stack = diamondStackFixture()
+    const wrapper = mount(GcStackLaneGraph, { props: { stack, selectedBranch: 'feature/b' } })
+    expect(wrapper.get('[role="treegrid"]').attributes('aria-label')).toBe('Branch tree')
+    expect(wrapper.findAll('[role="row"][data-branch]')).toHaveLength(stack.nodes.length + 1)
+    expect(wrapper.get('[data-branch="main"]').attributes('aria-level')).toBe('1')
+    expect(wrapper.get('[data-branch="feature/a"]').attributes('aria-level')).toBe('2')
+    expect(wrapper.get('[data-branch="feature/join"]').attributes('aria-level')).toBe('4')
+    expect(wrapper.get('[data-branch="feature/b"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.findAll('[tabindex="0"]')).toHaveLength(1)
+    expect(wrapper.get('[tabindex="0"]').attributes('data-branch')).toBe('feature/b')
+    expect(wrapper.get('[data-branch="feature/d"]').attributes('aria-expanded')).toBeUndefined()
+    expect(wrapper.findAll('[role="columnheader"]')).toHaveLength(3)
+  })
+
+  it('moves focus in visual order and selects only on Enter or Space', async () => {
+    const wrapper = mount(GcStackLaneGraph, { attachTo: document.body, props: { stack: diamondStackFixture() } })
+    try {
+      const row = (branch: string) => wrapper.get(`[data-branch="${branch}"]`)
+      await row('feature/d').trigger('keydown', { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(row('feature/join').element)
+      await row('feature/join').trigger('keydown', { key: 'ArrowUp' })
+      expect(document.activeElement).toBe(row('feature/d').element)
+      await row('feature/d').trigger('keydown', { key: 'End' })
+      expect(document.activeElement).toBe(row('main').element)
+      await row('main').trigger('keydown', { key: 'Home' })
+      expect(document.activeElement).toBe(row('feature/d').element)
+      expect(wrapper.emitted('select')).toBeUndefined()
+      await row('feature/d').trigger('keydown', { key: 'Enter' })
+      await row('feature/d').trigger('keydown', { key: ' ' })
+      expect(wrapper.emitted('select')).toEqual([['feature/d'], ['feature/d']])
+      expect(wrapper.findAll('[tabindex="0"]')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('collapses and expands with arrows and navigates primary parents and children', async () => {
+    const wrapper = mount(GcStackLaneGraph, { attachTo: document.body, props: { stack: diamondStackFixture() } })
+    try {
+      const row = (branch: string) => wrapper.get(`[data-branch="${branch}"]`)
+      await row('feature/a').trigger('keydown', { key: 'ArrowLeft' })
+      expect(row('feature/a').attributes('aria-expanded')).toBe('false')
+      expect(wrapper.findAll('[data-branch]')).toHaveLength(2)
+      await row('feature/a').trigger('keydown', { key: 'ArrowRight' })
+      expect(row('feature/a').attributes('aria-expanded')).toBe('true')
+      expect(wrapper.findAll('[data-branch]')).toHaveLength(6)
+      await row('feature/a').trigger('keydown', { key: 'ArrowRight' })
+      expect(document.activeElement).toBe(row('feature/b').element)
+      await row('feature/d').trigger('keydown', { key: 'ArrowLeft' })
+      expect(document.activeElement).toBe(row('feature/join').element)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('leaves keys on interactive detail controls to their own handlers', async () => {
+    const wrapper = mount(GcStackLaneGraph, {
+      props: { stack: diamondStackFixture() },
+      slots: { details: '<button data-detail-action>Choose membership</button>' },
+    })
+    await wrapper.get('[data-detail-action]').trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
   it('reveals a hidden descendant selected by the branch walk', async () => {
     const stack = diamondStackFixture()
     const wrapper = mount(GcStackLaneGraph, { props: { stack, selectedBranch: 'feature/a' } })

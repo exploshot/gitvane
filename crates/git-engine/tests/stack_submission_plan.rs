@@ -3,9 +3,9 @@ use crate::common;
 use common::bare_remote::BareRemoteFixture;
 use git2::Oid;
 use git_engine::{
-    plan_stack_submission, validate_stack, verify_submission_preview_is_current, ChangeRequestKey,
-    CommitAncestry, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
-    ValidatedStack,
+    plan_stack_submission, plan_stack_subtree_submission, validate_stack,
+    verify_submission_preview_is_current, ChangeRequestKey, CommitAncestry, ProviderRepositoryKey,
+    StackProviderSyncPlan, StackProviderSyncStep, ValidatedStack,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
@@ -533,4 +533,96 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
         error,
         Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
     ));
+}
+
+#[test]
+fn subtree_submission_preserves_parent_context_and_limits_layers_and_actions() {
+    let stack = validated(REPOSITORY_IDENTITY);
+    let preview = plan_stack_subtree_submission(
+        &stack,
+        &projection(),
+        &sync(vec![StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: key(PR_B),
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }]),
+        REMOTE,
+        &all_absent(),
+        Some(B),
+    )
+    .unwrap();
+    assert_eq!(stack.ordered_nodes().len(), 3);
+    assert_eq!(preview.root_branch.as_deref(), Some(B));
+    assert_eq!(
+        preview
+            .layers_bottom_to_top
+            .iter()
+            .map(|layer| layer.branch_name.as_str())
+            .collect::<Vec<_>>(),
+        vec![B, C]
+    );
+    assert_eq!(preview.planned_actions.len(), 3);
+    assert_eq!(preview.provider_sync_steps.len(), 1);
+    assert_eq!(preview.provider_projection, projection());
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == B)
+    );
+    assert!(
+        matches!(&preview.planned_actions[1], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == C)
+    );
+}
+
+#[test]
+fn subtree_submission_rejects_native_creation_that_changes_an_unselected_parent() {
+    let error = plan_stack_subtree_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync(vec![StackProviderSyncStep::CreateNativeStack {
+            repository: repository(),
+            pull_requests_bottom_to_top: vec![PR_A, PR_B, PR_C],
+        }]),
+        REMOTE,
+        &all_absent(),
+        Some(B),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[test]
+fn subtree_submission_rejects_unknown_root() {
+    assert!(matches!(
+        plan_stack_subtree_submission(
+            &validated(REPOSITORY_IDENTITY),
+            &projection(),
+            &sync(Vec::new()),
+            REMOTE,
+            &all_absent(),
+            Some(MAIN),
+        ),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
+fn subtree_submission_excludes_a_fork_sibling() {
+    let mut stack = candidate(REPOSITORY_IDENTITY);
+    assert_eq!(stack.edges.len(), 3);
+    stack.edges[2].parent_branch = A.to_string();
+    let validated = validate_stack(&stack, &AllAncestry).unwrap();
+    let preview = plan_stack_subtree_submission(
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        REMOTE,
+        &all_absent(),
+        Some(B),
+    )
+    .unwrap();
+    assert_eq!(preview.layers_bottom_to_top.len(), 1);
+    assert_eq!(preview.layers_bottom_to_top[0].branch_name, B);
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == B)
+    );
 }

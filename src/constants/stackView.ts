@@ -10,6 +10,10 @@ export const STACK_VIEW_COPY = {
   linear: 'Linear',
   details: 'Branch details',
   subtree: 'Descendants',
+  outsideSubtree: 'Outside subtree',
+  restackSubtree: 'Restack subtree',
+  submitSubtree: 'Submit subtree',
+  subtreeScope: (branch: string) => `Subtree rooted at ${branch}`,
   layer: (depth: number) => `Layer ${depth}`,
   timeline: 'Operations and restore points',
   parent: 'Parent',
@@ -70,3 +74,5 @@ export const STACK_ACTIVITY_STATE_LABELS = {
   planned: 'Planned', running: 'Running', paused: 'Paused', completed: 'Completed',
   aborted: 'Aborted', failed: 'Failed',
 } as const satisfies Record<StackOperation['state']['kind'], string>
+
+export const STACK_SCOPE_EXCLUSION_REF_PREFIX = 'refs/ngg/stack-scope-excluded/'

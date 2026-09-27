@@ -26,6 +26,7 @@ function previewFixture(): StackSubmissionPreview {
   const secondLayer = { branchName: 'feature/b', tipOid: 'b'.repeat(40), providerBinding: null }
   return {
     repositoryIdentity: 'repo', stackId: 'stack-1', stackSchemaVersion: 1, trunkBranch: 'main', remoteName: 'origin',
+    rootBranch: null,
     layersBottomToTop: [firstLayer, secondLayer],
     observedRemoteTips: [
       { branchName: firstLayer.branchName, tip: { kind: 'atOid', oid: 'c'.repeat(40) } },

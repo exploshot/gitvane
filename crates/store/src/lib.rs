@@ -29,6 +29,9 @@ mod job_sequence_ledger;
 mod provider_profiles;
 mod recovery;
 mod redb_sqlite_migration;
+#[cfg(test)]
+#[path = "../tests/unit/redb_sqlite_migration.rs"]
+mod redb_sqlite_migration_tests;
 mod remote_consent;
 mod repository_configuration;
 mod schema;

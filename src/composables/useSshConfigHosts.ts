@@ -10,12 +10,15 @@ export function useSshConfigHosts() {
   const state = ref<SshConfigHostsState>('idle')
   const hosts = ref<SshConfigHost[]>([])
   const error = ref<string | null>(null)
+  let generation = 0
 
   async function load(): Promise<void> {
+    const request = ++generation
     state.value = 'loading'
     error.value = null
     try {
       const result = await commands.listSshConfigHosts()
+      if (request !== generation) return
       if (result.status === 'error') {
         hosts.value = []
         error.value = result.error.message
@@ -25,6 +28,7 @@ export function useSshConfigHosts() {
       hosts.value = result.data.hosts
       state.value = 'loaded'
     } catch (reason: unknown) {
+      if (request !== generation) return
       hosts.value = []
       error.value = reason instanceof Error && reason.message.length > 0
         ? reason.message

@@ -238,6 +238,29 @@ fn duplicate_active_job_id_preserves_the_first_job() {
 }
 
 #[test]
+fn panicked_clone_job_releases_its_registry_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let destination = root.path().join("panicked");
+    let registry = Arc::new(CloneJobRegistry::new());
+    let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(RecordingPublisher::default());
+    let id = job_id(JOB_A);
+    let (started, observed) = mpsc::channel();
+    registry
+        .start_with_run(id.clone(), request(&destination), publisher, move |_, _| {
+            started.send(()).unwrap();
+            panic!("mock clone job failed");
+        })
+        .unwrap();
+    observed.recv_timeout(WAIT_DEADLINE).unwrap();
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    while registry.active_job_count() != 0 && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert_eq!(registry.active_job_count(), 0);
+    assert!(!registry.cancel(&id).unwrap().accepted);
+}
+
+#[test]
 fn finishing_job_cannot_remove_a_reused_id() {
     let root = tempfile::tempdir().unwrap();
     let id = job_id(JOB_A);

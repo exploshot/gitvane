@@ -78,4 +78,21 @@ describe('useSshConfigHosts', () => {
     expect(sshHosts.hosts.value).toHaveLength(0)
     expect(listSshConfigHosts).toHaveBeenCalledTimes(2)
   })
+
+  it('keeps the latest request when an earlier host list resolves later', async () => {
+    let resolveOlder!: (value: Result<SshConfigHosts, IpcError>) => void
+    listSshConfigHosts.mockReturnValueOnce(new Promise(resolve => { resolveOlder = resolve }))
+    const recentHosts = [{ alias: 'recent', hostname: null, user: null, port: null }]
+    listSshConfigHosts.mockResolvedValueOnce(ok({ schemaVersion: 1, hosts: recentHosts }))
+    const sshHosts = useSshConfigHosts()
+
+    const older = sshHosts.load()
+    await sshHosts.load()
+    resolveOlder(ok({ schemaVersion: 1, hosts: [{ alias: 'stale', hostname: null, user: null, port: null }] }))
+    await older
+
+    expect(sshHosts.state.value).toBe('loaded')
+    expect(sshHosts.hosts.value).toEqual(recentHosts)
+    expect(sshHosts.error.value).toBeNull()
+  })
 })

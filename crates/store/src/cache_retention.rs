@@ -27,8 +27,21 @@ pub(crate) fn initialize(transaction: &WriteTransaction) -> Result<(), Error> {
         .get(GLOBAL_TOTAL_KEY)
         .map_err(store_err("get_total", CACHE_RETENTION_SUBJECT))?
         .is_some();
+    let index_empty = index.len().map_err(store_err("index_len", CACHE_RETENTION_SUBJECT))? == 0;
+    if index_empty {
+        for table in [COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE] {
+            let values = transaction
+                .open_table(table)
+                .map_err(store_err("open_values", CACHE_RETENTION_SUBJECT))?;
+            if values.len().map_err(store_err("values_len", CACHE_RETENTION_SUBJECT))? != 0 {
+                return Err(store_err("retention_index_missing", CACHE_RETENTION_SUBJECT)(
+                    "nonempty cache values have no byte index",
+                ));
+            }
+        }
+    }
     if !exists {
-        if index.len().map_err(store_err("index_len", CACHE_RETENTION_SUBJECT))? != 0 {
+        if !index_empty {
             return Err(store_err("retention_total_missing", CACHE_RETENTION_SUBJECT)(
                 "nonempty cache index has no total",
             ));

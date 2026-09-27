@@ -1,4 +1,5 @@
 mod anchor_source;
+mod atomic_write;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
@@ -9,6 +10,7 @@ mod checkout;
 mod clone_process;
 mod commit;
 mod commit_graph;
+mod command_failure;
 mod conflicts;
 mod consequences;
 mod credentials;

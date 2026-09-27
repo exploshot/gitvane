@@ -1,6 +1,6 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -43,6 +43,7 @@ const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
+const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -146,17 +147,26 @@ pub fn unstage_paths_with_retry(
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
+        let mut matching_paths = BTreeSet::new();
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
-            if original.get_path(&relative, 0).is_none()
-                && !INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some())
-            {
+            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
+            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
+            let mut matched = false;
+            for entry in original.iter().chain(index.iter()) {
+                if entry.path.as_slice() == relative.as_os_str().as_bytes()
+                    || entry.path.starts_with(&directory_prefix)
+                {
+                    matching_paths.insert(PathBuf::from(OsStr::from_bytes(&entry.path)));
+                    matched = true;
+                }
+            }
+            if !matched {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
         }
-        for path in paths {
-            let relative = crate::validation::validated_path(path)?;
+        for relative in matching_paths {
             let original_entry = original.get_path(&relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
@@ -476,6 +486,20 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
+    match std::fs::symlink_metadata(&gitignore) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_string() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: READ_GITIGNORE,
+                path: Some(gitignore),
+                detail: error.to_string(),
+            });
+        }
+    }
     let existing = match std::fs::read(&gitignore) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -497,7 +521,7 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     }
     updated.extend_from_slice(&pattern);
     updated.push(NEWLINE);
-    std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
+    crate::atomic_write::publish(&gitignore, &updated, false).map_err(|error| Error::Repo {
         operation: WRITE_GITIGNORE,
         path: Some(gitignore),
         detail: error.to_string(),
@@ -935,7 +959,7 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    std::fs::write(target, content).map_err(snapshot_io)
+    crate::atomic_write::publish(&target, content, false).map_err(snapshot_io)
 }
 
 fn discard_selected_diff(
@@ -965,7 +989,7 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    std::fs::write(target, blob.content()).map_err(snapshot_io)
+    crate::atomic_write::publish(&target, blob.content(), false).map_err(snapshot_io)
 }
 
 fn find_selection(

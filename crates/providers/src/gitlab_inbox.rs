@@ -89,6 +89,9 @@ impl GitlabAdapter {
                 if next_page <= current_page {
                     return Err(invalid(REPEATED_INBOX_PAGE));
                 }
+                if next_page > MAX_PR_INBOX_PAGES_PER_BUCKET {
+                    return Err(invalid(INVALID_INBOX_PAGE));
+                }
                 Some(PullRequestInboxCursor::next(self.scope(), bucket, &next_page.to_string())?)
             }
         };

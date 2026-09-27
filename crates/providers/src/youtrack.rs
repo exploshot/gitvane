@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 
 use crate::contract::auth::ApiToken;
 use crate::feedback::FEEDBACK_ORIGIN as YOUTRACK_ORIGIN;
+use crate::issue_retry_after;
 use crate::wire;
 
 pub const YOUTRACK_MAX_QUERY_BYTES: usize = 512;
@@ -161,6 +162,11 @@ async fn read_json(mut response: Response, origin: &Url) -> Result<Value> {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
             let host = origin.host_str().ok_or_else(|| failure(CONNECTION_FAILED))?;
             return Err(Error::Authentication { host: host.to_owned(), username: None });
+        }
+        StatusCode::TOO_MANY_REQUESTS => {
+            return Err(Error::YouTrackRateLimited {
+                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+            });
         }
         _ => return Err(failure(CONNECTION_FAILED)),
     }

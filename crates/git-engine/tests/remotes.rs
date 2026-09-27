@@ -1162,6 +1162,20 @@ fn delete_remote_branch_deletes_advertised_branch_and_reports_oid() {
 }
 
 #[test]
+fn delete_remote_branch_without_local_tracking_ref_uses_explicit_remote_and_branch() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let request = delete_request(&fixture);
+    fixture.local.find_reference(TRACKING_REF).unwrap().delete().unwrap();
+    assert!(fixture.local.find_reference(TRACKING_REF).is_err());
+    let source = CountingCredentialSource::default();
+
+    let outcome = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect("explicit remote and branch identify the advertised branch");
+    assert_eq!(outcome.branch_name, MAIN_BRANCH);
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+}
+
+#[test]
 fn delete_remote_branch_without_lease_deletes_advanced_branch() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
     let mut request = delete_request(&fixture);
@@ -1328,7 +1342,7 @@ fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
 }
 
 #[test]
-fn delete_remote_branch_refuses_tracking_alias_with_same_oid_heads() {
+fn delete_remote_branch_selects_explicit_ref_despite_tracking_alias() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
     let mut request = delete_request(&fixture);
     let oid = Oid::from_str(request.expected_remote_oid.as_deref().unwrap()).unwrap();
@@ -1337,21 +1351,21 @@ fn delete_remote_branch_refuses_tracking_alias_with_same_oid_heads() {
     fixture.local.config().unwrap().set_str(ORIGIN_FETCH_CONFIG_KEY, ALIAS_FETCH_REFSPEC).unwrap();
     request.branch_name = ALIAS_BRANCH.to_string();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(
+    let outcome = delete_remote_branch(
         repo_path(&fixture),
         &request,
         &source,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
-    .expect_err("tracking alias must never delete a different same-oid branch");
-    assert!(matches!(error, Error::Validation { .. }));
+    .expect("explicit branch selects the matching advertised ref");
+    assert_eq!(outcome.branch_name, ALIAS_BRANCH);
     assert_eq!(fixture.remote.refname_to_id(ACTUAL_REF).unwrap(), oid);
-    assert_eq!(fixture.remote.refname_to_id(ALIAS_REF).unwrap(), oid);
+    assert!(fixture.remote.find_reference(ALIAS_REF).is_err());
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
 #[test]
-fn delete_remote_branch_refuses_overlapping_slash_remote_mappings() {
+fn delete_remote_branch_selects_explicit_remote_despite_overlapping_names() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
     let mut request = delete_request(&fixture);
     let oid = Oid::from_str(request.expected_remote_oid.as_deref().unwrap()).unwrap();
@@ -1359,15 +1373,16 @@ fn delete_remote_branch_refuses_overlapping_slash_remote_mappings() {
     fixture.local.remote(SLASH_REMOTE_NAME, fixture.remote.path().to_str().unwrap()).unwrap();
     request.branch_name = OVERLAPPING_BRANCH.to_string();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(
+    let outcome = delete_remote_branch(
         repo_path(&fixture),
         &request,
         &source,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
-    .expect_err("overlapping remote mappings must never select the wrong remote");
-    assert!(matches!(error, Error::Validation { .. }));
+    .expect("explicit remote selects the requested advertised ref");
+    assert_eq!(outcome.remote_name, ORIGIN);
+    assert_eq!(outcome.branch_name, OVERLAPPING_BRANCH);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
-    assert_eq!(fixture.remote.refname_to_id(OVERLAPPING_REF).unwrap(), oid);
+    assert!(fixture.remote.find_reference(OVERLAPPING_REF).is_err());
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }

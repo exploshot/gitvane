@@ -190,6 +190,7 @@ impl StackOperationRepository {
             .filter(operation_dsl::state.eq_any(RECOVERABLE_STATES))
             .select(DbStackOperation::as_select())
             .order(operation_dsl::created_at.asc())
+            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
             .load(conn)
             .map_err(|error| {
                 map_backend_error(LIST_RECOVERABLE_OPERATION, STACK_OPERATION_TABLE, error)

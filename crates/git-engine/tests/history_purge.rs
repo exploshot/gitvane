@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command};
+use std::{fs, io::Write, os::unix::fs::symlink, path::Path, process::Command};
 
 use git2::{ObjectType, Repository};
 
@@ -17,6 +17,14 @@ fn git(path: &Path, args: &[&str]) -> String {
 
 const DEEP_LINEAR_HISTORY: usize = 8_192;
 const DEEP_PURGE_STACK_BYTES: &str = "262144";
+
+#[test]
+fn atomic_publication_contract_is_registered() {
+    let integration = include_str!("git-engine/main.rs");
+    let registration = "#[path = \"../atomic_publication_contract.rs\"]";
+    assert_eq!(integration.matches(registration).count(), 1);
+    assert!(integration.contains("mod atomic_publication_contract;"));
+}
 
 #[test]
 fn deep_linear_history_rewrites_without_recursive_parent_calls() {
@@ -1225,4 +1233,64 @@ fn appended_ignore_rule_starts_on_a_new_line() {
         .status()
         .unwrap();
     assert!(ignored.success());
+}
+
+#[test]
+fn purge_gitignore_append_keeps_writes_to_existing_inode() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".gitignore"), b"existing\n").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "base"]);
+    let mut collaborator =
+        fs::OpenOptions::new().append(true).open(path.join(".gitignore")).unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+
+    purge_history(path, &request).unwrap();
+    collaborator.write_all(b"collaborator-rule\n").unwrap();
+    collaborator.sync_all().unwrap();
+
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"existing\n/.env\ncollaborator-rule\n");
+}
+
+#[test]
+fn purge_refuses_gitignore_symlink_before_changing_refs() {
+    let directory = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let head = git(path, &["rev-parse", "HEAD"]);
+    let target = external.path().join("ignore-target");
+    fs::write(&target, b"external\n").unwrap();
+    symlink(&target, path.join(".gitignore")).unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+
+    let result = purge_history(path, &request);
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(fs::read(target).unwrap(), b"external\n");
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), head);
 }

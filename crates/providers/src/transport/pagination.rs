@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use reqwest::{header::HeaderMap, Url};
 use shared_errors::{Error, Result};
 
@@ -16,6 +18,7 @@ pub const NEXT_RELATION: &str = "next";
 pub const MAX_LINK_HEADER_BYTES: usize = 8_192;
 pub const MAX_LINK_ENTRIES: usize = 16;
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
+pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 10_000;
 
 const ENTRY_SEPARATOR: char = ',';
 const PARAMETER_SEPARATOR: char = ';';
@@ -27,6 +30,7 @@ const MALFORMED_LINK_HEADER: &str = "provider pagination header is malformed";
 pub enum PageCursor {
     First,
     Next(Url),
+    Walk { url: Url, visited_pages: BTreeSet<u32> },
 }
 
 impl PageCursor {
@@ -43,11 +47,14 @@ pub struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<Url>,
     pub rate_limit: RateLimit,
+    pub(crate) visited_pages: BTreeSet<u32>,
 }
 
 impl<T> Page<T> {
     pub fn cursor(&self) -> Option<PageCursor> {
-        self.next.clone().map(PageCursor::Next)
+        self.next
+            .clone()
+            .map(|url| PageCursor::Walk { url, visited_pages: self.visited_pages.clone() })
     }
 }
 

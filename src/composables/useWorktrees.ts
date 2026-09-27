@@ -14,7 +14,7 @@ export const IPC_ERROR_CODES = [
   'repository_lease_invalid_clock', 'repository_lease_generation_exhausted',
   'repository_lease_random_unavailable',
   'repository_lease_handoff_refused',
-  'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'revision_invalid', 'not_found', 'unknown',
+  'store', 'migration', 'provider', 'youtrack_rate_limited', 'agent', 'ipc', 'validation', 'revision_invalid', 'not_found', 'unknown',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',

@@ -1552,7 +1552,12 @@ fn resolve_outside_repository_path(
     if input_path.components().any(|component| component == Component::ParentDir) {
         return Err(invalid_worktree(operation, WORKTREE_PATH_TRAVERSAL));
     }
-    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let root = if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        canonicalize_path(&repository_workdir(&main)?, operation)?
+    } else {
+        canonicalize_path(&repository_workdir(repo)?, operation)?
+    };
     let candidate = if input_path.is_absolute() {
         input_path.to_path_buf()
     } else {

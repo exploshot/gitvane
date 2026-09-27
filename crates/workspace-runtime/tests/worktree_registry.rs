@@ -95,6 +95,70 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
 }
 
 #[tokio::test]
+async fn gui_worktree_creation_from_linked_checkout_uses_main_checkout_sibling() {
+    let (root, path, scope, scheduler) = fixture();
+    let linked = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::AddWorktree {
+            name: "linked".into(),
+            worktree_path: "linked".into(),
+            branch_name: "linked".into(),
+            outside_repository: false,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let linked_path = std::path::PathBuf::from(&linked.worktree.path);
+    scope.admit(&linked_path).unwrap();
+    let before = git_engine::get_repository_status(path.to_str().unwrap()).unwrap();
+    assert!(!before.entries.is_empty());
+
+    let created = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        linked_path.clone(),
+        MutationOperation::AddWorktree {
+            name: "qa-wt".into(),
+            worktree_path: "qa-wt".into(),
+            branch_name: "qa-branch".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let expected = root.path().canonicalize().unwrap().join("qa-wt");
+    assert_eq!(created.worktree.path, expected.to_str().unwrap());
+    assert!(expected.join(".git").is_file());
+    assert!(!path.join("qa-wt").exists());
+    let after = git_engine::get_repository_status(path.to_str().unwrap()).unwrap();
+    assert_eq!(after.entries.len(), before.entries.len());
+
+    let inside = execute_mutation(
+        scope,
+        &scheduler,
+        linked_path,
+        MutationOperation::AddWorktree {
+            name: "inside".into(),
+            worktree_path: path.join("inside").to_str().unwrap().into(),
+            branch_name: "inside".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(inside, Err(Error::Worktree { .. })));
+    assert!(!path.join("inside").exists());
+}
+
+#[tokio::test]
 async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let (_root, path, scope, scheduler) = fixture();
     macro_rules! mutate {

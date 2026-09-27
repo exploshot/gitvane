@@ -1950,3 +1950,182 @@ async fn failed_card_read_is_recorded_as_failed() {
         phase => panic!("failed card read was recorded as {phase:?}"),
     }
 }
+
+const CARD_BUDGET: std::time::Duration = std::time::Duration::from_millis(80);
+const CARD_LINE_LIMIT: usize = 400;
+const TICKET_FILE_COUNT: usize = 1983;
+const CARD_FIXTURE_MODE: i32 = 0o100644;
+const CARD_FIXTURE_TIMESTAMP: i64 = 1_790_000_000;
+const CARD_FIXTURE_TIMEZONE: i32 = 0;
+const CARD_LOAD_COUNT_FILES: usize = 2;
+
+async fn publish_card_fixture(
+    fixture: &ManagedCommandFixture,
+    file_count: usize,
+    revision: &str,
+) -> ReviewAnalysis {
+    assert!(file_count > 0);
+    let source = git2::Repository::open(&fixture.worktree).unwrap();
+    let before = source.blob(b"before\n").unwrap();
+    let after = source.blob(b"after\n").unwrap();
+    let mut base_tree = source.treebuilder(None).unwrap();
+    let mut head_tree = source.treebuilder(None).unwrap();
+    let mut captured = capture(scope());
+    let template = captured.files[0].clone();
+    captured.files.clear();
+    for index in 0..file_count {
+        let path = format!("card-{index:04}.txt");
+        base_tree.insert(&path, before, CARD_FIXTURE_MODE).unwrap();
+        head_tree.insert(&path, after, CARD_FIXTURE_MODE).unwrap();
+        let mut file = template.clone();
+        file.collector_id = format!("{index}:{path}");
+        file.file.path = path;
+        captured.files.push(file);
+    }
+    let signature = git2::Signature::new(
+        "fixture",
+        "fixture@example.test",
+        &git2::Time::new(CARD_FIXTURE_TIMESTAMP, CARD_FIXTURE_TIMEZONE),
+    )
+    .unwrap();
+    let base_tree = source.find_tree(base_tree.write().unwrap()).unwrap();
+    let head_tree = source.find_tree(head_tree.write().unwrap()).unwrap();
+    let base = source.commit(None, &signature, &signature, "base", &base_tree, &[]).unwrap();
+    let parent = source.find_commit(base).unwrap();
+    let head =
+        source.commit(None, &signature, &signature, revision, &head_tree, &[&parent]).unwrap();
+    captured.before.head_oid = head.to_string();
+    captured.after.head_oid = head.to_string();
+    captured.comparison_candidate.oid = base.to_string();
+    captured.inventory_provenance.expected_file_count = file_count;
+    captured.inventory_provenance.observed_file_count = file_count;
+    let mut target = ResolvedReviewTarget {
+        account: fixture.target.account.clone(),
+        repository: fixture.target.repository.clone(),
+        pull_request: fixture.target.pull_request.clone(),
+        repository_access: None,
+    };
+    target.pull_request.head_oid = CommitOid::parse(&head.to_string()).unwrap();
+    target.pull_request.base_oid = Some(CommitOid::parse(TARGET_TIP_OID).unwrap());
+    fixture.store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let connection = connection(&scope());
+    let (capture, mut comparison) = captured_review(&target, &connection, captured).unwrap();
+    let identity = managed_identity(&connection, &target.account, &target.repository).unwrap();
+    let request = managed_request(&identity, &capture.scope, PULL_REQUEST_NUMBER as u64).unwrap();
+    let access = fixture
+        .service
+        .prepare(request, capture.scope.clone(), Arc::new(FixtureCredentials))
+        .await
+        .unwrap();
+    let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();
+    let (analysis, _) = analyze_pull_request_with_rules_and_phase_durations(
+        fixture.worktree.to_str().unwrap(),
+        &reconciled.inventory,
+        &ReviewOrderRuleTable::default(),
+        &shared_errors::ReviewOrderRuleSource::Global,
+    )
+    .unwrap();
+    comparison.reconciliation_digest = reconciled.proof.digest;
+    let baseline = fixture.store.snapshot_review_publication(selector(&target)).await.unwrap();
+    fixture
+        .store
+        .publish_review_analysis(
+            baseline,
+            analysis.clone(),
+            reconciled.inventory,
+            comparison,
+            current_time().unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(access.path().is_dir());
+    assert_eq!(analysis.files.len(), file_count);
+    analysis
+}
+
+#[tokio::test]
+async fn card_reads_load_analysis_once_per_head() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let first = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "first").await;
+    let initial_loads = fixture.store.review_analysis_load_count();
+    for (index, file) in first.files.iter().enumerate() {
+        assert!(get_review_file_diff_impl(
+            first.scope.clone(),
+            file.id.clone(),
+            JobId { query_key: "card-analysis-load-count".to_owned(), sequence: index as u32 + 1 },
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+        )
+        .await
+        .unwrap()
+        .is_some());
+    }
+    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+    let second = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "second").await;
+    assert_ne!(first.scope.head_oid, second.scope.head_oid);
+    assert!(get_review_file_diff_impl(
+        second.scope.clone(),
+        second.files[0].id.clone(),
+        JobId { query_key: "card-analysis-load-count".to_owned(), sequence: 3 },
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .unwrap()
+    .is_some());
+    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 2);
+}
+
+#[tokio::test]
+async fn ipc_card_read_meets_budget_with_ticket_sized_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = publish_card_fixture(&fixture, TICKET_FILE_COUNT, "large-review").await;
+    let initial_loads = fixture.store.review_analysis_load_count();
+    for (sequence, index) in [(1, 0), (2, TICKET_FILE_COUNT - 1)] {
+        let started = std::time::Instant::now();
+        let diff = get_review_file_diff_impl(
+            analysis.scope.clone(),
+            analysis.files[index].id.clone(),
+            JobId { query_key: "ipc-card-budget".to_owned(), sequence },
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let elapsed = started.elapsed();
+        let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
+        assert!(lines > 0 && lines < CARD_LINE_LIMIT);
+        assert!(elapsed <= CARD_BUDGET, "IPC card read {sequence}: {elapsed:?}");
+    }
+    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+}
+
+#[tokio::test]
+async fn republished_same_head_invalidates_card_analysis_cache() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let first = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "republish").await;
+    let initial_loads = fixture.store.review_analysis_load_count();
+    for sequence in 1..=2 {
+        if sequence == 2 {
+            let replacement =
+                publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "republish").await;
+            assert_eq!(replacement.scope, first.scope);
+        }
+        assert!(get_review_file_diff_impl(
+            first.scope.clone(),
+            first.files[0].id.clone(),
+            JobId { query_key: "republished-card-analysis".to_owned(), sequence },
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+        )
+        .await
+        .unwrap()
+        .is_some());
+        assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, u64::from(sequence));
+    }
+}

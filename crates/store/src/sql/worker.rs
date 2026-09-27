@@ -170,6 +170,8 @@ pub struct SqlStore {
     queued: Arc<AtomicU32>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
+    #[cfg(feature = "test-support")]
+    review_analysis_loads: AtomicU64,
 }
 
 struct QueueSlot {
@@ -319,6 +321,8 @@ fn start_store(
         queued: Arc::new(AtomicU32::new(0)),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
+        #[cfg(feature = "test-support")]
+        review_analysis_loads: AtomicU64::new(0),
     })
 }
 
@@ -615,10 +619,17 @@ impl SqlStore {
         .await
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn review_analysis_load_count(&self) -> u64 {
+        self.review_analysis_loads.load(Ordering::SeqCst)
+    }
+
     pub async fn get_review_analysis(
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ReviewAnalysis>> {
+        #[cfg(feature = "test-support")]
+        self.review_analysis_loads.fetch_add(1, Ordering::SeqCst);
         self.call(move |connection| store::get_review_analysis(connection, &scope)).await
     }
 

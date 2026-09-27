@@ -1,10 +1,14 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{
+    ReviewAnalysis, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress,
+};
 use tauri::ipc::Channel;
+use tokio::sync::Mutex;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::error::IpcError;
@@ -28,7 +32,15 @@ pub type PreparationDriver = dyn Fn(
     + Send
     + Sync;
 
+const MAX_CACHED_CARD_ANALYSES: usize = 4;
+
+pub(crate) struct CachedCardAnalysis {
+    pub(crate) analysis: Arc<ReviewAnalysis>,
+    pub(crate) publication: store::ReviewPublicationBaseline,
+}
+
 pub struct ReviewRepositoryService {
+    card_analyses: Mutex<VecDeque<Arc<CachedCardAnalysis>>>,
     app_data_dir: PathBuf,
     #[cfg(debug_assertions)]
     preparer: Option<Arc<PreparationDriver>>,
@@ -142,6 +154,7 @@ impl ReviewRepositoryService {
     pub fn new(app_data_dir: PathBuf) -> Self {
         Self {
             app_data_dir,
+            card_analyses: Mutex::new(VecDeque::new()),
             #[cfg(debug_assertions)]
             preparer: None,
             #[cfg(debug_assertions)]
@@ -151,13 +164,49 @@ impl ReviewRepositoryService {
 
     #[cfg(debug_assertions)]
     pub fn with_preparer(app_data_dir: PathBuf, preparer: Arc<PreparationDriver>) -> Self {
-        Self { app_data_dir, preparer: Some(preparer), opener: None }
+        Self {
+            app_data_dir,
+            card_analyses: Mutex::new(VecDeque::new()),
+            preparer: Some(preparer),
+            opener: None,
+        }
     }
 
     #[cfg(debug_assertions)]
     pub fn with_opener(mut self, opener: Arc<PreparationDriver>) -> Self {
         self.opener = Some(opener);
         self
+    }
+
+    pub(crate) async fn card_analysis(
+        &self,
+        store: &store::SqlStore,
+        scope: &ReviewAnalysisScope,
+    ) -> shared_errors::Result<Option<Arc<CachedCardAnalysis>>> {
+        let mut cache = self.card_analyses.lock().await;
+        let publication = store.snapshot_review_publication(card_selector(scope)).await?;
+        if let Some(entry) = cache
+            .iter()
+            .find(|entry| entry.analysis.scope == *scope && entry.publication == publication)
+        {
+            return Ok(Some(Arc::clone(entry)));
+        }
+        cache.retain(|entry| {
+            entry.analysis.scope.provider_repository_id != scope.provider_repository_id
+                || entry.analysis.scope.pull_request_id != scope.pull_request_id
+        });
+        let Some(analysis) = store.get_review_analysis(scope.clone()).await? else {
+            return Ok(None);
+        };
+        if store.snapshot_review_publication(card_selector(scope)).await? != publication {
+            return Ok(None);
+        }
+        let entry = Arc::new(CachedCardAnalysis { analysis: Arc::new(analysis), publication });
+        if cache.len() == MAX_CACHED_CARD_ANALYSES {
+            cache.pop_front();
+        }
+        cache.push_back(Arc::clone(&entry));
+        Ok(Some(entry))
     }
 
     pub(crate) async fn open(
@@ -364,5 +413,13 @@ impl ResolvedReviewRepository {
                 Ok(result)
             })
             .await
+    }
+}
+
+pub(crate) fn card_selector(scope: &ReviewAnalysisScope) -> store::ReviewPublicationSelector {
+    store::ReviewPublicationSelector {
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
     }
 }

@@ -1580,3 +1580,78 @@ fn card_read_rejects_missing_or_corrupt_trees_and_blobs_without_caching_failure(
         }
     }
 }
+
+#[test]
+fn superseded_managed_read_does_not_delay_newer_card() {
+    use git_engine::managed_review::with_managed_review_repository_controlled;
+    use std::sync::mpsc;
+
+    const BASE_FILES: usize = 2;
+    const HANG_GUARD: Duration = Duration::from_secs(5);
+    const SLOW_READ_HANG_GUARD: Duration = Duration::from_secs(15);
+    let fixture = Arc::new(Fixture::with_base_files(BASE_FILES));
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(lease.path().is_dir());
+    let slow_control = ManagedReviewControl::new();
+    let worker_control = slow_control.clone();
+    let worker_fixture = Arc::clone(&fixture);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let slow = std::thread::spawn(move || {
+        with_managed_review_repository_controlled(
+            &worker_fixture.root,
+            &worker_fixture.request,
+            false,
+            &worker_control,
+            |path| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(SLOW_READ_HANG_GUARD).unwrap();
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &worker_fixture.request.base.to_string(),
+                    &worker_fixture.request.head.to_string(),
+                    "file-0.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        )
+    });
+    entered_rx.recv_timeout(HANG_GUARD).unwrap();
+    slow_control.cancel();
+    let worker_fixture = Arc::clone(&fixture);
+    let (completed_tx, completed_rx) = mpsc::channel();
+    let newer = std::thread::spawn(move || {
+        let opened = open_managed_review_repository(&worker_fixture.root, &worker_fixture.request)?;
+        let result = with_managed_review_repository_controlled(
+            &worker_fixture.root,
+            &worker_fixture.request,
+            false,
+            &ManagedReviewControl::new(),
+            |path| {
+                assert_eq!(path, opened.path());
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &worker_fixture.request.base.to_string(),
+                    &worker_fixture.request.head.to_string(),
+                    "file.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        );
+        completed_tx.send(result).unwrap();
+        Ok::<(), Error>(())
+    });
+    let completed_before_release = completed_rx.recv_timeout(HANG_GUARD);
+    release_tx.send(()).unwrap();
+    newer.join().unwrap().unwrap();
+    assert_eq!(reason(slow.join().unwrap()), Rejection::Interrupted);
+    assert!(completed_before_release.unwrap().unwrap().is_some());
+}

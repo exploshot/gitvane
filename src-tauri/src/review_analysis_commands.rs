@@ -90,6 +90,7 @@ struct ResolvedReviewTarget {
 
 struct ResolvedReviewFile {
     scope: ReviewAnalysisScope,
+    analysis: Arc<crate::review_repository::CachedCardAnalysis>,
     file: ReviewFile,
     repository: Arc<ResolvedReviewRepository>,
     repository_record: store::ProviderRepositoryRecord,
@@ -1121,10 +1122,12 @@ async fn resolve_review_file(
 ) -> Result<Option<ResolvedReviewFile>, Error> {
     context.checkpoint()?;
     require_scope_account(provider, &scope).await?;
-    let Some(analysis) = store.get_review_analysis(scope.clone()).await? else {
+    let Some(analysis) = service.card_analysis(store, &scope).await? else {
         return Ok(None);
     };
-    let Some(file) = analysis.files.into_iter().find(|candidate| candidate.id == file_id) else {
+    let Some(file) =
+        analysis.analysis.files.iter().find(|candidate| candidate.id == file_id).cloned()
+    else {
         return Ok(None);
     };
     let provider_account_id = store::RecordId::parse(&scope.provider_account_id)?;
@@ -1177,6 +1180,7 @@ async fn resolve_review_file(
     };
     Ok(Some(ResolvedReviewFile {
         scope,
+        analysis,
         file,
         repository: Arc::new(access),
         repository_record: repository,
@@ -1238,18 +1242,17 @@ async fn get_review_file_diff_within(
     if current.as_ref() != Some(&scope) {
         return Ok(None);
     }
-    let Some(current_analysis) = store.get_review_analysis(scope.clone()).await? else {
-        return Ok(None);
-    };
-    if !current_analysis.files.iter().any(|file| file == &resolved.file) {
-        return Ok(None);
-    }
     let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
     let Some(pull_request) = store.find_pull_request(pull_request_id).await? else {
         return Ok(None);
     };
     if pull_request.state != store::PullRequestState::Open
         || pull_request.head_oid.as_str() != scope.head_oid
+    {
+        return Ok(None);
+    }
+    if store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?
+        != resolved.analysis.publication
     {
         return Ok(None);
     }

@@ -503,10 +503,20 @@ fn cleanup_stage(
 struct Lock(OwnedFd);
 impl Lock {
     fn acquire(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
+        Self::acquire_mode(directory, control, FlockOperation::NonBlockingLockExclusive)
+    }
+    fn acquire_shared(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
+        Self::acquire_mode(directory, control, FlockOperation::NonBlockingLockShared)
+    }
+    fn acquire_mode(
+        directory: &OwnedFd,
+        control: &ManagedReviewControl,
+        operation: FlockOperation,
+    ) -> Result<Self> {
         let fd = openat(directory, ".", DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
         loop {
             control.check()?;
-            match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            match flock(&fd, operation) {
                 Ok(()) => {
                     let lock = Self(fd);
                     control.check()?;
@@ -794,7 +804,7 @@ pub fn find_managed_review_repository(
     request.kind()?;
     {
         let control = ManagedReviewControl::new();
-        let _lock = Lock::acquire(&root.directory, &control)?;
+        let _lock = Lock::acquire_shared(&root.directory, &control)?;
         verify_binding(&root.path, &root.directory)?;
         if !exists(&root.directory, request.key.host())? {
             return Ok(None);
@@ -852,14 +862,15 @@ pub fn with_managed_review_repository_controlled<T>(
     operation: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     request.kind()?;
-    let root_lock = Lock::acquire(&root.directory, control)?;
+    let root_lock = Lock::acquire_shared(&root.directory, control)?;
     verify_binding(&root.path, &root.directory)?;
     let host = child_directory(&root.directory, request.key.host(), false)?;
     let directory = child_directory(&host, request.key.remote_id(), false)?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     verify_binding(&path, &directory)?;
+    let _activity = storage::activity_lease(&directory)?;
     drop(root_lock);
-    let _repository_lock = Lock::acquire(&directory, control)?;
+    let repository_lock = Lock::acquire_shared(&directory, control)?;
     verify_binding(&path, &directory)?;
     let repo = open_verified(&directory, &path, request)?;
     if !pinned(&repo, request)? {
@@ -868,7 +879,12 @@ pub fn with_managed_review_repository_controlled<T>(
     usage_cache::check(&path, &directory, &repo, request, control)?;
     control.check()?;
     let result = operation(&path)?;
+    control.check()?;
     if successful_analysis {
+        drop(repo);
+        drop(repository_lock);
+        let _repository_lock = Lock::acquire(&directory, control)?;
+        verify_binding(&path, &directory)?;
         storage::mark_analysis(&directory)?;
         usage_cache::measure(&path, &directory)?;
     }

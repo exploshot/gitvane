@@ -81,6 +81,7 @@ impl TransportResult {
         )
     }
 }
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 pub async fn execute_guarded_transport(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -89,6 +90,7 @@ pub async fn execute_guarded_transport(
     credentials: Arc<dyn git_engine::CredentialSource>,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
+    environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<TransportResult, Error> {
     let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
@@ -105,6 +107,7 @@ pub async fn execute_guarded_transport(
         operation,
         job,
         gate,
+        environment,
         |_| Ok(()),
     )
     .await
@@ -131,6 +134,7 @@ pub async fn execute_admitted_guarded_transport<F>(
     operation: TransportOperation,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
+    environment: git_engine::GitEnvironmentPolicy,
     external_checkpoint: F,
 ) -> Result<TransportResult, Error>
 where
@@ -165,6 +169,7 @@ where
                             operation.clone(),
                             credentials.as_ref(),
                             &context,
+                            environment,
                             &checkpoint,
                         )
                     },
@@ -182,27 +187,46 @@ fn dispatch_transport(
     operation: TransportOperation,
     credentials: &dyn git_engine::CredentialSource,
     context: &JobContext,
+    environment: git_engine::GitEnvironmentPolicy,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     match operation {
-        TransportOperation::Fetch { request } => {
-            git_engine::fetch_remote_with_checkpoint(path, &request, credentials, authority)
-                .map(TransportResult::Fetch)
-        }
+        TransportOperation::Fetch { request } => git_engine::fetch_remote_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::Fetch),
         TransportOperation::DeleteRemoteBranch { request } => {
-            git_engine::delete_remote_branch_with_checkpoint(path, &request, credentials, authority)
-                .map(TransportResult::DeleteRemoteBranch)
+            git_engine::delete_remote_branch_with_checkpoint(
+                path,
+                &request,
+                credentials,
+                authority,
+                environment,
+            )
+            .map(TransportResult::DeleteRemoteBranch)
         }
-        TransportOperation::Push { request } => {
-            git_engine::push_branch_with_checkpoint(path, &request, credentials, authority)
-                .map(TransportResult::Push)
-        }
-        TransportOperation::PushRefspec { request } => {
-            git_engine::push_refspec_with_checkpoint(path, &request, credentials, authority)
-                .map(TransportResult::PushRefspec)
-        }
+        TransportOperation::Push { request } => git_engine::push_branch_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::Push),
+        TransportOperation::PushRefspec { request } => git_engine::push_refspec_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::PushRefspec),
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request } => {
             let failure = std::cell::RefCell::new(None);
@@ -221,9 +245,15 @@ fn dispatch_transport(
                 }
             };
             let result = if abort_conflicts {
-                git_engine::pull_branch_aborting_conflicts(path, &request, credentials, &cancelled)
+                git_engine::pull_branch_aborting_conflicts(
+                    path,
+                    &request,
+                    credentials,
+                    &cancelled,
+                    environment,
+                )
             } else {
-                git_engine::pull_branch(path, &request, credentials, &cancelled)
+                git_engine::pull_branch(path, &request, credentials, &cancelled, environment)
             };
             if let Some(error) = failure.into_inner() {
                 return Err(error);

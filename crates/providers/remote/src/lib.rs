@@ -58,6 +58,7 @@ pub use ssh_connect::{
 
 mod ssh_capture;
 mod ssh_invocation;
+mod ssh_spawn;
 
 mod ssh_destination;
 pub use ssh_destination::resolve_ssh_deployment_target;

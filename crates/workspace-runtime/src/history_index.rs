@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc, Condvar, Mutex, TryLockError, Weak,
 };
 use std::thread::JoinHandle;
@@ -15,6 +15,8 @@ const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
+const MAX_PIN_LAYOUT_WORKERS: usize = 16;
+const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
 const BATCH_SIZE: usize = 256;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
@@ -115,6 +117,17 @@ struct PinWorker {
     handle: JoinHandle<Result<()>>,
 }
 
+struct RetiringPinWorkers<'a> {
+    count: &'a AtomicUsize,
+    reserved: usize,
+}
+
+impl Drop for RetiringPinWorkers<'_> {
+    fn drop(&mut self) {
+        self.count.fetch_sub(self.reserved, Ordering::AcqRel);
+    }
+}
+
 fn start_gate_when_retiring(
     has_retirees: bool,
 ) -> Option<(
@@ -133,6 +146,7 @@ pub struct HistoryIndexService {
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     retirement_failures: Mutex<Vec<(HistoryOwner, String)>>,
     retiring: Mutex<HashMap<String, usize>>,
+    retiring_pin_workers: AtomicUsize,
     retirement_ready: Condvar,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
@@ -222,6 +236,15 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<String> {
     }
     entry.retired_pin_workers = running;
     failures
+}
+
+fn live_pin_worker_count(entries: &HashMap<LiveKey, Entry>) -> usize {
+    entries.values().map(entry_live_pin_worker_count).sum()
+}
+
+fn entry_live_pin_worker_count(entry: &Entry) -> usize {
+    entry.pin_workers.values().filter(|worker| !worker.handle.is_finished()).count()
+        + entry.retired_pin_workers.iter().filter(|worker| !worker.handle.is_finished()).count()
 }
 
 fn reclaim_history_tail(
@@ -692,6 +715,15 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    fn reserve_retiring_pin_workers<'a>(
+        &self,
+        entries: impl IntoIterator<Item = &'a Entry>,
+    ) -> RetiringPinWorkers<'_> {
+        let reserved = entries.into_iter().map(entry_live_pin_worker_count).sum();
+        self.retiring_pin_workers.fetch_add(reserved, Ordering::AcqRel);
+        RetiringPinWorkers { count: &self.retiring_pin_workers, reserved }
+    }
+
     fn register_retiring_entries<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,
@@ -747,6 +779,7 @@ impl HistoryIndexService {
             pin_guards: Mutex::new(HashMap::new()),
             retirement_failures: Mutex::new(Vec::new()),
             retiring: Mutex::new(HashMap::new()),
+            retiring_pin_workers: AtomicUsize::new(0),
             retirement_ready: Condvar::new(),
             stopped: AtomicBool::new(false),
             scope,
@@ -962,6 +995,9 @@ impl HistoryIndexService {
                 return Err(error);
             }
         }
+        let retiring_pin_workers = self.reserve_retiring_pin_workers(
+            entries.get(&live).into_iter().chain(victim.as_ref().and_then(|key| entries.get(key))),
+        );
         entry.worker = Some(worker);
         let mut retired = Vec::new();
         if let Some(old) = entries.remove(&live) {
@@ -998,6 +1034,7 @@ impl HistoryIndexService {
                 retirement_errors.push(error.to_string());
             }
         }
+        drop(retiring_pin_workers);
         drop(start_gate);
         if !retirement_errors.is_empty() {
             return Err(invalid(retirement_errors.join("; ")));
@@ -1115,6 +1152,8 @@ impl HistoryIndexService {
         let canonical_repo = admission.repository_key().to_path_buf();
         let own_key =
             owned_entry(&entries, admission, &canonical_repo, snapshot)?.store_key.clone();
+        let live_pin_workers =
+            live_pin_worker_count(&entries) + self.retiring_pin_workers.load(Ordering::Acquire);
         let shared_pin_worker = pinned_sha.is_some_and(|pin| {
             entries.values().any(|other| {
                 other.store_key == own_key
@@ -1214,6 +1253,9 @@ impl HistoryIndexService {
                     let head_running = entry.preferred_pin.as_deref() == Some(pin)
                         && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
+                        if live_pin_workers >= MAX_PIN_LAYOUT_WORKERS {
+                            return Err(invalid(PIN_LAYOUT_WORKER_CAPACITY));
+                        }
                         let pin_cancel = Arc::new(AtomicBool::new(false));
                         let job = PinLayoutJob {
                             db: Arc::clone(&self.db),
@@ -1315,7 +1357,7 @@ impl HistoryIndexService {
         let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         self.cancel_owner_scope(scope);
-        let stopped: Vec<Entry> = {
+        let (stopped, retiring_pin_workers) = {
             let mut entries =
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
             let owned: Vec<LiveKey> = entries
@@ -1326,6 +1368,9 @@ impl HistoryIndexService {
             self.register_retiring_entries(
                 entries.values().filter(|entry| entry.authority.owner.key().starts_with(scope)),
             )?;
+            let retiring_pin_workers = self.reserve_retiring_pin_workers(
+                entries.values().filter(|entry| entry.authority.owner.key().starts_with(scope)),
+            );
             let mut removed = Vec::with_capacity(owned.len());
             for key in owned {
                 removed.push(
@@ -1334,7 +1379,7 @@ impl HistoryIndexService {
                         .ok_or_else(|| invalid("history index registry is inconsistent"))?,
                 );
             }
-            removed
+            (removed, retiring_pin_workers)
         };
         drop(shutdown);
         let mut failures = Vec::new();
@@ -1349,6 +1394,7 @@ impl HistoryIndexService {
             }
             self.finish_retiring(&entry.authority.owner)?;
         }
+        drop(retiring_pin_workers);
         self.wait_retiring(Some(scope))?;
         self.retirement_failures
             .lock()
@@ -1373,16 +1419,18 @@ impl HistoryIndexService {
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         self.stopped.store(true, Ordering::Release);
         let mut failures = Vec::new();
-        let entries = match self.entries.lock() {
+        let (entries, retiring_pin_workers) = match self.entries.lock() {
             Ok(mut entries) => {
                 self.register_retiring_entries(entries.values())?;
-                std::mem::take(&mut *entries)
+                let retiring_pin_workers = self.reserve_retiring_pin_workers(entries.values());
+                (std::mem::take(&mut *entries), retiring_pin_workers)
             }
             Err(poisoned) => {
                 failures.push("history index lock poisoned".to_owned());
                 let mut entries = poisoned.into_inner();
                 self.register_retiring_entries(entries.values())?;
-                std::mem::take(&mut *entries)
+                let retiring_pin_workers = self.reserve_retiring_pin_workers(entries.values());
+                (std::mem::take(&mut *entries), retiring_pin_workers)
             }
         };
         for entry in entries.values() {
@@ -1400,6 +1448,7 @@ impl HistoryIndexService {
             }
             self.finish_retiring(&entry.authority.owner)?;
         }
+        drop(retiring_pin_workers);
         self.wait_retiring(None)?;
         failures.extend(
             self.retirement_failures

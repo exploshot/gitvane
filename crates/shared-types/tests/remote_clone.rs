@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const URL_REFUSAL_REASONS: [&str; 17] = [
+const URL_REFUSAL_REASONS: [&str; 19] = [
     "empty",
     "too-long",
     "non-ascii",
@@ -26,6 +26,8 @@ const URL_REFUSAL_REASONS: [&str; 17] = [
     "port-overflow",
     "empty-path",
     "parent-segment",
+    "ext-helper",
+    "arbitrary-helper",
 ];
 
 const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
@@ -68,6 +70,8 @@ const POSIX_LOCAL_SOURCES: [&str; 6] = [
 ];
 
 const FORBIDDEN_URL_CHARACTERS: &str = "`$;&|<>(){}[]!*?~'\"\\";
+const TRANSPORT_HELPER_URLS: [&str; 4] =
+    ["ext::payload", "ext::sh -c touch% /tmp/pwned", "fd::0", "foo::bar"];
 
 struct Case {
     reason: &'static str,
@@ -243,6 +247,8 @@ fn clone_urls_refuse_every_documented_reason() {
             "https://fixture.example.test/srv/../etc/repo",
             RemoteCloneRefusal::InvalidUrl,
         ),
+        case("ext-helper", "ext::payload", RemoteCloneRefusal::InvalidUrl),
+        case("arbitrary-helper", "foo::bar", RemoteCloneRefusal::InvalidUrl),
     ];
     assert_table(cases, &URL_REFUSAL_REASONS, refuse_url);
 }
@@ -275,6 +281,10 @@ fn clone_urls_normalise_the_scheme_and_expose_transport_and_host() -> TestResult
     assert_eq!(scp.as_str(), "git@fixture.example.test:srv/repo.git");
     assert_eq!(scp.transport(), CloneTransport::Ssh);
     assert_eq!(scp.host(), "fixture.example.test");
+    let colon_path =
+        CloneUrl::try_from("git@fixture.example.test:srv/repo::archive.git".to_owned())?;
+    assert_eq!(colon_path.transport(), CloneTransport::Ssh);
+    assert_eq!(colon_path.host(), "fixture.example.test");
     Ok(())
 }
 
@@ -285,6 +295,28 @@ fn clone_urls_reject_embedded_passwords_on_ssh() -> TestResult {
         RemoteCloneRefusal::EmbeddedCredentials
     );
     assert_eq!(clone_url()?.as_str(), "ssh://git@fixture.example.test:2222/srv/repo.git");
+    Ok(())
+}
+
+#[test]
+fn local_clone_requests_refuse_transport_helpers() -> TestResult {
+    let mut wire = serde_json::to_value(request()?)?;
+    for url in TRANSPORT_HELPER_URLS {
+        wire["url"] = serde_json::json!(url);
+        assert_eq!(refusal(refuse_url(url)), RemoteCloneRefusal::UnsupportedTransport);
+        assert!(serde_json::from_value::<RemoteCloneRequest>(wire.clone()).is_err(), "{url}");
+    }
+    Ok(())
+}
+
+#[test]
+fn remote_clone_intents_refuse_transport_helpers() -> TestResult {
+    let mut wire = serde_json::to_value(intent()?)?;
+    for url in TRANSPORT_HELPER_URLS {
+        wire["request"]["url"] = serde_json::json!(url);
+        assert_eq!(refusal(refuse_url(url)), RemoteCloneRefusal::UnsupportedTransport);
+        assert!(serde_json::from_value::<RemoteCloneIntent>(wire.clone()).is_err(), "{url}");
+    }
     Ok(())
 }
 

@@ -61,8 +61,13 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
 }
 
 fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
-    let error = push_branch(repo_path(fixture), &request(branch, force), &NoCredentials)
-        .expect_err("pre-push must refuse the update");
+    let error = push_branch(
+        repo_path(fixture),
+        &request(branch, force),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("pre-push must refuse the update");
     assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
 }
 
@@ -72,7 +77,13 @@ fn configured_hook_receives_git_stdin_and_remote_arguments() {
     install_pre_push_hook(&fixture.local, RECORDING_HOOK);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let root = fixture.local.workdir().unwrap();
     assert_eq!(
         fs::read_to_string(root.join(HOOK_INPUT)).unwrap(),
@@ -96,9 +107,14 @@ fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
         destination_branch: PUBLISHED.to_owned(),
         expected_remote_oid: None,
     };
-    let outcome =
-        push_refspec_with_checkpoint(repo_path(&fixture), &request, &NoCredentials, &|_| Ok(()))
-            .unwrap();
+    let outcome = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &NoCredentials,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.branch_name, PUBLISHED);
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
@@ -114,7 +130,13 @@ fn default_repository_hook_receives_ref_update() {
     fixture.local.config().unwrap().remove("core.hooksPath").unwrap();
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let input = fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap();
     assert_eq!(input, format!("{TOPIC_REF} {local} {TOPIC_REF} {before}\n"));
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
@@ -151,7 +173,13 @@ fn missing_hook_allows_push() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     fs::remove_file(fixture.local.path().join("hooks/pre-push")).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
@@ -190,7 +218,13 @@ fn non_executable_hook_allows_push() {
     fs::remove_file(&hook).unwrap();
     fs::write(&hook, b"").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
-    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.warnings.len(), 1);
     assert_eq!(
         outcome.warnings,
@@ -210,8 +244,13 @@ fn symlink_loop_hook_inspection_refuses_push() {
     fs::remove_file(&hook).unwrap();
     symlink(&hook, &hook).unwrap();
     assert_eq!(fs::read_link(&hook).unwrap(), hook);
-    let error = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials)
-        .expect_err("hook inspection must refuse the update");
+    let error = push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("hook inspection must refuse the update");
     assert!(
         matches!(error, Error::Repo { operation: "inspect_pre_push_hook", path: Some(path), detail } if path == hook && !detail.is_empty())
     );
@@ -229,7 +268,13 @@ fn ignored_hook_advice_can_be_disabled() {
     fs::write(&hook, b"").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
     fixture.local.config().unwrap().set_bool("advice.ignoredHook", false).unwrap();
-    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(outcome.warnings.is_empty());
 }
 
@@ -239,7 +284,13 @@ fn dev_null_hooks_path_allows_push() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     fixture.local.config().unwrap().set_str("core.hooksPath", "/dev/null").unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
@@ -254,7 +305,13 @@ fn configured_hook_can_approve_main_ref_update() {
     index.write().unwrap();
     drop(index);
     let local = commit_all(&fixture.local, COMMIT_MESSAGE, Some(before));
-    push_branch(repo_path(&fixture), &request("main", false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request("main", false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
         format!("{MAIN_REF} {local} {MAIN_REF} {before}\n")
@@ -267,7 +324,13 @@ fn new_branch_hook_receives_zero_remote_oid() {
     let fixture = fixture_with_topic(false, CODE_FILE);
     install_pre_push_hook(&fixture.local, RECORDING_HOOK);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
         format!("{TOPIC_REF} {local} {TOPIC_REF} {}\n", "0".repeat(local.to_string().len()))
@@ -285,8 +348,13 @@ fn remote_branch_delete_is_refused_by_the_hook() {
         branch_name: "main".to_owned(),
         expected_remote_oid: Some(before.to_string()),
     };
-    let error = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials)
-        .expect_err("deletion must be refused");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("deletion must be refused");
     assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
@@ -315,7 +383,13 @@ fn remote_branch_delete_reports_ignored_hook() {
         branch_name: "main".to_owned(),
         expected_remote_oid: Some(before.to_string()),
     };
-    let outcome = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials).unwrap();
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(
         outcome.warnings,
         vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]

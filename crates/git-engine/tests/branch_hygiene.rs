@@ -495,6 +495,7 @@ fn clean_linked_worktree_is_bound_to_its_branch_without_dirt() {
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -523,6 +524,7 @@ fn missing_linked_worktree_keeps_its_branch_and_reports_unavailable_cleanliness(
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     std::fs::remove_dir_all(&linked.worktree.path).unwrap();
@@ -767,6 +769,7 @@ fn worktrees_beyond_the_bound_are_refused_before_classification() {
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let worktrees = git_engine::list_worktrees(scratch.path()).unwrap();
@@ -837,6 +840,7 @@ fn every_branch_hygiene_rejection_variant_is_produced_or_named_unreachable() {
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let worktree_bound =
@@ -930,6 +934,7 @@ fn a_worktree_whose_status_cannot_be_read_reports_unavailable_without_losing_the
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let index_path = scratch
@@ -972,6 +977,7 @@ fn a_prunable_worktree_does_not_mask_the_live_worktree_for_the_same_branch() {
         LINKED_WORKTREE_NAME,
         LINKED_WORKTREE_NAME,
         LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     std::fs::remove_dir_all(&linked.worktree.path).unwrap();

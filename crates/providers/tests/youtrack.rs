@@ -18,6 +18,76 @@ use std::thread;
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const MAX_REQUEST_BYTES: usize = 16_384;
+const RATE_LIMIT_RETRY_SECONDS: u64 = 23;
+
+#[tokio::test]
+async fn issue_reads_report_rate_limit_with_retry_seconds() {
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
+            .expect("key"),
+    )
+    .expect("private key");
+    let mut name = X509NameBuilder::new().expect("certificate name");
+    name.append_entry_by_text("CN", "aethercrystal.youtrack.cloud")
+        .expect("certificate common name");
+    let name = name.build();
+    let mut certificate = X509::builder().expect("certificate builder");
+    certificate.set_version(2).expect("certificate version");
+    certificate
+        .set_serial_number(&BigNum::from_u32(1).expect("serial").to_asn1_integer().expect("serial"))
+        .expect("certificate serial");
+    certificate.set_subject_name(&name).expect("certificate subject");
+    certificate.set_issuer_name(&name).expect("certificate issuer");
+    certificate.set_pubkey(&key).expect("certificate key");
+    certificate
+        .set_not_before(&Asn1Time::days_from_now(0).expect("start"))
+        .expect("certificate start");
+    certificate.set_not_after(&Asn1Time::days_from_now(1).expect("end")).expect("certificate end");
+    certificate.sign(&key, MessageDigest::sha256()).expect("certificate signature");
+    let mut acceptor =
+        SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).expect("TLS acceptor");
+    acceptor.set_certificate(&certificate.build()).expect("TLS certificate");
+    acceptor.set_private_key(&key).expect("TLS key");
+    acceptor.check_private_key().expect("TLS key check");
+    let acceptor = acceptor.build();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("local listener");
+    let address = listener.local_addr().expect("local address");
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().expect("client connection");
+            let mut stream = acceptor.accept(stream).expect("TLS handshake");
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).expect("request byte");
+                request.extend_from_slice(&byte);
+                assert!(request.len() < MAX_REQUEST_BYTES);
+            }
+            let headers = format!(
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {RATE_LIMIT_RETRY_SECONDS}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(headers.as_bytes()).expect("response headers");
+        }
+    });
+    let client = reqwest::Client::builder()
+        .resolve("aethercrystal.youtrack.cloud", address)
+        .tls_danger_accept_invalid_certs(true)
+        .no_proxy()
+        .build()
+        .expect("local client");
+    let client = IssueClient::with_client(ApiToken::new(TOKEN).expect("token"), client)
+        .expect("YouTrack client");
+    for result in [
+        client.issue_preview("NGG-238").await.map(|_| ()),
+        client.search_issues("project: NGG", 1).await.map(|_| ()),
+    ] {
+        assert!(matches!(
+            result,
+            Err(Error::YouTrackRateLimited { retry_after_seconds: RATE_LIMIT_RETRY_SECONDS })
+        ));
+    }
+    server.join().expect("server thread");
+}
 
 fn issue(assignee: Option<&str>) -> Value {
     json!({

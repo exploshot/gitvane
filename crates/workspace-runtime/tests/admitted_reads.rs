@@ -37,6 +37,7 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", target.display())).unwrap();
@@ -80,6 +81,7 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::rename(&checkpoint_gitdir, checkpoint_root.join("old.git")).unwrap();
@@ -156,6 +158,7 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", second_gitdir.display()))
@@ -206,6 +209,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await
@@ -219,6 +223,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await;
@@ -230,6 +235,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(())
     )
     .await
@@ -256,6 +262,7 @@ async fn session_checkpoint_refuses_before_reading_a_file() {
         ReadServices::default(),
         ReadOperation::WorkingFile { path: "absent.txt".into() },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Err(Error::RepositoryNotInSession { path: None }),
     )
     .await;
@@ -281,6 +288,7 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await;
@@ -327,6 +335,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         services.clone(),
         operation.clone(),
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await
@@ -342,6 +351,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         services,
         operation,
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if observed.fetch_add(1, Ordering::SeqCst) == 0 {
                 Ok(())
@@ -394,6 +404,7 @@ async fn desktop_graph_walk_does_not_hold_the_shared_store_mutex() {
             },
         },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             let _guard = pages.try_lock().map_err(|_| Error::Ipc {
                 detail: "graph store remained locked during the walk".to_owned(),

@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use std::collections::HashSet;
+use std::fs::OpenOptions;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,7 @@ const HARDENED_OPTIONS: [&str; 10] = [
 const MINIMUM_ARGUMENTS: usize = 20;
 const OVERSIZED_KNOWN_HOSTS_BYTES: usize = 1_048_577;
 const EMPTY_KNOWN_HOSTS: &str = "/dev/null";
+const BUSY_WRITE_HOLD: Duration = Duration::from_millis(15);
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -129,6 +131,27 @@ async fn list(
     path: &str,
 ) -> std::result::Result<RemoteDirectoryListing, SshDirectoryError> {
     list_remote_directory(fixture.config(), &request(path)).await
+}
+
+#[tokio::test]
+async fn executable_busy_during_spawn_is_retried() {
+    let fixture = Fixture::new();
+    let base = build_base(&fixture);
+    let binary = fixture.path().join("busy-ssh");
+    std::fs::copy(SHIM, &binary).expect("copy SSH fixture");
+    let writer = OpenOptions::new().write(true).open(&binary).expect("hold executable write fd");
+    let busy = std::process::Command::new(&binary).status().expect_err("executable is busy");
+    assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
+    let mut config = fixture.config();
+    config.ssh_binary = binary;
+    let request = request(text(&base));
+    let listing = tokio::spawn(async move { list_remote_directory(config, &request).await });
+    tokio::task::yield_now().await;
+    tokio::time::sleep(BUSY_WRITE_HOLD).await;
+    drop(writer);
+    let listing = listing.await.expect("listing task").expect("retry after executable write");
+    assert_eq!(listing.path, text(&base));
+    assert_eq!(listing.entries.len(), population(&base));
 }
 
 fn population(path: &Path) -> usize {

@@ -5,7 +5,6 @@ mod metadata;
 mod safe_read;
 
 use std::collections::BTreeMap;
-use std::io::{Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -568,14 +567,8 @@ fn prepare_gitmodules_rewrite(
     Ok((file, rewritten))
 }
 
-fn write_gitmodules_rewrite(mut file: std::fs::File, rewritten: &[u8]) -> Result<(), Error> {
-    file.set_len(0).map_err(|error| Error::Validation {
-        reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
-    })?;
-    file.seek(SeekFrom::Start(0)).map_err(|error| Error::Validation {
-        reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
-    })?;
-    file.write_all(rewritten).map_err(|error| Error::Validation {
+fn write_gitmodules_rewrite(path: &Path, rewritten: &[u8]) -> Result<(), Error> {
+    crate::atomic_write::publish(path, rewritten, false).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
     })
 }
@@ -644,7 +637,8 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         None
     };
 
-    write_gitmodules_rewrite(gitmodules_file, &rewritten_gitmodules)?;
+    drop(gitmodules_file);
+    write_gitmodules_rewrite(&workdir.join(SUBMODULE_GITMODULES_FILE), &rewritten_gitmodules)?;
     remove_submodule_config_entries(&repository, &name)?;
 
     let mut index =

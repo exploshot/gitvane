@@ -185,6 +185,7 @@ fn is_scp_style(value: &str) -> bool {
             !prefix.is_empty()
                 && !prefix.contains(PATH_SEPARATOR)
                 && !suffix.starts_with(AUTHORITY_PREFIX)
+                && !suffix.starts_with(PORT_SEPARATOR)
         }
         None => false,
     }
@@ -226,6 +227,11 @@ impl TryFrom<String> for CloneUrl {
             }
             let text = format!("{scheme}{path}");
             return Ok(Self { text, transport: CloneTransport::Local, host: String::new() });
+        }
+        if value.split_once(PORT_SEPARATOR).is_some_and(|(prefix, suffix)| {
+            !prefix.is_empty() && suffix.starts_with(PORT_SEPARATOR)
+        }) {
+            return Err(refusal(RemoteCloneRefusal::UnsupportedTransport));
         }
         if !value.is_ascii()
             || value.chars().any(|character| {

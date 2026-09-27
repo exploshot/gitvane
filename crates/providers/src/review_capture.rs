@@ -498,6 +498,7 @@ async fn gitlab_selected_version(
                 let key = match &next {
                     PageCursor::First => "first".to_owned(),
                     PageCursor::Next(url) => url.as_str().to_owned(),
+                    PageCursor::Walk { url, .. } => url.as_str().to_owned(),
                 };
                 if !cursors.insert(key) {
                     return Ok((None, None));
@@ -712,6 +713,7 @@ where
                 let cursor_key = match &next {
                     PageCursor::First => "first".to_owned(),
                     PageCursor::Next(url) => url.as_str().to_owned(),
+                    PageCursor::Walk { url, .. } => url.as_str().to_owned(),
                 };
                 if !cursors.insert(cursor_key) {
                     return Ok(refused_collection(

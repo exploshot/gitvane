@@ -6,7 +6,7 @@ use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, S
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::scrub_repository_location;
+use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     local_pull_request_for_merge, prepare_local_pull_request_merge,
@@ -107,8 +107,9 @@ pub fn merge_local_pull_request(
     repo_path: &str,
     request: &MergeLocalPullRequestRequest,
     gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_with_rendezvous(repo_path, request, gate, || Ok(()))
+    merge_local_pull_request_with_rendezvous(repo_path, request, gate, environment, || Ok(()))
 }
 
 #[doc(hidden)]
@@ -116,6 +117,7 @@ pub fn merge_local_pull_request_with_rendezvous<F>(
     repo_path: &str,
     request: &MergeLocalPullRequestRequest,
     gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
     rendezvous: F,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
@@ -223,6 +225,7 @@ where
         request.strategy,
         &message,
         target_worktree.as_deref(),
+        environment,
     )?;
     let metadata_oid =
         match prepare_local_pull_request_merge(&repository, &pull_request, merge_oid)? {
@@ -249,6 +252,7 @@ where
         &metadata_ref,
         metadata_oid,
         expected_metadata,
+        environment,
     )? {
         let observed_metadata =
             observed_ref_target(&repository, &metadata_ref, "observe_local_merge_metadata")?;
@@ -282,6 +286,7 @@ where
     })
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn update_merge_refs(
     repository: &Repository,
     target_ref: &str,
@@ -290,9 +295,10 @@ fn update_merge_refs(
     metadata_ref: &str,
     metadata_oid: Oid,
     expected_metadata: Oid,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    scrub_repository_location(&mut command, repository)?;
+    select_repository_location(&mut command, repository, environment)?;
     let mut child = command
         .args([
             UPDATE_REF,
@@ -334,6 +340,7 @@ fn update_merge_refs(
     Ok(RefTransactionOutcome::Rejected(detail))
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn commit_local_merge(
     repository: &git2::Repository,
     base_oid: Oid,
@@ -342,9 +349,10 @@ fn commit_local_merge(
     strategy: LocalMergeStrategy,
     message: &str,
     target_worktree: Option<&Path>,
+    environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let config = match target_worktree {
-        Some(path) => target_worktree_commit_config(path)?,
+        Some(path) => target_worktree_commit_config(path, environment)?,
         None => Vec::new(),
     };
     let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
@@ -361,8 +369,17 @@ fn commit_local_merge(
                 .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
             &base_oid.to_string(),
         ],
+        environment,
     )?;
-    let result = commit_in_worktree(&worktree_path, head_oid, tree_oid, strategy, message, &config);
+    let result = commit_in_worktree(
+        &worktree_path,
+        head_oid,
+        tree_oid,
+        strategy,
+        message,
+        &config,
+        environment,
+    );
     let cleanup = git_success(
         repository,
         &[
@@ -374,6 +391,7 @@ fn commit_local_merge(
                 .to_str()
                 .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
         ],
+        environment,
     );
     match (result, cleanup) {
         (Err(error), _) => Err(error),
@@ -389,6 +407,7 @@ fn commit_in_worktree(
     strategy: LocalMergeStrategy,
     message: &str,
     config: &[(&'static str, String)],
+    environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let worktree = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_worktree", error))?;
@@ -398,11 +417,13 @@ fn commit_in_worktree(
             &worktree,
             &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head],
             config,
+            environment,
         )?,
         LocalMergeStrategy::Squash => git_output_with_config(
             &worktree,
             &["merge", "--squash", "--no-commit", "--", &head],
             config,
+            environment,
         )?,
     };
     if !initial.status.success()
@@ -410,14 +431,17 @@ fn commit_in_worktree(
     {
         return Err(git_output_error(&initial));
     }
-    git_success(&worktree, &["read-tree", "--reset", "-u", &tree_oid.to_string()])?;
+    git_success(&worktree, &["read-tree", "--reset", "-u", &tree_oid.to_string()], environment)?;
     match strategy {
         LocalMergeStrategy::Merge => {
-            git_success_with_config(&worktree, &["merge", "--continue"], config)?
+            git_success_with_config(&worktree, &["merge", "--continue"], config, environment)?
         }
-        LocalMergeStrategy::Squash => {
-            git_success_with_config(&worktree, &["commit", "--allow-empty", "-m", message], config)?
-        }
+        LocalMergeStrategy::Squash => git_success_with_config(
+            &worktree,
+            &["commit", "--allow-empty", "-m", message],
+            config,
+            environment,
+        )?,
     }
     let reference = worktree.head().map_err(|error| git_err("local_merge_worktree_head", error))?;
     let commit = reference
@@ -426,14 +450,19 @@ fn commit_in_worktree(
     Ok(commit.id())
 }
 
-fn git_output(repository: &git2::Repository, args: &[&str]) -> Result<Output, Error> {
-    git_output_with_config(repository, args, &[])
+fn git_output(
+    repository: &git2::Repository,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<Output, Error> {
+    git_output_with_config(repository, args, &[], environment)
 }
 
 fn git_output_with_config(
     repository: &git2::Repository,
     args: &[&str],
     config: &[(&'static str, String)],
+    environment: GitEnvironmentPolicy,
 ) -> Result<Output, Error> {
     let workdir =
         repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
@@ -443,21 +472,26 @@ fn git_output_with_config(
         command.arg("-c").arg(format!("{key}={value}"));
     }
     command.args(args).stdin(Stdio::null());
-    scrub_repository_location(&mut command, repository)?;
+    select_repository_location(&mut command, repository, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.output().map_err(|error| git_process_error(error.to_string()))
 }
 
-fn git_success(repository: &git2::Repository, args: &[&str]) -> Result<(), Error> {
-    git_success_with_config(repository, args, &[])
+fn git_success(
+    repository: &git2::Repository,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    git_success_with_config(repository, args, &[], environment)
 }
 
 fn git_success_with_config(
     repository: &git2::Repository,
     args: &[&str],
     config: &[(&'static str, String)],
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let output = git_output_with_config(repository, args, config)?;
+    let output = git_output_with_config(repository, args, config, environment)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -571,15 +605,18 @@ fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<Target
     Ok(None)
 }
 
-fn target_worktree_commit_config(path: &Path) -> Result<Vec<(&'static str, String)>, Error> {
+fn target_worktree_commit_config(
+    path: &Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<Vec<(&'static str, String)>, Error> {
     let repository = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
     let mut config = Vec::new();
     for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
         let output = if key == HOOKS_PATH_CONFIG {
-            git_output(&repository, &["config", "--null", "--path", "--get", key])?
+            git_output(&repository, &["config", "--null", "--path", "--get", key], environment)?
         } else {
-            git_output(&repository, &["config", "--null", "--get", key])?
+            git_output(&repository, &["config", "--null", "--get", key], environment)?
         };
         if output.status.code() == Some(1) && output.stderr.is_empty() {
             continue;

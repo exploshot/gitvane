@@ -10,7 +10,7 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
-    git_environment::scrub_repository_location,
+    git_environment::{select_repository_location, GitEnvironmentPolicy},
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -43,18 +43,27 @@ const NONINTERACTIVE_EDITOR: &str = "true";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 
-pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
-    run_revert(repo_path, request, false)
+pub fn revert_commit(
+    repo_path: &str,
+    request: &RevertRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    run_revert(repo_path, request, false, environment)
 }
 
-pub fn revert_no_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
-    run_revert(repo_path, request, true)
+pub fn revert_no_commit(
+    repo_path: &str,
+    request: &RevertRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    run_revert(repo_path, request, true, environment)
 }
 
 fn run_revert(
     repo_path: &str,
     request: &RevertRequest,
     no_commit: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.commit_oid)?;
@@ -70,9 +79,9 @@ fn run_revert(
     head_commit(&repo, &request.commit_oid)?;
     if !no_commit {
         require_clean_worktree(&repo, &request.commit_oid)?;
-        require_identity(&repo, &request.commit_oid)?;
+        require_identity(&repo, &request.commit_oid, environment)?;
     }
-    let mut command = git_command(&repo)?;
+    let mut command = git_command(&repo, environment)?;
     command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
     if no_commit {
         command.arg(GIT_NO_COMMIT);
@@ -111,20 +120,24 @@ fn run_revert(
 pub fn revert_commit_aborting_conflicts(
     repo_path: &str,
     request: &RevertRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    match revert_commit(repo_path, request) {
+    match revert_commit(repo_path, request, environment) {
         Err(conflict @ Error::RevertConflict { .. }) => {
-            abort_revert(repo_path)?;
+            abort_revert(repo_path, environment)?;
             Err(conflict)
         }
         result => result,
     }
 }
 
-pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
+pub fn continue_revert(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
-    run_revert_control(&repo, GIT_CONTINUE)?;
+    run_revert_control(&repo, GIT_CONTINUE, environment)?;
     let oid = repo
         .head()
         .map_err(|err| git_err(REVERT, err))?
@@ -134,10 +147,13 @@ pub fn continue_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
     Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
 }
 
-pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
+pub fn abort_revert(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
-    run_revert_control(&repo, GIT_ABORT)?;
+    run_revert_control(&repo, GIT_ABORT, environment)?;
     let oid = repo
         .head()
         .map_err(|err| git_err(REVERT, err))?
@@ -147,9 +163,13 @@ pub fn abort_revert(repo_path: &str) -> Result<CommitOutcome, Error> {
     Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
 }
 
-fn require_identity(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
+fn require_identity(
+    repo: &Repository,
+    commit_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     for identity in [AUTHOR_IDENT, COMMITTER_IDENT] {
-        let output = git_command(repo)?
+        let output = git_command(repo, environment)?
             .arg(GIT_VAR)
             .arg(identity)
             .output()
@@ -168,8 +188,12 @@ fn require_revert(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_revert_control(repo: &Repository, action: &str) -> Result<(), Error> {
-    let output = git_command(repo)?
+fn run_revert_control(
+    repo: &Repository,
+    action: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let output = git_command(repo, environment)?
         .arg(GIT_REVERT)
         .arg(action)
         .output()
@@ -184,13 +208,13 @@ fn run_revert_control(repo: &Repository, action: &str) -> Result<(), Error> {
     })
 }
 
-fn git_command(repo: &Repository) -> Result<Command, Error> {
+fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: "revert requires a worktree".to_owned() })?;
     command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
-    scrub_repository_location(&mut command, repo)?;
+    select_repository_location(&mut command, repo, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     command.stdin(Stdio::null());
     Ok(command)

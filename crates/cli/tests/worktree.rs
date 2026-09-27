@@ -3,6 +3,47 @@ use crate::common;
 use common::{assert_failure, assert_success, gv_in, json_in};
 use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
 
+#[cfg(unix)]
+const SCRIPT_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+
+#[cfg(unix)]
+#[test]
+fn worktree_add_honors_command_scope_hooks_like_git() {
+    let fixture = common::repository();
+    let hooks = fixture.temp.path().join("caller-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    let mut body = hook.as_os_str().to_os_string();
+    body.push(".body");
+    std::fs::write(body, "#!/bin/sh\nprintf '%s\\n' \"$GIT_CONFIG_COUNT\" >> \"$GITVANE_HOOK_TRACE\"\n").unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
+    let trace = fixture.temp.path().join("hook-trace");
+    let stock_path = fixture.temp.path().join("stock-linked");
+    let stock = Command::new("git")
+        .args(["worktree", "add", "-b", "stock-linked"])
+        .arg(&stock_path)
+        .current_dir(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    assert_eq!(std::fs::read_to_string(&trace).unwrap(), "1\n");
+    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["worktree", "add", "gv-linked", "--repo"])
+        .arg(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(gv.status.success(), "{}", String::from_utf8_lossy(&gv.stderr));
+    assert_eq!(std::fs::read_to_string(trace).unwrap(), "1\n1\n");
+}
+
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
     let mut states = BTreeMap::new();
     for entry in std::fs::read_dir(root).unwrap() {

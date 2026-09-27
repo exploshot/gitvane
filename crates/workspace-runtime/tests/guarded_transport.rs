@@ -149,6 +149,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                 fixture.credentials.clone(),
                 None,
                 fixture.gate.clone(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
             .unwrap_err(),
@@ -167,6 +168,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                 fixture.credentials.clone(),
                 None,
                 fixture.gate.clone(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
             .unwrap_err(),
@@ -188,6 +190,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
         fixture.credentials.clone(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -203,6 +206,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
         fixture.credentials.clone(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -220,6 +224,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
         fixture.credentials.clone(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();
@@ -347,6 +352,7 @@ fn start_held(fixture: &Fixture, action: Action) -> HeldPull {
             credentials,
             Some(requested_job),
             gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
     });
@@ -478,6 +484,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             operation,
             None,
             fixture.gate.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             |_| Ok(()),
         )
         .await
@@ -497,6 +504,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             operation,
             None,
             fixture.gate.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             |_| Err(Error::Validation { reason: "grant revoked".into() }),
         )
         .await
@@ -513,6 +521,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::fetch(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         |_| Ok(()),
     )
     .await
@@ -524,6 +533,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::pull(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         |_| Ok(()),
     )
     .await
@@ -537,6 +547,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::push(),
         None,
         fixture.gate.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         |_| Ok(()),
     )
     .await
@@ -569,6 +580,7 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
             Fixture::fetch(),
             None,
             task_gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             move |phase| {
                 if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
                     if let Some(entered) = task_entered.lock().unwrap().take() {
@@ -635,6 +647,7 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
             Fixture::push(),
             None,
             task_gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             move |phase| {
                 if phase == TransportCheckpointPhase::PushBeforeUpload {
                     if let Some(entered) = task_entered.lock().unwrap().take() {

@@ -1457,6 +1457,7 @@ impl ReadHandler for DaemonReadBinding {
                     self.services.clone(),
                     operation,
                     Some(job.clone()),
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                     checkpoint,
                 )
                 .await
@@ -1484,6 +1485,7 @@ impl ReadHandler for DaemonReadBinding {
                         operation,
                         Some(job.clone()),
                         gate,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
                         move |_| checkpoint(),
                     )
                     .await

@@ -177,7 +177,11 @@ fn reply_local_review_thread_impl(
         body: request.body,
         created_at: request.created_at,
     };
-    let outcome = git_engine::reply_local_review_thread(repo_path, &engine)?;
+    let outcome = git_engine::reply_local_review_thread(
+        repo_path,
+        &engine,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
 }
 
@@ -193,7 +197,11 @@ fn resolve_local_review_thread_impl(
         thread_id: request.thread_id,
         resolved: request.resolved,
     };
-    let outcome = git_engine::set_local_review_thread_resolution(repo_path, &engine)?;
+    let outcome = git_engine::set_local_review_thread_resolution(
+        repo_path,
+        &engine,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
 }
 

@@ -12,6 +12,8 @@ const PROC_ROOT: &str = "/proc";
 const PROC_STAT: &str = "stat";
 #[cfg(target_os = "linux")]
 const PROC_STOPPED: &str = "T";
+#[cfg(target_os = "linux")]
+const PROC_EXIT_CODE_INDEX: usize = 49;
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
@@ -28,6 +30,31 @@ fn continue_group(pid: Pid) -> Result<(), Error> {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(_) => Err(transport_failed()),
     }
+}
+
+pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool, Error> {
+    if signal != libc::SIGTTIN && signal != libc::SIGTTOU {
+        return Ok(false);
+    }
+    #[cfg(target_os = "linux")]
+    if stopped_group_member(pid)?.is_none() {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    if scan_terminal_stops(pid)?.is_none() {
+        return Ok(false);
+    }
+    continue_group(pid)?;
+    Ok(true)
+}
+
+pub(super) fn resume_late_terminal_stops(pid: Pid) -> Result<bool, Error> {
+    let stops = terminal_stops(pid)?;
+    if !has_terminal_stops(&stops) {
+        return Ok(false);
+    }
+    resume_terminal_stops(pid, stops)?;
+    Ok(true)
 }
 
 pub(super) fn handoff_process_group(
@@ -61,15 +88,16 @@ pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
     match status.and_then(|status| status.stopping_signal()) {
-        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(true),
+        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(stopped_group_member(pid)?.is_some()),
         Some(_) => Ok(false),
-        None => stopped_group_member(pid),
+        None => Ok(stopped_group_member(pid)? == Some(true)),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn stopped_group_member(group: Pid) -> Result<bool, Error> {
+fn stopped_group_member(group: Pid) -> Result<Option<bool>, Error> {
     let group_id = group.as_raw_nonzero().get();
+    let mut terminal_stop = false;
     for entry in std::fs::read_dir(PROC_ROOT).map_err(|_| transport_failed())? {
         let entry = entry.map_err(|_| transport_failed())?;
         let name = entry.file_name();
@@ -90,19 +118,28 @@ fn stopped_group_member(group: Pid) -> Result<bool, Error> {
             Err(_) => return Err(transport_failed()),
         };
         let (_, fields) = stat.rsplit_once(") ").ok_or_else(transport_failed)?;
-        let mut fields = fields.split_whitespace();
-        let state = fields.next().ok_or_else(transport_failed)?;
-        fields.next().ok_or_else(transport_failed)?;
+        let fields: Vec<_> = fields.split_whitespace().collect();
+        let state = fields.first().ok_or_else(transport_failed)?;
         let member_group = fields
-            .next()
+            .get(2)
             .ok_or_else(transport_failed)?
             .parse::<i32>()
             .map_err(|_| transport_failed())?;
-        if member_group == group_id && state == PROC_STOPPED {
-            return Ok(true);
+        if member_group != group_id || *state != PROC_STOPPED {
+            continue;
+        }
+        let stop_signal = fields
+            .get(PROC_EXIT_CODE_INDEX)
+            .ok_or_else(transport_failed)?
+            .parse::<i32>()
+            .map_err(|_| transport_failed())?;
+        if stop_signal == libc::SIGTTIN || stop_signal == libc::SIGTTOU {
+            terminal_stop = true;
+        } else {
+            return Ok(None);
         }
     }
-    Ok(false)
+    Ok(Some(terminal_stop))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -115,6 +152,14 @@ pub(super) fn resume_terminal_stops(pid: Pid, stopped: TerminalStops) -> Result<
 
 #[cfg(target_os = "macos")]
 pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
+    match scan_terminal_stops(group)? {
+        Some(stops) => Ok(stops),
+        None => Ok(Vec::new()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn scan_terminal_stops(group: Pid) -> Result<Option<TerminalStops>, Error> {
     let group_id = group.as_raw_nonzero().get();
     let mut capacity = 0;
     loop {
@@ -160,15 +205,17 @@ pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
             if read != info_bytes || info.pbi_pid != raw_pid as u32 {
                 return Err(transport_failed());
             }
-            if info.pbi_pgid == group_id as u32
-                && info.pbi_status == libc::SSTOP
-                && (info.pbi_xstatus == libc::SIGTTIN as u32
-                    || info.pbi_xstatus == libc::SIGTTOU as u32)
-            {
-                stopped.push(member);
+            if info.pbi_pgid == group_id as u32 && info.pbi_status == libc::SSTOP {
+                if info.pbi_xstatus == libc::SIGTTIN as u32
+                    || info.pbi_xstatus == libc::SIGTTOU as u32
+                {
+                    stopped.push(member);
+                } else {
+                    return Ok(None);
+                }
             }
         }
-        return Ok(stopped);
+        return Ok(Some(stopped));
     }
 }
 

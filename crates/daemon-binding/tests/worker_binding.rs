@@ -117,7 +117,13 @@ fn repository() -> TestResult<Repository> {
     let mut agents = Vec::with_capacity(AGENT_WORKTREES);
     for index in 0..AGENT_WORKTREES {
         let name = agent_label(index);
-        git_engine::add_worktree(main.to_str().ok_or("path")?, &name, &name, &name)?;
+        git_engine::add_worktree(
+            main.to_str().ok_or("path")?,
+            &name,
+            &name,
+            &name,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )?;
         agents.push(main.join(&name));
     }
     let scope = Arc::new(RepositoryScope::default());

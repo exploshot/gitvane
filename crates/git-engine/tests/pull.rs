@@ -17,6 +17,100 @@ const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
+const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
+const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
+
+#[test]
+fn caller_pull_upstream_and_refspec_match_stock_git() {
+    const TEST: &str = "caller_pull_upstream_and_refspec_match_stock_git";
+    const SIDE_REF: &str = "refs/heads/side";
+    const SIDE_TRACKING: &str = "refs/remotes/caller/side";
+    const SIDE_REFSPEC: &str = "+refs/heads/side:refs/remotes/caller/side";
+    if std::env::var_os(CALLER_PULL_UPSTREAM_CASE).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CALLER_PULL_UPSTREAM_CASE, "1")
+            .env("GIT_CONFIG_COUNT", "4")
+            .env("GIT_CONFIG_KEY_0", "branch.main.remote")
+            .env("GIT_CONFIG_VALUE_0", "caller")
+            .env("GIT_CONFIG_KEY_1", "branch.main.merge")
+            .env("GIT_CONFIG_VALUE_1", SIDE_REF)
+            .env("GIT_CONFIG_KEY_2", "remote.caller.url")
+            .env("GIT_CONFIG_VALUE_2", "placeholder")
+            .env("GIT_CONFIG_KEY_3", "remote.caller.fetch")
+            .env("GIT_CONFIG_VALUE_3", SIDE_REFSPEC)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-pull-upstream");
+    std::env::set_var("GIT_CONFIG_VALUE_2", fixture.remote.path());
+    let stock_path = fixture.root().join("stock-pull-upstream");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let advanced = fixture.advance_remote();
+    fixture.remote.reference(SIDE_REF, advanced, true, "fixture").unwrap();
+    let stock_output = Command::new("git")
+        .arg("-C")
+        .arg(&stock_path)
+        .args(["pull", "--ff-only"])
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(outcome.remote_name.as_deref(), Some("caller"));
+    assert_eq!(
+        fixture.local.refname_to_id(MAIN_REF).unwrap(),
+        stock.refname_to_id(MAIN_REF).unwrap()
+    );
+    assert_eq!(
+        fixture.local.refname_to_id(SIDE_TRACKING).unwrap(),
+        stock.refname_to_id(SIDE_TRACKING).unwrap()
+    );
+}
+
+#[test]
+fn caller_pull_rebase_merges_selects_rebase_like_git() {
+    const TEST: &str = "caller_pull_rebase_merges_selects_rebase_like_git";
+    if std::env::var_os(CALLER_PULL_REBASE_CASE).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CALLER_PULL_REBASE_CASE, "1")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "pull.rebase")
+            .env("GIT_CONFIG_VALUE_0", "merges")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-pull-rebase-merges");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(path(&fixture))
+        .args(["config", "--get", "pull.rebase"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{stock:?}");
+    assert_eq!(stock.stdout, b"merges\n");
+    assert_eq!(
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )
+        .unwrap(),
+        Some(PullPolicy::Rebase)
+    );
+}
 
 #[derive(Default)]
 struct Credentials(AtomicUsize);
@@ -40,6 +134,7 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
         &PullRequest { policy },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap()
 }
@@ -90,13 +185,21 @@ fn branch_rebase_setting_overrides_pull_rebase_setting() {
     config.set_bool("pull.rebase", true).unwrap();
     config.set_bool("branch.main.rebase", false).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Merge)
     );
     config.set_bool("pull.rebase", false).unwrap();
     config.set_bool("branch.main.rebase", true).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Rebase)
     );
 }
@@ -107,7 +210,11 @@ fn pull_rebase_false_selects_merge_even_without_a_global_pull_policy() {
     let mut config = fixture.local.config().unwrap();
     config.set_bool("pull.rebase", false).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Merge)
     );
 }
@@ -190,7 +297,12 @@ fn configured_merge_policy_merges_diverged_branches_like_git() {
     let advanced = fixture.advance_remote();
     let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     let outcome = pull(&fixture, policy);
     assert_eq!(outcome.status, PullStatus::Merged);
     let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
@@ -319,6 +431,7 @@ fn dirty_fast_forward_uses_the_checked_commit_when_tracking_advances() {
             }
             false
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(later.get().is_some());
@@ -360,6 +473,7 @@ fn dirty_fast_forward_refuses_a_branch_switch_after_preflight() {
             }
             false
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(switched.get());
@@ -388,7 +502,12 @@ fn pull_ff_false_creates_a_merge_commit_for_a_fast_forwardable_upstream_like_git
     let target = fixture.advance_remote();
     let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(policy, PullPolicy::Merge);
     let outcome = pull(&fixture, policy);
     assert_eq!(outcome.status, PullStatus::Merged);
@@ -422,7 +541,11 @@ fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery(
     assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseInteractive);
     let conflicts = git_engine::get_merge_conflicts(path(&fixture)).unwrap();
     assert!(!conflicts.is_empty(), "actual conflict population");
-    git_engine::abort_native_rebase(path(&fixture)).unwrap();
+    git_engine::abort_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -444,8 +567,12 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
     let index_before = std::fs::read(repo.path().join("index")).unwrap();
     let worktree_before = std::fs::read(repo.workdir().unwrap().join(TRACKED_FILE)).unwrap();
 
-    let result =
-        git_engine::run_native_rebase(path(&fixture), &upstream.to_string(), &head.to_string());
+    let result = git_engine::run_native_rebase(
+        path(&fixture),
+        &upstream.to_string(),
+        &head.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     assert!(matches!(result, Err(Error::RebaseInProgress)), "{result:?}");
     assert_eq!(repo.state(), git2::RepositoryState::RebaseInteractive);
@@ -457,7 +584,11 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
     index_after.read(true).unwrap();
     assert_eq!(index_after.len(), 1);
     assert!(!index_after.has_conflicts());
-    git_engine::abort_native_rebase(path(&fixture)).unwrap();
+    git_engine::abort_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -471,6 +602,7 @@ fn gui_pull_conflict_restores_original_checkout() {
         &PullRequest { policy: PullPolicy::Rebase },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
 
     assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
@@ -540,7 +672,12 @@ fn configured_rebase_preserves_unrelated_uncommitted_edit() {
     write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, EDITED_CONTENT);
     let target = fixture.advance_remote();
 
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(policy, PullPolicy::Rebase);
     let outcome = pull(&fixture, policy);
 
@@ -879,13 +1016,26 @@ fn cancellation_before_and_after_fetch_never_moves_head() {
     let target = fixture.advance_remote();
     let source = Credentials::default();
     let request = PullRequest { policy: PullPolicy::Rebase };
-    let cancelled = git_engine::pull_branch(path(&fixture), &request, &source, &|| true).unwrap();
+    let cancelled = git_engine::pull_branch(
+        path(&fixture),
+        &request,
+        &source,
+        &|| true,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(cancelled.status, PullStatus::Cancelled);
     let checks = AtomicUsize::new(0);
-    let outcome = git_engine::pull_branch(path(&fixture), &request, &source, &|| {
-        checks.fetch_add(1, Ordering::SeqCst);
-        fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
-    })
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &request,
+        &source,
+        &|| {
+            checks.fetch_add(1, Ordering::SeqCst);
+            fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::Cancelled);
     assert!(checks.load(Ordering::SeqCst) >= 2);
@@ -904,6 +1054,7 @@ fn remote_failure_is_reported_without_resetting_the_checkout() {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Transport { .. }), "expected typed transport error: {error:?}");
@@ -939,6 +1090,7 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -949,7 +1101,12 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
     );
     let pause = retained_pause(&fixture);
     drop(checkout_transaction);
-    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        path(&fixture),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
     assert!(git_engine::list_rebase_recoveries(path(&fixture)).unwrap().entries.is_empty());
@@ -976,6 +1133,7 @@ fn checkout_switch_during_fetch_cannot_publish_into_the_other_branch() {
             }
             false
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(switched.get());
@@ -1004,6 +1162,7 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1020,7 +1179,12 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
     let pause = retained_pause(&fixture);
     std::fs::remove_dir_all(&log_path).unwrap();
     std::fs::write(&log_path, log).unwrap();
-    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        path(&fixture),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
     assert!(git_engine::list_rebase_recoveries(path(&fixture)).unwrap().entries.is_empty());
@@ -1076,6 +1240,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1090,6 +1255,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &Credentials::default(),
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let target_oid = target.to_string();
@@ -1102,14 +1268,44 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
 fn pull_remote_name_reads_the_configured_upstream_remote_or_none() {
     let fixture = BareRemoteFixture::new("pull-remote-name");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap().as_deref(), Some("origin"));
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap()
+        .as_deref(),
+        Some("origin")
+    );
     let origin_url = fixture.local.find_remote("origin").unwrap().url().unwrap().to_owned();
     fixture.local.remote("mirror", &origin_url).unwrap();
     fixture.local.config().unwrap().set_str("branch.main.remote", "mirror").unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap().as_deref(), Some("mirror"));
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap()
+        .as_deref(),
+        Some("mirror")
+    );
     fixture.local.set_head_detached(before).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap(), None);
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
+        None
+    );
     fixture.local.set_head(MAIN_REF).unwrap();
     fixture.local.find_branch("main", git2::BranchType::Local).unwrap().set_upstream(None).unwrap();
-    assert_eq!(git_engine::pull_remote_name(path(&fixture)).unwrap(), None);
+    assert_eq!(
+        git_engine::pull_remote_name(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
+        None
+    );
 }

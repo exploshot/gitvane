@@ -15,7 +15,6 @@ use std::fs;
 
 use crate::repository::git_err;
 
-const CONFIG_KEY: &str = "core.hooksPath";
 const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
@@ -31,6 +30,7 @@ const GIT_WORK_TREE: &str = "GIT_WORK_TREE";
 const GIT_COMMON_DIR: &str = "GIT_COMMON_DIR";
 pub(crate) fn run(
     repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
     remote_name: &str,
     remote_url: &str,
     local_ref: Option<&str>,
@@ -38,7 +38,7 @@ pub(crate) fn run(
     remote_ref: &str,
     remote_oid: Option<Oid>,
 ) -> Result<Option<PushWarning>, Error> {
-    let hook = hook_path(repo)?;
+    let hook = hook_path(repo, environment)?;
     #[cfg(unix)]
     match rustix::fs::access(&hook, Access::EXEC_OK) {
         Ok(()) => {}
@@ -139,10 +139,12 @@ pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<Push
     Ok(enabled.then(|| PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }))
 }
 
-fn hook_path(repo: &Repository) -> Result<PathBuf, Error> {
-    let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
-    let directory = match config.get_path(CONFIG_KEY) {
-        Ok(path) => {
+fn hook_path(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<PathBuf, Error> {
+    let directory = match crate::git_environment::configured_hooks_path(repo, environment)? {
+        Some(path) => {
             if path.is_absolute() {
                 path
             } else {
@@ -152,10 +154,7 @@ fn hook_path(repo: &Repository) -> Result<PathBuf, Error> {
                 }
             }
         }
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            repo.commondir().join(DEFAULT_HOOK_DIRECTORY)
-        }
-        Err(error) => return Err(git_err(OP_CONFIG, error)),
+        None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
     };
     Ok(directory.join(HOOK_NAME))
 }

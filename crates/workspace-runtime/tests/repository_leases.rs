@@ -70,7 +70,14 @@ fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
 
 fn linked_worktree(path: &std::path::Path) -> PathBuf {
     let linked = path.join("linked");
-    git_engine::add_worktree(path.to_str().unwrap(), "linked", "linked", "linked").unwrap();
+    git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "linked",
+        "linked",
+        "linked",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     linked.canonicalize().unwrap()
 }
 
@@ -114,6 +121,12 @@ fn phase_name(
         BeforeReleaseUnlock => "before-release-unlock",
         BeforeBreakUnlock => "before-break-unlock",
         RepositoryLockAcquired => "repository-lock-acquired",
+        BeforeRotationRegularCheck => "rotation-file-checked",
+        BeforeRotationFileId => "rotation-file-identified",
+        BeforeRotationControlId => "rotation-control-identified",
+        BeforeRotationSlotWrite => "rotation-slot-written",
+        BeforeRotationFileSync => "rotation-file-synced",
+        BeforeRotationRename => "rotation-rename",
     }
 }
 
@@ -142,6 +155,12 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "before-release-unlock" => BeforeReleaseUnlock,
         "before-break-unlock" => BeforeBreakUnlock,
         "repository-lock-acquired" => RepositoryLockAcquired,
+        "rotation-file-checked" => BeforeRotationRegularCheck,
+        "rotation-file-identified" => BeforeRotationFileId,
+        "rotation-control-identified" => BeforeRotationControlId,
+        "rotation-slot-written" => BeforeRotationSlotWrite,
+        "rotation-file-synced" => BeforeRotationFileSync,
+        "rotation-rename" => BeforeRotationRename,
         _ => panic!("unknown phase"),
     }
 }
@@ -432,6 +451,50 @@ fn break_is_pending_during_publication_and_fences_later_entry() {
     drop(publication);
     second.break_lease(permit.grant()).unwrap();
     assert!(matches!(permit.enter_publication(), Err(LeaseError::RepositoryLeaseFenced { .. })));
+}
+
+#[cfg(feature = "lease-test-support")]
+struct RejectRotationAt(workspace_runtime::repository_leases::RepositoryLeaseTestPhase);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for RejectRotationAt {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn rotation_failure(
+        &self,
+        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    ) -> Option<LeaseError> {
+        (phase == self.0).then_some(LeaseError::StateUnavailable)
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn failed_lock_rotation_removes_temporary_file_at_every_pre_rename_step() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
+    const ROTATION_TEMP_PREFIX: &str = "gitvane-lease-rotating-";
+    const FAILURE_PHASES: [workspace_runtime::repository_leases::RepositoryLeaseTestPhase; 6] = [
+        BeforeRotationRegularCheck,
+        BeforeRotationFileId,
+        BeforeRotationControlId,
+        BeforeRotationSlotWrite,
+        BeforeRotationFileSync,
+        BeforeRotationRename,
+    ];
+    for phase in FAILURE_PHASES {
+        let (_root, scope, path) = setup();
+        let backend = lease_backend(scope.clone(), &path);
+        let breaker = lease_backend(scope, &path).with_test_hook(Arc::new(RejectRotationAt(phase)));
+        let permit = backend.try_acquire(request(&path)).unwrap();
+        assert!(matches!(breaker.break_lease(permit.grant()), Err(LeaseError::StateUnavailable)));
+        let lease_directory = git2::Repository::open(&path).unwrap().path().to_path_buf();
+        let leftovers: Vec<_> = std::fs::read_dir(&lease_directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with(ROTATION_TEMP_PREFIX))
+            .collect();
+        assert!(leftovers.is_empty(), "orphaned rotation file after {phase:?}: {leftovers:?}");
+    }
 }
 
 #[test]

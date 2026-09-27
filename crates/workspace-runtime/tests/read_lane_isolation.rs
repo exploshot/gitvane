@@ -105,6 +105,7 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
         path.clone(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     ));
     assert_pending(status.as_mut()).await;
 
@@ -117,6 +118,7 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
             path.clone(),
             ReadOperation::ChangeToken {},
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await
@@ -135,6 +137,7 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
             path.clone(),
             ReadOperation::CommitGraph { seed_filter: None },
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await
@@ -178,6 +181,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
         path.clone(),
         ReadOperation::ChangeToken {},
         Some(actual.clone()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     ));
     let queued = tokio::time::timeout(
         DEADLINE,

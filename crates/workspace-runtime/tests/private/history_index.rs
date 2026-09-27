@@ -19,6 +19,73 @@ const RETIREMENT_WAIT: Duration = Duration::from_secs(10);
 const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);
 
+#[tokio::test]
+async fn pinned_layout_refuses_a_worker_beyond_the_live_thread_cap() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let canonical_repo = root.path().canonicalize().expect("canonical repo");
+    git(&canonical_repo, &["init", "-b", "main"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&canonical_repo).expect("identity"),
+        &canonical_repo,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = canonical_repo.to_str().expect("repo path").to_owned();
+    let db = Arc::new(store::open_in_memory().expect("store"));
+    let service = FixtureService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let snapshot = "pin-cap-snapshot";
+    let key = "pin-cap-key";
+    store::begin_commit_index(&db, key, snapshot).expect("begin index");
+    let release = Arc::new(AtomicBool::new(false));
+    let mut pin_workers = HashMap::new();
+    for index in 0..MAX_PIN_LAYOUT_WORKERS {
+        let running = Arc::clone(&release);
+        let handle = std::thread::spawn(move || -> Result<()> {
+            while !running.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            Ok(())
+        });
+        pin_workers.insert(
+            format!("occupied-{index}"),
+            PinWorker { cancel: Arc::new(AtomicBool::new(false)), handle },
+        );
+    }
+    service.entries.lock().expect("entries").insert(
+        (HistoryOwner::in_process().key().to_owned(), key.to_owned()),
+        Entry {
+            authority: admission.clone(),
+            canonical_repo,
+            repo,
+            snapshot: snapshot.to_owned(),
+            store_key: key.to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            total: Arc::new(AtomicU64::new(0)),
+            failure: Arc::new(Mutex::new(None)),
+            membership: Arc::new(Mutex::new(None)),
+            preferred_pin: None,
+            requested_pin: None,
+            pin_failure: None,
+            pin_workers,
+            retired_pin_workers: Vec::new(),
+            pin_guard: Arc::new(Mutex::new(())),
+        },
+    );
+    let outcome = service.0.range(
+        &admission,
+        snapshot,
+        0,
+        1,
+        Some("0123456789abcdef0123456789abcdef01234567"),
+    );
+    release.store(true, Ordering::Release);
+    service.shutdown();
+    let error = outcome.expect_err("worker cap must refuse another pin");
+    assert!(matches!(error, Error::Validation { reason } if reason == PIN_LAYOUT_WORKER_CAPACITY));
+}
+
 #[test]
 fn start_gate_releases_only_on_sender_drop() {
     assert!(start_gate_when_retiring(false).is_none());
@@ -66,6 +133,8 @@ async fn retiring_start_releases_replacement_worker_after_join() {
     settled(&service).await;
     let (stopping, stopped) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
+    let extra_release = Arc::new(AtomicBool::new(false));
+    let populated_workers;
     {
         let mut entries = service.entries.lock().expect("entries");
         assert_eq!(entries.len(), 1);
@@ -82,12 +151,26 @@ async fn retiring_start_releases_replacement_worker_after_join() {
             Ok(())
         });
         entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
-        assert_eq!(entry.pin_workers.len(), 1);
+        for index in 1..MAX_PIN_LAYOUT_WORKERS {
+            let running = Arc::clone(&extra_release);
+            let handle = std::thread::spawn(move || -> Result<()> {
+                while !running.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                Ok(())
+            });
+            entry.pin_workers.insert(
+                format!("pin-{index}"),
+                PinWorker { cancel: Arc::new(AtomicBool::new(false)), handle },
+            );
+        }
+        populated_workers = entry.pin_workers.len();
     }
     git(&path, &["commit", "--allow-empty", "-m", "two"]);
     let replacement = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("replacement snapshot");
     let replacement_token = replacement.identity().to_owned();
+    let probe_admission = admission.clone();
     *target.lock().expect("progress target") = Some(replacement_token.clone());
     std::thread::scope(|threads| {
         let (finished, result) = std::sync::mpsc::channel();
@@ -109,11 +192,37 @@ async fn retiring_start_releases_replacement_worker_after_join() {
             observed.recv_timeout(JOIN_PENDING_PROBE),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
         );
-        release.send(()).expect("release retired worker");
+        let probe = (|| -> Result<CommitRange> {
+            let key = service
+                .entries
+                .lock()
+                .map_err(|_| invalid("history index lock poisoned"))?
+                .values()
+                .find(|entry| entry.snapshot == replacement_token)
+                .ok_or_else(|| invalid("replacement entry missing"))?
+                .store_key
+                .clone();
+            store::begin_commit_index(&service.db, &key, &replacement_token)?;
+            service.0.range(
+                &probe_admission,
+                &replacement_token,
+                0,
+                1,
+                Some("0123456789abcdef0123456789abcdef01234567"),
+            )
+        })();
+        extra_release.store(true, Ordering::Release);
+        let release_result = release.send(());
         result.recv_timeout(RETIREMENT_WAIT).expect("replacement start").expect("start succeeds");
+        release_result.expect("release retired worker");
         stopped_worker.expect("retired worker joined");
+        assert_eq!(populated_workers, MAX_PIN_LAYOUT_WORKERS);
         assert!(pending_replacement.expect("start released entries lock"));
         assert!(progress_blocked, "replacement worker ran before retirement completed");
+        assert!(matches!(
+            probe,
+            Err(Error::Validation { reason }) if reason == PIN_LAYOUT_WORKER_CAPACITY
+        ));
     });
     assert_eq!(
         observed.recv_timeout(RETIREMENT_WAIT).expect("replacement worker released"),

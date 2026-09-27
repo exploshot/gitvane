@@ -11,7 +11,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    git_environment::scrub_repository_location,
+    git_environment::{select_repository_location, GitEnvironmentPolicy},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -37,7 +37,11 @@ const HEAD_REF: &str = "HEAD";
 const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
 const MAX_ERROR_CHARS: usize = 4096;
 
-pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOutcome, Error> {
+pub fn reset_branch(
+    repo_path: &str,
+    request: &ResetRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
@@ -69,7 +73,7 @@ pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOut
         None => &request.target_oid,
     };
     let mut command = Command::new(GIT_PROGRAM);
-    scrub_repository_location(&mut command, &repo)?;
+    select_repository_location(&mut command, &repo, environment)?;
     let output = command
         .arg(GIT_RESET)
         .arg(reset_flag(request.mode))

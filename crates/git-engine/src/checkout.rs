@@ -34,7 +34,11 @@ const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
-pub fn checkout_commit(repo_path: &str, commit_oid: &str) -> Result<CheckoutOutcome, Error> {
+pub fn checkout_commit(
+    repo_path: &str,
+    commit_oid: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
     if repo.workdir().is_none() {
@@ -48,13 +52,14 @@ pub fn checkout_commit(repo_path: &str, commit_oid: &str) -> Result<CheckoutOutc
     let old_oid = checkout_head_oid(&repo)?;
     safe_checkout(&repo, commit.as_object(), commit_oid)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
-    run_post_checkout_hook(&repo, old_oid, oid)?;
+    run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
 }
 
 pub fn checkout_branch(
     repo_path: &str,
     request: &CheckoutRequest,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
@@ -77,7 +82,7 @@ pub fn checkout_branch(
         let old_oid = checkout_head_oid(&repo)?;
         safe_checkout(&repo, commit.as_object(), &request.target)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
-        run_post_checkout_hook(&repo, old_oid, commit.id())?;
+        run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
             head_oid: Some(oid),
             branch_name: None,
@@ -116,7 +121,7 @@ pub fn checkout_branch(
         return Err(err);
     }
     repo.set_head(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
-    run_post_checkout_hook(&repo, old_oid, commit.id())?;
+    run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
     Ok(CheckoutOutcome {
         head_oid: Some(commit.id().to_string()),
         branch_name: Some(branch_name),
@@ -138,10 +143,11 @@ fn run_post_checkout_hook(
     repo: &Repository,
     old_oid: git2::Oid,
     new_oid: git2::Oid,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let path =
         repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
-    crate::worktrees::run_post_checkout_hook(path, repo.path(), old_oid, new_oid)
+    crate::worktrees::run_post_checkout_hook(path, repo.path(), old_oid, new_oid, environment)
 }
 
 pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(), Error> {

@@ -80,6 +80,17 @@ pub struct CloneJobRegistry {
     state: Mutex<CloneJobState>,
 }
 
+struct CloneJobCompletionGuard {
+    registry: Arc<CloneJobRegistry>,
+    job_id: RemoteCloneJobId,
+}
+
+impl Drop for CloneJobCompletionGuard {
+    fn drop(&mut self) {
+        self.registry.finish(&self.job_id);
+    }
+}
+
 impl CloneJobRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -239,6 +250,7 @@ fn run_clone_job<F>(
         &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
     ) -> Result<CloneCompletion>,
 {
+    let _completion = CloneJobCompletionGuard { registry, job_id: job_id.clone() };
     let progress_job_id = job_id.clone();
     let completion = match run(process, &mut |update| {
         if let Err(error) =
@@ -258,7 +270,6 @@ fn run_clone_job<F>(
     };
     // see NGG-291
     publish_terminal_update(&*publisher, &job_id, completion);
-    registry.finish(&job_id);
 }
 
 fn publish_terminal_update(

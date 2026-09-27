@@ -702,23 +702,27 @@ fn dispatch_mutation(
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
         }
         MutationOperation::ExecuteRebase { plan } => {
-            git_engine::execute_rebase_plan(path, plan).map(MutationResult::ExecuteRebase)
+            git_engine::execute_rebase_plan(path, plan, environment)
+                .map(MutationResult::ExecuteRebase)
         }
         MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid } => {
-            git_engine::run_native_rebase(path, &upstream_oid, &expected_head_oid)
+            git_engine::run_native_rebase(path, &upstream_oid, &expected_head_oid, environment)
                 .map(MutationResult::RunNativeRebase)
         }
         MutationOperation::ContinueNativeRebase {} => {
-            git_engine::continue_native_rebase(path).map(MutationResult::ContinueNativeRebase)
+            git_engine::continue_native_rebase(path, environment)
+                .map(MutationResult::ContinueNativeRebase)
         }
         MutationOperation::SkipNativeRebase {} => {
-            git_engine::skip_native_rebase(path).map(MutationResult::SkipNativeRebase)
+            git_engine::skip_native_rebase(path, environment).map(MutationResult::SkipNativeRebase)
         }
         MutationOperation::AbortNativeRebase {} => {
-            git_engine::abort_native_rebase(path).map(MutationResult::AbortNativeRebase)
+            git_engine::abort_native_rebase(path, environment)
+                .map(MutationResult::AbortNativeRebase)
         }
         MutationOperation::ContinueRebase { pause } => {
-            git_engine::continue_rebase_plan(path, pause).map(MutationResult::ContinueRebase)
+            git_engine::continue_rebase_plan(path, pause, environment)
+                .map(MutationResult::ContinueRebase)
         }
         MutationOperation::ResolveConflicts { resolutions } => {
             git_engine::resolve_merge_conflicts(path, &resolutions)
@@ -728,18 +732,18 @@ fn dispatch_mutation(
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
         }
         MutationOperation::StartMerge { revision, no_ff, message } => {
-            git_engine::start_merge(path, &revision, no_ff, message.as_deref())
+            git_engine::start_merge(path, &revision, no_ff, message.as_deref(), environment)
                 .map(MutationResult::StartMerge)
         }
         MutationOperation::ContinueMerge {} => {
-            git_engine::continue_merge(path).map(MutationResult::ContinueMerge)
+            git_engine::continue_merge(path, environment).map(MutationResult::ContinueMerge)
         }
         MutationOperation::AbortMerge {} => {
-            git_engine::abort_merge(path).map(MutationResult::AbortMerge)
+            git_engine::abort_merge(path, environment).map(MutationResult::AbortMerge)
         }
 
         MutationOperation::AddWorktree { name, worktree_path, branch_name } => {
-            git_engine::add_worktree(path, &name, &worktree_path, &branch_name)
+            git_engine::add_worktree(path, &name, &worktree_path, &branch_name, environment)
                 .map(MutationResult::AddWorktree)
         }
         MutationOperation::AddWorktreeFromStart {
@@ -753,14 +757,21 @@ fn dispatch_mutation(
             &worktree_path,
             &branch_name,
             &start_point,
+            environment,
         )
         .map(MutationResult::AddWorktreeFromStart),
         MutationOperation::AddWorktreeAtRevision { name, worktree_path, start_point } => {
-            git_engine::add_worktree_at_revision(path, &name, &worktree_path, &start_point)
-                .map(MutationResult::AddWorktreeAtRevision)
+            git_engine::add_worktree_at_revision(
+                path,
+                &name,
+                &worktree_path,
+                &start_point,
+                environment,
+            )
+            .map(MutationResult::AddWorktreeAtRevision)
         }
         MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
-            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid)
+            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid, environment)
                 .map(MutationResult::AddDetachedWorktree)
         }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
@@ -785,43 +796,51 @@ fn dispatch_mutation(
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
         }
         MutationOperation::ResetBranch { request } => {
-            git_engine::reset_branch(path, &request).map(MutationResult::ResetBranch)
+            git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)
         }
         MutationOperation::RevertCommit { request } => {
-            git_engine::revert_commit_aborting_conflicts(path, &request)
+            git_engine::revert_commit_aborting_conflicts(path, &request, environment)
                 .map(MutationResult::RevertCommit)
         }
         MutationOperation::RevertCommitRecoverable { request } => {
-            git_engine::revert_commit(path, &request).map(MutationResult::RevertCommitRecoverable)
+            git_engine::revert_commit(path, &request, environment)
+                .map(MutationResult::RevertCommitRecoverable)
         }
         MutationOperation::RevertNoCommit { request } => {
-            git_engine::revert_no_commit(path, &request).map(MutationResult::RevertNoCommit)
+            git_engine::revert_no_commit(path, &request, environment)
+                .map(MutationResult::RevertNoCommit)
         }
         MutationOperation::ContinueRevert {} => {
-            git_engine::continue_revert(path).map(MutationResult::ContinueRevert)
+            git_engine::continue_revert(path, environment).map(MutationResult::ContinueRevert)
         }
         MutationOperation::AbortRevert {} => {
-            git_engine::abort_revert(path).map(MutationResult::AbortRevert)
+            git_engine::abort_revert(path, environment).map(MutationResult::AbortRevert)
         }
         MutationOperation::HistoryEdit { edit } => {
-            git_engine::apply_history_edit(path, &edit).map(MutationResult::HistoryEdit)
+            git_engine::apply_history_edit(path, &edit, environment)
+                .map(MutationResult::HistoryEdit)
         }
         MutationOperation::PurgeHistory { request } => {
             git_engine::history_purge::purge_history_with_publication(
                 Path::new(path),
                 &request,
+                environment,
                 progress,
                 begin_publication,
             )
             .map(MutationResult::PurgeHistory)
         }
         MutationOperation::UndoHistoryPurge { purge_id } => {
-            git_engine::history_purge::undo_history_purge(Path::new(path), &purge_id)
+            git_engine::history_purge::undo_history_purge(Path::new(path), &purge_id, environment)
                 .map(MutationResult::UndoHistoryPurge)
         }
         MutationOperation::FinalizeHistoryPurge { purge_id } => {
-            git_engine::history_purge::finalize_history_purge(Path::new(path), &purge_id)
-                .map(MutationResult::FinalizeHistoryPurge)
+            git_engine::history_purge::finalize_history_purge(
+                Path::new(path),
+                &purge_id,
+                environment,
+            )
+            .map(MutationResult::FinalizeHistoryPurge)
         }
 
         MutationOperation::StageFile { path: file } => git_engine::stage_file_with_retry(
@@ -868,10 +887,11 @@ fn dispatch_mutation(
             git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
-            git_engine::checkout_branch(path, &request).map(MutationResult::Checkout)
+            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
         }
         MutationOperation::CheckoutCommit { commit_oid } => {
-            git_engine::checkout_commit(path, &commit_oid).map(MutationResult::CheckoutCommit)
+            git_engine::checkout_commit(path, &commit_oid, environment)
+                .map(MutationResult::CheckoutCommit)
         }
         MutationOperation::CreateBranch { request } => {
             git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)
@@ -886,13 +906,14 @@ fn dispatch_mutation(
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
         }
         MutationOperation::AddRemote { name, url } => {
-            git_engine::add_remote(path, &name, &url).map(MutationResult::AddRemote)
+            git_engine::add_remote(path, &name, &url, environment).map(MutationResult::AddRemote)
         }
         MutationOperation::RemoveRemote { name } => {
-            git_engine::remove_remote(path, &name).map(MutationResult::RemoveRemote)
+            git_engine::remove_remote(path, &name, environment).map(MutationResult::RemoveRemote)
         }
         MutationOperation::RenameRemote { old_name, new_name } => {
-            git_engine::rename_remote(path, &old_name, &new_name).map(MutationResult::RenameRemote)
+            git_engine::rename_remote(path, &old_name, &new_name, environment)
+                .map(MutationResult::RenameRemote)
         }
         MutationOperation::InitSubmodule { submodule_path } => {
             git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
@@ -937,8 +958,14 @@ fn dispatch_mutation(
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
         MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
-            merge_local_pull_request_mutation(path, request, checks, unresolved_threads)
-                .map(MutationResult::MergeLocalPullRequest)
+            merge_local_pull_request_mutation(
+                path,
+                request,
+                checks,
+                unresolved_threads,
+                environment,
+            )
+            .map(MutationResult::MergeLocalPullRequest)
         }
     }
 }
@@ -948,6 +975,7 @@ pub fn merge_local_pull_request_mutation(
     request: MergeLocalPullRequestRequest,
     checks: LocalCheckVerdict,
     unresolved_threads: u64,
+    environment: GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let strategy = match request.strategy {
@@ -970,7 +998,7 @@ pub fn merge_local_pull_request_mutation(
     let unresolved_threads = usize::try_from(unresolved_threads)
         .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
     let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
-    let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate)?;
+    let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate, environment)?;
     Ok(merge_outcome(outcome))
 }
 

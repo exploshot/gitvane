@@ -585,7 +585,9 @@ tauri-bundle: gate-lock-acquire
 		set -- "$$temporary"/bundle/*.AppImage; test "$$#" -eq 1 && test -s "$$1"; \
 	else \
 		$(DAGGER_RUN) tauri-macos-bundle --source=. --macos-sdk="$$sdk" --target="$$target" --source-revision="$$revision" export --path="$$temporary/bundle"; \
-		set -- "$$temporary"/bundle/*.app/Contents/MacOS/*; test "$$#" -eq 1 && test -x "$$1"; \
+		set -- "$$temporary"/bundle/*.app/Contents/MacOS/*; test "$$#" -eq 2; \
+		test -x "$$temporary"/bundle/*.app/Contents/MacOS/ngg; \
+		test -x "$$temporary"/bundle/*.app/Contents/MacOS/gitvane-structural-helper; \
 	fi; \
 	test "$$(cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
 	if [ -e "$$destination" ] || [ -L "$$destination" ]; then mv "$$destination" "$$temporary/previous"; fi; \

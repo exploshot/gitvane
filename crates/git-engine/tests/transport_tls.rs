@@ -220,6 +220,7 @@ fn fetch(
             download_tags: false,
         },
         source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
 }
 fn authenticated(request: &[u8]) -> bool {
@@ -324,6 +325,7 @@ fn trusted_tls_transport_regressions() {
         &shared_types::PullRequest { policy: shared_types::PullPolicy::FastForwardOnly },
         &Missing,
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::MissingCredential { .. }));
@@ -365,6 +367,7 @@ fn trusted_tls_transport_regressions() {
             fixture.local.workdir().unwrap().to_str().unwrap(),
             &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
             &Credentials::default(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err();
         if malformed_status {
@@ -408,6 +411,7 @@ fn trusted_tls_transport_regressions() {
         fixture.local.workdir().unwrap().to_str().unwrap(),
         &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
         &Credentials::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     match error {

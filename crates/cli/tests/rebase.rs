@@ -31,6 +31,44 @@ const GIT_EDITOR: &str = "GIT_EDITOR";
 const FAILING_EDITOR: &str = "false";
 const NON_UTF8_SUBJECT: &[u8] = b"non-utf8-\xff-subject\n";
 const LOSSY_SUBJECT: &str = "non-utf8-\u{fffd}-subject";
+#[cfg(unix)]
+const SCRIPT_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+
+#[cfg(unix)]
+#[test]
+fn native_rebase_honors_command_scope_hook_like_git() {
+    let fixture = build(false);
+    let hooks = fixture.temp.path().join("caller-hooks");
+    fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("pre-rebase");
+    let mut body = hook.as_os_str().to_os_string();
+    body.push(".body");
+    fs::write(body, "#!/bin/sh\nprintf 'called\\n' >> \"$GITVANE_HOOK_TRACE\"\nexit 1\n").unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, hook).unwrap();
+    let trace = fixture.temp.path().join("hook-trace");
+    let stock = Command::new("git")
+        .args(["rebase", UPSTREAM_BRANCH])
+        .current_dir(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    assert_eq!(fs::read_to_string(&trace).unwrap(), "called\n");
+    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["rebase", "run", UPSTREAM_BRANCH, "--repo"])
+        .arg(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(!gv.status.success());
+    assert_eq!(fs::read_to_string(trace).unwrap(), "called\ncalled\n");
+}
 
 struct RebaseFixture {
     temp: tempfile::TempDir,
@@ -366,7 +404,12 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
     .unwrap();
     assert_eq!(plan.steps.len(), 2);
     plan.steps[0].action = shared_types::RebaseAction::Edit;
-    let execution = git_engine::execute_rebase_plan(path, plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        path,
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(execution.pause.is_some());
 
     let (list_exit, list_reply) = json_in(&fixture.path, ["rebase", "recoveries"]);
@@ -393,12 +436,18 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
     .unwrap();
     assert_eq!(plan.steps.len(), 2);
     plan.steps[0].action = shared_types::RebaseAction::Edit;
-    let execution = git_engine::execute_rebase_plan(path, plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        path,
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let pause = execution.pause.unwrap();
     let native = git_engine::run_native_rebase(
         path,
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(native, Err(shared_errors::Error::RebaseInProgress)), "{native:?}");
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
@@ -421,6 +470,7 @@ fn unavailable_older_registration_does_not_block_native_abort() {
         path,
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(result, Err(shared_errors::Error::RebaseConflict { .. })), "{result:?}");
     let registrations = fixture.repo.path().join("ngg-rebase-recoveries");
@@ -450,6 +500,7 @@ fn signing_failure_restores_native_rebase_checkout() {
         fixture.path.to_str().unwrap(),
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
 
     assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
@@ -691,7 +742,14 @@ fn rebase_skip_refuses_an_older_retained_pause_without_changing_it() {
     .unwrap();
     assert_eq!(plan.steps.len(), 2);
     plan.steps[0].action = shared_types::RebaseAction::Edit;
-    let pause = git_engine::execute_rebase_plan(path, plan).unwrap().pause.unwrap();
+    let pause = git_engine::execute_rebase_plan(
+        path,
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .pause
+    .unwrap();
 
     let (exit, reply) = json_in(&fixture.path, ["rebase", "skip"]);
 

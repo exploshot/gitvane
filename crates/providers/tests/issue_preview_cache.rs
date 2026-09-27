@@ -204,13 +204,19 @@ async fn distinct_pending_work_is_bounded_and_old_generations_still_count() {
     fetcher.wait_started(PREVIEW_PENDING_CAPACITY as u32).await;
     assert!(matches!(
         cache.lookup(fetcher.clone(), "NGG-99", generation).await.unwrap(),
-        TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::RateLimited, .. }
+        TrackerIssueOutcome::Unavailable {
+            reason: TrackerUnavailableReason::RateLimited { .. },
+            ..
+        }
     ));
     cache.invalidate_connection("one").unwrap();
     let next = cache.snapshot("one").unwrap();
     assert!(matches!(
         cache.lookup(fetcher.clone(), "NGG-99", next).await.unwrap(),
-        TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::RateLimited, .. }
+        TrackerIssueOutcome::Unavailable {
+            reason: TrackerUnavailableReason::RateLimited { .. },
+            ..
+        }
     ));
     fetcher.release.as_ref().unwrap().add_permits(PREVIEW_PENDING_CAPACITY);
     for waiter in pending {

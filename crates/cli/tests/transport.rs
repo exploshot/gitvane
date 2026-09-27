@@ -14,6 +14,7 @@ use std::process::Command as ProcessCommand;
 use workspace_runtime::transport::TransportResult;
 
 const UNBORN_REMOTE_HEAD: &str = "refs/heads/remote-default";
+const STALE_REMOTE_BRANCH: &str = "stale-feature";
 const GIT_PULL_DIVERGED_EXIT: i32 = 128;
 const GIT_PULL_REBASE_CONFLICT_EXIT: i32 = 1;
 
@@ -359,6 +360,34 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
 }
 
 #[test]
+fn push_fetch_failure_is_a_success_with_upstream_advisory() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "push-fetch-advisory.git");
+    let missing_path = fixture.temp.path().join("missing-fetch-remote.git");
+    add_remote(&fixture.repo, "origin", &missing_path);
+    fixture.repo.remote_set_pushurl("origin", Some(bare_path.to_str().unwrap())).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    assert!(reply["warning"].as_str().unwrap().contains("fetch"), "{reply}");
+    assert_eq!(reply["result"]["data"]["branchName"], branch);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.refname_to_id(&format!("refs/heads/{branch}")).unwrap(), fixture.head);
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_reference(&format!("refs/remotes/origin/{branch}")).is_err());
+
+    let stock = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["push", "--set-upstream", "origin", &branch])
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(0), "{}", String::from_utf8_lossy(&stock.stderr));
+}
+
+#[test]
 fn push_reports_completed_remote_update_when_upstream_config_fails() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -678,6 +707,48 @@ fn fetch_token_flags_match_git_for_local_path_and_file_url_remotes() {
         assert_eq!(stock_oid, Some(advanced));
         assert_eq!(gv_oid, stock_oid);
     }
+}
+
+#[test]
+fn caller_only_remote_with_token_matches_git_fetch() {
+    const CALLER: &str = "caller";
+    const URL_KEY: &str = "remote.caller.url";
+    const FETCH_KEY: &str = "remote.caller.fetch";
+    const TOKEN_KEY: &str = "GV_CALLER_FETCH_TOKEN";
+    let fixture = common::repository();
+    let bare_path = fixture.temp.path().join("caller-token.git");
+    let mut builder = git2::build::RepoBuilder::new();
+    builder.bare(true).clone(fixture.path.to_str().unwrap(), &bare_path).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let mapping = format!("+refs/heads/{branch}:refs/remotes/caller/{branch}");
+    let tracking = format!("refs/remotes/caller/{branch}");
+    let mut stock = ProcessCommand::new("git");
+    stock
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["fetch", CALLER])
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", URL_KEY)
+        .env("GIT_CONFIG_VALUE_0", &bare_path)
+        .env("GIT_CONFIG_KEY_1", FETCH_KEY)
+        .env("GIT_CONFIG_VALUE_1", &mapping);
+    let stock_output = stock.output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    fixture.repo.find_reference(&tracking).unwrap().delete().unwrap();
+    let mut gv = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+    gv.args(["--repo", fixture.path.to_str().unwrap(), "--json", "fetch", CALLER])
+        .args(["--token-env", TOKEN_KEY])
+        .env(TOKEN_KEY, "local-transport-token")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", URL_KEY)
+        .env("GIT_CONFIG_VALUE_0", &bare_path)
+        .env("GIT_CONFIG_KEY_1", FETCH_KEY)
+        .env("GIT_CONFIG_VALUE_1", &mapping);
+    let output = gv.output().unwrap();
+    assert_eq!(output.status.code(), stock_output.status.code(), "{output:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "fetch", "fetch");
+    assert_eq!(fixture.repo.refname_to_id(&tracking).unwrap(), fixture.head);
 }
 
 #[test]
@@ -1127,6 +1198,38 @@ fn push_delete_removes_the_remote_branch() {
     assert_eq!(reply["result"]["data"]["deletedRemoteOid"], fixture.head.to_string());
 
     assert!(bare.find_reference(&format!("refs/heads/{branch}")).is_err());
+}
+
+#[test]
+fn push_delete_matches_git_without_local_tracking_ref() {
+    let fixture = common::repository();
+    let source_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "delete-untracked-remote.git");
+    let branch_ref = format!("refs/heads/{STALE_REMOTE_BRANCH}");
+    let refspec = format!("{source_branch}:{STALE_REMOTE_BRANCH}");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert!(fixture
+        .repo
+        .find_reference(&format!("refs/remotes/origin/{STALE_REMOTE_BRANCH}"))
+        .is_err());
+
+    let stock = ProcessCommand::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["push", "--delete", "origin", STALE_REMOTE_BRANCH])
+        .output()
+        .unwrap();
+    assert_eq!(stock.status.code(), Some(0), "{}", String::from_utf8_lossy(&stock.stderr));
+    let seed = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", STALE_REMOTE_BRANCH, "--delete"]);
+    assert_eq!(exit, stock.status.code().unwrap(), "{reply}");
+    assert_success(&reply, "push.delete", "deleteRemoteBranch");
+    assert!(bare.find_reference(&branch_ref).is_err());
 }
 
 #[test]

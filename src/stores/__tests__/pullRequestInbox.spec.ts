@@ -6,7 +6,7 @@ import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxSt
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { PrInboxLastUsedFilter, PrInboxPage, SavedPrInboxFilterDto } from '@/types/generated/bindings'
+import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -190,6 +190,60 @@ describe('pull request inbox store', () => {
     await store.saveFilter(selected.name)
     expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a', name: selected.name, sortOrder: 0 }))
     expect(store.savedFilters.map((entry) => entry.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps a newer selection when an earlier filter save resolves', async () => {
+    let resolveSave!: (value: Result<SavedPrInboxFilterDto, IpcError>) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
+    const store = usePullRequestInboxStore()
+    const oldFilter = prInboxFilterFromFields({ title: 'old', repository: '' }, true)
+    const newFilter = prInboxFilterFromFields({ title: 'new', repository: '' }, true)
+    await store.applyFilter(oldFilter)
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(newFilter)
+    resolveSave(ok({ ...savedFilter('old', 0), filter: oldFilter }))
+    await saving
+
+    expect(store.filter).toEqual(newFilter)
+    expect(store.savedFilterId).toBeNull()
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith(expect.objectContaining({
+      filter: newFilter, savedFilterId: null,
+    }))
+  })
+
+  it('ignores a save failure after the selection changes', async () => {
+    let rejectSave!: (reason: Error) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise((_resolve, reject) => { rejectSave = reject }))
+    const store = usePullRequestInboxStore()
+    await store.applyFilter(prInboxFilterFromFields({ title: 'old', repository: '' }, true))
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(prInboxFilterFromFields({ title: 'new', repository: '' }, true))
+    rejectSave(new Error('Old save failed'))
+    await saving
+
+    expect(store.error).toBeNull()
+    expect(store.savedFilterId).toBeNull()
+  })
+
+  it('keeps the later save when the earlier save resolves last', async () => {
+    const pending: Array<(value: Result<SavedPrInboxFilterDto, IpcError>) => void> = []
+    mockCommands.upsertSavedPrInboxFilter.mockImplementation(() => new Promise((resolve) => { pending.push(resolve) }))
+    const store = usePullRequestInboxStore()
+    const first = store.saveFilter('First')
+    const second = store.saveFilter('Second')
+    expect(pending).toHaveLength(2)
+
+    pending[1]?.(ok({ ...savedFilter('second', 1), name: 'Second' }))
+    await second
+    pending[0]?.(ok({ ...savedFilter('first', 0), name: 'First' }))
+    await first
+
+    expect(store.savedFilterId).toBe('second')
+    expect(store.savedFilters.map((entry) => entry.id)).toEqual(['second'])
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledTimes(1)
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ savedFilterId: 'second' }))
   })
 
   it('switches to the review bucket and remembers it as last used', async () => {

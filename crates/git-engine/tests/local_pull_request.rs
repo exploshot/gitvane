@@ -76,7 +76,11 @@ impl Fixture {
     }
 
     fn create(&self, id: &str) -> LocalPullRequest {
-        created(create_local_pull_request(self.path(), &create_request(id, self.base, self.head)))
+        created(create_local_pull_request(
+            self.path(),
+            &create_request(id, self.base, self.head),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ))
     }
 }
 
@@ -148,7 +152,13 @@ fn advanced(path: &str, id: &str, expected: &str, head: Oid) -> LocalPullRequest
         expected_revision_oid: expected.to_string(),
         head: head.to_string(),
     };
-    match advance_local_pull_request_head(path, &request).unwrap() {
+    match advance_local_pull_request_head(
+        path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    {
         AdvanceLocalPullRequestHeadOutcome::Advanced(record) => record,
         other => panic!("expected advanced local pull request, got {other:?}"),
     }
@@ -380,7 +390,12 @@ fn local_pull_request_id_and_title_bounds_are_validated() {
         head: fixture.head.to_string(),
     };
     assert!(matches!(
-        create_local_pull_request(fixture.path(), &valid).unwrap(),
+        create_local_pull_request(
+            fixture.path(),
+            &valid,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         CreateLocalPullRequestOutcome::Created(_)
     ));
     for (id, title) in [
@@ -396,7 +411,11 @@ fn local_pull_request_id_and_title_bounds_are_validated() {
             head: fixture.head.to_string(),
         };
         assert!(matches!(
-            create_local_pull_request(fixture.path(), &request),
+            create_local_pull_request(
+                fixture.path(),
+                &request,
+                git_engine::GitEnvironmentPolicy::ScrubInherited
+            ),
             Err(Error::Validation { .. })
         ));
     }
@@ -421,9 +440,12 @@ fn create_collision_never_replaces_the_existing_local_pull_request() {
         &fixture.repository,
         Oid::from_str(&created.revision_oid).unwrap(),
     );
-    let collision =
-        create_local_pull_request(fixture.path(), &create_request(ID, fixture.base, fixture.head))
-            .unwrap();
+    let collision = create_local_pull_request(
+        fixture.path(),
+        &create_request(ID, fixture.base, fixture.head),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(
         collision,
         CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::AlreadyExists { .. })
@@ -448,6 +470,7 @@ fn create_collision_never_replaces_the_existing_local_pull_request() {
             base: fixture.base.to_string(),
             head: fixture.head.to_string(),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(locked, CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::Busy));
@@ -495,6 +518,7 @@ fn equal_base_and_head_deduplicate_metadata_parents_and_survive_prune() {
     let record = created(create_local_pull_request(
         fixture.path(),
         &create_request(ID, fixture.base, fixture.base),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     ));
     let metadata = Oid::from_str(&record.revision_oid).unwrap();
     assert_eq!(fixture.repository.find_commit(metadata).unwrap().parent_count(), 1);
@@ -1135,7 +1159,12 @@ fn maximum_revision_refuses_head_advance_without_publishing_objects() {
         head: fixture.head.to_string(),
     };
     assert_eq!(
-        advance_local_pull_request_head(fixture.path(), &request).unwrap(),
+        advance_local_pull_request_head(
+            fixture.path(),
+            &request,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         AdvanceLocalPullRequestHeadOutcome::Refused(
             LocalPullRequestAdvanceRefusal::RevisionExhausted
         )
@@ -1184,6 +1213,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     let local_pr = created(create_local_pull_request(
         local_path.to_str().unwrap(),
         &create_request(ID, root, advanced_main),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     ));
     let metadata = Oid::from_str(&local_pr.revision_oid).unwrap();
     local.config().unwrap().set_str("remote.origin.push", "+refs/*:refs/*").unwrap();
@@ -1195,6 +1225,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
             force: false,
         },
         &RefusingCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_remote_has_no_local_pr_objects(&remote, metadata);

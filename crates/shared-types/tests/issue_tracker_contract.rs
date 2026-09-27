@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use shared_types::{
-    RepositoryTrackerBinding, TrackerAsset, TrackerColor, TrackerConnection, TrackerIssueOutcome,
-    TrackerIssuePreview,
+    RepositoryTrackerBinding, TrackerAsset, TrackerColor, TrackerConnection,
+    TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
 };
 
 fn issue_wire() -> Value {
@@ -46,7 +46,7 @@ fn issue_outcomes_are_discriminated_without_reading_error_messages() {
         json!({ "kind": "signInRequired", "connectionId": "tracker-1", "issueId": "NGG-239" }),
         json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "connectionUnavailable" }),
         json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "network" }),
-        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "rateLimited" }),
+        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": { "rateLimited": { "retryAfterSeconds": 60 } } }),
         json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "invalidResponse" }),
     ];
     assert_eq!(values.len(), 7);
@@ -55,6 +55,13 @@ fn issue_outcomes_are_discriminated_without_reading_error_messages() {
         assert_eq!(serde_json::to_value(outcome).unwrap(), value);
     }
     assert!(serde_json::from_value::<TrackerIssueOutcome>(json!({ "kind": "unknown" })).is_err());
+}
+
+#[test]
+fn list_rate_limit_round_trips_with_retry_seconds() {
+    let value = json!({ "rateLimited": { "retryAfterSeconds": 17 } });
+    let failure: TrackerIssueListFailure = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(failure).unwrap(), value);
 }
 
 #[test]

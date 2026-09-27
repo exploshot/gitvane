@@ -480,9 +480,14 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     let checked_out = init_repo("removal-branch-checked-out");
     let checked_out_root = root_commit(&checked_out.repo);
     checkout_main(&checked_out, checked_out_root);
-    let checked_out_state =
-        git_engine::add_worktree(checked_out.path(), WORKTREE_NAME, WORKTREE_PATH, CURRENT_BRANCH)
-            .unwrap();
+    let checked_out_state = git_engine::add_worktree(
+        checked_out.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        CURRENT_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let checked_out_worktree_path = checked_out_state.worktree.path;
     let checked_out_tip = checked_out_root;
     reasons.push(rejection(
@@ -497,8 +502,14 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     let dirty = init_repo("removal-worktree-dirty");
     let dirty_root = root_commit(&dirty.repo);
     checkout_main(&dirty, dirty_root);
-    let dirty_state =
-        git_engine::add_worktree(dirty.path(), WORKTREE_NAME, WORKTREE_PATH, DIRTY_BRANCH).unwrap();
+    let dirty_state = git_engine::add_worktree(
+        dirty.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        DIRTY_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     std::fs::write(Path::new(&dirty_state.worktree.path).join(DIRTY_FILE), DIRTY_CONTENT).unwrap();
     reasons.push(rejection(
         remove_branch_and_worktree(
@@ -512,9 +523,14 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     let locked = init_repo("removal-worktree-locked");
     let locked_root = root_commit(&locked.repo);
     checkout_main(&locked, locked_root);
-    let locked_state =
-        git_engine::add_worktree(locked.path(), WORKTREE_NAME, WORKTREE_PATH, LOCKED_BRANCH)
-            .unwrap();
+    let locked_state = git_engine::add_worktree(
+        locked.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        LOCKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
         .unwrap();
     reasons.push(rejection(
@@ -653,6 +669,7 @@ fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         CLEAN_WORKTREE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -911,9 +928,14 @@ fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
     let locked = init_repo("removal-worktree-locked-missing");
     let locked_root = root_commit(&locked.repo);
     checkout_main(&locked, locked_root);
-    let locked_state =
-        git_engine::add_worktree(locked.path(), WORKTREE_NAME, WORKTREE_PATH, LOCKED_BRANCH)
-            .unwrap();
+    let locked_state = git_engine::add_worktree(
+        locked.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        LOCKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
         .unwrap();
     std::fs::remove_dir_all(&locked_state.worktree.path).unwrap();

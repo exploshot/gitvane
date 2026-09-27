@@ -142,11 +142,17 @@ async fn add(
                             &branch_name,
                             &start,
                             placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktreeFromStart)
                     } else if at_revision {
                         git_engine::add_worktree_at_revision_with_placement(
-                            repo_path, &name, &path, &start, placement,
+                            repo_path,
+                            &name,
+                            &path,
+                            &start,
+                            placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktreeAtRevision)
                     } else {
@@ -156,6 +162,7 @@ async fn add(
                             &path,
                             &branch_name,
                             placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktree)
                     }

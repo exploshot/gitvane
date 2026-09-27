@@ -1,5 +1,5 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -24,6 +24,7 @@ const MEASURED_WIDTH = 320
 const MEASURED_HEIGHT = 200
 
 enableAutoUnmount(afterEach)
+afterEach(() => vi.restoreAllMocks())
 
 function mountMenu() {
   const wrapper = mount(GcContextMenu, {
@@ -119,7 +120,7 @@ describe('GcContextMenu', () => {
     expect(document.activeElement).toBe(invoker)
   })
 
-  it('closes when the page scrolls under it but stays open while the panel itself scrolls', async () => {
+  it('stays open when scrolling outside the panel leaves the anchor unchanged', async () => {
     const wrapper = mountMenu()
     await open(wrapper)
     const panel = wrapper.get('[data-ui="context-menu"]')
@@ -127,7 +128,31 @@ describe('GcContextMenu', () => {
     panel.element.dispatchEvent(new Event('scroll', { bubbles: true }))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(true)
-    document.dispatchEvent(new Event('scroll', { bubbles: true }))
+    document.body.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(true)
+    expect(wrapper.emitted('close')).toBeUndefined()
+  })
+
+  it('closes when scrolling moves the anchor', async () => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    if (!(invoker instanceof HTMLElement)) throw new Error('invoker is not an element')
+    const rect = invoker.getBoundingClientRect()
+    vi.spyOn(invoker, 'getBoundingClientRect').mockReturnValue(new DOMRect(
+      rect.left + CONTEXT_MENU_GEOMETRY.viewportMargin, rect.top,
+    ))
+    document.body.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toEqual([[]])
+  })
+
+  it('closes when scrolling finds the anchor detached', async () => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    invoker.remove()
+    document.body.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
   })

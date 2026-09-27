@@ -1037,6 +1037,28 @@ fn visible_graph_parents_batch(
                 }
             }
         }
+        let mut redundant = HashSet::new();
+        for (index, candidate) in visible.iter().enumerate() {
+            let candidate_oid = crate::validation::validated_oid(candidate)?;
+            for (other_index, other) in visible.iter().enumerate() {
+                if index == other_index {
+                    continue;
+                }
+                let other_oid = crate::validation::validated_oid(other)?;
+                if repo
+                    .graph_descendant_of(other_oid, candidate_oid)
+                    .map_err(|error| git_err(PAGE_OPERATION, error))?
+                {
+                    redundant.insert(index);
+                    break;
+                }
+            }
+        }
+        let visible = visible
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, parent)| (!redundant.contains(&index)).then_some(parent))
+            .collect();
         result.push(visible);
     }
     Ok(result)
@@ -1729,6 +1751,7 @@ fn first_shared_graph_parents(
     }
     let mut selected = HashMap::new();
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
+    let mut selection_visited = HashSet::new();
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let record_positions = record_order
@@ -1873,19 +1896,8 @@ fn first_shared_graph_parents(
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            if let Some(candidate) = suffix_matches.get(&oid) {
-                let blocked = candidate.is_some_and(|candidate| {
-                    pending.values().any(|other| {
-                        graph_record_reaches(
-                            *other,
-                            candidate,
-                            records,
-                            &mut relations,
-                            &mut relation_visits,
-                        ) != Some(false)
-                    })
-                });
-                if !blocked && (candidate.is_some() || pending.is_empty()) {
+            if pending.is_empty() {
+                if let Some(candidate) = suffix_matches.get(&oid) {
                     if let Some(candidate) = candidate {
                         let time = record_times
                             .get(candidate)
@@ -1897,9 +1909,13 @@ fn first_shared_graph_parents(
                 }
             }
             visits += 1;
-            *selection_steps += 1;
-            if *selection_steps > visit_budget {
-                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
+            if selection_visited.insert(oid) {
+                *selection_steps += 1;
+                if *selection_steps > visit_budget {
+                    return Err(invalid(
+                        "filtered graph ancestry exceeded the shared visit budget",
+                    ));
+                }
             }
             let parents = selection_parents
                 .get(&oid)

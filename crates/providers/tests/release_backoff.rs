@@ -16,6 +16,7 @@ const MIN_FIXTURE_POPULATION: usize = 8;
 const NEXT_REQUEST_OBSERVATION: Duration = Duration::from_millis(1_500);
 const FIRST_REQUEST_COUNT: usize = 1;
 const TEST_CONSTRAINT: &str = "*";
+const TEST_INSTALLED: Option<&str> = Some("1.0.0");
 
 struct EmptyBody;
 
@@ -58,7 +59,8 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
     };
     let requests = Arc::new(AtomicUsize::new(0));
     let transport = RegistryReleaseTransport::new(RateLimitedHttp { requests: requests.clone() });
-    let first = lookup_release(&settings, &identity, TEST_CONSTRAINT, None, &transport).await;
+    let first =
+        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport).await;
     assert!(matches!(
         first,
         Err(Error::DependencyInsights {
@@ -71,7 +73,7 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
     assert_eq!(requests.load(Ordering::SeqCst), FIRST_REQUEST_COUNT);
     let second = tokio::time::timeout(
         NEXT_REQUEST_OBSERVATION,
-        lookup_release(&settings, &identity, TEST_CONSTRAINT, None, &transport),
+        lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport),
     )
     .await;
     assert!(second.is_err(), "a second registry request escaped the fallback cooldown");

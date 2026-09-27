@@ -43,6 +43,9 @@ import {
   REVIEW_CANVAS_RELATION_EDGE_DASH,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_SIMPLIFY_ZOOM,
+  REVIEW_CANVAS_TILE_FONT_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX,
+  REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
   REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD,
@@ -249,7 +252,13 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
     height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
   }
   const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
-  return kept.length > REVIEW_CANVAS_MAX_RENDERED_NODES ? kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES) : kept
+  if (kept.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return kept
+  const selected = kept.find((node) => node.id === currentStepId.value)
+  const mounted = kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
+  if (selected !== undefined && !mounted.includes(selected)) {
+    mounted[mounted.length - 1] = selected
+  }
+  return mounted
 })
 
 const placedCards = computed<readonly PlacedCard[]>(() => {
@@ -264,8 +273,13 @@ const placedCards = computed<readonly PlacedCard[]>(() => {
 const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
 const visibleEdges = computed(() => layout.value.edges.filter((edge) =>
   visibleNodeIds.value.has(edge.parentId) || visibleNodeIds.value.has(edge.childId)))
-const visibleRelationEdges = computed(() => layout.value.relationEdges.filter((edge) =>
-  visibleNodeIds.value.has(edge.fromId) || visibleNodeIds.value.has(edge.toId)))
+const visibleRelationEdges = computed(() => {
+  const onscreen = new Set(layout.value.nodes
+    .filter((node) => reviewCanvasRectIntersects(viewport.visibleRect.value, nodeRect(node)))
+    .map((node) => node.id))
+  return layout.value.relationEdges.filter((edge) => activeRelationEdgeIds.value.has(edge.id)
+    && (onscreen.has(edge.fromId) || onscreen.has(edge.toId)))
+})
 
 const activeEdgeIds = computed(() => {
   const active = new Set<string>()
@@ -311,16 +325,56 @@ const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.v
   height: node.height,
   priority: priorityByNodeId.value.get(node.id) ?? 'skim',
 })))
+const overviewPaths = computed(() => {
+  if (!simplified.value) return []
+  const paths = new Map<string, string[]>()
+  for (const node of layout.value.nodes) {
+    const priority = priorityByNodeId.value.get(node.id)
+    if (priority === undefined) throw new RangeError(node.id)
+    const segments = paths.get(priority) ?? []
+    segments.push(`M ${node.x} ${node.y} h ${node.width} v ${node.height} h ${-node.width} Z`)
+    paths.set(priority, segments)
+  }
+  return [...paths].map(([priority, segments]) => ({ priority, path: segments.join(' ') }))
+})
+
+function tileLabelVisible(node: ReviewCanvasNode): boolean {
+  return node.width * viewport.zoom.value >= REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX
+    && node.height * viewport.zoom.value >= REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX
+}
+
+const tileLabelStyle = computed(() => ({ fontSize: `${REVIEW_CANVAS_TILE_FONT_PX / viewport.zoom.value}px` }))
+
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
 
-const panStyle = computed(() => ({
-  transform: `translate3d(${viewport.offset.value.x}px, ${viewport.offset.value.y}px, 0)`,
-}))
+const panStyle = computed(() => {
+  const ratio = window.devicePixelRatio || 1
+  const x = Math.round(viewport.offset.value.x * ratio) / ratio
+  const y = Math.round(viewport.offset.value.y * ratio) / ratio
+  return { transform: `translate(${x}px, ${y}px)` }
+})
 const stageStyle = computed(() => ({
   width: `${layout.value.width}px`,
   height: `${layout.value.height}px`,
-  zoom: viewport.zoom.value,
+  transform: `scale(${viewport.zoom.value})`,
+  transformOrigin: 'top left',
 }))
+
+function compactTitle(card: ReviewCanvasCard): string {
+  if (card.kind === 'file') return card.file.path
+  if (card.kind === 'section') return card.section.title
+  return copy.foldPreview(card.previewTitle ?? copy.noSteps)
+}
+
+function activateCompactCard(card: ReviewCanvasCard): void {
+  if (card.kind === 'fold') {
+    unfold(card.group)
+    return
+  }
+  viewport.setZoom(1)
+  if (card.kind === 'section') activateSection(card.section)
+  focusNode(card.id, true)
+}
 
 function nodeStyle(node: ReviewCanvasNode): Record<string, string> {
   return { left: `${node.x}px`, top: `${node.y}px`, width: `${node.width}px`, height: `${node.height}px` }
@@ -389,39 +443,12 @@ function focusNode(id: string, force = false, defer = true): void {
 }
 
 function firstStepForStack(stack: ReviewStack | null): string | null {
-  if (stack === null) {
-    return steps.value.find((id) => {
-      const card = constellation.value.cards.get(id)
-      return card?.kind === 'section' && card.section.changedLineRanges.length > 0
-    }) ?? null
-  }
-  const branches = props.analysis?.fileTree.find((tree) => tree.stackId === stack.id)?.tree.branches ?? []
-  const branchByChild = new Map(branches.map(branch => [branch.childId, branch]))
-  const children = new Map<string, typeof branches>()
-  for (const branch of branches) children.set(branch.parentId, [...(children.get(branch.parentId) ?? []), branch])
-  for (const siblings of children.values()) siblings.sort((left, right) => left.order - right.order)
-  const childIds = new Set(branches.map(branch => branch.childId))
-  const roots = stack.fileIds
-    .filter(fileId => !childIds.has(fileId))
-    .sort((left, right) => (branchByChild.get(left)?.order ?? Number.MAX_SAFE_INTEGER) - (branchByChild.get(right)?.order ?? Number.MAX_SAFE_INTEGER))
-  const orderedFiles: string[] = []
-  const visited = new Set<string>()
-  function visit(fileId: string): void {
-    if (visited.has(fileId)) return
-    visited.add(fileId)
-    orderedFiles.push(fileId)
-    for (const branch of children.get(fileId) ?? []) visit(branch.childId)
-  }
-  for (const fileId of roots) visit(fileId)
-  for (const fileId of stack.fileIds) visit(fileId)
-  for (const fileId of orderedFiles) {
-    const first = steps.value.find((id) => {
-      const card = constellation.value.cards.get(id)
-      return card?.kind === 'section' && card.fileId === fileId && card.section.changedLineRanges.length > 0
-    })
-    if (first !== undefined) return first
-  }
-  return null
+  return steps.value.find((id) => {
+    const card = constellation.value.cards.get(id)
+    return card?.kind === 'section'
+      && card.section.changedLineRanges.length > 0
+      && (stack === null || stack.fileIds.includes(card.fileId))
+  }) ?? null
 }
 
 function focusStack(stack: ReviewStack | null): void {
@@ -452,11 +479,19 @@ function goToStep(index: number): void {
   const anchor = selectedAnchorFor(id, section)
   if (anchor !== null) emit('selectAnchor', anchor)
   announcement.value = copy.movedTo(section.title, clamped + 1, stepTotal.value)
-  focusNode(id)
+  const restoreDetail = simplified.value
+  if (restoreDetail) viewport.setZoom(1)
+  focusNode(id, restoreDetail)
+}
+
+function stackForStep(id: string): ReviewStack | null {
+  const node = layout.value.nodes.find((candidate) => candidate.id === id)
+  return stacks.value.find((stack) => stack.id === node?.stackId) ?? null
 }
 
 function adjacentStack(direction: number): ReviewStack | null {
-  const index = stacks.value.findIndex((stack) => stack.id === props.selectedStackId)
+  const currentStackId = props.selectedStackId ?? (currentStepId.value === null ? null : stackForStep(currentStepId.value)?.id)
+  const index = stacks.value.findIndex((stack) => stack.id === currentStackId)
   if (index < 0) return null
   return stacks.value[index + direction] ?? null
 }
@@ -473,7 +508,10 @@ function neighbourStep(nodeId: string, direction: number): number | null {
   const index = steps.value.indexOf(nodeId)
   if (index < 0) return null
   const target = index + direction
-  return target >= 0 && target < steps.value.length ? target : null
+  const targetId = steps.value[target]
+  if (targetId === undefined) return null
+  if (stackForStep(nodeId)?.id !== stackForStep(targetId)?.id) return null
+  return target
 }
 
 function stepFrom(nodeId: string, direction: number): void {
@@ -495,6 +533,7 @@ function stepFrom(nodeId: string, direction: number): void {
   const stack = adjacentStack(direction)
   if (stack === null) return
   announcement.value = nodeCopy.crossToStack(stack.title)
+  pendingStackFocus.value = true
   emit('selectStack', stack)
 }
 
@@ -541,7 +580,20 @@ function nextFile(): void {
     announcement.value = copy.atLastFile
     return
   }
-  goToStep(next)
+  goToFileStep(next)
+}
+
+function goToFileStep(index: number): void {
+  const id = steps.value[index]
+  if (id === undefined) return
+  const stack = stackForStep(id)
+  if (stack !== null && currentStepId.value !== null && stack.id !== stackForStep(currentStepId.value)?.id) {
+    announcement.value = nodeCopy.crossToStack(stack.title)
+    pendingStackFocus.value = true
+    emit('selectStack', stack)
+    return
+  }
+  goToStep(index)
 }
 
 function previousFile(): void {
@@ -552,7 +604,7 @@ function previousFile(): void {
     announcement.value = copy.atFirstFile
     return
   }
-  goToStep(previous)
+  goToFileStep(previous)
 }
 
 function toggleExpanded(nodeId: string): void {
@@ -640,6 +692,7 @@ function moveStack(direction: number): void {
   const stack = adjacentStack(direction)
   if (stack === null) return
   announcement.value = nodeCopy.crossToStack(stack.title)
+  pendingStackFocus.value = true
   emit('selectStack', stack)
 }
 
@@ -662,7 +715,7 @@ function focusMeasuredCanvas(stackFocus: boolean): void {
     focusStack(stacks.value.find((stack) => stack.id === props.selectedStackId) ?? null)
     return
   }
-  viewport.fitToView()
+  viewport.setZoom(1)
   const targetStep = steps.value[stepIndex.value]
   if (targetStep !== undefined) focusNode(targetStep, false, false)
 }
@@ -802,6 +855,13 @@ defineExpose({
             :height="layout.height"
             aria-hidden="true"
           >
+            <path
+              v-for="overview in overviewPaths"
+              :key="overview.priority"
+              class="review-canvas-overview"
+              :d="overview.path"
+              :fill="`var(--gc-review-${overview.priority})`"
+            />
             <defs>
               <marker
                 id="review-constellation-arrow"
@@ -850,8 +910,20 @@ defineExpose({
             @mouseenter="setHoveredNode(placed.node.id)"
             @mouseleave="setHoveredNode(null)"
           >
+            <button
+              v-if="simplified"
+              type="button"
+              class="review-canvas-tile"
+              :data-review-canvas-file="placed.card.kind === 'file' ? placed.card.file.id : undefined"
+              :class="`review-canvas-tile-${priorityByNodeId.get(placed.node.id)}`"
+              :title="compactTitle(placed.card)"
+              :aria-label="compactTitle(placed.card)"
+              @click="activateCompactCard(placed.card)"
+            >
+              <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
+            </button>
             <div
-              v-if="placed.card.kind === 'file'"
+              v-else-if="placed.card.kind === 'file'"
               class="review-constellation-file"
               :data-review-canvas-file="placed.card.file.id"
             >
@@ -880,14 +952,7 @@ defineExpose({
               </div>
             </div>
             <template v-else-if="placed.card.kind === 'section'">
-              <span
-                v-if="simplified"
-                class="review-canvas-dot"
-                :class="`review-canvas-dot-${placed.card.section.reviewPriority}`"
-                :aria-label="placed.card.section.title"
-              />
               <GcReviewCanvasCard
-                v-else
                 :section="placed.card.section"
                 :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
@@ -1033,6 +1098,8 @@ defineExpose({
 
 <style scoped>
 .review-constellation {
+  --gc-review-skim: var(--gc-tx2);
+  --gc-review-kind-noise: var(--gc-tx2);
   display: grid;
   width: 100%;
   height: 100%;
@@ -1066,7 +1133,6 @@ defineExpose({
 .review-canvas-pan {
   position: absolute;
   inset: 0 auto auto 0;
-  will-change: transform;
 }
 .review-canvas-stage { position: relative; }
 .review-canvas-stage.panning { cursor: grabbing; }
@@ -1124,7 +1190,7 @@ defineExpose({
   justify-content: center;
   gap: var(--gc-size-12);
   padding: var(--gc-size-24);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-12_5);
   text-align: center;
 }
@@ -1134,7 +1200,7 @@ defineExpose({
   border-radius: var(--gc-review-overlay-radius);
   background: var(--gc-review-overlay-bg);
   padding: var(--gc-size-2) var(--gc-size-8);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-family: var(--gc-font-mono);
   font-size: var(--gc-size-11_5);
   font-variant-numeric: tabular-nums;
@@ -1146,7 +1212,7 @@ defineExpose({
   border-radius: var(--gc-review-overlay-radius);
   background: var(--gc-review-overlay-bg);
   padding: var(--gc-size-2) var(--gc-size-8);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-11_5);
   pointer-events: auto;
 }
@@ -1156,7 +1222,6 @@ defineExpose({
   stroke: var(--gc-review-edge);
   stroke-width: var(--gc-size-1);
   stroke-linecap: round;
-  opacity: 0.5;
 }
 .review-constellation-edge.active {
   stroke: var(--gc-review-edge-active);
@@ -1201,15 +1266,27 @@ defineExpose({
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-11);
   user-select: text;
 }
 .review-canvas-node-diff-error { color: var(--gc-red); padding: var(--gc-size-8); }
-.review-canvas-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: var(--gc-size-8); }
-.review-canvas-dot-primary { background: var(--gc-review-primary); }
-.review-canvas-dot-secondary { background: var(--gc-review-secondary); }
-.review-canvas-dot-skim { background: var(--gc-review-skim); }
+.review-canvas-tile {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: var(--gc-size-2) solid var(--gc-review-skim);
+  border-radius: var(--gc-review-node-radius);
+  background: var(--gc-review-node-bg);
+  padding: var(--gc-size-8);
+  color: var(--gc-tx);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.review-canvas-tile-primary { border-color: var(--gc-review-primary); }
+.review-canvas-tile-secondary { border-color: var(--gc-review-secondary); }
 .review-constellation-file {
   display: grid;
   width: 100%;
@@ -1233,7 +1310,7 @@ defineExpose({
 .review-constellation-view button {
   border-radius: var(--gc-size-6);
   padding: var(--gc-size-2) var(--gc-size-8);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-10_5);
 }
 .review-constellation-view button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }

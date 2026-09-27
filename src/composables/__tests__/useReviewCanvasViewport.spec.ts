@@ -5,6 +5,7 @@ import {
   REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
+  REVIEW_CANVAS_ZOOM_STEP,
 } from '@/constants/reviewCanvas'
 import {
   isReviewCanvasPanStart,
@@ -220,5 +221,52 @@ describe('useReviewCanvasViewport', () => {
     viewport.centerOn({ left: 3000, top: 2000, width: 100, height: 100 }, true)
     expect(frames.size).toBe(0)
     expect(viewport.offset.value.x).not.toBe(0)
+  })
+})
+
+describe('large canvas fit and native zoom regressions', () => {
+  it('fits content wider than the manual minimum zoom can display', () => {
+    const size = { width: 16000, height: 12000 }
+    const viewport = useReviewCanvasViewport(() => size)
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 800, 600)
+    viewport.fitToView()
+    expect(viewport.zoom.value).toBeGreaterThan(0)
+    expect(viewport.zoom.value).toBeLessThan(REVIEW_CANVAS_ZOOM_MIN)
+    expect(size.width * viewport.zoom.value).toBeLessThanOrEqual(800 - 2 * REVIEW_CANVAS_FIT_PADDING_PX)
+    expect(size.height * viewport.zoom.value).toBeLessThanOrEqual(600 - 2 * REVIEW_CANVAS_FIT_PADDING_PX)
+    expect(viewport.offset.value.x).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX)
+    expect(viewport.offset.value.y).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX)
+    const fit = viewport.zoom.value
+    viewport.zoomAt(REVIEW_CANVAS_ZOOM_STEP, 400, 300)
+    expect(viewport.zoom.value).toBeGreaterThan(fit)
+    viewport.zoomAt(1 / REVIEW_CANVAS_ZOOM_STEP, 400, 300)
+    expect(viewport.zoom.value).toBeCloseTo(fit)
+  })
+
+  it('lands exactly on native zoom from either direction and then continues past it', () => {
+    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 800, 600)
+    viewport.setZoom(REVIEW_CANVAS_ZOOM_MIN)
+    const upward: number[] = []
+    for (let step = 0; step < 12; step += 1) {
+      viewport.zoomAt(REVIEW_CANVAS_ZOOM_STEP, 400, 300)
+      upward.push(viewport.zoom.value)
+    }
+    expect(upward.length).toBeGreaterThan(1)
+    expect(upward).toContain(1)
+    expect(viewport.zoom.value).toBeGreaterThan(1)
+    viewport.setZoom(REVIEW_CANVAS_ZOOM_MAX)
+    const downward: number[] = []
+    for (let step = 0; step < 8; step += 1) {
+      viewport.zoomAt(1 / REVIEW_CANVAS_ZOOM_STEP, 400, 300)
+      downward.push(viewport.zoom.value)
+    }
+    expect(downward.length).toBeGreaterThan(1)
+    expect(downward).toContain(1)
+    expect(viewport.zoom.value).toBeLessThan(1)
   })
 })

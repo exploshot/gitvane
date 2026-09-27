@@ -62,7 +62,7 @@ function openFullDetail(event: MouseEvent): void {
 <template>
   <article
     class="review-canvas-card"
-    :class="{ active, current }"
+    :class="{ active, current, expanded }"
     :data-review-mark="markStatus"
     :data-review-canvas-card="section.id"
     :aria-current="current ? 'step' : undefined"
@@ -154,6 +154,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card {
   position: relative;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--gc-size-8);
   align-content: start;
   width: 100%;
@@ -164,12 +165,13 @@ function openFullDetail(event: MouseEvent): void {
   box-shadow: var(--gc-review-node-shadow);
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
+.review-canvas-card.expanded { grid-template-rows: minmax(0, var(--gc-review-card-height)) minmax(0, 1fr); }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
-.review-canvas-card[data-review-mark='olderHead'] { opacity: var(--gc-review-visited-opacity); }
-.review-canvas-older-head { color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-card[data-review-mark='olderHead'] { border-style: dashed; }
+.review-canvas-older-head { color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
-.review-canvas-header { display: flex; min-width: 0; align-items: flex-start; gap: var(--gc-size-8); }
+.review-canvas-header { display: flex; min-width: 0; min-height: 0; max-height: 100%; overflow: hidden; align-items: flex-start; gap: var(--gc-size-8); }
 .review-canvas-surface {
   display: grid;
   flex: 1 1 auto;
@@ -212,16 +214,16 @@ function openFullDetail(event: MouseEvent): void {
   -webkit-line-clamp: var(--gc-review-card-title-lines);
 }
 .review-canvas-stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
-.review-canvas-anchors { color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-anchors { color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
 .review-canvas-diffstat { display: flex; gap: var(--gc-size-4); font-family: var(--gc-font-mono); font-size: var(--gc-size-10_5); font-variant-numeric: tabular-nums; }
 .review-canvas-added { color: var(--gc-review-kind-code); }
-.review-canvas-removed { color: var(--gc-review-kind-noise); }
-.review-canvas-comments { display: inline-flex; align-items: center; gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-removed { color: var(--gc-tx2); }
+.review-canvas-comments { display: inline-flex; align-items: center; gap: var(--gc-size-2); color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
 .review-canvas-explanation {
   display: -webkit-box;
   overflow: hidden;
   max-width: var(--gc-review-card-measure);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-11);
   hyphens: none;
   line-height: var(--gc-line-description);
@@ -235,7 +237,7 @@ function openFullDetail(event: MouseEvent): void {
   flex-wrap: wrap;
   max-width: var(--gc-review-card-measure);
   min-width: 0;
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
   font-size: var(--gc-size-10_5);
   line-height: var(--gc-line-description);
   overflow-wrap: normal;
@@ -256,7 +258,7 @@ function openFullDetail(event: MouseEvent): void {
   border: var(--gc-size-1) solid var(--gc-bd2);
   border-radius: 50%;
   background: var(--gc-panel);
-  color: var(--gc-tx3);
+  color: var(--gc-tx2);
 }
 .review-canvas-open-detail {
   display: grid;

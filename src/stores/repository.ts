@@ -162,6 +162,7 @@ export interface RepositoryTabHandles {
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
+  worktreeMutationGeneration: number
   agentWorktreeLeaseGeneration: number
   diffFileGeneration: number
   commitDiffFileGeneration: number
@@ -241,6 +242,7 @@ function initialTabHandles(): RepositoryTabHandles {
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
+    worktreeMutationGeneration: 0,
     agentWorktreeLeaseGeneration: 0,
     diffFileGeneration: 0,
     commitDiffFileGeneration: 0,
@@ -304,6 +306,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
     worktreeGeneration: source.worktreeGeneration,
+    worktreeMutationGeneration: source.worktreeMutationGeneration,
     agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
     diffFileGeneration: source.diffFileGeneration,
     commitDiffFileGeneration: source.commitDiffFileGeneration,
@@ -940,6 +943,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
       ++tab.handles.worktreeGeneration
+      ++tab.handles.worktreeMutationGeneration
       ++tab.handles.agentWorktreeLeaseGeneration
       tab.state.worktreeRows = []
       tab.state.worktreeLoadState = 'idle'
@@ -1229,6 +1233,7 @@ export const useRepositoryStore = defineStore('repository', {
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
+      const mutationGeneration = ++tab.handles.worktreeMutationGeneration
       ++tab.handles.worktreeGeneration
       tab.state.worktreeMutationPending = true
       tab.state.worktreeConfirmation = null
@@ -1237,6 +1242,7 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await operation()
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
+          || mutationGeneration !== live.handles.worktreeMutationGeneration
           || !live.state.worktreeMutationPending) return false
         if (result.status === 'error') {
           live.state.worktreeError = result.error
@@ -1255,12 +1261,14 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
+          || mutationGeneration !== live.handles.worktreeMutationGeneration
           || !live.state.worktreeMutationPending) return false
         live.state.worktreeError = worktreeError(reason)
         return false
       } finally {
         const live = this.resolveTab(scope)
-        if (live !== null && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath) {
+        if (live !== null && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
+          && mutationGeneration === live.handles.worktreeMutationGeneration) {
           live.state.worktreeMutationPending = false
         }
       }

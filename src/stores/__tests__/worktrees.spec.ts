@@ -361,10 +361,37 @@ describe('repository worktree slice', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
-    store.worktreeGeneration += 1
-    store.worktreeLoadState = 'ready'
-    pending.resolve({ status: 'ok', data: records })
+    await store.loadWorktrees()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(3)
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
+    pending.resolve({ status: 'ok', data: [] })
     expect(await mutation).toBe(true)
+    expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('keeps the next mutation pending when an earlier follow-up list settles', async () => {
+    const store = await readyStore()
+    const firstList = deferred<Result<Worktree[], IpcError>>()
+    const secondMutation = deferred<Result<WorktreeState, IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(firstList.promise)
+    commands.addWorktree
+      .mockResolvedValueOnce({ status: 'ok', data: state(linked) })
+      .mockReturnValueOnce(secondMutation.promise)
+    const first = store.addWorktree('first', 'first', 'first')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    const second = store.addWorktree('second', 'second', 'second')
+    expect(store.worktreeMutationPending).toBe(true)
+    firstList.resolve({ status: 'ok', data: records })
+    await first
+    expect(store.worktreeMutationPending).toBe(true)
+    expect(await store.addWorktree('third', 'third', 'third')).toBe(false)
+    expect(commands.addWorktree).toHaveBeenCalledTimes(2)
+    secondMutation.resolve({ status: 'ok', data: state(linked) })
+    expect(await second).toBe(true)
     expect(store.worktreeMutationPending).toBe(false)
   })
 

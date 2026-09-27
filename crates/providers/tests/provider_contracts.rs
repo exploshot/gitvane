@@ -1571,6 +1571,51 @@ async fn pagination_preserves_filters_and_page_size_when_advancing() {
 }
 
 #[tokio::test]
+async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
+    let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
+    let second_url = format!("{first_url}&page=2");
+    let earlier_url = format!("{first_url}&page=1");
+    let mut first_reply = response(json!([])).unwrap();
+    first_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{second_url}>; rel=\"next\"")).unwrap());
+    let mut second_reply = response(json!([])).unwrap();
+    second_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{earlier_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(first_reply), Ok(second_reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    let error = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
+    );
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_page_number_above_the_transport_cap() {
+    let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={}", u32::MAX);
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+
+    assert!(matches!(
+        api.page(&["projects"], &query, PageCursor::First).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
     let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;

@@ -1166,6 +1166,7 @@ pub(crate) fn map_page<T>(
         items: page.items.iter().map(parse).collect::<Result<Vec<_>>>()?,
         next: page.next,
         rate_limit: page.rate_limit,
+        visited_pages: page.visited_pages,
     })
 }
 pub(crate) fn map_write<T>(

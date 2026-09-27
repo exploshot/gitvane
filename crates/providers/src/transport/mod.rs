@@ -9,6 +9,7 @@ pub mod pagination;
 pub mod rate_limit;
 pub mod refresh;
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -45,7 +46,7 @@ use diagnostics::{
 };
 use headers::poll_interval as read_poll_interval;
 use jitter::{Jitter, SystemJitter};
-use pagination::{next_page, Page, PageCursor, RateLimit};
+use pagination::{next_page, Page, PageCursor, RateLimit, MAX_PROVIDER_PAGE_NUMBER};
 use rate_limit::{
     retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict,
     RetryAdvice,
@@ -842,9 +843,9 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
-        let (endpoint, url) = self.page_url(segments, query, cursor, None)?;
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
-        self.page_from_response(&endpoint, &url, &response, None)
+        self.page_from_response(&endpoint, &url, &response, None, visited_pages)
     }
 
     // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
@@ -854,7 +855,7 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
     ) -> Result<GuardedPage> {
-        let (endpoint, url) = self.page_url(segments, query, cursor, None)?;
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         if matches!(
             response.status,
@@ -867,7 +868,13 @@ impl ApiClient {
         {
             return Ok(GuardedPage::Unauthorized);
         }
-        Ok(GuardedPage::Available(self.page_from_response(&endpoint, &url, &response, None)?))
+        Ok(GuardedPage::Available(self.page_from_response(
+            &endpoint,
+            &url,
+            &response,
+            None,
+            visited_pages,
+        )?))
     }
 
     fn page_url(
@@ -876,17 +883,25 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
         alternate_path: Option<&str>,
-    ) -> Result<(Url, Url)> {
+    ) -> Result<(Url, Url, BTreeSet<u32>)> {
         let endpoint = self.credential.origin().resolve(segments, query)?;
-        let url = match cursor {
-            PageCursor::First => endpoint.clone(),
+        let (url, visited_pages) = match cursor {
+            PageCursor::First => (endpoint.clone(), BTreeSet::new()),
             PageCursor::Next(url) => {
                 self.credential.origin().accept(&url)?;
                 validate_page_url(&endpoint, &url, alternate_path)?;
-                url
+                (url, BTreeSet::new())
+            }
+            PageCursor::Walk { url, visited_pages } => {
+                self.credential.origin().accept(&url)?;
+                validate_page_url(&endpoint, &url, alternate_path)?;
+                if visited_pages.contains(&page_number(&url)?) {
+                    return Err(invalid("pagination cursor repeated a provider page"));
+                }
+                (url, visited_pages)
             }
         };
-        Ok((endpoint, url))
+        Ok((endpoint, url, visited_pages))
     }
 
     fn page_from_response(
@@ -895,12 +910,14 @@ impl ApiClient {
         url: &Url,
         response: &HttpResponse,
         alternate_path: Option<&str>,
+        mut visited_pages: BTreeSet<u32>,
     ) -> Result<Page<Value>> {
         self.check_status(response)?;
+        visited_pages.insert(page_number(url)?);
         let next = next_page(&response.headers, self.credential.origin())?;
         if let Some(next) = &next {
             validate_page_url(endpoint, next, alternate_path)?;
-            if next == url {
+            if visited_pages.contains(&page_number(next)?) {
                 return Err(invalid("pagination cursor repeated the provider page"));
             }
         }
@@ -915,6 +932,7 @@ impl ApiClient {
             items,
             next,
             rate_limit: RateLimit::from_headers(&response.headers, || self.clock.now())?,
+            visited_pages,
         })
     }
 
@@ -1008,7 +1026,8 @@ impl ApiClient {
             .credential
             .origin()
             .resolve(&["repositories", repository_id.as_str(), "stacks"], query)?;
-        let (endpoint, url) = self.page_url(segments, query, cursor, Some(alternate.path()))?;
+        let (endpoint, url, visited_pages) =
+            self.page_url(segments, query, cursor, Some(alternate.path()))?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         if matches!(
             response.status,
@@ -1024,6 +1043,7 @@ impl ApiClient {
             &url,
             &response,
             Some(alternate.path()),
+            visited_pages,
         )?))
     }
 
@@ -1381,14 +1401,9 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
     let mut fixed: Vec<_> = endpoint.query_pairs().collect();
     fixed.sort();
     let mut actual = Vec::new();
-    let mut page_seen = false;
+    page_number(candidate)?;
     for (key, value) in candidate.query_pairs() {
-        if key == "page" {
-            if page_seen || value.parse::<u64>().map_or(true, |page| page == 0) {
-                return Err(invalid("pagination cursor has an invalid page"));
-            }
-            page_seen = true;
-        } else {
+        if key != "page" {
             actual.push((key, value));
         }
     }
@@ -1397,6 +1412,28 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
         return Err(invalid("pagination cursor changed the provider query filters"));
     }
     Ok(())
+}
+
+fn page_number(url: &Url) -> Result<u32> {
+    let mut page = None;
+    for (key, value) in url.query_pairs() {
+        if key == "page" {
+            if page.is_some() {
+                return Err(invalid("pagination cursor has an invalid page"));
+            }
+            let parsed = value
+                .parse::<u32>()
+                .map_err(|_| invalid("pagination cursor has an invalid page"))?;
+            if parsed == 0 || parsed > MAX_PROVIDER_PAGE_NUMBER {
+                return Err(invalid("pagination cursor has an invalid page"));
+            }
+            page = Some(parsed);
+        }
+    }
+    match page {
+        Some(page) => Ok(page),
+        None => Ok(1),
+    }
 }
 
 fn decode_response(response: &HttpResponse) -> Result<Value> {

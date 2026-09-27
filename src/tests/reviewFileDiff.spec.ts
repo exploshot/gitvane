@@ -69,6 +69,10 @@ describe('NGG-939 review card request supersession', () => {
     const latestSelection = store.selectAnchor(anchor('latest'), 'latest')
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2)
     expect(api.getReviewFileDiff.mock.calls[1]?.[1]).toBe('latest')
+    const firstJob = api.getReviewFileDiff.mock.calls[0]?.[2]
+    const latestJob = api.getReviewFileDiff.mock.calls[1]?.[2]
+    expect(firstJob).toEqual({ queryKey: expect.any(String), sequence: 1 })
+    expect(latestJob).toEqual({ queryKey: firstJob.queryKey, sequence: 2 })
     expect(store.active.fileDiffs.first?.loading).toBe(false)
     expect(store.active.fileDiffs.latest?.loading).toBe(true)
     latest.resolve(diff('latest'))
@@ -79,6 +83,20 @@ describe('NGG-939 review card request supersession', () => {
     await firstSelection
     expect(store.active.fileDiffs.first?.diff).toBeNull()
     expect(store.selectedDiff?.newPath).toBe('latest.ts')
+  })
+
+  it('isolates scheduler supersession between store instances', async () => {
+    api.getReviewFileDiff.mockResolvedValue(diff('first'))
+    const firstStore = activate()
+    await firstStore.selectAnchor(anchor('first'), 'first')
+    setActivePinia(createPinia())
+    const secondStore = activate()
+    await secondStore.selectAnchor(anchor('first'), 'first')
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2)
+    const firstJob = api.getReviewFileDiff.mock.calls[0]?.[2]
+    const secondJob = api.getReviewFileDiff.mock.calls[1]?.[2]
+    expect(firstJob.queryKey).not.toBe(secondJob.queryKey)
+    expect(firstJob.sequence).toBe(secondJob.sequence)
   })
 
   it('reuses an in-flight file across anchors and its loaded diff on subsequent steps', async () => {

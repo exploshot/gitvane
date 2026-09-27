@@ -14,6 +14,8 @@ vi.mock('@/types/generated/bindings', async () => {
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 
+const job = { queryKey: 'review-card-diff:test', sequence: 1 }
+
 const scope: ReviewAnalysisScope = {
   providerKind: 'gitHub',
   providerAccountId: 'account-1',
@@ -44,22 +46,23 @@ describe('getReviewFileDiff validation', () => {
   it('accepts a null context when contextUnavailableReason is a non-empty string', async () => {
     const diff = baseDiff({ context: null, contextUnavailableReason: 'Added file: no surrounding context.' })
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diff))
-    await expect(getReviewFileDiff(scope, 'added')).resolves.toEqual(diff)
+    await expect(getReviewFileDiff(scope, 'added', job)).resolves.toEqual(diff)
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledWith(scope, 'added', job)
   })
 
   it('rejects a null context when contextUnavailableReason is absent', async () => {
     const diff = baseDiff({ context: null, contextUnavailableReason: null })
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diff))
-    await expect(getReviewFileDiff(scope, 'added')).rejects.toBeInstanceOf(ReviewAnalysisApiError)
+    await expect(getReviewFileDiff(scope, 'added', job)).rejects.toBeInstanceOf(ReviewAnalysisApiError)
   })
 
   it('still validates a present context against the treeToTree target shape', async () => {
     const valid = baseDiff()
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(valid))
-    await expect(getReviewFileDiff(scope, 'file')).resolves.toEqual(valid)
+    await expect(getReviewFileDiff(scope, 'file', job)).resolves.toEqual(valid)
 
     const invalid = baseDiff({ context: { id: 'context-2', target: { kind: 'workdirToIndex' }, oldPathBytes: null, newPathBytes: null, oldLineCount: 1, newLineCount: 1 } })
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(invalid))
-    await expect(getReviewFileDiff(scope, 'file')).rejects.toBeInstanceOf(ReviewAnalysisApiError)
+    await expect(getReviewFileDiff(scope, 'file', job)).rejects.toBeInstanceOf(ReviewAnalysisApiError)
   })
 })

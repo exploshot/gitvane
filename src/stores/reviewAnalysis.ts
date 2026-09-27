@@ -39,6 +39,7 @@ import type {
 } from '@/types/generated/bindings'
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
+const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 
@@ -78,6 +79,7 @@ interface ReviewAnalysisState {
   selectedDiff: DiffFile | null
   selectedAnchor: ReviewAnchor | null
   diffLoading: boolean
+  diffQueryKey: string
   diffError: string | null
   diffGeneration: number
 }
@@ -198,6 +200,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     selectedDiff: null,
     selectedAnchor: null,
     diffLoading: false,
+    diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
     diffError: null,
     diffGeneration: 0,
   }),
@@ -403,7 +406,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const isCurrent = (): boolean => token.generation === this.diffGeneration && this.activeScopeKey === scopeKey
       const request = async (): Promise<void> => {
         try {
-          const diff = await getReviewFileDiff(scope, fileId)
+          const diff = await getReviewFileDiff(scope, fileId, { queryKey: this.diffQueryKey, sequence: generation })
           if (!isCurrent()) return
           if (diff === null) {
             state.error = REVIEW_ANALYSIS_COPY.anchorDiffMissing

@@ -1086,6 +1086,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     assert!(get_review_file_diff_impl(
         analysis.scope.clone(),
         "missing-file".to_owned(),
+        JobId { query_key: "missing-review-file".to_owned(), sequence: 1 },
         &store,
         &provider,
         &ReviewRepositoryService::new(directory.path().join("app"))
@@ -1096,6 +1097,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     let projected = get_review_file_diff_impl(
         analysis.scope.clone(),
         analysis.files[0].id.clone(),
+        JobId { query_key: "linked-review-file".to_owned(), sequence: 1 },
         &store,
         &provider,
         &ReviewRepositoryService::new(directory.path().join("app")),
@@ -1743,6 +1745,7 @@ async fn managed_analysis_file_diff_uses_same_scope() {
     let diff = get_review_file_diff_impl(
         analysis.scope.clone(),
         file.id.clone(),
+        JobId { query_key: "managed-review-file".to_owned(), sequence: 1 },
         &fixture.store,
         &fixture.provider,
         &fixture.service,

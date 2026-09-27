@@ -133,8 +133,15 @@ fn project(hunks: &[DiffHunk]) -> Vec<ProjectedHunk> {
 }
 
 fn selected(fixture: &Fixture, path: &str) -> Option<DiffFile> {
-    checked_review_file_diff(fixture.repo_path(), &fixture.base_oid, &fixture.head_oid, path, None)
-        .expect("select review file diff")
+    checked_review_file_diff(
+        fixture.repo_path(),
+        &fixture.base_oid,
+        &fixture.head_oid,
+        path,
+        None,
+        &|| Ok(()),
+    )
+    .expect("select review file diff")
 }
 
 #[test]
@@ -213,6 +220,7 @@ fn selection_still_refuses_a_previous_path_that_the_diff_does_not_carry() {
         &fixture.head_oid,
         &target,
         Some(ABSENT_PATH),
+        &|| Ok(()),
     )
     .expect_err("a previous path the diff does not carry is refused");
 
@@ -268,6 +276,7 @@ fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
         &head_oid,
         ISOLATED_CARD_PATH,
         None,
+        &|| Ok(()),
     )
     .expect("card must not read unrelated subtrees")
     .expect("selected card diff");

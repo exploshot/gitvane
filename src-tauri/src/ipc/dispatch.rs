@@ -94,7 +94,7 @@ fn log_scope_result<T>(path: &Path, result: shared_errors::Result<T>) -> shared_
 
 pub use workspace_runtime::jobs::GitOperationKind;
 
-fn scheduler() -> &'static GitScheduler {
+pub(crate) fn scheduler() -> &'static GitScheduler {
     static SCHEDULER: OnceLock<GitScheduler> = OnceLock::new();
     SCHEDULER.get_or_init(GitScheduler::default)
 }

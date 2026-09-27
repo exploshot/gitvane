@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{JobId, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
@@ -14,8 +14,8 @@ use crate::ipc::dispatch::managed_review::{
     ManagedReviewLease, ManagedReviewRequest, ManagedReviewRoot,
 };
 use crate::ipc::dispatch::{
-    admitted_worktree_for_common_directory, repository_scope, run_repository_operation,
-    GitOperationKind,
+    admitted_worktree_for_common_directory, repository_scope, scheduler, GitOperationKind,
+    JobContext,
 };
 use crate::provider_commands::Connection;
 
@@ -270,48 +270,56 @@ impl ResolvedReviewRepository {
         self: &Arc<Self>,
         operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
-        self.run_checked(false, operation).await
+        self.run_checked(false, None, move |path, _| operation(path)).await
     }
 
     pub(crate) async fn analyzed(self: &Arc<Self>) -> Result<(), IpcError> {
-        self.run_checked(true, |_| Ok(())).await
+        self.run_checked(true, None, |_, _| Ok(())).await
+    }
+
+    pub(crate) async fn run_job<T: serde::Serialize + Send + 'static>(
+        self: &Arc<Self>,
+        job: JobId,
+        operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
+    ) -> Result<T, IpcError> {
+        self.run_checked(false, Some(job), operation).await
     }
 
     async fn run_checked<T: serde::Serialize + Send + 'static>(
         self: &Arc<Self>,
         successful_analysis: bool,
-        operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
+        job: Option<JobId>,
+        operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
         let repository = Arc::clone(self);
-        if let Self::Linked { admission, .. } = self.as_ref() {
-            let path = admission
-                .local()
-                .to_str()
-                .ok_or_else(|| IpcError::from(refused(ReviewRepositoryRejection::UnsafeDirectory)))?
-                .to_owned();
-            return run_repository_operation(path, GitOperationKind::Read, move || {
-                if let Self::Linked { admission, .. } = repository.as_ref() {
-                    repository_scope().validate_repository_admission(admission)?;
-                    return admission.with_binding(|| operation(repository.path()));
-                }
-                operation(repository.path())
-            })
-            .await;
-        }
-        blocking(move || match repository.as_ref() {
-            Self::Linked { admission, .. } => {
-                repository_scope().validate_repository_admission(admission)?;
-                admission.with_binding(|| operation(repository.path()))
-            }
-            Self::Managed { root, request, .. } => {
-                run_review_sandbox(root, request, successful_analysis, |path| {
-                    if path != repository.path() {
-                        return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
+        let repository_key = match self.as_ref() {
+            Self::Linked { admission, .. } => admission.common().to_path_buf(),
+            Self::Managed { lease, .. } => lease.path().to_path_buf(),
+        };
+        scheduler()
+            .run(GitOperationKind::Read, Some(repository_key), job, move |context| {
+                context.checkpoint()?;
+                let result = match repository.as_ref() {
+                    Self::Linked { admission, .. } => {
+                        repository_scope().validate_repository_admission(admission)?;
+                        admission.with_binding(|| {
+                            context.checkpoint()?;
+                            operation(repository.path(), &context)
+                        })
                     }
-                    operation(path)
-                })
-            }
-        })
-        .await
+                    Self::Managed { root, request, .. } => {
+                        run_review_sandbox(root, request, successful_analysis, |path| {
+                            context.checkpoint()?;
+                            if path != repository.path() {
+                                return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
+                            }
+                            operation(path, &context)
+                        })
+                    }
+                }?;
+                context.checkpoint()?;
+                Ok(result)
+            })
+            .await
     }
 }

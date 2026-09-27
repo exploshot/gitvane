@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::{poll_fn, Future};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -101,7 +103,13 @@ impl Default for GitScheduler {
     }
 }
 
+type SlotAcquisition =
+    Pin<Box<dyn Future<Output = Result<OwnedSemaphorePermit, tokio::sync::AcquireError>> + Send>>;
+
 struct RecordState {
+    slot_acquisition: Option<SlotAcquisition>,
+    acquired_slots: Vec<OwnedSemaphorePermit>,
+    admission: Option<OwnedSemaphorePermit>,
     progress: JobProgress,
     cancellation: Option<JobCancellationReason>,
     publication_started: bool,
@@ -315,6 +323,33 @@ impl GitScheduler {
         })
     }
 
+    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
+        validate_job(job)?;
+        if job.query_key == ANONYMOUS_QUERY {
+            return Err(invalid("job query key is reserved"));
+        }
+        let state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        for (id, record) in &state.records {
+            if id.query_key == job.query_key
+                && id.sequence < job.sequence
+                && !matches!(
+                    record.kind,
+                    GitOperationKind::Mutation | GitOperationKind::TransportMutation
+                )
+            {
+                request_cancellation(
+                    record,
+                    JobCancellationReason::SupersededByNewerRequest,
+                    RunningMutationPolicy::Leave,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid("only user-requested cancellation may be submitted"));
@@ -409,27 +444,15 @@ impl GitScheduler {
     {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
-        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
-            if matches!(error, tokio::sync::TryAcquireError::Closed) {
-                ipc(CLOSED)
-            } else {
-                Error::SchedulerSaturated {
-                    queued: self.inner.limits.admitted as u32,
-                    capacity: self.inner.limits.admitted as u32,
-                }
-            }
-        })?;
         let RegisteredJob { record, repository_slot, read_slot } =
             self.register(kind, interruption, repository, job)?;
         let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
-        let repository_permit = match repository_slot {
-            Some(slot) => Some(acquire(slot, &record).await?),
-            None => None,
-        };
-        let read_permit = match read_slot {
-            Some(slot) => Some(acquire(slot, &record).await?),
-            None => None,
-        };
+        if let Some(slot) = repository_slot {
+            acquire(slot, &record).await?;
+        }
+        if let Some(slot) = read_slot {
+            acquire(slot, &record).await?;
+        }
         let slots = match kind {
             GitOperationKind::Read => &self.inner.reads,
             GitOperationKind::Refresh => &self.inner.refresh,
@@ -440,8 +463,8 @@ impl GitScheduler {
                 &self.inner.mutations
             }
         };
-        let worker_permit = acquire(Arc::clone(slots), &record).await?;
-        {
+        acquire(Arc::clone(slots), &record).await?;
+        let permits = {
             let mut state = lock(&record.state)?;
             if let Some(reason) = state.cancellation {
                 state.progress.phase =
@@ -452,7 +475,10 @@ impl GitScheduler {
                 self.inner.active_mutations.fetch_add(1, Ordering::AcqRel);
             }
             state.progress.phase = JobPhase::Running;
-        }
+            let admission =
+                state.admission.take().ok_or_else(|| invalid("queued admission is missing"))?;
+            (admission, std::mem::take(&mut state.acquired_slots))
+        };
         let mutation = MutationCompletion {
             inner: Arc::clone(&self.inner),
             active: matches!(
@@ -465,7 +491,7 @@ impl GitScheduler {
         runtime
             .spawn_blocking(move || {
                 let _mutation = mutation;
-                let _permits = (admission, repository_permit, read_permit, worker_permit);
+                let _permits = permits;
                 let context = JobContext { record: Arc::clone(&record) };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     operation(context.clone())
@@ -535,7 +561,12 @@ impl GitScheduler {
             for (index, id) in state.order.iter().enumerate() {
                 let old =
                     state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
-                if terminal(&lock(&old.state)?.progress.phase) {
+                let old_state = lock(&old.state)?;
+                if terminal(&old_state.progress.phase)
+                    || (explicit
+                        && id.query_key == job.query_key
+                        && matches!(old_state.progress.phase, JobPhase::Queued))
+                {
                     removable = Some(index);
                     break;
                 }
@@ -547,6 +578,23 @@ impl GitScheduler {
         } else {
             None
         };
+        if self.inner.admission.available_permits() == 0 {
+            let mut reclaimable = false;
+            if explicit {
+                for (id, old) in &state.records {
+                    if id.query_key == job.query_key && lock(&old.state)?.admission.is_some() {
+                        reclaimable = true;
+                        break;
+                    }
+                }
+            }
+            if !reclaimable {
+                return Err(Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                });
+            }
+        }
         if explicit {
             state
                 .sequence_ledger
@@ -563,6 +611,16 @@ impl GitScheduler {
                 }
             }
         }
+        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
+            if matches!(error, tokio::sync::TryAcquireError::Closed) {
+                ipc(CLOSED)
+            } else {
+                Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                }
+            }
+        })?;
         if let Some(index) = removable {
             let id = state
                 .order
@@ -581,6 +639,9 @@ impl GitScheduler {
             interruption,
             notify: Notify::new(),
             state: Mutex::new(RecordState {
+                admission: Some(admission),
+                slot_acquisition: None,
+                acquired_slots: Vec::new(),
                 progress: JobProgress {
                     job: job.clone(),
                     phase: JobPhase::Queued,
@@ -698,6 +759,9 @@ impl Drop for QueuedGuard {
         }
         match self.record.state.lock() {
             Ok(mut state) => {
+                state.slot_acquisition.take();
+                state.acquired_slots.clear();
+                state.admission.take();
                 if matches!(state.progress.phase, JobPhase::Queued) {
                     let reason = match state.cancellation {
                         Some(reason) => reason,
@@ -711,6 +775,9 @@ impl Drop for QueuedGuard {
             }
             Err(poisoned) => {
                 let mut state = poisoned.into_inner();
+                state.slot_acquisition.take();
+                state.acquired_slots.clear();
+                state.admission.take();
                 state.progress.phase =
                     JobPhase::Failed { detail: "job state lock poisoned".to_string() };
             }
@@ -718,15 +785,35 @@ impl Drop for QueuedGuard {
     }
 }
 
-async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<OwnedSemaphorePermit, Error> {
+async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<(), Error> {
     {
-        let state = lock(&record.state)?;
+        let mut state = lock(&record.state)?;
         if let Some(reason) = state.cancellation {
             return Err(cancelled_error(&state.progress.job, reason));
         }
+        state.slot_acquisition = Some(Box::pin(slot.acquire_owned()));
     }
     tokio::select! {
-        permit = slot.acquire_owned() => permit.map_err(|_| ipc(CLOSED)),
+        permit = poll_fn(|context| {
+            let mut state = match lock(&record.state) {
+                Ok(state) => state,
+                Err(error) => return std::task::Poll::Ready(Err(error)),
+            };
+            if let Some(reason) = state.cancellation {
+                return std::task::Poll::Ready(Err(cancelled_error(&state.progress.job, reason)));
+            }
+            let acquisition = match state.slot_acquisition.as_mut() {
+                Some(acquisition) => acquisition,
+                None => return std::task::Poll::Ready(Err(invalid("slot acquisition is missing"))),
+            };
+            let result = acquisition.as_mut().poll(context).map(|permit| {
+                permit.map(|permit| state.acquired_slots.push(permit)).map_err(|_| ipc(CLOSED))
+            });
+            if result.is_ready() {
+                state.slot_acquisition.take();
+            }
+            result
+        }) => permit,
         _ = record.notify.notified() => {
             let state = lock(&record.state)?;
             let reason = state.cancellation.ok_or_else(|| invalid("job cancellation notification has no reason"))?;
@@ -761,6 +848,14 @@ fn request_cancellation(
     }
     if state.cancellation.is_none() {
         state.cancellation = Some(reason);
+    }
+    if matches!(state.progress.phase, JobPhase::Queued) {
+        state.slot_acquisition.take();
+        state.acquired_slots.clear();
+        state.admission.take();
+        let reason = state.cancellation.ok_or_else(|| invalid("cancellation reason is missing"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
     }
     record.notify.notify_one();
     Ok(())

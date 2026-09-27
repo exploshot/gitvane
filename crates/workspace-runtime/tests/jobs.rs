@@ -1101,3 +1101,116 @@ async fn a_mutation_without_a_safe_point_cannot_declare_one() {
     let refused = refusals.recv_timeout(DEADLINE).unwrap();
     assert!(matches!(refused, Error::Validation { .. }), "found {refused:?}");
 }
+
+#[tokio::test]
+async fn superseded_review_diff_burst_reclaims_admission_and_slot_waiters() {
+    let scheduler = GitScheduler::default();
+    let capacity = SchedulerLimits::default().admitted;
+    let population = capacity * 2 + 1;
+    assert!(population > capacity);
+    let query_key = "review-card-diff";
+    let repository = PathBuf::from("review-card-repository");
+    let first = JobId { query_key: query_key.to_owned(), sequence: 1 };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let running_scheduler = scheduler.clone();
+    let running_repository = repository.clone();
+    let running_id = first.clone();
+    let running = tokio::spawn(async move {
+        running_scheduler
+            .run(
+                GitOperationKind::HeavyRead,
+                Some(running_repository),
+                Some(running_id),
+                move |context| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    context.checkpoint()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let mut requests = Vec::new();
+    for offset in 0..population {
+        let id = JobId {
+            query_key: query_key.to_owned(),
+            sequence: u32::try_from(offset).unwrap() + NEWER_SEQUENCE,
+        };
+        let executions = Arc::clone(&executions);
+        let mut request = Box::pin(scheduler.run(
+            GitOperationKind::HeavyRead,
+            Some(repository.clone()),
+            Some(id.clone()),
+            move |_| {
+                executions.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        ));
+        assert_pending(request.as_mut()).await;
+        requests.push((id, request));
+    }
+    assert_eq!(requests.len(), population);
+    let (newest_id, newest) = requests.pop().unwrap();
+    release.send(()).unwrap();
+    tokio::time::timeout(DEADLINE, newest).await.unwrap().unwrap();
+    assert!(matches!(running.await.unwrap(), Err(Error::JobCancelled { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.poll(&newest_id).unwrap().phase, JobPhase::Succeeded);
+    assert!(matches!(
+        scheduler.poll(&first).unwrap().phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::SupersededByNewerRequest,
+            point: JobCancellationPoint::ReadCheckpoint,
+        }
+    ));
+    assert_eq!(requests.len(), population - 1);
+    for (id, request) in requests {
+        assert!(matches!(
+            scheduler.poll(&id).unwrap().phase,
+            JobPhase::Cancelled {
+                reason: JobCancellationReason::SupersededByNewerRequest,
+                point: JobCancellationPoint::BeforeExecution,
+            }
+        ));
+        assert!(matches!(request.await, Err(Error::JobCancelled { .. })));
+    }
+}
+
+#[tokio::test]
+async fn early_read_supersession_requires_a_newer_sequence_and_preserves_mutations() {
+    let kinds = [GitOperationKind::Read, GitOperationKind::Mutation];
+    let sequences = [0, 1, NEWER_SEQUENCE];
+    let mut checked = 0;
+    for kind in kinds {
+        for sequence in sequences {
+            let scheduler = GitScheduler::default();
+            let id = job("early-review-diff");
+            let (running, started, release) =
+                hold_read_as(scheduler.clone(), kind, "early-review-repository", id.clone());
+            tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+            scheduler
+                .supersede_reads(&JobId { query_key: id.query_key.clone(), sequence })
+                .unwrap();
+            release.send(()).unwrap();
+            let result = running.await.unwrap();
+            if kind == GitOperationKind::Read && sequence > id.sequence {
+                assert!(matches!(result, Err(Error::JobCancelled { .. })));
+            } else {
+                result.unwrap();
+            }
+            scheduler
+                .run(
+                    GitOperationKind::Read,
+                    None,
+                    Some(JobId { query_key: id.query_key, sequence: NEWER_SEQUENCE }),
+                    |_| Ok(()),
+                )
+                .await
+                .unwrap();
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 6);
+}

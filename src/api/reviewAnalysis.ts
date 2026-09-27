@@ -4,6 +4,7 @@ import { commands } from '@/types/generated/bindings'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,
+  JobId,
   DiffFile,
   ReviewAnalysis,
   ReviewAnalysisScope,
@@ -134,7 +135,7 @@ export async function rankPullRequestInbox(): Promise<InboxRanking> {
   return validated(unwrapIpc(await commands.rankPullRequestInbox(), ReviewAnalysisApiError), ranking)
 }
 
-export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string): Promise<DiffFile | null> {
-  const value = unwrapIpc(await commands.getReviewFileDiff(scope, fileId), ReviewAnalysisApiError)
+export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId): Promise<DiffFile | null> {
+  const value = unwrapIpc(await commands.getReviewFileDiff(scope, fileId, job), ReviewAnalysisApiError)
   return value === null ? null : validated(value, exactDiff)
 }

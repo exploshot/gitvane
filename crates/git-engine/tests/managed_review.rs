@@ -165,6 +165,7 @@ fn no_link_fixture_analysis_succeeds_via_bare_sandbox() {
         &fixture.request.head.to_string(),
         "file.txt",
         None,
+        &|| Ok(()),
     )
     .unwrap();
     assert!(diff.is_some());
@@ -1010,6 +1011,7 @@ fn eviction_uses_last_successful_analysis_not_fetch_order() {
             &fixture.request.head.to_string(),
             "file.txt",
             None,
+            &|| Ok(()),
         )?;
         assert!(diff.is_some());
         Ok(())

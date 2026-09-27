@@ -21,7 +21,7 @@ use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
+    DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
     ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
     ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
@@ -36,7 +36,8 @@ use crate::ipc::dispatch::managed_review::{
     missing_review_commits, RemoteEntry, ReviewCommitFetch,
 };
 use crate::ipc::dispatch::{
-    run_repository_operation, with_repository_credentials, GitOperationKind, RepositoryCredentials,
+    run_repository_operation, scheduler, with_repository_credentials, GitOperationKind,
+    RepositoryCredentials,
 };
 use crate::provider_commands::{ProviderService, PROVIDER_ACCOUNT_NOT_CONNECTED};
 use crate::pull_request_inbox_commands::{
@@ -1098,6 +1099,7 @@ fn project_review_file(
     repo_path: &str,
     scope: &ReviewAnalysisScope,
     file: &ReviewFile,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Option<shared_types::DiffFile>, Error> {
     if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
         return Ok(None);
@@ -1108,6 +1110,7 @@ fn project_review_file(
         &scope.head_oid,
         &file.path,
         file.previous_path.as_deref(),
+        checkpoint,
     )
 }
 
@@ -1194,10 +1197,12 @@ async fn resolve_review_file(
 pub(crate) async fn get_review_file_diff_impl(
     scope: ReviewAnalysisScope,
     file_id: String,
+    job: JobId,
     store: &store::SqlStore,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
+    scheduler().supersede_reads(&job).map_err(IpcError::from)?;
     let Some(resolved) =
         resolve_review_file(scope.clone(), &file_id, store, provider, service).await?
     else {
@@ -1210,8 +1215,13 @@ pub(crate) async fn get_review_file_diff_impl(
     let repository_path = resolved.repository.path_string().map_err(IpcError::from)?;
     let diff = resolved
         .repository
-        .run(move |_| {
-            project_review_file(&repository_path, &scope_for_projection, &file_for_projection)
+        .run_job(job, move |_, context| {
+            project_review_file(
+                &repository_path,
+                &scope_for_projection,
+                &file_for_projection,
+                &|| context.checkpoint(),
+            )
         })
         .await?;
     let Some(diff) = diff else { return Ok(None) };
@@ -1233,11 +1243,12 @@ pub(crate) async fn get_review_file_diff_impl(
 pub async fn get_review_file_diff(
     scope: ReviewAnalysisScope,
     file_id: String,
+    job: JobId,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<DiffFile>, IpcError> {
-    get_review_file_diff_impl(scope, file_id, &store, &provider, &service).await
+    get_review_file_diff_impl(scope, file_id, job, &store, &provider, &service).await
 }
 
 pub(crate) async fn set_review_node_expanded_impl(

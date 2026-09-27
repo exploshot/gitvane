@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { issueReferences } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, RepositoryTrackerBinding, TrackerConnection, TrackerConnectOutcome } from '@/types/generated/bindings'
 
@@ -38,7 +39,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       const next = configured?.data ?? []
       issueReferences('', next)
       bindings.value = next
-    } catch { if (token === request) error.value = copy.unavailable }
+    } catch (reason: unknown) { if (token === request) error.value = errorMessage(reason, copy.unavailable) }
     finally { if (token === request) loading.value = false }
   }
   function setRepository(path: string | null): void {
@@ -55,7 +56,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     bindingMutation = binding
     pending.value = true; error.value = null; notice.value = null; invalidate(); request += 1
     try { await action(isCurrent) }
-    catch { if (isCurrent()) error.value = copy.failed }
+    catch (reason: unknown) { if (isCurrent()) error.value = errorMessage(reason, copy.failed) }
     finally {
       if (isCurrent()) {
         const actionError = error.value

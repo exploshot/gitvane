@@ -10,6 +10,7 @@ import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/re
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { ISSUE_HOVER } from '@/constants/issueHover'
+import { useToastStore } from '@/stores/toasts'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
 const reviewDetailFixture: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
@@ -31,6 +32,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('shows the typed preview error in the hovercard and the typed open error in a toast', async () => {
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Preview denied by tracker' } })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Preview denied by tracker')
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
+      connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
+      issueType: null, state: null, priority: null, assignees: [], dueDateMillis: null, resolvedAtMillis: null,
+    } } })
+    ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Issue URL was rejected' } })
+    await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
+    await flushPromises()
+    expect(useToastStore().items.some(toast => toast.message === 'Issue URL was rejected')).toBe(true)
+  })
   it('shares one card across references and uses scoped IPC after the delay', async () => {
     const wrapper = render(); await flushPromises()
     const pills = wrapper.findAll('.issue-pill'); expect(pills).toHaveLength(2)

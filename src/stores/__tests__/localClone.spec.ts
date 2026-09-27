@@ -117,6 +117,15 @@ describe('useLocalCloneStore startClone', () => {
 })
 
 describe('useLocalCloneStore cancelClone', () => {
+  it('retains a rejected cancellation message for the modal', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelLocalClone.mockRejectedValue({ code: 'git', message: 'Local cancellation timed out' })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    expect(await store.cancelClone(JOB)).toBe(false)
+    expect(store.cancelErrorFor(JOB)?.message).toBe('Local cancellation timed out')
+    expect(store.jobFor(JOB)?.status).toBe('starting')
+  })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })

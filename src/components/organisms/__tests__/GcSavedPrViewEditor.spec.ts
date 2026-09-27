@@ -59,6 +59,14 @@ afterEach(() => {
 })
 
 describe('GcSavedPrViewEditor', () => {
+  it('shows a failed preview instead of the empty-preview message', async () => {
+    mockCommands.previewSavedPrViewMatches.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Preview service rejected the query' } })
+    const { wrapper } = mountEditor(null)
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe('Preview service rejected the query')
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).not.toBe(SAVED_PR_VIEW_COPY.previewEmpty)
+  })
   it('previews the match count for the opened draft and again after the draft changes', async () => {
     const { wrapper } = mountEditor(null)
 

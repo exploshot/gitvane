@@ -24,7 +24,7 @@ CONSOLIDATED_TESTS = {
     'ngg': ('ngg_integration', 391),
     'providers': ('providers_integration', 578),
     'shared-types': ('shared_types_integration', 285),
-    'workspace-runtime': ('workspace_runtime_integration', 252),
+    'workspace-runtime': ('workspace_runtime_integration', 259),
     'gitvane-cli': ('gitvane_cli_integration', 534),
 }
 RESTORED_COMMIT_ROW_TESTS = (
@@ -43,7 +43,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 265)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 272)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '0a28b76ee8534992b6d0e30bf2b5211a05335ff083c180ae12c91bebfa8b5665',
     'store': '87a31388a3e000a0a91836e36e791f9283bc72987a9c46d5201d39553f704078',

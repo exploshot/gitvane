@@ -83,6 +83,8 @@ const SHARED_UNCACHED_SIDE_TIME: i64 = (SHARED_UNCACHED_CHAIN_LENGTH / 2) as i64
 const SHARED_ENTRY_ROOTS: usize = 2;
 const SHARED_UNCACHED_MERGE_COUNT: usize = 1;
 const MAX_SHARED_UNCACHED_VISITS_PER_ROOT: usize = 6;
+const LAZY_MATCH_HISTORY_LENGTH: usize = 2_048;
+const MAX_LAZY_MATCH_RECORDS: usize = LAZY_MATCH_HISTORY_LENGTH / 2;
 const SHARED_INDEPENDENT_BRANCHES: usize = 128;
 const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
@@ -4805,6 +4807,18 @@ fn shared_merge_entries_bound_actual_ancestry_visits() {
 }
 
 #[test]
+fn shared_merge_visit_counter_includes_repeated_root_visits() {
+    let source = include_str!("../src/graph_pages.rs");
+    let selector = source.split("fn first_shared_graph_parents(").nth(1).unwrap();
+    let selector = selector.split("fn graph_record_reaches(").next().unwrap();
+    let visit = selector.split("visits += 1;").nth(1).unwrap();
+    let count = visit.split("let parents = selection_parents").next().unwrap();
+    assert!(count.contains("*selection_steps += 1;"));
+    assert!(!count.contains("selection_visited.insert(oid)"));
+    assert!(count.contains("*selection_steps > visit_budget"));
+}
+
+#[test]
 fn shared_matching_parent_uses_stock_topology_with_newer_second_parent() {
     let fixture = Fixture::new();
     let base = fixture.commit_as(0, &[], "base", BOB);
@@ -5962,6 +5976,101 @@ fn linear_graph_parent_batch_uses_the_bounded_stream() {
     let batch = batch.split("fn first_matching_merged_parents(").next().unwrap();
     assert!(batch.contains("read_line_before("));
     assert!(!batch.contains(".output()"));
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_merge_parent_lookup_reads_only_matching_prefix() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "graph_pages::lazy_filtered_merge_parent_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("GV_LAZY_FILTERED_MERGE_WORKER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn lazy_filtered_merge_parent_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var("GV_LAZY_FILTERED_MERGE_WORKER").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut old = fixture.commit_as(1, &[], "old", ALICE);
+    for index in 1..LAZY_MATCH_HISTORY_LENGTH {
+        old = fixture.commit_as(index as i64 + 1, &[old], "old", ALICE);
+    }
+    let left = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 1, &[old], "left", ALICE);
+    let right = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 1, &[old], "right", ALICE);
+    let tip = fixture.commit_as(LAZY_MATCH_HISTORY_LENGTH as i64 + 2, &[left, right], "tip", ALICE);
+    fixture.tip("refs/heads/main", tip);
+    let filter = LogFilter {
+        author: Some(ALICE.to_owned()),
+        since: Some("1970-01-01 00:00:00 +0000".to_owned()),
+        ..LogFilter::default()
+    };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(&store, &fixture, &[tip.to_string()], &filter, true, None, 2);
+    page.nodes.retain(|node| node.sha == tip.to_string());
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].parents.len(), 2);
+    let directory = tempfile::tempdir().unwrap();
+    let wrapper = directory.path().join("git");
+    let counts = directory.path().join("matching-records");
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" rev-list \"*\" --author=Alice \"*)\n    \"$GV_REAL_GIT\" \"$@\" | while IFS= read -r line; do\n      printf '%s\\n' \"$line\"\n      printf '1\\n' >> \"$GV_COUNT_FILE\"\n    done\n    exit $?\n    ;;\nesac\nexec \"$GV_REAL_GIT\" \"$@\"\n";
+    std::fs::write(&wrapper, script).unwrap();
+    let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let search_path = std::env::join_paths(
+        std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    std::env::set_var("GV_REAL_GIT", git);
+    std::env::set_var("GV_COUNT_FILE", &counts);
+    std::env::set_var("PATH", search_path);
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    let record_count = std::fs::read_to_string(&counts).unwrap().lines().count();
+    assert!(record_count > 0);
+    assert!(record_count <= MAX_LAZY_MATCH_RECORDS, "read {record_count} matching records");
 }
 
 #[cfg(unix)]

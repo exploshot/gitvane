@@ -12,6 +12,8 @@ use workspace_runtime::repository_scope::{
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const REPLAY_STEP_COUNT: usize = 2;
+const EXPECTED_GRANTS: usize = 2;
+const SCOPE_ORDER_ATTEMPTS: usize = 64;
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -75,6 +77,30 @@ fn admitted_repository_conflict_sequencer_is_admitted() {
         scope.validate_repository_admission(&admission),
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[test]
+fn unreadable_grant_does_not_block_another_repositories_sequencer() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = (0..SCOPE_ORDER_ATTEMPTS)
+        .find_map(|_| {
+            let candidate = RepositoryScope::default();
+            enroll(&candidate, &stale);
+            enroll(&candidate, &source);
+            let entries = candidate.list().unwrap();
+            assert_eq!(entries.len(), EXPECTED_GRANTS);
+            (entries[0].1.canonical == stale).then_some(candidate)
+        })
+        .expect("could not place unreadable grant before the rebase source");
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
 }
 
 #[test]

@@ -15,7 +15,7 @@ const top = ref(0)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLElement | null>(null)
 const requested = ref({ x: 0, y: 0 })
-let anchorPosition: { left: number; top: number } | null = null
+let anchorRect: DOMRect | null = null
 
 function menuItems(): HTMLElement[] {
   return focusableWithin(panel.value)
@@ -57,12 +57,13 @@ function onOutside(event: Event): void {
 function onScroll(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
   const anchor = trigger.value
-  if (anchor === null || !anchor.isConnected || anchorPosition === null) {
+  if (anchor === null || !anchor.isConnected || anchorRect === null) {
     close()
     return
   }
   const rect = anchor.getBoundingClientRect()
-  if (rect.left !== anchorPosition.left || rect.top !== anchorPosition.top) close()
+  if (rect.left !== anchorRect.left || rect.top !== anchorRect.top
+    || rect.right !== anchorRect.right || rect.bottom !== anchorRect.bottom) close()
 }
 
 function onViewportChange(): void {
@@ -124,8 +125,7 @@ function onContextMenu(event: MouseEvent): void {
   trigger.value = invoker instanceof HTMLElement
     ? invoker
     : event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-  const rect = trigger.value?.getBoundingClientRect()
-  anchorPosition = rect === undefined ? null : { left: rect.left, top: rect.top }
+  anchorRect = trigger.value?.getBoundingClientRect() ?? null
   requested.value = { x: event.clientX, y: event.clientY }
   place()
   open.value = true

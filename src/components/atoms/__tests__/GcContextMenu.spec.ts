@@ -128,7 +128,7 @@ describe('GcContextMenu', () => {
     panel.element.dispatchEvent(new Event('scroll', { bubbles: true }))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(true)
-    document.body.dispatchEvent(new Event('scroll'))
+    wrapper.element.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(true)
     expect(wrapper.emitted('close')).toBeUndefined()
@@ -143,6 +143,20 @@ describe('GcContextMenu', () => {
       rect.left + CONTEXT_MENU_GEOMETRY.viewportMargin, rect.top,
     ))
     document.body.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toEqual([[]])
+  })
+
+  it('closes when scrolling changes the anchor bounds', async () => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    if (!(invoker instanceof HTMLElement)) throw new Error('invoker is not an element')
+    const rect = invoker.getBoundingClientRect()
+    vi.spyOn(invoker, 'getBoundingClientRect').mockReturnValue(new DOMRect(
+      rect.left, rect.top, rect.width + CONTEXT_MENU_GEOMETRY.viewportMargin, rect.height,
+    ))
+    wrapper.element.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
     expect(wrapper.emitted('close')).toEqual([[]])

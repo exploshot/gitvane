@@ -6,7 +6,7 @@ import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
-import { graphiteImportPreviewFixture, GRAPHITE_TOOL } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL } from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
 const mockPreviewStackImport = vi.hoisted(() => vi.fn())
@@ -204,6 +204,49 @@ describe('foreign stack import offer priority', () => {
       expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
     },
   )
+
+  it('NGG-926 marks retained membership read-only while offering newly discovered branches', async () => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    const preview = graphiteImportPreviewFixture({ membershipChoices: [] })
+    expect(preview.stacks).toHaveLength(2)
+    const retained = preview.stacks[0]!
+    const discovered = preview.stacks[1]!
+    expect(retained.nodes.length).toBeGreaterThan(0)
+    expect(discovered.nodes.length).toBeGreaterThan(0)
+    state.stacks = [retained]
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    expect(wrapper.findAll('[data-stack-import-retained]')).toHaveLength(retained.nodes.length)
+    for (const node of retained.nodes) {
+      expect(wrapper.findAll(`[data-stack-import-node="${node.branchName}"]`)).toHaveLength(1)
+      expect(wrapper.get(`[data-stack-import-retained="${node.branchName}"]`).text())
+        .toBe('Already imported — existing membership retained')
+      expect(wrapper.find(`[data-stack-import-membership="${node.branchName}"]`).exists()).toBe(false)
+    }
+    for (const node of discovered.nodes) {
+      expect(wrapper.find(`[data-stack-import-retained="${node.branchName}"]`).exists()).toBe(false)
+    }
+  })
+
+  it.each([1, 3])('NGG-926 describes %i membership branches with matching grammar', async (count) => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    const stack = diamondStackFixture()
+    const preview = graphiteImportPreviewFixture({ stacks: [stack] })
+    expect(stack.nodes.length).toBeGreaterThanOrEqual(count)
+    preview.membershipChoices = stack.nodes.slice(0, count).map((node) => ({
+      branchName: node.branchName, existingStackId: 'existing', importedStackId: stack.id, keep: 'existing',
+    }))
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    expect(wrapper.findAll('[data-stack-import-membership]')).toHaveLength(count)
+    expect(wrapper.get('[data-stack-import-membership-note]').text()).toBe(
+      `${count === 1 ? 'This branch is' : 'These 3 branches are'} already in a GitVane stack. Choose which membership to keep.`,
+    )
+  })
 
   it('resets an open preview when advancing to another tool', async () => {
     const store = useStacksStore()

@@ -126,6 +126,7 @@ impl TextGraph {
 
     pub(super) fn advance(&mut self, sha: &str, parents: &[String]) -> Result<(), Error> {
         self.update(sha, parents)?;
+        self.separator_line()?;
         while !self.is_finished() {
             self.next_line()?;
         }

@@ -951,9 +951,9 @@ pub fn render_graph_page_with_visit_count(
         page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
     {
         graph.update(&node.sha, parents)?;
-        if !oneline && (index > 0 || cursor.is_some()) {
+        if index > 0 || cursor.is_some() {
             let separator = graph.separator_line()?;
-            if index > 0 {
+            if !oneline && index > 0 {
                 push_graph_line(&mut text, &separator, "")?;
             }
         }
@@ -1037,28 +1037,6 @@ fn visible_graph_parents_batch(
                 }
             }
         }
-        let mut redundant = HashSet::new();
-        for (index, candidate) in visible.iter().enumerate() {
-            let candidate_oid = crate::validation::validated_oid(candidate)?;
-            for (other_index, other) in visible.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                let other_oid = crate::validation::validated_oid(other)?;
-                if repo
-                    .graph_descendant_of(other_oid, candidate_oid)
-                    .map_err(|error| git_err(PAGE_OPERATION, error))?
-                {
-                    redundant.insert(index);
-                    break;
-                }
-            }
-        }
-        let visible = visible
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, parent)| (!redundant.contains(&index)).then_some(parent))
-            .collect();
         result.push(visible);
     }
     Ok(result)
@@ -1873,7 +1851,12 @@ fn first_shared_graph_parents(
             children.entry(*parent).or_default().push(*oid);
         }
     }
-    let visit_budget = selection_parents.len() + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
+    let visit_budget = reachable
+        .values()
+        .flat_map(|mask| mask.iter())
+        .map(|word| word.count_ones() as usize)
+        .sum::<usize>()
+        + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
     for (root_index, root) in roots.iter().enumerate() {
         if let Some(Some(candidate)) = unique_matches.get(root) {
             selected.insert(*root, Some(*candidate));
@@ -1914,8 +1897,19 @@ fn first_shared_graph_parents(
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            if pending.is_empty() {
-                if let Some(candidate) = suffix_matches.get(&oid) {
+            if let Some(candidate) = suffix_matches.get(&oid) {
+                let blocked = candidate.is_some_and(|candidate| {
+                    pending.values().any(|other| {
+                        graph_record_reaches(
+                            *other,
+                            candidate,
+                            records,
+                            &mut relations,
+                            &mut relation_visits,
+                        ) != Some(false)
+                    })
+                });
+                if !blocked && (candidate.is_some() || pending.is_empty()) {
                     if let Some(candidate) = candidate {
                         let time = record_times
                             .get(candidate)

@@ -129,7 +129,7 @@
   --gc-review-node-border: var(--gc-bd);
   --gc-review-node-radius: var(--gc-size-14);
   --gc-review-node-shadow: 0 var(--gc-size-1) var(--gc-size-2) rgba(0,0,0,0.32);
-  --gc-review-edge: var(--gc-bd2);
+  --gc-review-edge: var(--gc-tx3);
   --gc-review-edge-active: var(--gc-ac);
   --gc-review-rail-width: 18rem;
   --gc-review-aside-width: var(--gc-size-392);

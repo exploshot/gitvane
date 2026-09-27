@@ -27,12 +27,13 @@ use pause::{
 };
 use refs::{
     abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref,
-    carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
-    delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
-    refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
-    require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
-    restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
-    write_backups, write_cancelled_pause, write_restore_point, BranchMove,
+    carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_provisional,
+    delete_ref, delete_repause_intent, delete_restore_scope, move_branches, pick_ref,
+    provisional_targets, ref_tip, refresh_checkouts, refresh_stale_checkouts,
+    require_clean_checkouts, require_no_stale_checkouts, require_present_checkouts, require_tip,
+    restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stage_provisional,
+    stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause, write_restore_point,
+    BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
@@ -44,10 +45,11 @@ use synthetic_anchor::Anchors;
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
-    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
-    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_PROVISIONAL_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
 
@@ -65,6 +67,7 @@ const PAUSE_UNRECOVERABLE: &str =
     "an interrupted restack owes a node that no durable pause site accounts for";
 const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a different branch tip";
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
+const PROVISIONAL_REF_MISSING: &str = "a deferred restack branch has no matching provisional ref";
 const DROPPED_CAPTURE_LOST: &str = "restack dropped entity capture was lost";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,8 +425,12 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     ) {
         return session.discard_and_fail(error, &pauses);
     }
-    if let Err(error) = session.move_refs(&moves, &checkouts) {
-        return session.recover_failed_apply_move(error, pauses, &moves, &checkouts);
+    let (publishable, provisional) = partition_moves(&moves, &stops, &BTreeMap::new());
+    if let Err(error) = stage_provisional(&session.repository, operation_id, &provisional) {
+        return session.discard_and_fail(error, &pauses);
+    }
+    if let Err(error) = session.move_refs(&publishable, &checkouts) {
+        return session.recover_failed_apply_move(error, pauses, &publishable, &checkouts);
     }
     let operation = session.conclude(pauses, &stops, None, None, |session| {
         refresh_checkouts(&checkouts)?;
@@ -794,6 +801,7 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     let branches: Vec<String> =
         validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
     delete_backups(&repository, &operation.id, &branches)?;
+    delete_provisional(&repository, &operation.id)?;
     if matches!(operation.state, StackOperationState::Paused { .. }) {
         journal.transition(&operation.id, &StackOperationState::Running, context.now_unix_ms)?;
     }
@@ -1054,9 +1062,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         if let Some(adopted) = line.adopted.last() {
             return Ok(*adopted);
         }
+        let live = branch_tip(&self.repository, &line.branch_name)?;
         match self.settled_tip(line)? {
-            Some(tip) => Ok(tip),
-            None => Ok(line.original_tip),
+            Some(settled) if live == settled => Ok(settled),
+            Some(_) | None => Ok(line.original_tip),
         }
     }
 
@@ -1086,7 +1095,45 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &self.lines,
             seeds,
         )?;
-        let (moves, skip_restore) = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
+        let (mut moves, skip_restore) =
+            self.branch_moves(&outcomes, target_line, &target, &blocked)?;
+        let staged = provisional_targets(&self.repository, &self.operation.id)?;
+        if stops.is_empty() {
+            for entry in &outcomes {
+                let target = match &entry.outcome {
+                    Outcome::Settled(target) => {
+                        let live = branch_tip(&self.repository, &entry.line.branch_name)?;
+                        if live == *target {
+                            None
+                        } else if staged.get(&entry.line.branch_name) == Some(target) {
+                            Some(*target)
+                        } else {
+                            return Err(Error::Validation {
+                                reason: PROVISIONAL_REF_MISSING.to_string(),
+                            });
+                        }
+                    }
+                    Outcome::Unchanged(target) | Outcome::Skipped(target)
+                        if staged.contains_key(&entry.line.branch_name) =>
+                    {
+                        Some(*target)
+                    }
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    if !moves
+                        .iter()
+                        .any(|branch_move| branch_move.branch_name == entry.line.branch_name)
+                    {
+                        moves.push(BranchMove {
+                            branch_name: entry.line.branch_name.clone(),
+                            expected: self.expected_tip(entry.line)?,
+                            target,
+                        });
+                    }
+                }
+            }
+        }
         for branch_move in &moves {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
         }
@@ -1270,7 +1317,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &captured,
         )?;
         let fresh = self.materialize_pauses(&halts, stops)?;
-        if let Err(error) = self.move_refs(&moves, &checkouts) {
+        let staged = provisional_targets(&self.repository, &self.operation.id)?;
+        let (publishable, provisional) = partition_moves(&moves, stops, &staged);
+        if let Err(error) = stage_provisional(&self.repository, &self.operation.id, &provisional) {
+            self.remove_sites(&fresh)?;
+            return Err(error);
+        }
+        if let Err(error) = self.move_refs(&publishable, &checkouts) {
             self.remove_sites(&fresh)?;
             return Err(error);
         }
@@ -1491,6 +1544,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             self.remove_pause_sites()?;
             self.record_restore_point()?;
             self.delete_backups()?;
+            delete_provisional(&self.repository, &self.operation.id)?;
             self.leave_pause()?;
             self.journal.commit_dropped_entities(&self.operation.id)?;
             return self.transition(StackOperationState::Completed);
@@ -1517,7 +1571,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         error: Error,
         pauses: &[StackPause],
     ) -> Result<StackOperation, Error> {
-        let cleanup = self.remove_sites(pauses).and_then(|()| self.delete_backups());
+        let cleanup = self
+            .remove_sites(pauses)
+            .and_then(|()| delete_provisional(&self.repository, &self.operation.id))
+            .and_then(|()| self.delete_backups());
         let failed = self.fail(error);
         cleanup.and(failed)
     }
@@ -2047,6 +2104,27 @@ fn halted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, Halt)> {
 
 fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {
     moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect()
+}
+
+fn partition_moves(
+    moves: &[BranchMove],
+    stops: &[Stop],
+    staged: &BTreeMap<String, Oid>,
+) -> (Vec<BranchMove>, Vec<BranchMove>) {
+    let blocked: BTreeSet<&str> =
+        stops.iter().flat_map(|stop| stop.blocked.iter().map(String::as_str)).collect();
+    let mut publishable = Vec::new();
+    let mut provisional = Vec::new();
+    for branch_move in moves {
+        if blocked.contains(branch_move.branch_name.as_str())
+            || (!stops.is_empty() && staged.contains_key(&branch_move.branch_name))
+        {
+            provisional.push(branch_move.clone());
+        } else {
+            publishable.push(branch_move.clone());
+        }
+    }
+    (publishable, provisional)
 }
 
 fn node_merge_base_collapses(

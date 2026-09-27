@@ -217,7 +217,7 @@ pub use submodules::{
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
 pub use tags::{create_tag, delete_tag, list_tags};
-pub use validation::is_canonical_oid;
+pub use validation::{is_canonical_oid, STACK_RESTACK_WORKTREE_DIR_NAME};
 pub use watch_paths::{
     repository_recovery_ref_watch_root, repository_recovery_watch_roots, repository_watch_paths,
 };

@@ -371,10 +371,19 @@ impl CredentialSource for InteractiveCredential {
 
 fn drive_late_ssh_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+    unsafe {
+        libc::signal(
+            libc::SIGCONT,
+            count_continue as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
     let mut terminal = File::open("/dev/tty").unwrap();
     std::fs::write(root.join("drive-late-pid"), std::process::id().to_string()).unwrap();
     std::fs::write(root.join("drive-late-ready"), "ready").unwrap();
     wait_for_file(&root.join(DRIVE_LATE_READ));
+    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, unsafe { libc::getpgrp() });
+    assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTTIN) }, 0);
+    assert_eq!(observed_continue_count(), 1);
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
@@ -410,7 +419,7 @@ fn drive_late_terminal_session(root: &Path) {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\n{STAGE_ENV}=drive-late-ssh exec '{}' --exact {TEST_NAME} --nocapture\n",
+            "#!/bin/sh\n{STAGE_ENV}=drive-late-ssh exec '{}' --exact {TEST_NAME} --nocapture 3>&1 1>&2\n",
             executable.display()
         ),
     )
@@ -442,15 +451,15 @@ fn drive_late_terminal_session(root: &Path) {
             wait_for_file(&root.join("drive-late-ready"));
             let ssh_pid: i32 =
                 std::fs::read_to_string(root.join("drive-late-pid")).unwrap().parse().unwrap();
-            assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), own_group) }, 0);
+            assert_eq!(unsafe { libc::getpgid(ssh_pid) }, git_group);
             std::fs::write(root.join(DRIVE_LATE_READ), "ready").unwrap();
             let deadline = Instant::now() + TIMEOUT;
             while !process_stopped(ssh_pid) {
-                assert!(Instant::now() < deadline, "SSH did not stop on terminal read");
-                std::thread::sleep(POLL_INTERVAL);
+                assert!(Instant::now() < deadline, "SSH did not stop on late SIGTTIN");
+                std::thread::yield_now();
             }
             std::fs::write(root.join(DRIVE_LATE_STOPPED), "ready").unwrap();
-            assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git_group) }, 0);
+            assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, git_group);
             triggered.set(true);
             Ok(())
         },

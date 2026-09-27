@@ -114,6 +114,7 @@ fn stopped_group_member(group: Pid) -> Result<Option<bool>, Error> {
         let stat = match std::fs::read_to_string(entry.path().join(PROC_STAT)) {
             Ok(stat) => stat,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
             Err(_) => return Err(transport_failed()),
         };

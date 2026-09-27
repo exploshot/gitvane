@@ -1,3 +1,6 @@
+#[path = "stack_restack/external_tips.rs"]
+mod external_tips;
+
 use crate::common;
 
 use std::cell::Cell;
@@ -2560,14 +2563,7 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
     )
     .unwrap_err();
 
-    assert_eq!(
-        stack_rejection(error),
-        StackRejection::ExpectedTipMismatch {
-            branch_name: BRANCH_B.to_string(),
-            expected_oid: scenario.original(BRANCH_B).to_string(),
-            observed_oid: moved.to_string(),
-        }
-    );
+    external_tips::assert_refresh_required(error, BRANCH_B);
     assert!(journal.operation.is_none());
     assert_eq!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
     assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));

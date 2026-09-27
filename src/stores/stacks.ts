@@ -23,6 +23,7 @@ import {
 } from '@/composables/useStackPlan'
 import type {
   ForeignStackDetection,
+  ForeignStackProbeResult,
   StackForeignStackSource,
   StackUpstreamMergeProbe,
 } from '@/composables/useStackPlan'
@@ -309,22 +310,26 @@ interface StackStoreState {
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
-  async detect(repoPath: string): Promise<ForeignStackDetection[]> {
-    const detections: ForeignStackDetection[] = []
+  async detect(repoPath: string): Promise<ForeignStackProbeResult[]> {
+    const detections: ForeignStackProbeResult[] = []
     for (const tool of FOREIGN_STACK_TOOLS) {
-      const result = await commands.previewStackImport(repoPath, tool)
-      if (result.status === 'error') {
-        const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
-        if (refusal === 'foreignSchemaUnsupported') detections.push({ kind: 'unsupportedVersion', tool, detail: result.error.message })
-        else if (refusal === 'foreignToolBusy') detections.push({ kind: 'busy', tool, detail: result.error.message })
-        else throw result.error
-        continue
+      try {
+        const result = await commands.previewStackImport(repoPath, tool)
+        if (result.status === 'error') {
+          const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
+          if (refusal === 'foreignSchemaUnsupported') detections.push({ kind: 'unsupportedVersion', tool, detail: result.error.message })
+          else if (refusal === 'foreignToolBusy') detections.push({ kind: 'busy', tool, detail: result.error.message })
+          else throw result.error
+          continue
+        }
+        if (result.data === null) continue
+        if (!isStackImportPreview(result.data)) throw malformedPayloadError()
+        detections.push(result.data.stacks.length === 0
+          ? { kind: 'nothingImportable', tool, snapshot: result.data.snapshot }
+          : { kind: 'importable', tool, preview: result.data })
+      } catch (reason: unknown) {
+        detections.push({ kind: 'failed', tool, error: toIpcError(reason, STACK_COPY.ipcFailed) })
       }
-      if (result.data === null) continue
-      if (!isStackImportPreview(result.data)) throw malformedPayloadError()
-      detections.push(result.data.stacks.length === 0
-        ? { kind: 'nothingImportable', tool, snapshot: result.data.snapshot }
-        : { kind: 'importable', tool, preview: result.data })
     }
     return detections
   },
@@ -897,7 +902,7 @@ export const useStacksStore = defineStore('stacks', {
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
       state.importDetectionError = null
-      let detections: ForeignStackDetection[]
+      let detections: ForeignStackProbeResult[]
       try {
         detections = await source.detect(repoPath)
       } catch (reason: unknown) {
@@ -906,7 +911,12 @@ export const useStacksStore = defineStore('stacks', {
         state.importDetectionError = toIpcError(reason, STACK_COPY.ipcFailed)
         return
       }
-      state.pendingImports = detections.filter((detection) => {
+      const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => {
+        if (detection.kind !== 'failed') return true
+        if (state.importDetectionError === null) state.importDetectionError = detection.error
+        return false
+      })
+      state.pendingImports = successfulDetections.filter((detection) => {
         if (detection.kind === 'none') return false
         const snapshot = detection.kind === 'importable' ? detection.preview.snapshot
           : detection.kind === 'nothingImportable' ? detection.snapshot : null

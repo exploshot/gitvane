@@ -1,6 +1,7 @@
 import { isRecord as record } from '@/composables/validation'
 import type {
   ForeignStackTool,
+  IpcError,
   Stack,
   StackBackupRestore,
   StackCheckoutRefresh,
@@ -528,6 +529,10 @@ export function foreignDetectionDigest(detection: ForeignStackDetection): string
   return null
 }
 
+export type ForeignStackProbeResult =
+  | ForeignStackDetection
+  | { kind: 'failed'; tool: ForeignStackTool; error: IpcError }
+
 export interface StackForeignStackSource {
-  detect(repoPath: string): Promise<ForeignStackDetection[]>
+  detect(repoPath: string): Promise<ForeignStackProbeResult[]>
 }

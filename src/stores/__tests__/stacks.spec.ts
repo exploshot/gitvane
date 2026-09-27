@@ -952,10 +952,11 @@ describe('useStacksStore', () => {
   })
 
   it.each(['rejected', 'error', 'malformed'] as const)(
-    'NGG-914 preserves a committed import when detection returns %s and retries only detection',
+    'NGG-914 preserves a committed import and offers later tools after %s, then retries only detection',
     async (failureKind) => {
       const first = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
       const second = graphiteImportPreviewFixture()
+      expect(second.stacks.length).toBeGreaterThan(0)
       const outcome = stackImportOutcomeFixture(first)
       const imported = first.stacks.map((stack) => ({
         ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
@@ -986,17 +987,20 @@ describe('useStacksStore', () => {
       expect(state.importError).toBeNull()
       expect(state.importDetectionError).toEqual(failureKind === 'malformed'
         ? { code: 'ipc', message: STACK_COPY.ipcFailed } : failure)
-      expect(state.importDetection).toEqual({ kind: 'none' })
+      expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
       expect(state.pendingImports).toHaveLength(0)
       expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-      expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(4)
+      expect(mockCommands.previewStackImport.mock.calls).toEqual([
+        [repoPath, 'ghStack'], [repoPath, GRAPHITE_TOOL], [repoPath, 'gitButler'],
+        [repoPath, 'ghStack'], [repoPath, GRAPHITE_TOOL], [repoPath, 'gitButler'],
+      ])
 
       await store.detectImportable(repoPath)
 
       expect(state.importDetectionError).toBeNull()
       expect(state.importError).toBeNull()
       expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
-      expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(7)
+      expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(9)
       expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
       expect(mutatingCalls()).toBe(1)
     },

@@ -67,6 +67,43 @@ describe('foreign stack import offer priority', () => {
     expect(state.showHandoffNotice).toBe(true)
   })
 
+  it.each(['rejected', 'error', 'malformed'] as const)(
+    'NGG-914 offers a later tool alongside an earlier %s probe failure',
+    async (failureKind) => {
+      const store = useStacksStore()
+      const state = store.repoState(REPO_PATH)
+      const preview = graphiteImportPreviewFixture()
+      expect(preview.stacks.length).toBeGreaterThan(0)
+      const failure = { code: 'ipc', message: 'first tool unavailable' }
+      mockPreviewStackImport.mockImplementation(async (_path: string, tool: string) => {
+        if (tool === 'ghStack') {
+          if (failureKind === 'rejected') throw failure
+          if (failureKind === 'error') return { status: 'error', error: failure }
+          return { status: 'ok', data: { invalid: true } }
+        }
+        return { status: 'ok', data: tool === GRAPHITE_TOOL ? preview : null }
+      })
+      state.showHandoffNotice = true
+      state.handoffTool = 'ghStack'
+      const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+      await store.detectImportable(REPO_PATH)
+      await flushPromises()
+
+      expect(mockPreviewStackImport.mock.calls).toEqual([
+        [REPO_PATH, 'ghStack'], [REPO_PATH, GRAPHITE_TOOL], [REPO_PATH, 'gitButler'],
+      ])
+      expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
+      expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain(
+        failureKind === 'malformed' ? STACK_COPY.ipcFailed : failure.message,
+      )
+      expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
+      await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+      expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
+    },
+  )
+
   it('resets an open preview when advancing to another tool', async () => {
     const store = useStacksStore()
     const state = store.repoState(REPO_PATH)

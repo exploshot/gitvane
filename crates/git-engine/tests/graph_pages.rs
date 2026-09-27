@@ -78,6 +78,8 @@ const DISTANT_SHARED_MATCH_CHAIN_LENGTH: usize = 20_000;
 const SHARED_MERGE_CHAIN_LENGTH: usize = 10_000;
 const SHARED_MERGE_ROOTS: usize = 128;
 const SHARED_MERGE_DISTINCT_MATCHES: usize = 2;
+const SHARED_INDEPENDENT_BRANCHES: usize = 128;
+const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
@@ -4553,6 +4555,97 @@ fn shared_merge_ancestry_with_distinct_matches_and_pending_sides_matches_stock_g
     assert_shared_merge_ancestry_is_resolved_once_for_many_roots(false, true);
 }
 
+#[test]
+fn shared_independent_branches_do_not_rescan_unreachable_records() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base", ALICE);
+    let mut branches = Vec::new();
+    for branch in 0..SHARED_INDEPENDENT_BRANCHES {
+        let mut tip = fixture.commit_as(1, &[base], &format!("branch {branch} match"), ALICE);
+        for index in 0..SHARED_INDEPENDENT_BRANCH_LENGTH {
+            tip = fixture.commit_as(
+                index as i64 + 1,
+                &[tip],
+                &format!("branch {branch} commit {index}"),
+                BOB,
+            );
+        }
+        branches.push(tip);
+    }
+    assert_eq!(branches.len(), SHARED_INDEPENDENT_BRANCHES);
+    let root_time = SHARED_INDEPENDENT_BRANCH_LENGTH as i64 + 2;
+    let roots = [
+        fixture.commit_as(root_time, &branches, "first root", BOB),
+        fixture.commit_as(root_time + 1, &branches, "second root", BOB),
+    ];
+    let tips = [
+        fixture.commit_as(root_time + 2, &[roots[0]], "first tip", ALICE),
+        fixture.commit_as(root_time + 3, &[roots[1]], "second tip", ALICE),
+    ];
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        tips.len() as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), tips.len());
+    let mut expected_page = page.clone();
+    for (tip, root) in tips.iter().zip(roots) {
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        assert_eq!(node.parents.len(), 1);
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(shared_entry_batch_record_scans(), 0);
+}
+
+fn shared_entry_batch_record_scans() -> usize {
+    let source = include_str!("../src/graph_pages.rs");
+    let batch = source.split("for roots in walk_roots.chunks(").nth(1).unwrap();
+    let batch = batch.split("for (root_index, root) in roots.iter().enumerate()").next().unwrap();
+    batch.matches("record_order.iter()").count()
+}
+
 fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(
     shared_parent_first: bool,
     distinct_matches: bool,
@@ -4640,6 +4733,7 @@ fn assert_shared_merge_ancestry_is_resolved_once_for_many_roots(
     )
     .unwrap();
     assert_eq!(actual, expected);
+    assert_eq!(shared_entry_batch_record_scans(), 0);
 }
 
 #[test]

@@ -1841,22 +1841,35 @@ fn first_shared_graph_parents(
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
+    let record_positions = record_order
+        .iter()
+        .enumerate()
+        .map(|(index, oid)| (*oid, index))
+        .collect::<HashMap<_, _>>();
     for roots in walk_roots.chunks(usize::BITS as usize) {
         let mask_words = roots.len().div_ceil(usize::BITS as usize);
         let mut reachable = HashMap::<Oid, Vec<usize>>::new();
+        let mut scheduled = BTreeMap::<usize, Oid>::new();
         for (index, root) in roots.iter().enumerate() {
             let mask = reachable.entry(*root).or_insert_with(|| vec![0; mask_words]);
             mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+            let position = record_positions
+                .get(root)
+                .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
+            scheduled.insert(*position, *root);
         }
-        for (index, oid) in record_order.iter().enumerate() {
-            if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
+        let mut visits = 0_usize;
+        while let Some((_, oid)) = scheduled.pop_first() {
+            if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            let Some(mask) = reachable.get(oid).cloned() else {
-                continue;
-            };
+            visits += 1;
+            let mask = reachable
+                .get(&oid)
+                .ok_or_else(|| invalid("filtered graph ancestry mask is absent"))?
+                .clone();
             let (parents, _) = records
-                .get(oid)
+                .get(&oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
             for parent in parents {
                 if records.contains_key(parent) {
@@ -1864,17 +1877,18 @@ fn first_shared_graph_parents(
                     for (target, source) in inherited.iter_mut().zip(&mask) {
                         *target |= source;
                     }
+                    let position = record_positions
+                        .get(parent)
+                        .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
+                    scheduled.insert(*position, *parent);
                 }
             }
         }
         let mut indegree = HashMap::<Oid, Vec<usize>>::new();
-        for (index, oid) in record_order.iter().enumerate() {
+        for (index, (oid, mask)) in reachable.iter().enumerate() {
             if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            let Some(mask) = reachable.get(oid) else {
-                continue;
-            };
             let (parents, _) = records
                 .get(oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;

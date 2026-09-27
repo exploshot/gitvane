@@ -177,6 +177,12 @@ export interface RepositoryTabSlice {
   handles: RepositoryTabHandles
 }
 
+function retirePendingWorktreeReload(tab: RepositoryTabSlice): void {
+  if (tab.state.worktreeLoadState !== 'loading') return
+  ++tab.handles.worktreeGeneration
+  tab.state.worktreeLoadState = tab.state.worktreeRows.length > 0 ? 'ready' : 'idle'
+}
+
 interface RepositoryStoreState extends RepositoryTabState, RepositoryTabHandles {
   activeTabId: TabId | null
   // NGG-150: monotonic, never reused across a tab round trip.
@@ -1245,10 +1251,12 @@ export const useRepositoryStore = defineStore('repository', {
           || !live.state.worktreeMutationPending) return false
         if (result.status === 'error') {
           live.state.worktreeError = result.error
+          retirePendingWorktreeReload(live)
           return false
         }
         if (!valid(result.data)) {
           live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          retirePendingWorktreeReload(live)
           return false
         }
         live.state.worktreeMutationPending = false
@@ -1266,6 +1274,7 @@ export const useRepositoryStore = defineStore('repository', {
           || mutationGeneration !== live.handles.worktreeMutationGeneration
           || !live.state.worktreeMutationPending) return false
         live.state.worktreeError = worktreeError(reason)
+        retirePendingWorktreeReload(live)
         return false
       } finally {
         const live = this.resolveTab(scope)

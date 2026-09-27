@@ -323,6 +323,8 @@ describe('GcWorktreeManager', () => {
 
   it('submits all three form fields through IPC', async () => {
     const { wrapper } = await mountManager()
+    expect(wrapper.get('[name="worktreePath"]').element.closest('label')?.textContent)
+      .toContain('Path relative to the repository parent, or an absolute path')
     await wrapper.get('[name="worktreeName"]').setValue('feature')
     await wrapper.get('[name="worktreePath"]').setValue('trees/feature')
     await wrapper.get('[name="worktreeBranch"]').setValue('feature-branch')

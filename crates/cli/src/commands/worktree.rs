@@ -124,7 +124,10 @@ async fn add(
         None => name.clone(),
     };
     let path = match placement {
-        git_engine::WorktreePlacement::UserChosenPath => target.worktree_path_argument(&path)?,
+        git_engine::WorktreePlacement::UserChosenPath
+        | git_engine::WorktreePlacement::OutsideRepository => {
+            target.worktree_path_argument(&path)?
+        }
         git_engine::WorktreePlacement::ContainedInRepository => path,
     };
     let result = match target {
@@ -184,7 +187,12 @@ async fn add(
                     start_point: start,
                 }
             } else {
-                MutationOperation::AddWorktree { name, worktree_path: path, branch_name }
+                MutationOperation::AddWorktree {
+                    name,
+                    worktree_path: path,
+                    branch_name,
+                    outside_repository: false,
+                }
             };
             target.mutate(operation).await?
         }

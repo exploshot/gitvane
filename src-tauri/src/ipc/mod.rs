@@ -735,7 +735,12 @@ pub async fn add_worktree(
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
-        MutationOperation::AddWorktree { name, worktree_path, branch_name },
+        MutationOperation::AddWorktree {
+            name,
+            worktree_path,
+            branch_name,
+            outside_repository: true,
+        },
         None,
     )
     .await?

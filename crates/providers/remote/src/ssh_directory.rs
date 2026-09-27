@@ -18,6 +18,7 @@ use crate::ssh_capture::{
     EMPTY_KNOWN_HOSTS,
 };
 use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_spawn::spawn_with_retry_async;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -68,7 +69,7 @@ pub async fn list_remote_directory(
 ) -> Result<RemoteDirectoryListing> {
     validate(&config, request)?;
     let mut command = command(&config, request)?;
-    let mut child = crate::ssh_spawn::spawn(&mut command)
+    let mut child = spawn_with_retry_async(|| command.spawn())
         .await
         .map_err(|source| io("spawn_ssh_directory", source))?;
     let captured = capture(&mut child, config.timeout).await?;

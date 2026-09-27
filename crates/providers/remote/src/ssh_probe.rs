@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_spawn::spawn_with_retry_async;
 use crate::Cancellation;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -76,7 +77,7 @@ pub async fn probe_daemon(
     }
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| SshProbeError::NoRuntime)?;
     let mut command = command(&config)?;
-    let child = crate::ssh_spawn::spawn(&mut command)
+    let child = spawn_with_retry_async(|| command.spawn())
         .await
         .map_err(|source| io("spawn_ssh_probe", source))?;
     let stop = Cancellation::default();

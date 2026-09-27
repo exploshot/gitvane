@@ -14,6 +14,7 @@ use crate::ssh_capture::{
     self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS,
 };
 use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_spawn::spawn_with_retry_async;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -39,7 +40,7 @@ pub async fn probe_host_specs(
 ) -> Result<RemoteHostSpecs> {
     validate(&config, request)?;
     let mut command = command(&config, request)?;
-    let mut child = crate::ssh_spawn::spawn(&mut command)
+    let mut child = spawn_with_retry_async(|| command.spawn())
         .await
         .map_err(|source| io("spawn_ssh_host_specs", source))?;
     let captured = capture(&mut child, config.timeout).await?;

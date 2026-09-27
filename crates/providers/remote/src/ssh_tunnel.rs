@@ -164,7 +164,7 @@ impl SshTunnel {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = crate::ssh_spawn::spawn(&mut command)
+        let mut child = crate::ssh_spawn::spawn_with_retry_async(|| command.spawn())
             .await
             .map_err(|source| io("spawn_ssh", source))?;
         let stderr = match child.stderr.take() {

@@ -19,6 +19,69 @@ const RETIREMENT_WAIT: Duration = Duration::from_secs(10);
 const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);
 
+#[tokio::test]
+async fn pinned_layout_refuses_a_worker_beyond_the_live_thread_cap() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let canonical_repo = root.path().canonicalize().expect("canonical repo");
+    git(&canonical_repo, &["init", "-b", "main"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&canonical_repo).expect("identity"),
+        &canonical_repo,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = canonical_repo.to_str().expect("repo path").to_owned();
+    let db = Arc::new(store::open_in_memory().expect("store"));
+    let service = FixtureService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let snapshot = "pin-cap-snapshot";
+    let key = "pin-cap-key";
+    store::begin_commit_index(&db, key, snapshot).expect("begin index");
+    let release = Arc::new(AtomicBool::new(false));
+    let mut pin_workers = HashMap::new();
+    for index in 0..MAX_PIN_LAYOUT_WORKERS {
+        let running = Arc::clone(&release);
+        let handle = std::thread::spawn(move || -> Result<()> {
+            while !running.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            Ok(())
+        });
+        pin_workers.insert(
+            format!("occupied-{index}"),
+            PinWorker { cancel: Arc::new(AtomicBool::new(false)), handle },
+        );
+    }
+    service.entries.lock().expect("entries").insert(
+        (HistoryOwner::in_process().key().to_owned(), key.to_owned()),
+        Entry {
+            authority: admission.clone(),
+            canonical_repo,
+            repo,
+            snapshot: snapshot.to_owned(),
+            store_key: key.to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            total: Arc::new(AtomicU64::new(0)),
+            failure: Arc::new(Mutex::new(None)),
+            membership: Arc::new(Mutex::new(None)),
+            preferred_pin: None,
+            requested_pin: None,
+            pin_failure: None,
+            pin_workers,
+            retired_pin_workers: Vec::new(),
+            pin_guard: Arc::new(Mutex::new(())),
+        },
+    );
+    let error = service
+        .0
+        .range(&admission, snapshot, 0, 1, Some("0123456789abcdef0123456789abcdef01234567"))
+        .expect_err("worker cap must refuse another pin");
+    assert!(matches!(error, Error::Validation { reason } if reason == PIN_LAYOUT_WORKER_CAPACITY));
+    release.store(true, Ordering::Release);
+    service.shutdown();
+}
+
 #[test]
 fn start_gate_releases_only_on_sender_drop() {
     assert!(start_gate_when_retiring(false).is_none());

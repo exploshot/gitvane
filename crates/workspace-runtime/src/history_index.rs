@@ -15,6 +15,8 @@ const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
+const MAX_PIN_LAYOUT_WORKERS: usize = 16;
+const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
 const BATCH_SIZE: usize = 256;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
@@ -222,6 +224,20 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<String> {
     }
     entry.retired_pin_workers = running;
     failures
+}
+
+fn live_pin_worker_count(entries: &HashMap<LiveKey, Entry>) -> usize {
+    entries
+        .values()
+        .map(|entry| {
+            entry.pin_workers.values().filter(|worker| !worker.handle.is_finished()).count()
+                + entry
+                    .retired_pin_workers
+                    .iter()
+                    .filter(|worker| !worker.handle.is_finished())
+                    .count()
+        })
+        .sum()
 }
 
 fn reclaim_history_tail(
@@ -1115,6 +1131,7 @@ impl HistoryIndexService {
         let canonical_repo = admission.repository_key().to_path_buf();
         let own_key =
             owned_entry(&entries, admission, &canonical_repo, snapshot)?.store_key.clone();
+        let live_pin_workers = live_pin_worker_count(&entries);
         let shared_pin_worker = pinned_sha.is_some_and(|pin| {
             entries.values().any(|other| {
                 other.store_key == own_key
@@ -1214,6 +1231,9 @@ impl HistoryIndexService {
                     let head_running = entry.preferred_pin.as_deref() == Some(pin)
                         && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
+                        if live_pin_workers >= MAX_PIN_LAYOUT_WORKERS {
+                            return Err(invalid(PIN_LAYOUT_WORKER_CAPACITY));
+                        }
                         let pin_cancel = Arc::new(AtomicBool::new(false));
                         let job = PinLayoutJob {
                             db: Arc::clone(&self.db),

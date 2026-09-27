@@ -84,7 +84,10 @@ export const useProvidersStore = defineStore('providers', {
       this.error = null
       try {
         const result = await commands.connectProvider(request)
-        if (generation !== this.accountMutationGeneration) return false
+        if (generation !== this.accountMutationGeneration) {
+          if (result.status === 'ok') await this.loadAccounts()
+          return result.status === 'ok'
+        }
         if (result.status === 'error') { this.error = result.error.message; return false }
         ++this.accountLoadGeneration
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)

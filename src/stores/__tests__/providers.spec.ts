@@ -100,18 +100,27 @@ describe('provider accounts', () => {
     expect(store.accounts).toEqual([account])
   })
 
-  it('discards a connect result that arrives after disconnect', async () => {
+  it('reconciles a connect that persists after disconnect completes', async () => {
     const store = useProvidersStore()
     let resolveConnect!: (value: unknown) => void
     commands.connectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveConnect = resolve }))
-    commands.disconnectProvider.mockResolvedValueOnce({ status: 'ok', data: null })
+    let connected = false
+    commands.disconnectProvider.mockImplementationOnce(async () => {
+      connected = false
+      return { status: 'ok', data: null }
+    })
+    commands.listProviderAccounts.mockImplementation(() => Promise.resolve({
+      status: 'ok', data: { accounts: connected ? [account] : [], unavailable: [] },
+    }))
 
     const connecting = store.connect(connectRequest)
     await store.disconnect(account.connectionId)
+    connected = true
     resolveConnect({ status: 'ok', data: account })
 
-    expect(await connecting).toBe(false)
-    expect(store.accounts).toEqual([])
+    expect(await connecting).toBe(true)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(store.accounts).toEqual([account])
     expect(store.unavailable).toEqual([])
   })
 

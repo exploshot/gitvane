@@ -27,6 +27,7 @@ fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {
     std::fs::write(workdir.join("file.txt"), contents).unwrap();
     let mut index = repository.index().unwrap();
     index.add_path(Path::new("file.txt")).unwrap();
+    index.write().unwrap();
     let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
     let signature = git2::Signature::now("Scope test", "scope@example.test").unwrap();

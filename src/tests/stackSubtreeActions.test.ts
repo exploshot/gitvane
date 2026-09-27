@@ -8,7 +8,7 @@ import { useStacksStore } from '@/stores/stacks'
 import { diamondStackFixture, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { StackSubmissionPreview } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ previewStackRestack: vi.fn(), applyStackRestack: vi.fn(), previewStackSubmission: vi.fn(), confirmStackSubmission: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), previewStackRestack: vi.fn(), applyStackRestack: vi.fn(), previewStackSubmission: vi.fn(), confirmStackSubmission: vi.fn() }))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mocks) }
@@ -29,10 +29,14 @@ function submissionPreview(): StackSubmissionPreview {
     stackSchemaVersion: stack.schemaVersion, trunkBranch: stack.trunkBranch, remoteName: 'origin',
     layersBottomToTop: [layer], observedRemoteTips: stack.nodes.map((node) => ({ branchName: node.branchName, tip: { kind: 'absent' } })),
     providerSyncSteps: [], plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'absent' } }],
-    providerProjection: { stackId: stack.id, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+    providerProjection: { stackId: stack.id, nativeChains: [], nativeChildByBranch: {}, baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
-beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  mocks.getStackProviderProjection.mockResolvedValue({ status: 'ok', data: submissionPreview().providerProjection })
+})
 
 describe('subtree stack actions', () => {
   it('distinguishes durable subtree exclusions from user skips', () => {

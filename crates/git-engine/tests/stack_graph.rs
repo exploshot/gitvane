@@ -235,6 +235,7 @@ fn submission_rejections() -> Vec<StackRejection> {
     let validated = validate_stack(&candidate, &ancestry()).unwrap();
     let projection = StackProviderProjection {
         stack_id: candidate.id.clone(),
+        native_child_by_branch: Default::default(),
         native_chains: Vec::new(),
         base_chains: Vec::new(),
         change_request_bases: Vec::new(),

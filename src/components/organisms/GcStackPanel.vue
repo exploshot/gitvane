@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 
+import { commands } from '@/types/generated/bindings'
+import { isRecord } from '@/composables/validation'
+import { toIpcError } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
@@ -34,7 +37,7 @@ import {
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
-import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, StackProviderProjection, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -42,6 +45,27 @@ const stacks = useStacksStore()
 const repository = useRepositoryStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const stack = computed(() => stacks.selectedStack(props.repoPath))
+const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
+const projectionError = ref<IpcError | null>(null)
+watch([() => props.repoPath, stack], async ([repoPath, candidate], _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  nativeChildByBranch.value = {}
+  projectionError.value = null
+  if (repoPath === null || candidate === null) return
+  try {
+    const result = await commands.getStackProviderProjection(repoPath, candidate)
+    if (!current) return
+    if (result.status === 'error') throw result.error
+    if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||
+      !Object.values(result.data.nativeChildByBranch).every((child) => typeof child === 'string')) {
+      throw new Error(STACK_COPY.ipcFailed)
+    }
+    nativeChildByBranch.value = result.data.nativeChildByBranch
+  } catch (reason: unknown) {
+    if (current) projectionError.value = toIpcError(reason, STACK_COPY.ipcFailed)
+  }
+}, { immediate: true, deep: true })
 const showRecoveries = ref(false)
 const confirmingUndo = ref(false)
 const confirmingCheckoutRefresh = ref(false)
@@ -451,7 +475,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
-          <GcStackLaneGraph :stack="stack" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
+          <p v-if="projectionError !== null" role="alert">{{ errorMessage(projectionError) }}</p>
+          <GcStackLaneGraph :stack="stack" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
                 :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"

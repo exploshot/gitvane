@@ -38,7 +38,7 @@ function previewFixture(): StackSubmissionPreview {
       { kind: 'leasePush', layer: secondLayer, leaseFence: { kind: 'atOid', oid: 'd'.repeat(40) } },
       { kind: 'retargetBase', branchName: 'feature/b', binding: bindingFixture(), projectedBase: projectedBaseFixture() },
     ],
-    providerProjection: { stackId: 'stack-1', nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+    providerProjection: { stackId: 'stack-1', nativeChains: [], nativeChildByBranch: {}, baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
 

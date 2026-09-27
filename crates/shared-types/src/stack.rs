@@ -867,6 +867,7 @@ pub struct StackRejectedOverride {
 pub struct StackProviderProjection {
     pub stack_id: StackId,
     pub native_chains: Vec<StackProjectedChain>,
+    pub native_child_by_branch: std::collections::BTreeMap<String, String>,
     pub base_chains: Vec<StackProjectedChain>,
     pub change_request_bases: Vec<StackProjectedBase>,
     pub unprojected_edges: Vec<StackUnprojectedEdge>,

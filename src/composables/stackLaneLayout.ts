@@ -1,4 +1,4 @@
-import type { Stack, StackNode, StackUnimportableItem } from '@/types/generated/bindings'
+import type { Stack, StackNode, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 import { orderStackNodes } from '@/composables/useStackPlan'
 
@@ -32,9 +32,10 @@ export interface StackLaneLayout {
 }
 
 export function computeStackLaneLayout(
-  stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'>,
+  stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch'>,
   collapsedBranches: ReadonlySet<string> = new Set(),
   excluded: readonly StackUnimportableItem[] = [],
+  nativeChildByBranch: Readonly<StackProviderProjection['nativeChildByBranch']> = {},
 ): StackLaneLayout {
   const nodes = new Map<string, StackNode | null>(stack.nodes.map((node) => [node.branchName, node]))
   for (const item of excluded) {
@@ -147,10 +148,8 @@ export function computeStackLaneLayout(
     if (parent === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
     const visibleChildren = (children.get(branchName) ?? [])
       .map((child) => rowByBranch.get(child)).filter((row): row is StackLaneRow => row !== undefined)
-    const override = stack.nativeChainOverrides.find((entry) => entry.forkBranch === branchName)
-    const continuation = visibleChildren.find((child) => child.branchName === override?.nativeChildBranch)
-      ?? visibleChildren[0]
-    if (continuation !== undefined) reserve(parent.lane, continuation.row, parent.row)
+    const continuation = visibleChildren.find((child) => child.branchName === nativeChildByBranch[branchName])
+    reserve(parent.lane, continuation?.row ?? parent.row, parent.row)
     visibleChildren.forEach((child) => {
       child.lane = child === continuation ? parent.lane
         : lowest(STACK_GRAPH.firstForkLane, child.row, parent.row)

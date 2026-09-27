@@ -421,6 +421,7 @@ fn empty_preview(
         planned_actions: actions,
         provider_projection: shared_types::StackProviderProjection {
             stack_id: StackId::new(STACK_ID.to_string()),
+            native_child_by_branch: Default::default(),
             native_chains: Vec::new(),
             base_chains: Vec::new(),
             change_request_bases: Vec::new(),

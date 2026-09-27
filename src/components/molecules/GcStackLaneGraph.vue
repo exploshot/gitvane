@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Stack, StackUnimportableItem } from '@/types/generated/bindings'
+import type { Stack, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
 import { computeStackLaneLayout, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 
 const props = withDefaults(defineProps<{
   stack: Stack
+  nativeChildByBranch?: Readonly<StackProviderProjection['nativeChildByBranch']>
   compact?: boolean
   nodeColors?: Readonly<Record<string, string>>
   selectedBranch?: string | null
   unimportableItems?: readonly StackUnimportableItem[]
-}>(), { compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
+}>(), { nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -32,7 +33,7 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems))
+const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch))
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName

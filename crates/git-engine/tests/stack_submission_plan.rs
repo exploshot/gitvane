@@ -127,6 +127,7 @@ fn chain() -> StackProjectedChain {
 fn projection() -> StackProviderProjection {
     StackProviderProjection {
         stack_id: StackId::new(STACK_ID.to_string()),
+        native_child_by_branch: std::collections::BTreeMap::from([(A.to_string(), B.to_string())]),
         native_chains: vec![chain()],
         base_chains: Vec::new(),
         change_request_bases: vec![StackProjectedBase {

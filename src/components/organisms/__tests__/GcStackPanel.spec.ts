@@ -66,6 +66,7 @@ import {
 import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
+  getStackProviderProjection: vi.fn(),
   listStacksForRepository: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
@@ -245,7 +246,7 @@ function submissionPreviewFixture(stack: Stack): StackSubmissionPreview {
       { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: NODE_B_SHA } },
       { kind: 'retargetBase', branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } },
     ],
-    providerProjection: { stackId, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+    providerProjection: { stackId, nativeChains: [], nativeChildByBranch: {}, baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
 
@@ -255,6 +256,10 @@ function submissionReceiptFixture(): StackSubmissionReceipt {
 
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ok({
+    stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+    changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+  }))
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))

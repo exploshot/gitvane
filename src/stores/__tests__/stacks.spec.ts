@@ -68,7 +68,7 @@ function submissionPreviewFixture(stack: Stack): StackSubmissionPreview {
       { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: 'b'.repeat(40) } },
       { kind: 'retargetBase', branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } },
     ],
-    providerProjection: { stackId, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+    providerProjection: { stackId, nativeChains: [], nativeChildByBranch: {}, baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
 

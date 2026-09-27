@@ -114,6 +114,7 @@ fn preview() -> StackSubmissionPreview {
         planned_actions: actions(),
         provider_projection: StackProviderProjection {
             stack_id,
+            native_child_by_branch: Default::default(),
             native_chains: vec![],
             base_chains: vec![],
             change_request_bases: vec![],
@@ -263,6 +264,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
             "providerProjection": {
                 "stackId": "stack-1",
                 "nativeChains": [],
+                "nativeChildByBranch": {},
                 "baseChains": [],
                 "changeRequestBases": [],
                 "unprojectedEdges": [],

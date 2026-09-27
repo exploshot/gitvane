@@ -258,7 +258,7 @@ function stackSubmissionPreview(): StackSubmissionPreview {
     observedRemoteTips: [{ branchName: STACK_BRANCH, tip: { kind: 'absent' } }],
     providerSyncSteps: [], plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'absent' } }],
     providerProjection: {
-      stackId: STACK_ID, nativeChains: [], baseChains: [], changeRequestBases: [],
+      stackId: STACK_ID, nativeChains: [], nativeChildByBranch: {}, baseChains: [], changeRequestBases: [],
       unprojectedEdges: [], rejectedOverrides: [],
     },
   }
@@ -653,7 +653,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_recoverable_stack_operations: (): StackOperation[] => [],
   list_stack_restore_points: (): StackRestorePoint[] => [],
   get_stack_provider_projection: (): StackProviderProjection => ({
-    stackId: STACK_ID, nativeChains: [],
+    stackId: STACK_ID, nativeChains: [], nativeChildByBranch: {},
     baseChains: [{ bottomToTopBranches: [STACK_BRANCH] }],
     changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
   }),

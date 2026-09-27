@@ -6,11 +6,13 @@ import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
 import { diamondStackFixture, graphiteImportPreviewFixture, stackNodePreview, stackPreviewFixture } from '@/tests/support/stackFixtures'
-import type { StackNodeOutcome } from '@/types/generated/bindings'
+import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
+
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn() }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
-  return { commands: buildIpcCommands() }
+  return { commands: buildIpcCommands(mocks) }
 })
 
 enableAutoUnmount(afterEach)
@@ -39,7 +41,15 @@ function setup() {
   return { stacks, state, stack, wrapper }
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ({
+    status: 'ok', data: {
+      stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+      changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+    },
+  }))
+})
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('stack panel review regressions', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
+import { providerBinding } from '@/tests/support/stackFixtures'
 import type { Stack } from '@/types/generated/bindings'
 
 function tree(edges: [string, string, boolean?][]): Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'> {
@@ -66,30 +67,51 @@ describe('computeStackLaneLayout', () => {
     expect(layout.rows.at(-1)?.lane).toBe(0)
   })
 
-  it('continues first children and reserves the lowest free lane over fork intervals', () => {
-    const layout = computeStackLaneLayout(fork)
-    expect(Object.fromEntries(layout.rows.map((row) => [row.branchName, row.lane])))
-      .toEqual({ d: 0, b: 0, c: 1, a: 0, e: 1, main: 0 })
-    const fanout = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['d', 'a']]))
-    expect(fanout.rows.map((row) => row.lane)).toEqual([0, 1, 2, 0, 0])
+  it('continues only the backend projection choice when edge order differs from PR order', () => {
+    const stack = tree([['a', 'main'], ['b', 'a'], ['c', 'a']])
+    stack.nodes.forEach((node, index) => {
+      node.providerBinding = providerBinding([1, 30, 20][index], node.branchName === 'a' ? 'main' : 'a')
+    })
+    expect(stack.edges.map((edge) => edge.childBranch)).toEqual(['a', 'b', 'c'])
+    expect(stack.nodes.map((node) => node.providerBinding?.changeRequestNumber)).toEqual([1, 30, 20])
+    const layout = computeStackLaneLayout(stack, new Set(), [], { a: 'c' })
+    const parent = layout.rows.find((row) => row.branchName === 'a')!
+    expect(parent).toBeDefined()
+    expect(layout.edges.find((edge) => edge.childBranch === 'c'))
+      .toMatchObject({ primary: true, childLane: parent.lane, parentLane: parent.lane })
+    expect(layout.rows.find((row) => row.branchName === 'b')?.lane).not.toBe(parent.lane)
   })
 
-  it('continues the overridden native child without changing rows or restack steps', () => {
-    const original = computeStackLaneLayout(fork)
-    const layout = computeStackLaneLayout({ ...fork, nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'c' }] })
+  it('uses the projection even when its choice differs from PR order and the recorded override', () => {
+    const stack = { ...fork, nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'b' }] }
+    stack.nodes = stack.nodes.map((node, index) => ({ ...node, providerBinding: providerBinding(index + 1, 'main') }))
+    const original = computeStackLaneLayout(stack)
+    const layout = computeStackLaneLayout(stack, new Set(), [], { a: 'c', b: 'd' })
     expect(layout.rows.map(({ branchName, step }) => ({ branchName, step })))
       .toEqual(original.rows.map(({ branchName, step }) => ({ branchName, step })))
-    expect(Object.fromEntries(layout.rows.map((row) => [row.branchName, row.lane])))
-      .toEqual({ d: 1, b: 1, c: 0, a: 0, e: 1, main: 0 })
+    const lanes = Object.fromEntries(layout.rows.map((row) => [row.branchName, row.lane]))
+    expect(lanes.c).toBe(lanes.a)
+    expect(lanes.b).not.toBe(lanes.a)
+    expect(lanes.d).toBe(lanes.b)
+  })
+
+  it('does not invent a continuation when the projection is absent, empty or names an unavailable child', () => {
+    const stack = { ...fork, nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'b' }] }
+    for (const projection of [undefined, {}, { a: 'missing' }]) {
+      const layout = computeStackLaneLayout(stack, new Set(), [], projection)
+      expect(layout.edges).toHaveLength(stack.edges.length)
+      for (const edge of layout.edges) expect(edge.childLane).not.toBe(edge.parentLane)
+    }
   })
 
   it('does not continue a secondary or unrelated child named by a rejected override', () => {
     const stack = tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['join', 'b'], ['join', 'c', false]])
     const original = computeStackLaneLayout(stack)
-    const layout = computeStackLaneLayout({ ...stack, nativeChainOverrides: [
+    const overridden = { ...stack, nativeChainOverrides: [
       { forkBranch: 'a', nativeChildBranch: 'join' },
       { forkBranch: 'c', nativeChildBranch: 'join' },
-    ] })
+    ] }
+    const layout = computeStackLaneLayout(overridden)
     expect(layout).toEqual(original)
   })
 
@@ -97,9 +119,12 @@ describe('computeStackLaneLayout', () => {
     const layout = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['join', 'b'], ['c', 'a'], ['join', 'c', false]]))
     const secondary = layout.edges.filter((edge) => !edge.primary)
     expect(secondary).toHaveLength(1)
-    expect(secondary[0]).toMatchObject({ childBranch: 'join', parentBranch: 'c', lane: 2 })
+    expect(secondary[0]).toMatchObject({ childBranch: 'join', parentBranch: 'c' })
+    expect(secondary[0].lane).toBeGreaterThan(Math.max(secondary[0].childLane, secondary[0].parentLane))
     const reverse = computeStackLaneLayout(tree([['a', 'main'], ['b', 'a'], ['c', 'a'], ['join', 'c'], ['join', 'b', false]]))
-    expect(reverse.edges.find((edge) => !edge.primary)).toMatchObject({ lane: 2 })
+    const reverseSecondary = reverse.edges.find((edge) => !edge.primary)!
+    expect(reverseSecondary).toBeDefined()
+    expect(reverseSecondary.lane).toBeGreaterThan(Math.max(reverseSecondary.childLane, reverseSecondary.parentLane))
   })
 
   it('numbers joins after both parents while retaining primary postorder rows', () => {

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "c162c0061ded7004cf8ffc14a032eb47a4948fa7",
-  "commandCount": 232,
+  "baselineCommit": "d45e11b7b59098a4836ac2c9cf4fcbf39ba29926",
+  "commandCount": 233,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -195,6 +195,7 @@
     "list_dropped_entity_changes",
     "mark_dropped_entity_change_reviewed",
     "get_stack",
+    "reconcile_stack",
     "preview_stack_restack",
     "apply_stack_restack",
     "preview_stack_submission",
@@ -236,6 +237,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 166493,
-  "sha256": "bd6ae590709c8982e43555058d9890af0759083e876df01c52709a7f629b33dc"
+  "byteLength": 167051,
+  "sha256": "e7edc158e949345a91b88e6ae007eb775711a9b60978e33248389b998e857a29"
 }

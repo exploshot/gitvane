@@ -146,30 +146,16 @@ const MAX_RETRY_SECONDS: u64 = 86_400;
 #[test]
 fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
     let missing = HeaderMap::new();
-    assert_eq!(
-        release_retry_delay_seconds(Ecosystem::CratesIo, &missing).unwrap(),
-        (None, FALLBACK_RETRY_SECONDS)
-    );
+    assert_eq!(release_retry_delay_seconds(&missing), (None, FALLBACK_RETRY_SECONDS));
     let mut malformed = HeaderMap::new();
     malformed.insert(RETRY_AFTER, HeaderValue::from_static("not a date or seconds"));
-    assert!(matches!(
-        release_retry_delay_seconds(Ecosystem::Npm, &malformed),
-        Err(shared_errors::Error::DependencyInsights {
-            reason: shared_errors::DependencyInsightsRejection::ReleasePayloadInvalid { .. }
-        })
-    ));
+    assert_eq!(release_retry_delay_seconds(&malformed), (None, FALLBACK_RETRY_SECONDS));
     let mut immediate = HeaderMap::new();
     immediate.insert(RETRY_AFTER, HeaderValue::from_static("0"));
-    assert_eq!(
-        release_retry_delay_seconds(Ecosystem::CratesIo, &immediate).unwrap(),
-        (Some(0), MIN_RETRY_SECONDS)
-    );
+    assert_eq!(release_retry_delay_seconds(&immediate), (Some(0), MIN_RETRY_SECONDS));
     let mut excessive = HeaderMap::new();
     excessive.insert(RETRY_AFTER, HeaderValue::from_static("999999"));
-    assert_eq!(
-        release_retry_delay_seconds(Ecosystem::Npm, &excessive).unwrap(),
-        (Some(999_999), MAX_RETRY_SECONDS)
-    );
+    assert_eq!(release_retry_delay_seconds(&excessive), (Some(999_999), MAX_RETRY_SECONDS));
 }
 
 #[derive(Clone)]

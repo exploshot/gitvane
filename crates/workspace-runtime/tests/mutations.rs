@@ -114,7 +114,89 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
     assert!(matches!(error, Error::Git { operation: "merge_cleanup", .. }));
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(std::path::Path::new(&linked.worktree.path).is_dir());
-    assert!(git2::Repository::open(&linked.worktree.path).is_ok());
+    let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
+    assert_eq!(linked_repo.head().unwrap().name().unwrap(), "refs/heads/finished");
+}
+
+#[test]
+fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let linked = git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let path_text = path.to_str().unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let result = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
+    assert!(!std::path::Path::new(&linked.worktree.path).exists());
+    assert!(repo.find_reference("refs/heads/finished").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_restores_branch_when_removal_fails_and_hook_rejects_restoration() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let linked = git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let path_text = path.to_str().unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let hook = repo.path().join("hooks/reference-transaction");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = committed ]; then touch '{}/created-by-hook'; fi\nif [ \"$1\" = prepared ] && [ -e '{}/created-by-hook' ]; then exit 1; fi\n",
+        linked.worktree.path, linked.worktree.path
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::WorktreeRemoveDirty { .. }));
+    assert!(repo.find_reference("refs/heads/finished").is_ok());
+    assert!(std::path::Path::new(&linked.worktree.path).is_dir());
+    let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
+    assert_eq!(linked_repo.head().unwrap().name().unwrap(), "refs/heads/finished");
 }
 
 #[cfg(unix)]

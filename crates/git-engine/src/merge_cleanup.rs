@@ -185,19 +185,35 @@ pub fn cleanup_merged_branch(
         }
     }
     let branch_ref = format!("{LOCAL_PREFIX}{}", candidate.branch_name);
-    let output = command(&repo, environment)?
+    let mut delete = command(&repo, environment)?;
+    if let Some(path) = &bound {
+        let linked = Repository::open(path).map_err(|error| git_err(OPERATION, error))?;
+        linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let deletion = delete
         .arg(UPDATE_REF)
         .arg(NO_DEREF)
         .arg(DELETE_REF)
         .arg(&branch_ref)
         .arg(&candidate.tip_oid)
         .output()
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: bounded_failure_detail(&output.stdout, &output.stderr),
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+        .and_then(|output| {
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(Error::Git {
+                    operation: OPERATION,
+                    detail: bounded_failure_detail(&output.stdout, &output.stderr),
+                })
+            }
         });
+    if let Err(error) = deletion {
+        if let Some(path) = &bound {
+            let linked = Repository::open(path).map_err(|error| git_err(OPERATION, error))?;
+            linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
+        }
+        return Err(error);
     }
     if let Some(path) = &bound {
         if let Err(removal_error) = remove_worktree(repo_path, path, NO_FORCE) {
@@ -212,15 +228,37 @@ pub fn cleanup_merged_branch(
                     .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
             });
             let restoration_error = match restoration {
-                Ok(output) if output.status.success() => return Err(removal_error),
-                Ok(output) => bounded_failure_detail(&output.stdout, &output.stderr),
-                Err(error) => error.to_string(),
+                Ok(output) if output.status.success() => None,
+                Ok(output) => Some(bounded_failure_detail(&output.stdout, &output.stderr)),
+                Err(error) => Some(error.to_string()),
             };
-            return Err(Error::WorktreeRemovalPartiallySucceeded {
-                worktree_path: path.clone(),
-                branch_name: candidate.branch_name.clone(),
-                detail: format!("{removal_error}; branch restoration failed: {restoration_error}"),
-            });
+            if let Some(restoration_error) = restoration_error {
+                repo.reference(&branch_ref, tip, false, OPERATION).map_err(|error| {
+                    Error::WorktreeRemovalPartiallySucceeded {
+                        worktree_path: path.clone(),
+                        branch_name: candidate.branch_name.clone(),
+                        detail: format!(
+                            "{removal_error}; branch restoration failed: {restoration_error}; {}",
+                            error
+                        ),
+                    }
+                })?;
+            }
+            let linked = Repository::open(path).map_err(|error| {
+                Error::WorktreeRemovalPartiallySucceeded {
+                    worktree_path: path.clone(),
+                    branch_name: candidate.branch_name.clone(),
+                    detail: format!("{removal_error}; linked checkout restoration failed: {error}"),
+                }
+            })?;
+            linked.set_head(&branch_ref).map_err(|error| {
+                Error::WorktreeRemovalPartiallySucceeded {
+                    worktree_path: path.clone(),
+                    branch_name: candidate.branch_name.clone(),
+                    detail: format!("{removal_error}; linked checkout restoration failed: {error}"),
+                }
+            })?;
+            return Err(removal_error);
         }
     }
     Ok(MergeCleanup { branch_deleted: true, worktree_removed: bound, skipped_reason: None })

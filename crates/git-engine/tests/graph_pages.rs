@@ -114,7 +114,13 @@ impl Fixture {
         commits
     }
     fn session(&self, limits: GraphPageLimits) -> GraphPageSession {
-        GraphPageSession::capture(self.path(), limits, || Ok(())).unwrap()
+        GraphPageSession::capture(
+            self.path(),
+            limits,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap()
     }
 }
 
@@ -257,6 +263,7 @@ fn collect_pages(
                     cursor: Some(cursor),
                     limit,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
     }
@@ -275,6 +282,7 @@ fn log_graph_order_parses_rev_list_oid_lines() {
         1,
         None,
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -294,6 +302,7 @@ fn log_graph_order_parses_rev_list_oid_lines() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(page_shas(&second), vec![commits[0].to_string()]);
@@ -317,6 +326,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -344,6 +354,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                     cursor: Some(cursor),
                     limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -371,6 +382,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -392,6 +404,7 @@ fn desktop_graph_first_page_with_a_deep_pin_walks_only_its_boundary() {
                     cursor: Some(cursor),
                     limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -466,6 +479,7 @@ fn desktop_graph_deep_pin_count_worker() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -496,6 +510,7 @@ fn deep_pin_lookup_walks_at_most_the_first_page_boundary() {
                 cursor: None,
                 limit: INCREMENTAL_GRAPH_PAGE_LIMIT,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -738,6 +753,7 @@ fn pinned_branch_on_first_page_lookahead_counts_loaded_commits() {
                 cursor: None,
                 limit: PIN_WALK_WINDOW as u32,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -828,6 +844,7 @@ fn short_first_branch_does_not_reserve_a_pin_beyond_the_global_node_window() {
                 cursor: None,
                 limit: PAGE_WINDOW as u32,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -860,6 +877,7 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
             .desktop_graph_page(
                 fixture.path(),
                 &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -890,6 +908,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -905,6 +924,7 @@ fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -935,6 +955,7 @@ fn desktop_graph_does_not_reserve_a_lane_for_a_pin_beyond_lookahead() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -974,6 +995,7 @@ fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -990,6 +1012,7 @@ fn desktop_graph_loads_a_merge_second_parent_pin_beyond_lookahead() {
                     cursor: Some(next),
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1025,6 +1048,7 @@ fn desktop_graph_duplicate_tips_do_not_exclude_a_loaded_pin() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1059,6 +1083,7 @@ fn desktop_graph_pins_an_uppercase_full_oid() {
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1073,6 +1098,7 @@ fn desktop_graph_pins_an_uppercase_full_oid() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1099,6 +1125,7 @@ fn desktop_graph_keeps_a_pin_beyond_the_node_window_out_of_the_page() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1136,6 +1163,7 @@ fn desktop_graph_does_not_reserve_a_deep_branch_pin_beyond_the_node_window() {
                     cursor,
                     limit: 1,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1172,6 +1200,7 @@ fn desktop_graph_does_not_reserve_a_lane_for_a_pin_outside_the_selected_history(
                 cursor: None,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1202,6 +1231,7 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
             .desktop_graph_page(
                 fixture.path(),
                 &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
@@ -1220,6 +1250,7 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
                 cursor: first_cursor,
                 limit: 1,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .is_err());
@@ -1233,6 +1264,7 @@ fn desktop_graph_returns_an_empty_page_for_an_unborn_repository() {
         .desktop_graph_page(
             fixture.path(),
             &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: 1 },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1268,6 +1300,7 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
         &[tip.to_string()],
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(
         matches!(result, Err(Error::Validation { reason }) if reason.contains("response budget"))
@@ -1308,6 +1341,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             filter: &LogFilter::default(),
             graph: false,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1328,6 +1362,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             &positive_refs,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -1354,6 +1389,7 @@ fn log_with_only_hidden_refs_does_not_walk_excluded_ancestry() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || {
             checkpoints += 1;
             Ok(())
@@ -1403,6 +1439,7 @@ fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &[], filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1434,6 +1471,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         1,
         Some(&filter),
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -1447,8 +1485,16 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
         limit: 1,
     };
     let mut fresh = GraphPageStore::new_portable(limits.clone()).unwrap();
-    let resumed =
-        fresh.log_page(fixture.path(), &request, &positive, &LogFilter::default(), false).unwrap();
+    let resumed = fresh
+        .log_page(
+            fixture.path(),
+            &request,
+            &positive,
+            &LogFilter::default(),
+            false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
     assert_eq!(resumed.nodes.len(), 1);
     assert_eq!(resumed.nodes[0].sha, commits[2].to_string());
 
@@ -1462,6 +1508,7 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1469,7 +1516,14 @@ fn portable_log_cursor_binds_hidden_and_positive_selections() {
     let redundant_positive = vec![commits[3].to_string(), commits[2].to_string()];
     let mut fresh = GraphPageStore::new_portable(limits).unwrap();
     assert!(matches!(
-        fresh.log_page(fixture.path(), &request, &redundant_positive, &LogFilter::default(), false),
+        fresh.log_page(
+            fixture.path(),
+            &request,
+            &redundant_positive,
+            &LogFilter::default(),
+            false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        ),
         Err(Error::GraphCursorRejected { .. })
     ));
 }
@@ -1499,6 +1553,7 @@ fn portable_cursor_rejects_a_recomputed_public_checksum() {
     let result = store.page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
 }
@@ -1567,7 +1622,10 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
         cursor: Some(cursor.clone()),
         limit: 1,
     };
-    assert!(matches!(store.page(other.path(), &request), Err(Error::GraphCursorRejected { .. })));
+    assert!(matches!(
+        store.page(other.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::GraphCursorRejected { .. })
+    ));
     let mut tampered = cursor.clone();
     tampered.position = "0000000000000002-0000000000000000".to_string();
     assert!(matches!(
@@ -1578,7 +1636,8 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(tampered),
                 limit: 1
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1592,7 +1651,8 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(malformed),
                 limit: 1
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1604,18 +1664,23 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
                 seed_filter: None,
                 cursor: Some(cursor),
                 limit: 0
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         )
         .is_err());
     store.insert(fixture.session(limits), 1).unwrap();
-    assert!(matches!(store.page(fixture.path(), &request), Err(Error::GraphCursorRejected { .. })));
+    assert!(matches!(
+        store.page(fixture.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::GraphCursorRejected { .. })
+    ));
     let expired_limits = GraphPageLimits { max_age: Duration::ZERO, ..GraphPageLimits::default() };
     let mut expired = GraphPageStore::new(expired_limits.clone()).unwrap();
     let cursor = expired.insert(fixture.session(expired_limits), 1).unwrap().next_cursor;
     assert!(matches!(
         expired.page(
             fixture.path(),
-            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 }
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -1654,6 +1719,7 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
                     cursor: Some(cursor),
                     limit: 5,
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
     }
@@ -1682,6 +1748,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
                 cursor: first.next_cursor.clone(),
                 limit: WIDE_GRAPH_PAGE_NODES,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), WIDE_GRAPH_PAGE_NODES as usize);
@@ -1711,6 +1778,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
                 cursor: first.next_cursor,
                 limit: WIDE_GRAPH_PAGE_NODES,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert!(!second.nodes.is_empty());
@@ -1752,6 +1820,7 @@ fn streamed_log_limits_retained_nodes_before_materializing_the_window() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1774,6 +1843,7 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1797,6 +1867,7 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1817,6 +1888,7 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
             &[tip.to_string()],
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -1909,6 +1981,7 @@ fn page_log(
                     &case.positive,
                     &case.filter,
                     graph,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
                 .unwrap()
@@ -1919,12 +1992,22 @@ fn page_log(
                 limit,
                 request.seed_filter.as_ref(),
                 LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
             store.insert(session, limit).unwrap()
         } else {
-            store.log_page(fixture.path(), &request, &case.positive, &case.filter, graph).unwrap()
+            store
+                .log_page(
+                    fixture.path(),
+                    &request,
+                    &case.positive,
+                    &case.filter,
+                    graph,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
+                .unwrap()
         };
         assert!(!page.nodes.is_empty());
         assert!(page.nodes.len() <= limit as usize);
@@ -1948,6 +2031,7 @@ fn page_log(
                     oneline,
                     &case.hidden,
                     &case.filter,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )
                 .unwrap()
             } else {
@@ -1962,6 +2046,7 @@ fn page_log(
                     render_refs,
                     &case.hidden,
                     &case.filter,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )
                 .unwrap()
             };
@@ -2080,6 +2165,7 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let rest = render_stock_log(
@@ -2088,6 +2174,7 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let expected = git_log_output(
@@ -2113,6 +2200,7 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -2130,6 +2218,7 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
             &positive,
             &LogFilter::default(),
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap_err();
@@ -2149,6 +2238,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -2181,6 +2271,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
         &positive,
         &LogFilter::default(),
         false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
@@ -2230,6 +2321,7 @@ fn streamed_page(
             positive,
             filter,
             graph,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap()
@@ -2590,6 +2682,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
                 &positive,
                 &LogFilter::default(),
                 false,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
                     Ok(())
@@ -2650,6 +2743,7 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
                 &positive,
                 &LogFilter::default(),
                 false,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
                     Ok(())
@@ -2678,6 +2772,7 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2756,6 +2851,7 @@ fn root_walk_over_the_commit_budget_uses_replay() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2811,6 +2907,7 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -2887,6 +2984,7 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
             &positive,
             &LogFilter::default(),
             false,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
                 Ok(())
@@ -3074,6 +3172,7 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
         1,
         None,
         Some(&pinned),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -3090,9 +3189,15 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
         cursor: Some(cursor.clone()),
         limit: 1,
     };
-    assert!(store.page(fixture.path(), &wrong).is_err());
+    assert!(store
+        .page(fixture.path(), &wrong, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .is_err());
     let next = store
-        .page(fixture.path(), &GraphPageRequest { pinned_sha: Some(pinned.clone()), ..wrong })
+        .page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: Some(pinned.clone()), ..wrong },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
         .unwrap();
     assert!(!next.nodes.is_empty());
     assert_eq!(next.nodes[0].sha, pinned);
@@ -3151,17 +3256,22 @@ fn cancellation_stops_capture_before_returning_a_session() {
     let fixture = Fixture::new();
     fixture.chain(300);
     let mut checkpoints = 0;
-    let result = GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || {
-        checkpoints += 1;
-        if checkpoints == 3 {
-            return Err(Error::JobCancelled {
-                query_key: "graph".to_string(),
-                sequence: 1,
-                reason: "requested".to_string(),
-            });
-        }
-        Ok(())
-    });
+    let result = GraphPageSession::capture(
+        fixture.path(),
+        GraphPageLimits::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || {
+            checkpoints += 1;
+            if checkpoints == 3 {
+                return Err(Error::JobCancelled {
+                    query_key: "graph".to_string(),
+                    sequence: 1,
+                    reason: "requested".to_string(),
+                });
+            }
+            Ok(())
+        },
+    );
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert_eq!(checkpoints, 3);
 }
@@ -3198,6 +3308,7 @@ fn invalid_first_page_limits_reject_before_opening_or_capturing_history() {
             GraphPageLimits::default(),
             page_limit,
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -3217,9 +3328,13 @@ fn missing_parent_is_an_error_unless_the_commit_is_a_recorded_shallow_boundary()
     assert_eq!(fixture.repo.references().unwrap().count(), 1);
     assert!(!fixture.repo.is_shallow());
     assert!(git_engine::get_commit_graph(fixture.path()).is_err());
-    assert!(
-        GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())).is_err()
-    );
+    assert!(GraphPageSession::capture(
+        fixture.path(),
+        GraphPageLimits::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(())
+    )
+    .is_err());
 }
 
 #[test]
@@ -3268,6 +3383,7 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
         fixture.path(),
         limits.clone(),
         Some(&filter),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -3284,7 +3400,8 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
                 cursor: Some(cursor.clone()),
                 seed_filter: None,
                 limit: 3
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -3297,6 +3414,7 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
                 seed_filter: Some(filter),
                 limit: 3,
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(rest.nodes.len() + first.nodes.len(), chain.len());
@@ -3449,6 +3567,7 @@ fn case_page(
         &case.positive,
         &case.filter,
         graph,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
 }
@@ -3680,6 +3799,7 @@ fn assert_filtered_graph_matches_stock_git(fixture: &Fixture, case: &LogCase) {
         false,
         &case.hidden,
         &case.filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(text, git_log_output(fixture, &["--no-decorate", "--graph", "--topo-order"], case));
@@ -3874,6 +3994,7 @@ fn counted_filtered_graph_page_worker() {
             &positive,
             &filter,
             true,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -3882,9 +4003,16 @@ fn counted_filtered_graph_page_worker() {
         page.nodes.iter().filter(|node| !node.parents.is_empty()).count(),
         BATCHED_GRAPH_PAGE_LIMIT as usize
     );
-    let text =
-        git_engine::render_graph_page(fixture.path(), None, &page, false, &hidden_refs, &filter)
-            .unwrap();
+    let text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        false,
+        &hidden_refs,
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(!text.is_empty());
     if hidden_worker && !author_worker {
         let unfiltered = git_engine::render_graph_page(
@@ -3894,6 +4022,7 @@ fn counted_filtered_graph_page_worker() {
             false,
             &[],
             &LogFilter::default(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
         assert_eq!(text, unfiltered);

@@ -1,6 +1,7 @@
 use std::{fs, process::Command};
 
 use git2::{ConfigLevel, Repository};
+use git_engine::GitEnvironmentPolicy;
 use shared_types::CommitIdentity;
 
 const CHILD_CASE: &str = "GITVANE_COMMIT_IDENTITY_CASE";
@@ -40,13 +41,22 @@ fn malformed_configured_identity_remains_a_typed_validation_failure() {
 }
 
 #[test]
+fn caller_identity_environment_matches_stock_git() {
+    isolated_case("caller");
+}
+
+#[test]
+fn daemon_identity_environment_is_ignored() {
+    isolated_case("scrub");
+}
+
+#[test]
 #[ignore = "isolated child fixture configures process-global libgit2 paths"]
 fn identity_fixture_child() {
     let case = std::env::var(CHILD_CASE).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let config_root = directory.path().join("config");
     fs::create_dir(&config_root).unwrap();
-    // Only this single-test child process uses these libgit2 globals.
     unsafe {
         for level in
             [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG, ConfigLevel::ProgramData]
@@ -72,7 +82,20 @@ fn identity_fixture_child() {
     }
     let config_bytes = fs::read(repo.path().join("config")).unwrap();
     let head_bytes = fs::read(repo.path().join("HEAD")).unwrap();
-    let result = git_engine::get_commit_identity(repo.workdir().unwrap().to_str().unwrap());
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let result = match case.as_str() {
+        "caller" | "scrub" => {
+            std::env::set_var("GIT_AUTHOR_NAME", "Caller Author");
+            std::env::set_var("GIT_AUTHOR_EMAIL", "caller@example.test");
+            let policy = if case == "caller" {
+                GitEnvironmentPolicy::HonourCaller
+            } else {
+                GitEnvironmentPolicy::ScrubInherited
+            };
+            git_engine::get_commit_identity(path, policy)
+        }
+        _ => git_engine::get_commit_identity(path, GitEnvironmentPolicy::ScrubInherited),
+    };
     match case.as_str() {
         "global" => assert_eq!(
             result.unwrap(),
@@ -90,6 +113,25 @@ fn identity_fixture_child() {
         ),
         "missing" => assert_eq!(result.unwrap(), None),
         "invalid" => assert!(matches!(result, Err(shared_errors::Error::Commit { .. }))),
+        "caller" => {
+            let stock = Command::new("git")
+                .args(["var", "GIT_AUTHOR_IDENT"])
+                .current_dir(repo.workdir().unwrap())
+                .output()
+                .unwrap();
+            assert!(stock.status.success());
+            let stock = String::from_utf8(stock.stdout).unwrap();
+            let identity = result.unwrap().unwrap();
+            assert!(stock.starts_with(&format!("{} <{}>", identity.name, identity.email)));
+            assert_eq!(identity.name, "Caller Author");
+        }
+        "scrub" => assert_eq!(
+            result.unwrap(),
+            Some(CommitIdentity {
+                name: "Global Author".into(),
+                email: "global@example.test".into()
+            })
+        ),
         other => panic!("unknown fixture case: {other}"),
     }
     assert_eq!(fs::read(repo.path().join("config")).unwrap(), config_bytes);

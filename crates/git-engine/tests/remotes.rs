@@ -249,7 +249,13 @@ fn fetch_updates_the_tracking_ref_and_reports_the_move() {
     let advanced = fixture.advance_remote();
     assert_ne!(advanced, before);
     let source = CountingCredentialSource::default();
-    let outcome = fetch_remote(repo_path(&fixture), &fetch_request(), &source).unwrap();
+    let outcome = fetch_remote(
+        repo_path(&fixture),
+        &fetch_request(),
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.remote_name, ORIGIN);
     assert_eq!(outcome.updates.len(), EXPECTED_FETCH_UPDATE_COUNT);
     let update = outcome.updates.first().expect("tracking update");
@@ -267,15 +273,20 @@ fn fetch_checkpoint_fences_before_tracking_ref_publication() {
     let advanced = fixture.advance_remote();
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error =
-        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+    let error = fetch_remote_with_checkpoint(
+        repo_path(&fixture),
+        &fetch_request(),
+        &source,
+        &|phase| {
             phases.lock().unwrap().push(phase);
             if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
                 return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
             }
             Ok(())
-        })
-        .expect_err("a revoked fetch checkpoint must stop transport publication");
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a revoked fetch checkpoint must stop transport publication");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
     assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::FetchBeforeTipUpdate]);
     assert_ne!(advanced, before);
@@ -291,10 +302,16 @@ fn successful_fetch_reaches_pre_tip_checkpoint() {
     let advanced = fixture.advance_remote();
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
-        phases.lock().unwrap().push(phase);
-        Ok(())
-    })
+    fetch_remote_with_checkpoint(
+        repo_path(&fixture),
+        &fetch_request(),
+        &source,
+        &|phase| {
+            phases.lock().unwrap().push(phase);
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
     .expect("fetch checkpoint should permit transport publication");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
@@ -315,13 +332,18 @@ fn fetch_tip_update_failure_after_checkpoint_is_a_transport_error() {
     let source = CountingCredentialSource::default();
     let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
     let phases = std::sync::Mutex::new(Vec::new());
-    let error =
-        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+    let error = fetch_remote_with_checkpoint(
+        repo_path(&fixture),
+        &fetch_request(),
+        &source,
+        &|phase| {
             phases.lock().unwrap().push(phase);
             std::fs::write(&lock, "checkpoint test lock").unwrap();
             Ok(())
-        })
-        .expect_err("tip update failure follows the pre-tip checkpoint");
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("tip update failure follows the pre-tip checkpoint");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
         [
@@ -341,7 +363,13 @@ fn fast_forward_push_updates_the_remote_branch() {
     let local = advance_local(&fixture);
     assert_ne!(local, initial);
     let source = CountingCredentialSource::default();
-    let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.remote_name, ORIGIN);
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
@@ -357,15 +385,20 @@ fn push_checkpoint_fences_before_remote_ref_publication() {
     let local = advance_local(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error =
-        push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+    let error = push_branch_with_checkpoint(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        &|phase| {
             phases.lock().unwrap().push(phase);
             if phase == TransportCheckpointPhase::PushBeforeUpload {
                 return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
             }
             Ok(())
-        })
-        .expect_err("a revoked push checkpoint must stop remote ref publication");
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a revoked push checkpoint must stop remote ref publication");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
     assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
     assert_ne!(local, before);
@@ -385,12 +418,17 @@ fn push_checkpoint_refusal_skips_pre_push_hook() {
     let marker = fixture.local.workdir().unwrap().join(CHECKPOINT_HOOK_MARKER);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error =
-        push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+    let error = push_branch_with_checkpoint(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        &|phase| {
             phases.lock().unwrap().push(phase);
             Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() })
-        })
-        .expect_err("checkpoint refusal must skip the pre-push hook");
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("checkpoint refusal must skip the pre-push hook");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
     assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
     assert!(!marker.exists());
@@ -405,10 +443,16 @@ fn successful_push_reaches_pre_upload_checkpoint() {
     let local = advance_local(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
-        phases.lock().unwrap().push(phase);
-        Ok(())
-    })
+    push_branch_with_checkpoint(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        &|phase| {
+            phases.lock().unwrap().push(phase);
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
     .expect("push checkpoint should permit transport publication");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
@@ -430,8 +474,13 @@ fn diverged_push_is_refused_as_non_fast_forward() {
     assert_ne!(local, remote);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
     let source = CountingCredentialSource::default();
-    let error = push_branch(repo_path(&fixture), &push_request(false), &source)
-        .expect_err("non-fast-forward push must be refused");
+    let error = push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("non-fast-forward push must be refused");
     match error {
         Error::PushNonFastForward { remote_name, branch_name, remote_oid, local_oid } => {
             assert_eq!(remote_name, ORIGIN);
@@ -452,7 +501,13 @@ fn explicit_force_overwrites_a_diverged_remote_branch() {
     let (local, remote) = fixture.diverge();
     assert_ne!(local, remote);
     let source = CountingCredentialSource::default();
-    let outcome = push_branch(repo_path(&fixture), &push_request(true), &source).unwrap();
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &push_request(true),
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(outcome.advertised_remote_oid, Some(remote.to_string()));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
@@ -468,23 +523,38 @@ fn malformed_remote_and_ref_names_are_rejected_before_any_transport() {
 
     let mut request = fetch_request();
     request.remote_name = INVALID_REMOTE_NAME.to_string();
-    rejected.push(fetch_remote(path, &request, &source).expect_err("invalid remote name"));
+    rejected.push(
+        fetch_remote(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .expect_err("invalid remote name"),
+    );
 
     let mut request = fetch_request();
     request.refspecs = Vec::new();
-    rejected.push(fetch_remote(path, &request, &source).expect_err("missing refspec"));
+    rejected.push(
+        fetch_remote(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .expect_err("missing refspec"),
+    );
 
     let mut request = fetch_request();
     request.refspecs = vec![INVALID_REFSPEC.to_string()];
-    rejected.push(fetch_remote(path, &request, &source).expect_err("invalid refspec"));
+    rejected.push(
+        fetch_remote(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .expect_err("invalid refspec"),
+    );
 
     let mut request = push_request(false);
     request.branch_name = INVALID_BRANCH_NAME.to_string();
-    rejected.push(push_branch(path, &request, &source).expect_err("invalid branch name"));
+    rejected.push(
+        push_branch(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .expect_err("invalid branch name"),
+    );
 
     let mut request = push_request(false);
     request.remote_name = INVALID_REMOTE_NAME.to_string();
-    rejected.push(push_branch(path, &request, &source).expect_err("invalid push remote name"));
+    rejected.push(
+        push_branch(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .expect_err("invalid push remote name"),
+    );
 
     assert!(!rejected.is_empty());
     for error in &rejected {
@@ -506,8 +576,13 @@ fn pushing_an_unknown_branch_fails_before_contacting_the_remote() {
     let source = CountingCredentialSource::default();
     let mut request = push_request(false);
     request.branch_name = UNKNOWN_BRANCH.to_string();
-    let error =
-        push_branch(repo_path(&fixture), &request, &source).expect_err("unknown branch must fail");
+    let error = push_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("unknown branch must fail");
     assert!(matches!(error, Error::Git { .. }), "expected a git lookup failure, got {error}");
     match error {
         Error::Git { operation, detail } => {
@@ -528,7 +603,13 @@ fn branch_push_ignores_a_same_named_local_tag() {
     let local = advance_local(&fixture);
     let source = CountingCredentialSource::default();
 
-    let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
@@ -550,8 +631,14 @@ fn push_refspec_still_rejects_a_source_naming_both_branch_and_tag() {
         expected_remote_oid: None,
     };
 
-    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
-        .unwrap_err();
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Validation { reason } if reason == AMBIGUOUS_PUSH_SOURCE));
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
@@ -579,8 +666,14 @@ fn non_force_lightweight_tag_push_is_refused_even_when_the_remote_tag_is_an_ance
     let source = CountingCredentialSource::default();
     let request = tag_push_refspec(LIGHTWEIGHT_TAG_NAME);
 
-    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
-        .expect_err("a non-force tag push must be refused when the remote tag differs");
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a non-force tag push must be refused when the remote tag differs");
     match error {
         Error::PushRejected { remote_name, rejections } => {
             assert_eq!(remote_name, ORIGIN);
@@ -626,8 +719,14 @@ fn non_force_annotated_tag_push_is_refused_when_the_remote_tag_is_retargeted() {
     let source = CountingCredentialSource::default();
     let request = tag_push_refspec(ANNOTATED_TAG_NAME);
 
-    let error = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
-        .expect_err("a retargeted annotated tag must be refused cleanly, not via git_merge_base");
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a retargeted annotated tag must be refused cleanly, not via git_merge_base");
     match error {
         Error::PushRejected { remote_name, rejections } => {
             assert_eq!(remote_name, ORIGIN);
@@ -652,14 +751,27 @@ fn repeating_a_tag_push_at_the_same_oid_is_a_no_op_success() {
     let source = CountingCredentialSource::default();
     let request = tag_push_refspec(LIGHTWEIGHT_TAG_NAME);
 
-    push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(())).unwrap();
+    push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(
         fixture.remote.refname_to_id(&format!("refs/tags/{LIGHTWEIGHT_TAG_NAME}")).unwrap(),
         base
     );
 
-    let outcome = push_refspec_with_checkpoint(repo_path(&fixture), &request, &source, &|_| Ok(()))
-        .expect("an up-to-date tag push must be a no-op success");
+    let outcome = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("an up-to-date tag push must be a no-op success");
     assert_eq!(outcome.local_oid, base.to_string());
     assert_eq!(outcome.advertised_remote_oid, Some(base.to_string()));
     assert_eq!(
@@ -675,7 +787,13 @@ fn pushing_an_overlong_source_is_rejected_before_transport() {
     let mut request = push_request(false);
     request.branch_name = "a".repeat(TOO_LONG_SOURCE_LENGTH);
 
-    let error = push_branch(repo_path(&fixture), &request, &source).unwrap_err();
+    let error = push_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
@@ -701,8 +819,13 @@ fn a_remote_url_with_userinfo_never_reaches_an_error_message() {
     let source = CountingCredentialSource::default();
     let mut request = fetch_request();
     request.remote_name = UPSTREAM.to_string();
-    let error = fetch_remote(repo_path(&fixture), &request, &source)
-        .expect_err("an unresolvable filesystem remote must fail");
+    let error = fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("an unresolvable filesystem remote must fail");
     let rendered = error.to_string();
     assert!(!rendered.contains(REMOTE_USERNAME), "error leaked the username: {rendered}");
     assert!(!rendered.contains(REMOTE_TOKEN), "error leaked the token: {rendered}");
@@ -717,8 +840,13 @@ fn a_fetch_refspec_writing_local_branches_is_refused_before_transport() {
     let source = CountingCredentialSource::default();
     let mut request = fetch_request();
     request.refspecs = vec![LOCAL_DESTINATION_REFSPEC.to_string()];
-    let error = fetch_remote(repo_path(&fixture), &request, &source)
-        .expect_err("a fetch refspec writing local branches must be refused");
+    let error = fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a fetch refspec writing local branches must be refused");
     match error {
         Error::Validation { reason } => {
             assert!(reason.contains(LOCAL_DESTINATION_REFSPEC), "unexpected reason: {reason}");
@@ -742,7 +870,13 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         fixture.local.remote_set_url(ORIGIN, &url).unwrap();
         let local = fixture.local.refname_to_id(MAIN_REF).unwrap();
         let source = CountingCredentialSource::default();
-        let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+        let outcome = push_branch(
+            repo_path(&fixture),
+            &push_request(false),
+            &source,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
         assert_eq!(outcome.advertised_remote_oid, None);
         assert_eq!(outcome.local_oid, local.to_string());
         assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
@@ -763,8 +897,13 @@ fn delete_remote_branch_deletes_advertised_branch_and_reports_oid() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
     let request = delete_request(&fixture);
     let source = CountingCredentialSource::default();
-    let outcome = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect("advertised remote branch must be deleted");
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("advertised remote branch must be deleted");
     assert_eq!(outcome.remote_name, ORIGIN);
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.deleted_remote_oid, request.expected_remote_oid.unwrap());
@@ -783,7 +922,13 @@ fn delete_remote_branch_without_lease_deletes_advanced_branch() {
     request.expected_remote_oid = None;
     let source = CountingCredentialSource::default();
 
-    let outcome = delete_remote_branch(repo_path(&fixture), &request, &source).unwrap();
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(outcome.deleted_remote_oid, advanced.to_string());
     assert!(fixture.remote.find_reference(MAIN_REF).is_err());
 }
@@ -802,8 +947,13 @@ fn delete_remote_branch_without_lease_refuses_move_after_pre_push_hook() {
     request.expected_remote_oid = None;
     let source = CountingCredentialSource::default();
 
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("a move after the hook sees the old OID must refuse deletion");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a move after the hook sees the old OID must refuse deletion");
     assert!(matches!(error, Error::RemoteBranchDeleteRefused {
         expected_remote_oid, advertised_remote_oid: Some(observed), ..
     } if expected_remote_oid == before.to_string() && observed == moved.to_string()));
@@ -821,8 +971,13 @@ fn delete_remote_branch_refuses_absent_remote_branch() {
     let mut request = delete_request(&fixture);
     request.branch_name = UNKNOWN_BRANCH.to_string();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("an absent remote branch must be refused");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("an absent remote branch must be refused");
     assert!(matches!(error, Error::RemoteBranchDeleteRefused {
         remote_name, branch_name, expected_remote_oid, advertised_remote_oid: None,
     } if remote_name == ORIGIN && branch_name == UNKNOWN_BRANCH
@@ -842,8 +997,13 @@ fn delete_remote_branch_refuses_moved_advertised_oid_without_deleting() {
     let moved = fixture.advance_remote();
     assert_ne!(moved.to_string(), request.expected_remote_oid.as_deref().unwrap());
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("a stale confirmation must not delete the branch");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a stale confirmation must not delete the branch");
     assert!(matches!(error, Error::RemoteBranchDeleteRefused {
         remote_name, branch_name, expected_remote_oid, advertised_remote_oid: Some(observed),
     } if remote_name == ORIGIN && branch_name == MAIN_BRANCH
@@ -860,8 +1020,13 @@ fn delete_remote_branch_refuses_invalid_branch_before_connection() {
     request.branch_name = INVALID_BRANCH_NAME.to_string();
     fixture.local.remote_set_url(ORIGIN, UNREACHABLE_REMOTE_URL).unwrap();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("invalid branch must fail before connecting to unreachable remote");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("invalid branch must fail before connecting to unreachable remote");
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(
         fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string(),
@@ -877,8 +1042,13 @@ fn delete_remote_branch_refuses_malformed_expected_oid_before_connection() {
     request.expected_remote_oid = Some(INVALID_EXPECTED_OID.to_string());
     fixture.local.remote_set_url(ORIGIN, UNREACHABLE_REMOTE_URL).unwrap();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("invalid oid must fail before connecting to unreachable remote");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("invalid oid must fail before connecting to unreachable remote");
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
@@ -890,12 +1060,17 @@ fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
     let request = delete_request(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error =
-        delete_remote_branch_with_checkpoint(repo_path(&fixture), &request, &source, &|phase| {
+    let error = delete_remote_branch_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|phase| {
             phases.lock().unwrap().push(phase);
             Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_string() })
-        })
-        .expect_err("checkpoint refusal must preserve remote branch");
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("checkpoint refusal must preserve remote branch");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
     assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
     assert_eq!(
@@ -915,8 +1090,13 @@ fn delete_remote_branch_refuses_tracking_alias_with_same_oid_heads() {
     fixture.local.config().unwrap().set_str(ORIGIN_FETCH_CONFIG_KEY, ALIAS_FETCH_REFSPEC).unwrap();
     request.branch_name = ALIAS_BRANCH.to_string();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("tracking alias must never delete a different same-oid branch");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("tracking alias must never delete a different same-oid branch");
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(fixture.remote.refname_to_id(ACTUAL_REF).unwrap(), oid);
     assert_eq!(fixture.remote.refname_to_id(ALIAS_REF).unwrap(), oid);
@@ -932,8 +1112,13 @@ fn delete_remote_branch_refuses_overlapping_slash_remote_mappings() {
     fixture.local.remote(SLASH_REMOTE_NAME, fixture.remote.path().to_str().unwrap()).unwrap();
     request.branch_name = OVERLAPPING_BRANCH.to_string();
     let source = CountingCredentialSource::default();
-    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
-        .expect_err("overlapping remote mappings must never select the wrong remote");
+    let error = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("overlapping remote mappings must never select the wrong remote");
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
     assert_eq!(fixture.remote.refname_to_id(OVERLAPPING_REF).unwrap(), oid);

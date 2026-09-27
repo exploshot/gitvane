@@ -229,8 +229,11 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             let created = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
-                    match git_engine::create_local_pull_request(review_path(&canonical)?, &request)?
-                    {
+                    match git_engine::create_local_pull_request(
+                        review_path(&canonical)?,
+                        &request,
+                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                    )? {
                         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
                             Ok(LocalReviewRecord::from(value))
                         }
@@ -307,6 +310,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                                 },
                                 line,
                             },
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
                         )?,
                         (None, None) => git_engine::reply_local_review_thread(
                             path,
@@ -319,6 +323,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                                 body,
                                 created_at,
                             },
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
                         )?,
                         _ => {
                             return Err(Error::Validation { reason: FILE_LINE_REQUIRED.to_owned() })

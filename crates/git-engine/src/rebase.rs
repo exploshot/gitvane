@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
-    git_environment::scrub_repository_location,
+    git_environment::{select_repository_location, GitEnvironmentPolicy},
     native_rebase::native_rebase_state,
     repository::open_repository,
     validation::validated_oid,
@@ -104,7 +104,6 @@ const NO_APPLIED_COMMITS: usize = 0;
 pub(crate) const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
 const INITIAL_APPLIED_STEP_COUNT: u32 = 0;
-const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const DEFAULT_HOOKS_DIRECTORY: &str = "hooks";
 const PRE_REBASE_HOOK: &str = "pre-rebase";
 const POST_REWRITE_HOOK: &str = "post-rewrite";
@@ -241,8 +240,12 @@ pub fn parse_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebasePlan
     Ok(plan)
 }
 
-pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseExecution, Error> {
-    execute_plan(repo_path, plan, None, false, REBASE_REFLOG)
+pub fn execute_rebase_plan(
+    repo_path: &str,
+    plan: RebasePlan,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
+    execute_plan(repo_path, plan, None, false, REBASE_REFLOG, environment)
 }
 
 pub(crate) fn execute_pull_fast_forward(
@@ -250,13 +253,14 @@ pub(crate) fn execute_pull_fast_forward(
     branch: &str,
     previous: Oid,
     target: Oid,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let plan = RebasePlan {
         upstream_oid: target.to_string(),
         head_oid: previous.to_string(),
         steps: Vec::new(),
     };
-    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG)
+    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG, environment)
 }
 
 fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
@@ -278,11 +282,18 @@ fn execute_plan(
     expected_branch: Option<&str>,
     publication_only: bool,
     reflog_message: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
     let registration_lock = lock_session(&source)?;
-    let result =
-        execute_plan_registered(&source, plan, expected_branch, publication_only, reflog_message);
+    let result = execute_plan_registered(
+        &source,
+        plan,
+        expected_branch,
+        publication_only,
+        reflog_message,
+        environment,
+    );
     release_session(result, registration_lock)
 }
 
@@ -292,6 +303,7 @@ fn execute_plan_registered(
     expected_branch: Option<&str>,
     publication_only: bool,
     reflog_message: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     reclaim_recovery_journal(source)?;
     ensure_no_active_rebase_in(source)?;
@@ -307,7 +319,7 @@ fn execute_plan_registered(
     validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
     require_clean_source(source)?;
     if !publication_only {
-        run_pre_rebase_hook(source, &plan.upstream_oid)?;
+        run_pre_rebase_hook(source, &plan.upstream_oid, environment)?;
         validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
         require_clean_source(source)?;
     }
@@ -349,7 +361,7 @@ fn execute_plan_registered(
     let path = sequencer.retain_for_pause(source)?;
     let repository = open_repository(path_to_str(&path)?)?;
     let operation_lock = lock_session(&repository)?;
-    let result = run_session(source, &repository, &path, &mut session);
+    let result = run_session(source, &repository, &path, &mut session, environment);
     let safe_refusal = matches!(result, Err(SessionFailure::SafeRefusal(_)));
     let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
@@ -367,8 +379,9 @@ pub(crate) fn execute_rebase_with_reflog(
     branch: &str,
     plan: RebasePlan,
     reflog_message: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
-    match execute_plan(repo_path, plan, Some(branch), false, reflog_message) {
+    match execute_plan(repo_path, plan, Some(branch), false, reflog_message, environment) {
         Ok(execution) => Ok(execution),
         Err(Error::RebaseConflict { sequencer_path, .. }) => {
             let source = open_repository(repo_path)?;
@@ -384,14 +397,22 @@ pub(crate) fn execute_rebase_with_reflog(
     }
 }
 
-pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
+pub fn continue_rebase_plan(
+    repo_path: &str,
+    pause: RebasePause,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
     let registration_lock = lock_session(&source)?;
-    let result = continue_registered(&source, pause);
+    let result = continue_registered(&source, pause, environment);
     release_session(result, registration_lock)
 }
 
-fn continue_registered(source: &Repository, pause: RebasePause) -> Result<RebaseExecution, Error> {
+fn continue_registered(
+    source: &Repository,
+    pause: RebasePause,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
@@ -463,7 +484,7 @@ fn continue_registered(source: &Repository, pause: RebasePause) -> Result<Rebase
         }
         SessionPhase::Replay | SessionPhase::Complete { .. } => {}
     }
-    let result = run_session(source, &repository, &path, &mut session);
+    let result = run_session(source, &repository, &path, &mut session, environment);
     let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
     finish_session(result, &path, source)
@@ -474,6 +495,7 @@ fn run_session(
     repository: &Repository,
     path: &Path,
     session: &mut RebaseSession,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, SessionFailure> {
     let result = match &session.phase {
         SessionPhase::Complete { head_oid } => ReplayResult::Completed(RebaseExecution {
@@ -522,7 +544,7 @@ fn run_session(
                 parse_oid(&execution.sequencer_head_oid)?,
             )?;
             if !session.publication_only && !session.post_rewrite_ran {
-                if let Err(error) = run_post_rewrite_hook(source, &session.rewritten) {
+                if let Err(error) = run_post_rewrite_hook(source, &session.rewritten, environment) {
                     eprintln!("{error}");
                 }
                 session.post_rewrite_ran = true;
@@ -2041,19 +2063,18 @@ fn source_branch(repository: &Repository) -> Result<String, Error> {
     head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
 }
 
-fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<PathBuf>, Error> {
-    let config =
-        repository.config().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
-    let directory = match config.get_path(HOOKS_PATH_CONFIG) {
-        Ok(path) if path.is_absolute() => path,
-        Ok(path) => repository
+fn configured_rebase_hook(
+    repository: &Repository,
+    name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<PathBuf>, Error> {
+    let directory = match crate::git_environment::configured_hooks_path(repository, environment)? {
+        Some(path) if path.is_absolute() => path,
+        Some(path) => repository
             .workdir()
             .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?
             .join(path),
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            repository.commondir().join(DEFAULT_HOOKS_DIRECTORY)
-        }
-        Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
+        None => repository.commondir().join(DEFAULT_HOOKS_DIRECTORY),
     };
     let hook = directory.join(name);
     #[cfg(unix)]
@@ -2073,21 +2094,29 @@ fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<
     }
 }
 
-fn rebase_hook_command(repository: &Repository, hook: PathBuf) -> Result<Command, Error> {
+fn rebase_hook_command(
+    repository: &Repository,
+    hook: PathBuf,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let workdir = repository
         .workdir()
         .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?;
     let mut command = Command::new(hook);
     command.current_dir(workdir);
-    scrub_repository_location(&mut command, repository)?;
+    select_repository_location(&mut command, repository, environment)?;
     Ok(command)
 }
 
-fn run_pre_rebase_hook(repository: &Repository, upstream: &str) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK)? else {
+fn run_pre_rebase_hook(
+    repository: &Repository,
+    upstream: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK, environment)? else {
         return Ok(());
     };
-    let status = rebase_hook_command(repository, hook)?
+    let status = rebase_hook_command(repository, hook, environment)?
         .arg(upstream)
         .stdin(Stdio::null())
         .status()
@@ -2101,11 +2130,12 @@ fn run_pre_rebase_hook(repository: &Repository, upstream: &str) -> Result<(), Er
 fn run_post_rewrite_hook(
     repository: &Repository,
     rewritten: &[(String, String)],
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK)? else {
+    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK, environment)? else {
         return Ok(());
     };
-    let mut command = rebase_hook_command(repository, hook)?;
+    let mut command = rebase_hook_command(repository, hook, environment)?;
     let mut child = command
         .arg(POST_REWRITE_ACTION)
         .stdin(Stdio::piped())

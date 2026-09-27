@@ -385,6 +385,7 @@ impl Local {
             self.path.clone(),
             operation,
             None,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
     }
@@ -452,6 +453,7 @@ impl Local {
             credentials,
             None,
             Arc::clone(&self.gate),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
         )
         .await
     }

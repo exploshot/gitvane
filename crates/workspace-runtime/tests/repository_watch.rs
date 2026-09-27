@@ -799,6 +799,7 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
         &PullRequest { policy: PullPolicy::FastForwardOnly },
         &RefusingCredentials,
         &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(outcome.status, shared_types::PullStatus::FastForwarded);

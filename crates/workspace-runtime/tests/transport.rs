@@ -80,6 +80,7 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
         path.clone(),
         ReadOperation::Remotes {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

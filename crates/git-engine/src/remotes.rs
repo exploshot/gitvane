@@ -144,31 +144,45 @@ pub struct RemoteMutationOutcome {
     pub exit_code: u8,
 }
 
-pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutationOutcome, Error> {
+pub fn add_remote(
+    repo_path: &str,
+    name: &str,
+    url: &str,
+    environment: crate::git_environment::GitEnvironmentPolicy,
+) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
-    mutate_remote(repo_path, &[ADD_COMMAND, END_OF_OPTIONS, name, url])
+    mutate_remote(repo_path, &[ADD_COMMAND, END_OF_OPTIONS, name, url], environment)
 }
 
-pub fn remove_remote(repo_path: &str, name: &str) -> Result<RemoteMutationOutcome, Error> {
+pub fn remove_remote(
+    repo_path: &str,
+    name: &str,
+    environment: crate::git_environment::GitEnvironmentPolicy,
+) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
-    mutate_remote(repo_path, &[REMOVE_COMMAND, END_OF_OPTIONS, name])
+    mutate_remote(repo_path, &[REMOVE_COMMAND, END_OF_OPTIONS, name], environment)
 }
 
 pub fn rename_remote(
     repo_path: &str,
     old_name: &str,
     new_name: &str,
+    environment: crate::git_environment::GitEnvironmentPolicy,
 ) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(old_name)?;
     validated_remote_name(new_name)?;
-    mutate_remote(repo_path, &[RENAME_COMMAND, END_OF_OPTIONS, old_name, new_name])
+    mutate_remote(repo_path, &[RENAME_COMMAND, END_OF_OPTIONS, old_name, new_name], environment)
 }
 
-fn mutate_remote(repo_path: &str, arguments: &[&str]) -> Result<RemoteMutationOutcome, Error> {
+fn mutate_remote(
+    repo_path: &str,
+    arguments: &[&str],
+    environment: crate::git_environment::GitEnvironmentPolicy,
+) -> Result<RemoteMutationOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    crate::git_environment::scrub_repository_location(&mut command, &repo)?;
+    crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
     let output =
         command.arg(REMOTE_COMMAND).args(arguments).stdin(Stdio::null()).output().map_err(
             |error| Error::Git { operation: REMOTE_MUTATION_OPERATION, detail: error.to_string() },
@@ -190,11 +204,15 @@ fn mutate_remote(repo_path: &str, arguments: &[&str]) -> Result<RemoteMutationOu
     })
 }
 
-pub fn show_remote(repo_path: &str, name: &str) -> Result<RemoteShowOutcome, Error> {
+pub fn show_remote(
+    repo_path: &str,
+    name: &str,
+    environment: crate::git_environment::GitEnvironmentPolicy,
+) -> Result<RemoteShowOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    crate::git_environment::scrub_repository_location(&mut command, &repo)?;
+    crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
     let output = command
         .args([REMOTE_COMMAND, SHOW_COMMAND, END_OF_OPTIONS, name])
         .stdin(Stdio::null())
@@ -572,8 +590,10 @@ pub fn fetch_remote(
     repo_path: &str,
     request: &FetchRequest,
     source: &dyn CredentialSource,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, None).map(|(outcome, _)| outcome)
+    fetch_remote_inner(repo_path, request, source, &|| false, None, environment)
+        .map(|(outcome, _)| outcome)
 }
 
 pub fn fetch_remote_with_checkpoint(
@@ -581,8 +601,9 @@ pub fn fetch_remote_with_checkpoint(
     request: &FetchRequest,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, Some(checkpoint))
+    fetch_remote_inner(repo_path, request, source, &|| false, Some(checkpoint), environment)
         .map(|(outcome, _)| outcome)
 }
 
@@ -591,8 +612,10 @@ pub(crate) fn fetch_remote_cancellable(
     request: &FetchRequest,
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    fetch_remote_inner(repo_path, request, source, cancelled, None).map(|(_, completed)| completed)
+    fetch_remote_inner(repo_path, request, source, cancelled, None, environment)
+        .map(|(_, completed)| completed)
 }
 
 fn fetch_remote_inner(
@@ -601,6 +624,7 @@ fn fetch_remote_inner(
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(FetchOutcome, bool), Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
@@ -613,12 +637,13 @@ fn fetch_remote_inner(
     let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
     let prune = request.prune || configured_fetch_prune(&repo, &remote_name)?;
     if ssh_transport::is_ssh(fetch_url(&remote)?)? {
-        let effective_url = ssh_transport::effective_fetch_url(repo_path, &remote_name)?;
+        let effective_url =
+            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?;
         let mut effective_request = request.clone();
         effective_request.prune = prune;
         return ssh_transport::fetch(
             &repo,
-            ssh_transport::TransportTarget { repo_path, url: &effective_url },
+            ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &refspecs,
             &effective_request,
             ssh_transport::FetchControl { tag_policy, cancelled, checkpoint, source },
@@ -860,8 +885,9 @@ pub fn push_branch(
     repo_path: &str,
     request: &PushRequest,
     source: &dyn CredentialSource,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
-    push_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()))
+    push_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()), environment)
 }
 
 pub fn push_branch_with_checkpoint(
@@ -869,6 +895,7 @@ pub fn push_branch_with_checkpoint(
     request: &PushRequest,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     push_named_branch_with_checkpoint(
         repo_path,
@@ -882,6 +909,7 @@ pub fn push_branch_with_checkpoint(
         },
         source,
         checkpoint,
+        environment,
     )
 }
 
@@ -890,6 +918,7 @@ pub fn push_refspec_with_checkpoint(
     request: &PushRefspecRequest,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let expected = match &request.expected_remote_oid {
         Some(value)
@@ -917,6 +946,7 @@ pub fn push_refspec_with_checkpoint(
         },
         source,
         checkpoint,
+        environment,
     )
 }
 
@@ -925,6 +955,7 @@ fn push_named_branch_with_checkpoint(
     target: PushTarget<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(target.remote_name)?;
@@ -974,10 +1005,11 @@ fn push_named_branch_with_checkpoint(
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     if ssh_transport::is_ssh(push_url(&remote)?)? {
-        let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
+        let effective_url =
+            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?;
         return ssh_transport::push(
             &repo,
-            ssh_transport::TransportTarget { repo_path, url: &effective_url },
+            ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
             target,
             ssh_transport::PushRefs {
@@ -1139,8 +1171,9 @@ pub fn delete_remote_branch(
     repo_path: &str,
     request: &DeleteRemoteBranchRequest,
     source: &dyn CredentialSource,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
-    delete_remote_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()))
+    delete_remote_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()), environment)
 }
 
 pub fn delete_remote_branch_with_checkpoint(
@@ -1148,6 +1181,7 @@ pub fn delete_remote_branch_with_checkpoint(
     request: &DeleteRemoteBranchRequest,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
@@ -1171,10 +1205,11 @@ pub fn delete_remote_branch_with_checkpoint(
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
     if ssh_transport::is_ssh(push_url(&remote)?)? {
-        let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
+        let effective_url =
+            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?;
         return ssh_transport::delete(
             &repo,
-            ssh_transport::TransportTarget { repo_path, url: &effective_url },
+            ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
             &branch_ref,
             expected_oid,

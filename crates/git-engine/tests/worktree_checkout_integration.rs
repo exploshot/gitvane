@@ -79,7 +79,13 @@ fn every_add_path_matches_git_checkout_filters_and_post_checkout_hook() {
                 let head =
                     repo.head().expect("HEAD exists").peel_to_commit().expect("commit exists");
                 repo.branch(&actual_name, &head, false).expect("branch is created");
-                git_engine::add_worktree(repo_path, &actual_name, &actual_name, &actual_name)
+                git_engine::add_worktree(
+                    repo_path,
+                    &actual_name,
+                    &actual_name,
+                    &actual_name,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
             }
             "from-start" => git_engine::add_worktree_from_start(
                 repo_path,
@@ -87,10 +93,15 @@ fn every_add_path_matches_git_checkout_filters_and_post_checkout_hook() {
                 &actual_name,
                 &actual_name,
                 "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             ),
-            "revision" => {
-                git_engine::add_worktree_at_revision(repo_path, &actual_name, &actual_name, "HEAD")
-            }
+            "revision" => git_engine::add_worktree_at_revision(
+                repo_path,
+                &actual_name,
+                &actual_name,
+                "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ),
             _ => unreachable!(),
         }
         .expect("GitVane worktree is created");
@@ -172,6 +183,7 @@ fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() 
                 &actual_name,
                 &actual_name,
                 &actual_name,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             ),
             "from-start" => git_engine::add_worktree_from_start(
                 root.path().to_str().expect("UTF-8 repository path"),
@@ -179,12 +191,14 @@ fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() 
                 &actual_name,
                 &actual_name,
                 "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             ),
             "revision" => git_engine::add_worktree_at_revision(
                 root.path().to_str().expect("UTF-8 repository path"),
                 &actual_name,
                 &actual_name,
                 "HEAD",
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             ),
             _ => unreachable!(),
         };
@@ -241,6 +255,7 @@ fn default_and_relative_hook_paths_run_with_worktree_git_environment() {
             &worktree_name,
             &worktree_name,
             "HEAD",
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("worktree is created");
         let worktree_path = Path::new(&state.worktree.path);
@@ -286,6 +301,7 @@ fn checkout_and_hook_use_created_gitdir_after_git_file_replacement() {
         REDIRECTED_WORKTREE,
         REDIRECTED_BRANCH,
         "HEAD",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree is created despite Git file replacement");
     assert_eq!(state.worktree.path, worktree_path.to_str().expect("UTF-8 worktree path"));

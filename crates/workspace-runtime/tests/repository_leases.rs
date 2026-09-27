@@ -70,7 +70,14 @@ fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
 
 fn linked_worktree(path: &std::path::Path) -> PathBuf {
     let linked = path.join("linked");
-    git_engine::add_worktree(path.to_str().unwrap(), "linked", "linked", "linked").unwrap();
+    git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "linked",
+        "linked",
+        "linked",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     linked.canonicalize().unwrap()
 }
 

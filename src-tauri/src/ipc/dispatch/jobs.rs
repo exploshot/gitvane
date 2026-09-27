@@ -44,9 +44,17 @@ impl GitScheduler {
         services: workspace_runtime::reads::ReadServices,
         job: Option<JobId>,
     ) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
-        workspace_runtime::reads::execute_read(scope, &self.0, services, path, operation, job)
-            .await
-            .map_err(IpcError::from)
+        workspace_runtime::reads::execute_read(
+            scope,
+            &self.0,
+            services,
+            path,
+            operation,
+            job,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .map_err(IpcError::from)
     }
 
     pub async fn run_mutation(
@@ -87,6 +95,7 @@ impl GitScheduler {
             credentials,
             job,
             gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
     }

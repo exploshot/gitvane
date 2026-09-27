@@ -95,7 +95,12 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
     let tip_tree = fixture.local.find_commit(tip).unwrap().tree_id();
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
 
-    let outcome = reset_branch(&repo_path(&fixture), &request(base, ResetMode::Soft)).unwrap();
+    let outcome = reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Soft),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert_eq!(outcome.commit_oid, base.to_string());
     let repo = reopen(&fixture);
@@ -112,7 +117,11 @@ fn reset_refuses_expression_that_resolves_to_a_different_commit() {
     let mut request = request(base, ResetMode::Soft);
     request.target_expression = Some(CURRENT_COMMIT.to_string());
 
-    let result = reset_branch(&repo_path(&fixture), &request);
+    let result = reset_branch(
+        &repo_path(&fixture),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
     assert_eq!(reopen(&fixture).head().unwrap().target(), Some(tip));
@@ -125,7 +134,12 @@ fn reset_uses_expression_in_head_reflog() {
     let mut request = request(middle, ResetMode::Soft);
     request.target_expression = Some(PREVIOUS_COMMIT.to_string());
 
-    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+    let outcome = reset_branch(
+        &repo_path(&fixture),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert_eq!(outcome.commit_oid, middle.to_string());
     let reflog = reopen(&fixture).reflog("HEAD").unwrap();
@@ -142,7 +156,12 @@ fn reset_preserves_old_oid_when_head_reflog_is_stale() {
     let mut request = request(base, ResetMode::Soft);
     request.target_expression = Some(PREVIOUS_COMMIT.to_string());
 
-    let outcome = reset_branch(&repo_path(&fixture), &request).unwrap();
+    let outcome = reset_branch(
+        &repo_path(&fixture),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     let reflog = repo.reflog("HEAD").unwrap();
@@ -160,7 +179,12 @@ fn mixed_reset_moves_the_branch_and_index_and_leaves_the_worktree() {
     let base_tree = fixture.local.find_commit(base).unwrap().tree_id();
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
 
-    reset_branch(&repo_path(&fixture), &request(base, ResetMode::Mixed)).unwrap();
+    reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Mixed),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), base);
@@ -177,7 +201,12 @@ fn hard_reset_moves_the_branch_and_discards_the_index_and_worktree() {
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
 
-    reset_branch(&repo_path(&fixture), &request(base, ResetMode::Hard)).unwrap();
+    reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Hard),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), base);
@@ -202,6 +231,7 @@ fn reset_refuses_a_branch_that_is_not_checked_out() {
             target_expression: None,
             mode: ResetMode::Hard,
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
 
     assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
@@ -216,7 +246,11 @@ fn reset_refuses_a_detached_head() {
     let (base, _, tip) = three_commit_history(&fixture);
     fixture.local.set_head_detached(tip).unwrap();
 
-    let result = reset_branch(&repo_path(&fixture), &request(base, ResetMode::Soft));
+    let result = reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Soft),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
 
     assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
     assert_eq!(reopen(&fixture).head().unwrap().target().unwrap(), tip);
@@ -244,7 +278,12 @@ fn reset_hard_consequence_names_the_commits_and_paths_the_reset_then_discards() 
 
     let before = snapshot(&workdir);
     assert!(before.len() >= expected_commits.len());
-    reset_branch(&repo_path(&fixture), &request(base, ResetMode::Hard)).unwrap();
+    reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Hard),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let after = snapshot(&workdir);
     let changed = changed_paths(&before, &after);
     assert!(!changed.is_empty());

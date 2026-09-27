@@ -52,6 +52,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         path.clone(),
         ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -100,10 +101,17 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         assert!(seen.insert(operation.command_name()));
         let decoded: ReadOperation =
             serde_json::from_value(serde_json::to_value(&operation).unwrap()).unwrap();
-        let result =
-            execute_read(scope.clone(), &scheduler, services.clone(), path.clone(), decoded, None)
-                .await
-                .unwrap();
+        let result = execute_read(
+            scope.clone(),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            decoded,
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .unwrap();
         assert!(result.matches(&operation));
         match result {
             ReadResult::Remotes(_)
@@ -184,6 +192,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         path.clone(),
         ReadOperation::Status {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
@@ -198,6 +207,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             tracked_only: false,
         },
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(invalid, Err(Error::Validation { .. })));
@@ -227,6 +237,7 @@ async fn desktop_diff_stats_include_untracked_files() {
         path.clone(),
         desktop,
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -239,11 +250,19 @@ async fn desktop_diff_stats_include_untracked_files() {
         paths: Vec::new(),
         tracked_only: true,
     };
-    let tracked = execute_read(scope, &scheduler, ReadServices::default(), path, cli, None)
-        .await
-        .unwrap()
-        .into_diff_stats()
-        .unwrap();
+    let tracked = execute_read(
+        scope,
+        &scheduler,
+        ReadServices::default(),
+        path,
+        cli,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_diff_stats()
+    .unwrap();
     assert_eq!(tracked.len(), 0);
 }
 

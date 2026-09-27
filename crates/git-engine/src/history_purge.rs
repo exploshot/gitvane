@@ -19,7 +19,7 @@ use shared_types::history_purge::{
 };
 
 use crate::{
-    git_environment::scrub_repository_location_with_optional_worktree,
+    git_environment::{select_repository_location_with_optional_worktree, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
 };
@@ -72,38 +72,46 @@ fn object_error(oid: Oid, error: git2::Error) -> Error {
     }
 }
 
-pub fn purge_history(path: &Path, request: &PurgeRequest) -> Result<PurgeReport, Error> {
-    purge_history_with_checkpoint(path, request, &|_, _| Ok(()))
+pub fn purge_history(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<PurgeReport, Error> {
+    purge_history_with_checkpoint(path, request, environment, &|_, _| Ok(()))
 }
 
 pub fn purge_history_with_checkpoint(
     path: &Path,
     request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
 ) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, checkpoint, &|| Ok(()), &|_, _| {})
+    purge_history_inner(path, request, environment, checkpoint, &|| Ok(()), &|_, _| {})
 }
 
 pub fn purge_history_with_publication(
     path: &Path,
     request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
 ) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, checkpoint, begin_publication, &|_, _| {})
+    purge_history_inner(path, request, environment, checkpoint, begin_publication, &|_, _| {})
 }
 
 pub fn purge_history_with_visit_observer(
     path: &Path,
     request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
     visit: &dyn Fn(ObjectType, Oid),
 ) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, &|_, _| Ok(()), &|| Ok(()), visit)
+    purge_history_inner(path, request, environment, &|_, _| Ok(()), &|| Ok(()), visit)
 }
 
 fn purge_history_inner(
     path: &Path,
     request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
     visit: &dyn Fn(ObjectType, Oid),
@@ -209,11 +217,11 @@ fn purge_history_inner(
         remove_manifest(&repo, &manifest.purge_id)?;
         return Err(error);
     }
-    if let Err(error) = apply_ref_changes(&repo, &refs_updated, false) {
+    if let Err(error) = apply_ref_changes(&repo, &refs_updated, false, environment) {
         remove_manifest(&repo, &manifest.purge_id)?;
         return Err(error);
     }
-    refresh_worktree_indexes(&repo).map_err(|error| {
+    refresh_worktree_indexes(&repo, environment).map_err(|error| {
         refused(format!(
             "purge {} committed; worktree index refresh failed: {error}",
             report.purge_id
@@ -244,7 +252,11 @@ fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> 
     }
 }
 
-pub fn undo_history_purge(path: &Path, id: &str) -> Result<PurgeReport, Error> {
+pub fn undo_history_purge(
+    path: &Path,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<PurgeReport, Error> {
     let repo = opened(path)?;
     if finalizing_path(&repo, id)?.exists() {
         return Err(refused("finalize has started for this purge"));
@@ -256,9 +268,9 @@ pub fn undo_history_purge(path: &Path, id: &str) -> Result<PurgeReport, Error> {
             return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
         }
     }
-    apply_ref_changes(&repo, &manifest.refs, true)?;
+    apply_ref_changes(&repo, &manifest.refs, true, environment)?;
     remove_manifest(&repo, &manifest.purge_id)?;
-    refresh_worktree_indexes(&repo).map_err(|error| {
+    refresh_worktree_indexes(&repo, environment).map_err(|error| {
         refused(format!(
             "purge {} restored; worktree index refresh failed: {error}",
             manifest.purge_id
@@ -278,7 +290,11 @@ pub fn undo_history_purge(path: &Path, id: &str) -> Result<PurgeReport, Error> {
     Ok(report)
 }
 
-pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
+pub fn finalize_history_purge(
+    path: &Path,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let repo = opened(path)?;
     let manifest = read_manifest(&repo, id)?;
     for change in &manifest.refs {
@@ -334,7 +350,7 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
     }
     if delete_count > EMPTY {
         commands.push_str("prepare\ncommit\n");
-        update_refs(&repo, commands.as_bytes())?;
+        update_refs(&repo, commands.as_bytes(), environment)?;
     }
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
@@ -342,7 +358,7 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
         expire.push(name);
     }
     expire.push("HEAD");
-    run_git(&repo, &expire)?;
+    run_git(&repo, &expire, environment)?;
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
@@ -354,9 +370,10 @@ pub fn finalize_history_purge(path: &Path, id: &str) -> Result<(), Error> {
         run_git(
             &linked,
             &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--", "HEAD"],
+            environment,
         )?;
     }
-    run_git(&repo, &["gc", "--prune=now"])?;
+    run_git(&repo, &["gc", "--prune=now"], environment)?;
     remove_manifest(&repo, id)?;
     fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
     Ok(())
@@ -1492,7 +1509,12 @@ fn remove_manifest(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::remove_file(manifest_path(repo, id)?).map_err(|error| refused(error.to_string()))
 }
 
-fn apply_ref_changes(repo: &Repository, changes: &[RefChange], undo: bool) -> Result<(), Error> {
+fn apply_ref_changes(
+    repo: &Repository,
+    changes: &[RefChange],
+    undo: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let mut commands = String::from("start\n");
     for change in changes {
         if undo {
@@ -1510,17 +1532,21 @@ fn apply_ref_changes(repo: &Repository, changes: &[RefChange], undo: bool) -> Re
         }
     }
     commands.push_str("prepare\ncommit\n");
-    update_refs(repo, commands.as_bytes())
+    update_refs(repo, commands.as_bytes(), environment)
 }
 
-fn update_refs(repo: &Repository, input: &[u8]) -> Result<(), Error> {
+fn update_refs(
+    repo: &Repository,
+    input: &[u8],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let mut command = Command::new(GIT);
     command
         .args(["update-ref", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    scrub_repository_location_with_optional_worktree(&mut command, repo)?;
+    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
     let mut child = command.spawn().map_err(|error| refused(error.to_string()))?;
     let mut stdin = child.stdin.take().ok_or_else(|| refused("update-ref stdin unavailable"))?;
     stdin.write_all(input).map_err(|error| refused(error.to_string()))?;
@@ -1532,10 +1558,14 @@ fn update_refs(repo: &Repository, input: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_git(repo: &Repository, args: &[&str]) -> Result<(), Error> {
+fn run_git(
+    repo: &Repository,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let mut command = Command::new(GIT);
     command.args(args);
-    scrub_repository_location_with_optional_worktree(&mut command, repo)?;
+    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
     let output = command.output().map_err(|error| refused(error.to_string()))?;
     if !output.status.success() {
         return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
@@ -1543,10 +1573,13 @@ fn run_git(repo: &Repository, args: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
-fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
+fn refresh_worktree_indexes(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if !main.is_bare() {
-        run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"])?;
+        run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
@@ -1555,7 +1588,7 @@ fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
             .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"])?;
+        run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
     }
     Ok(())
 }

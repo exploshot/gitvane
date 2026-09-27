@@ -58,7 +58,14 @@ impl Fixture {
     fn pause(&self) -> RebasePause {
         let mut plan = self.plan.clone();
         plan.steps[0].action = RebaseAction::Edit;
-        let pause = git_engine::execute_rebase_plan(self.path(), plan).unwrap().pause.unwrap();
+        let pause = git_engine::execute_rebase_plan(
+            self.path(),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap()
+        .pause
+        .unwrap();
         self.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
         pause
     }
@@ -154,7 +161,11 @@ fn new_rebase_is_refused_while_a_recovery_is_active() {
         Err(shared_errors::Error::RebaseInProgress)
     ));
     assert!(matches!(
-        git_engine::execute_rebase_plan(fixture.path(), original_plan.clone()),
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            original_plan.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
     assert_eq!(fixture.snapshot(), before);
@@ -192,7 +203,11 @@ fn concurrent_rebase_starts_register_one_session() {
             let plan = plan.clone();
             thread::spawn(move || {
                 barrier.wait();
-                git_engine::execute_rebase_plan(&path, plan)
+                git_engine::execute_rebase_plan(
+                    &path,
+                    plan,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
             })
         })
         .collect();
@@ -233,13 +248,24 @@ fn contended_source_lock_refuses_registration() {
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Edit;
     assert!(matches!(
-        git_engine::execute_rebase_plan(fixture.path(), plan.clone()),
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            plan.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
     assert!(recovery_entries(fixture.path()).is_empty());
     assert!(!fixture.repository.path().join(JOURNAL).exists());
     lock.unlock().unwrap();
-    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    let pause = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .pause
+    .unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     assert_eq!(recovery_entries(fixture.path()).len(), 1);
 }
@@ -259,7 +285,12 @@ fn interrupted_pending_registration_does_not_block_start() {
     .is_ok());
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Edit;
-    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let pause = execution.pause.unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
@@ -278,7 +309,12 @@ fn pending_registrations_do_not_exhaust_the_recovery_limit() {
     assert_eq!(recovery_entries(fixture.path()).len(), RECOVERY_LIMIT);
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Edit;
-    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let pause = execution.pause.unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
@@ -299,9 +335,21 @@ fn excess_pending_registrations_are_bounded_and_reclaimed_by_start() {
     assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
     let mut plan = fixture.plan.clone();
     plan.steps[0].action = RebaseAction::Edit;
-    assert!(git_engine::execute_rebase_plan(fixture.path(), plan.clone()).is_err());
+    assert!(git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(fs::read_dir(&journal).unwrap().count(), written - RECOVERY_SCAN_LIMIT);
-    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    let pause = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .pause
+    .unwrap();
     fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
     let files = journal_files(&fixture);
     assert_eq!(files.len(), 1);
@@ -493,7 +541,11 @@ fn unregistered_durable_session_is_discovered_and_registered() {
     fs::remove_file(&journal[0]).unwrap();
     assert!(journal_files(&fixture).is_empty());
     assert!(matches!(
-        git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()),
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            fixture.plan.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
     let migrated = journal_files(&fixture);
@@ -652,7 +704,12 @@ fn registered_sequencer_with_damaged_marker_blocks_until_cleanup() {
         assert_eq!(unavailable[0].sequencer_path, pause.sequencer_path, "{damage:?}");
         assert!(!unavailable[0].registration_path.is_empty(), "{damage:?}");
         assert!(rebase_is_blocked(&fixture), "{damage:?}");
-        assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+        assert!(git_engine::continue_rebase_plan(
+            fixture.path(),
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err());
         git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
         assert!(!sequencer.exists(), "{damage:?}");
         assert!(journal_files(&fixture).is_empty(), "{damage:?}");
@@ -765,7 +822,12 @@ fn damaged_session_can_be_cleaned_up_with_or_without_registration() {
             unavailable[0].reason,
             shared_types::RebaseRecoveryUnavailableReason::SessionUnreadable
         );
-        assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+        assert!(git_engine::continue_rebase_plan(
+            fixture.path(),
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err());
         assert!(matches!(
             git_engine::build_rebase_plan(
                 fixture.path(),
@@ -794,7 +856,12 @@ fn completed_session_cannot_be_continued_back_into_the_journal() {
     assert_eq!(files.len(), 1);
     let before = fs::read(&files[0]).unwrap();
     let source = fixture.snapshot();
-    assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+    assert!(git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
     assert_eq!(journal_files(&fixture), files);
     assert_eq!(fs::read(&files[0]).unwrap(), before);
@@ -813,9 +880,12 @@ fn discovers_paused_rebase_after_reopening_and_continues_it() {
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Edit);
     assert!(recovery.can_continue && recovery.can_abort);
     assert_eq!(recovery.execution.pause.as_ref().unwrap().sequencer_path, pause.sequencer_path);
-    let result =
-        git_engine::continue_rebase_plan(fixture.path(), recovery.execution.pause.clone().unwrap())
-            .unwrap();
+    let result = git_engine::continue_rebase_plan(
+        fixture.path(),
+        recovery.execution.pause.clone().unwrap(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(result.pause.is_none());
     assert_eq!(
         fixture.repository.head().unwrap().target().unwrap().to_string(),
@@ -837,7 +907,12 @@ fn abort_preserves_source_and_sequencer_edits_and_prevents_continuation() {
     assert!(!recovery.can_continue && !recovery.can_abort);
     assert_eq!(fixture.snapshot(), snapshot);
     assert_eq!(fs::read(&retained_file).unwrap(), b"sequencer edits\xfe");
-    assert!(git_engine::continue_rebase_plan(fixture.path(), pause).is_err());
+    assert!(git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(fixture.snapshot(), snapshot);
     let listed = available_recoveries(fixture.path()).unwrap();
     assert!(!listed.is_empty(), "aborted recovery retained");
@@ -874,7 +949,12 @@ fn interrupted_pick_is_inspectable_and_abortable_without_automatic_replay() {
     let recovery = available_recoveries(fixture.path()).unwrap().remove(0);
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Applying);
     assert!(!recovery.can_continue && recovery.can_abort);
-    assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+    assert!(git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(
         git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
         RebaseRecoveryPhase::Aborted
@@ -886,7 +966,12 @@ fn prepublication_index_lock_retains_an_abortable_replay() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     fs::write(fixture.repository.path().join("index.lock"), b"external lock").unwrap();
-    assert!(git_engine::continue_rebase_plan(fixture.path(), pause).is_err());
+    assert!(git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     let listed = available_recoveries(fixture.path()).unwrap();
     assert!(!listed.is_empty(), "publication recovery population");
     let recovery = &listed[0];
@@ -977,7 +1062,12 @@ fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
     fs::write(external.path().join(".pending-external"), b"untouched").unwrap();
     assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
     assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
-    assert!(git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()).is_err());
+    assert!(git_engine::execute_rebase_plan(
+        fixture.path(),
+        fixture.plan.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(fs::read(external.path().join("sentinel")).unwrap(), b"untouched");
     assert_eq!(fs::read(external.path().join(".pending-external")).unwrap(), b"untouched");
 }
@@ -991,7 +1081,12 @@ fn oversized_reword_is_refused_before_source_or_recovery_journal_changes() {
     plan.steps[0].message = Some("r".repeat(4 * 1024 * 1024));
     plan.steps[1].action = RebaseAction::Edit;
     assert!(!fixture.repository.path().join(JOURNAL).exists());
-    let error = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap_err();
+    let error = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, shared_errors::Error::Rebase { .. }));
     assert!(error.to_string().contains("recovery storage budget"));
     assert_eq!(fixture.snapshot(), before);
@@ -1007,7 +1102,12 @@ fn encoded_reword_size_is_checked_after_json_escaping() {
     plan.steps[0].action = RebaseAction::Reword;
     plan.steps[0].message = Some(format!("message{}", "\n".repeat(2 * 1024 * 1024)));
     plan.steps[1].action = RebaseAction::Edit;
-    let error = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap_err();
+    let error = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("recovery storage budget"));
     assert_eq!(fixture.snapshot(), before);
     assert!(!fixture.repository.path().join(JOURNAL).exists());
@@ -1032,7 +1132,14 @@ fn durable_recovery_subprocess() {
             git_engine::build_rebase_plan(&path, &base.id().to_string(), &head.id().to_string())
                 .unwrap();
         plan.steps[0].action = RebaseAction::Edit;
-        let pause = git_engine::execute_rebase_plan(&path, plan).unwrap().pause.unwrap();
+        let pause = git_engine::execute_rebase_plan(
+            &path,
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap()
+        .pause
+        .unwrap();
         fs::write(Path::new(&pause.sequencer_path).join(RETAINED_FILE), RETAINED_BYTES).unwrap();
         git_engine::stage_file(&pause.sequencer_path, RETAINED_FILE).unwrap();
         fs::write(std::env::var(CHILD_PAUSE_ENV).unwrap(), serde_json::to_vec(&pause).unwrap())
@@ -1048,7 +1155,12 @@ fn durable_recovery_subprocess() {
     );
     match operation.as_str() {
         "continue" => {
-            let execution = git_engine::continue_rebase_plan(&path, pause).unwrap();
+            let execution = git_engine::continue_rebase_plan(
+                &path,
+                pause,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
             assert!(execution.pause.is_none());
             assert_eq!(fs::read(Path::new(&path).join(RETAINED_FILE)).unwrap(), RETAINED_BYTES);
         }
@@ -1137,7 +1249,12 @@ fn legacy_temporary_recovery_reports_migration_without_modifying_evidence() {
     let entry = unavailable_recoveries(fixture.path()).remove(0);
     assert_eq!(entry.reason, shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid);
     assert!(entry.detail.contains("explicit migration"));
-    assert!(git_engine::continue_rebase_plan(fixture.path(), legacy_pause.clone()).is_err());
+    assert!(git_engine::continue_rebase_plan(
+        fixture.path(),
+        legacy_pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert!(git_engine::abort_rebase(fixture.path(), legacy_pause).is_err());
     assert_eq!(fs::read(&registration_path).unwrap(), before);
     assert_eq!(fs::read(legacy.join(SESSION)).unwrap(), session_before);
@@ -1162,7 +1279,12 @@ fn durable_sequencer_metadata_stays_out_of_add_all_and_amended_commit() {
     assert!(index.get_path(Path::new(".ngg-rebase-sequencer"), 0).is_none());
     drop(index);
     drop(repository);
-    let result = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let result = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(result.pause.is_none());
     assert_eq!(fs::read(fixture.directory.path().join(RETAINED_FILE)).unwrap(), RETAINED_BYTES);
     assert!(!fixture.directory.path().join(".ngg-rebase-sequencer").exists());
@@ -1176,7 +1298,12 @@ fn durable_sequencer_root_cannot_redirect_into_an_external_directory() {
     let before = fixture.snapshot();
     std::os::unix::fs::symlink(external.path(), fixture.repository.path().join(SEQUENCERS))
         .unwrap();
-    assert!(git_engine::execute_rebase_plan(fixture.path(), fixture.plan.clone()).is_err());
+    assert!(git_engine::execute_rebase_plan(
+        fixture.path(),
+        fixture.plan.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited
+    )
+    .is_err());
     assert_eq!(fixture.snapshot(), before);
     assert_eq!(fs::read_dir(external.path()).unwrap().count(), 0);
     assert!(!fixture.repository.path().join(JOURNAL).exists());
@@ -1225,6 +1352,7 @@ fn native_rebase_run_is_refused_while_a_legacy_recovery_is_temporarily_unavailab
         fixture.path(),
         &fixture.plan.upstream_oid,
         &fixture.plan.head_oid,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(result, Err(shared_errors::Error::RebaseInProgress)), "{result:?}");
     assert_eq!(fixture.snapshot(), before);
@@ -1331,7 +1459,12 @@ fn repaired_registration_reappears_on_retry_while_other_session_can_continue() {
     fs::write(record, &original).unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
     fs::write(journal.join("unrelated-invalid.json"), b"bad").unwrap();
-    let continued = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let continued = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(continued.pause.is_none());
     assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
 }

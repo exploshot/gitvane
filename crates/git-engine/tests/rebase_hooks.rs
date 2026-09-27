@@ -102,7 +102,11 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
         &format!("printf '%s\\n' \"$#\" \"$1\" \"$GIT_DIR\" > '{}'\nexit 1", observed.display()),
     );
     let head = fixture.repository.head().unwrap().target().unwrap();
-    let result = git_engine::execute_rebase_plan(fixture.path(), fixture.plan());
+    let result = git_engine::execute_rebase_plan(
+        fixture.path(),
+        fixture.plan(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
     assert!(matches!(result, Err(Error::Rebase { .. })));
     assert_eq!(fixture.repository.head().unwrap().target(), Some(head));
     let lines = fs::read_to_string(observed).unwrap();
@@ -124,7 +128,12 @@ fn post_rewrite_receives_rebase_mapping_and_its_exit_does_not_fail_rebase() {
             observed.display()
         ),
     );
-    let execution = git_engine::execute_rebase_plan(fixture.path(), fixture.plan()).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        fixture.path(),
+        fixture.plan(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(execution.pause.is_none());
     let lines = fs::read_to_string(observed).unwrap();
     let records: Vec<_> = lines.lines().collect();
@@ -149,7 +158,12 @@ fn relative_hooks_path_runs_hooks_and_squash_maps_both_commits_to_final_oid() {
     fixture.hook(POST_REWRITE, &format!("cat > '{}'", post_observed.display()));
     let mut plan = fixture.plan();
     plan.steps[1].action = RebaseAction::Squash;
-    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let execution = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(execution.pause.is_none());
     assert_eq!(fs::read_to_string(pre_observed).unwrap(), fixture.upstream.to_string());
     let observed = fs::read_to_string(post_observed).unwrap();
@@ -168,7 +182,12 @@ fn version_two_edit_session_recovers_prior_rewrite_mappings() {
     fixture.hook(POST_REWRITE, &format!("cat > '{}'", observed.display()));
     let mut plan = fixture.plan();
     plan.steps[1].action = RebaseAction::Edit;
-    let paused = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let paused = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let pause = paused.pause.unwrap();
     let session_path = Path::new(&pause.sequencer_path).join(SESSION_FILE);
     let mut session: serde_json::Value =
@@ -177,7 +196,12 @@ fn version_two_edit_session_recovers_prior_rewrite_mappings() {
     session.as_object_mut().unwrap().remove("post_rewrite_ran");
     fs::write(&session_path, serde_json::to_vec(&session).unwrap()).unwrap();
 
-    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(completed.pause.is_none());
     let mappings: Vec<Vec<_>> = fs::read_to_string(observed)
         .unwrap()
@@ -198,14 +222,26 @@ fn edit_pause_user_amend_maps_original_to_final_edit_commit() {
     fixture.hook(POST_REWRITE, &format!("cat > '{}'", observed.display()));
     let mut plan = fixture.plan();
     plan.steps[0].action = RebaseAction::Edit;
-    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    let pause = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .pause
+    .unwrap();
     let sequencer = Repository::open(&pause.sequencer_path).unwrap();
     let generated = sequencer.head().unwrap().peel_to_commit().unwrap();
     let user_amended =
         generated.amend(Some("HEAD"), None, None, None, Some("user amended edit"), None).unwrap();
     assert_ne!(generated.id(), user_amended);
 
-    let completed = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    let completed = git_engine::continue_rebase_plan(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let final_commit = fixture
         .repository
         .find_commit(Oid::from_str(&completed.sequencer_head_oid).unwrap())
@@ -264,7 +300,11 @@ fn oversized_rewrite_journal_is_rejected_before_replay() {
     let padding = SESSION_LIMIT_BYTES - OLD_SESSION_RESERVE_BYTES - baseline_size;
     plan.steps[0].message = Some("a".repeat(padding));
 
-    let result = git_engine::execute_rebase_plan(fixture.path(), plan);
+    let result = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
     assert!(
         matches!(result, Err(Error::Rebase { detail, .. }) if detail.contains("storage budget"))
     );

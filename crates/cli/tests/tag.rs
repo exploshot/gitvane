@@ -1,8 +1,6 @@
 use crate::common;
 
 use common::{assert_failure, assert_success, json_in};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
@@ -23,6 +21,17 @@ const CONFIG_AUTO_SIGNED_TAG: &str = "v-config-auto-signed";
 const CONFIG_EDITOR: &str = "sh -c 'echo configured-release > \"$1\"' -";
 #[cfg(unix)]
 const COMMAND_SCOPED_TAG: &str = "v-command-scoped-signed";
+#[cfg(unix)]
+const SCRIPT_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+
+#[cfg(unix)]
+fn write_script(path: &std::path::Path, body: &str) {
+    let mut body_path = path.as_os_str().to_os_string();
+    body_path.push(".body");
+    std::fs::write(body_path, body).unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, path).unwrap();
+}
 
 #[test]
 fn tag_list_matches_git_for_lightweight_and_annotated_tags() {
@@ -83,6 +92,71 @@ fn tag_list_honors_git_sort_configuration() {
     }
 }
 
+#[test]
+fn tag_list_honors_command_scope_sort_like_git() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    for name in ["v1", "v10", "v2"] {
+        fixture.repo.tag_lightweight(name, &commit, false).unwrap();
+    }
+    let stock = Command::new("git")
+        .arg("tag")
+        .current_dir(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "tag.sort")
+        .env("GIT_CONFIG_VALUE_0", "-version:refname")
+        .output()
+        .unwrap();
+    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["tag", "list", "--repo"])
+        .arg(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "tag.sort")
+        .env("GIT_CONFIG_VALUE_0", "-version:refname")
+        .output()
+        .unwrap();
+    assert_eq!(gv.status.code(), stock.status.code());
+    assert_eq!(gv.stdout, stock.stdout);
+    assert_eq!(String::from_utf8_lossy(&stock.stdout).lines().count(), 3);
+}
+
+#[test]
+fn unsigned_annotated_tag_honors_committer_environment_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    let name = "v-environment-tagger";
+    let committer_name = "Caller Tagger";
+    let committer_email = "caller@example.test";
+    let date = "2009-02-13T23:31:30 +0000";
+    let stock_output = Command::new("git")
+        .args(["tag", "-a", "-m", "release", name])
+        .current_dir(&stock.path)
+        .env("GIT_COMMITTER_NAME", committer_name)
+        .env("GIT_COMMITTER_EMAIL", committer_email)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["tag", "create", name, "-m", "release", "--repo"])
+        .arg(&gv.path)
+        .env("GIT_COMMITTER_NAME", committer_name)
+        .env("GIT_COMMITTER_EMAIL", committer_email)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(stock_output.status.success());
+    assert!(gv_output.status.success(), "{}", String::from_utf8_lossy(&gv_output.stderr));
+    let stock_tag = stock.repo.find_reference(&format!("refs/tags/{name}")).unwrap();
+    let gv_tag = gv.repo.find_reference(&format!("refs/tags/{name}")).unwrap();
+    let stock_object = stock_tag.peel_to_tag().unwrap();
+    let gv_object = gv_tag.peel_to_tag().unwrap();
+    let stock_tagger = stock_object.tagger().unwrap();
+    let gv_tagger = gv_object.tagger().unwrap();
+    assert_eq!(gv_tagger.name().unwrap(), stock_tagger.name().unwrap());
+    assert_eq!(gv_tagger.email().unwrap(), stock_tagger.email().unwrap());
+    assert_eq!(gv_tagger.when(), stock_tagger.when());
+}
+
 #[cfg(unix)]
 #[test]
 fn tag_delete_runs_reference_transaction_hook_like_git() {
@@ -92,12 +166,10 @@ fn tag_delete_runs_reference_transaction_hook_like_git() {
         let commit = fixture.repo.find_object(fixture.head, None).unwrap();
         fixture.repo.tag_lightweight("v1", &commit, false).unwrap();
         let hook = fixture.repo.path().join("hooks/reference-transaction");
-        std::fs::write(
+        write_script(
             &hook,
             "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\nif [ \"$1\" = prepared ]; then exit 1; fi\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
     let stock_delete =
         Command::new("git").args(["tag", "-d", "v1"]).current_dir(&stock.path).output().unwrap();
@@ -188,16 +260,12 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
     let gv = common::repository();
     for fixture in [&stock, &gv] {
         let signer = fixture.path.join("signer");
-        std::fs::write(
+        write_script(
             &signer,
             "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$(dirname \"$0\")/signer-args\"\ncat > \"$(dirname \"$0\")/signed-input\"\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let hook = fixture.repo.path().join("hooks/reference-transaction");
-        std::fs::write(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n")
-            .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n");
         let mut config = fixture.repo.config().unwrap();
         config.set_str("user.name", common::AUTHOR).unwrap();
         config.set_str("user.email", common::EMAIL).unwrap();
@@ -321,12 +389,10 @@ fn assert_command_scoped_signing_like_git(overrides: &[(&str, &str)]) {
     let gv = common::repository();
     for fixture in [&stock, &gv] {
         let signer = fixture.path.join("signer");
-        std::fs::write(
+        write_script(
             &signer,
             "#!/bin/sh\ncat >/dev/null\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let mut config = fixture.repo.config().unwrap();
         config.set_str("user.name", common::AUTHOR).unwrap();
         config.set_str("user.email", common::EMAIL).unwrap();

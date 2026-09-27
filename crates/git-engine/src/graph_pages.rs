@@ -155,6 +155,7 @@ struct LogWalk<'a> {
     hidden: &'a [String],
     filter: &'a LogFilter,
     graph: bool,
+    environment: crate::GitEnvironmentPolicy,
 }
 
 pub struct PinLaneWindow<'a> {
@@ -336,12 +337,21 @@ impl GraphPageSession {
         limits: GraphPageLimits,
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
+        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
-        Self::capture_for_page_pinned(repo_path, limits, page_limit, seed_filter, None, checkpoint)
+        Self::capture_for_page_pinned(
+            repo_path,
+            limits,
+            page_limit,
+            seed_filter,
+            None,
+            environment,
+            checkpoint,
+        )
     }
 
     pub fn capture_for_page_pinned<F>(
@@ -350,6 +360,7 @@ impl GraphPageSession {
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
         pinned_sha: Option<&str>,
+        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -369,6 +380,7 @@ impl GraphPageSession {
                 log_graph: false,
                 log_filter: &LogFilter::default(),
             },
+            environment,
             checkpoint,
         )
     }
@@ -379,6 +391,7 @@ impl GraphPageSession {
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
         selection: LogPageSelection<'_>,
+        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -401,6 +414,7 @@ impl GraphPageSession {
                 log_graph: selection.graph,
                 log_filter: selection.filter,
             },
+            environment,
             checkpoint,
         )
     }
@@ -408,18 +422,20 @@ impl GraphPageSession {
     pub fn capture<F>(
         repo_path: &str,
         limits: GraphPageLimits,
+        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
-        Self::capture_filtered(repo_path, limits, None, checkpoint)
+        Self::capture_filtered(repo_path, limits, None, environment, checkpoint)
     }
 
     pub fn capture_filtered<F>(
         repo_path: &str,
         limits: GraphPageLimits,
         seed_filter: Option<&GraphSeedFilter>,
+        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -436,6 +452,7 @@ impl GraphPageSession {
                 log_graph: false,
                 log_filter: &LogFilter::default(),
             },
+            environment,
             checkpoint,
         )
     }
@@ -444,6 +461,7 @@ impl GraphPageSession {
         repo_path: &str,
         limits: GraphPageLimits,
         selection: CaptureSelection<'_>,
+        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -479,7 +497,14 @@ impl GraphPageSession {
             validate_log_hidden_refs(seed_filter)?;
         }
         let log_order = if log_exclusions {
-            Some(log_commit_order(&repo, positive_refs, seed_filter, log_filter, log_graph)?)
+            Some(log_commit_order(
+                &repo,
+                positive_refs,
+                seed_filter,
+                log_filter,
+                log_graph,
+                environment,
+            )?)
         } else {
             None
         };
@@ -622,9 +647,10 @@ fn log_commit_order(
     seed_filter: Option<&GraphSeedFilter>,
     filter: &LogFilter,
     graph: bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Oid>, Error> {
     let hidden = seed_filter.map_or(&[][..], |seed| seed.hidden_refs.as_slice());
-    log_commit_order_window(repo, positive_refs, hidden, filter, graph, MAX_NODES + 1)
+    log_commit_order_window(repo, positive_refs, hidden, filter, graph, MAX_NODES + 1, environment)
 }
 
 fn log_commit_order_window(
@@ -634,8 +660,18 @@ fn log_commit_order_window(
     filter: &LogFilter,
     graph: bool,
     count: usize,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Oid>, Error> {
-    log_commit_order_window_at(repo, positive_refs, hidden_refs, filter, graph, 0, count)
+    log_commit_order_window_at(
+        repo,
+        positive_refs,
+        hidden_refs,
+        filter,
+        graph,
+        0,
+        count,
+        environment,
+    )
 }
 
 fn checked_topological_window<F>(
@@ -644,6 +680,7 @@ fn checked_topological_window<F>(
     hidden_refs: &[String],
     filter: &LogFilter,
     count: usize,
+    environment: crate::GitEnvironmentPolicy,
     checkpoint: &mut F,
 ) -> Result<Vec<Oid>, Error>
 where
@@ -662,6 +699,7 @@ where
         positive_refs,
         hidden_refs,
         filter,
+        environment,
     )?;
     let mut oids = Vec::new();
     scan_walk_records(command, checkpoint, |oid, _, _| {
@@ -671,6 +709,7 @@ where
     Ok(oids)
 }
 
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn log_commit_order_window_at(
     repo: &Repository,
     positive_refs: &[String],
@@ -679,6 +718,7 @@ fn log_commit_order_window_at(
     graph: bool,
     skip: usize,
     count: usize,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Oid>, Error> {
     let mut options = vec![
         "--format=%H".to_owned(),
@@ -691,7 +731,8 @@ fn log_commit_order_window_at(
     if graph {
         options.push(TOPO_ORDER_OPTION.to_owned());
     }
-    let mut command = git_rev_list_command(repo, &options, positive_refs, hidden_refs, filter)?;
+    let mut command =
+        git_rev_list_command(repo, &options, positive_refs, hidden_refs, filter, environment)?;
     if positive_refs.is_empty() && !hidden_refs.is_empty() {
         return Ok(Vec::new());
     }
@@ -709,11 +750,16 @@ fn git_log_command(
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
     validate_log_filter(filter)?;
     let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
+    crate::git_environment::select_repository_location_with_optional_worktree(
+        &mut command,
+        repo,
+        environment,
+    )?;
     command.arg("log").arg("--no-color").args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
@@ -743,11 +789,16 @@ fn git_rev_list_command(
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
     validate_log_filter(filter)?;
     let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
-    crate::git_environment::scrub_repository_location_with_optional_worktree(&mut command, repo)?;
+    crate::git_environment::select_repository_location_with_optional_worktree(
+        &mut command,
+        repo,
+        environment,
+    )?;
     command.arg(REV_LIST_COMMAND).args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
@@ -791,6 +842,7 @@ pub fn render_stock_log(
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
     let StockLogOptions { graph, oneline, skip: start, commits } = options;
     if commits.is_empty() {
@@ -814,11 +866,13 @@ pub fn render_stock_log(
     }
     if !graph {
         options.push(NO_WALK_OPTION.to_owned());
-        let command = git_log_command(&repo, &options, commits, &[], &LogFilter::default())?;
+        let command =
+            git_log_command(&repo, &options, commits, &[], &LogFilter::default(), environment)?;
         return render_log_slice(command, commits, 0, graph, oneline);
     }
     options.extend(["--graph".to_owned(), TOPO_ORDER_OPTION.to_owned()]);
-    let command = git_log_command(&repo, &options, positive_refs, hidden_refs, filter)?;
+    let command =
+        git_log_command(&repo, &options, positive_refs, hidden_refs, filter, environment)?;
     render_log_slice(command, commits, start, graph, oneline)
 }
 
@@ -829,6 +883,7 @@ pub fn render_graph_page(
     oneline: bool,
     hidden_refs: &[String],
     filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
     let mut lanes = if let Some(cursor) = cursor {
@@ -849,9 +904,10 @@ pub fn render_graph_page(
         (None, None)
     };
     let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
-    let visible_parents = visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter)?;
+    let visible_parents =
+        visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter, environment)?;
     let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-    let bodies = render_batched_log_bodies(&repo, &commits, oneline)?;
+    let bodies = render_batched_log_bodies(&repo, &commits, oneline, environment)?;
     for (index, ((node, parents), body)) in
         page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
     {
@@ -1057,6 +1113,7 @@ fn visible_graph_parents_batch(
     parent_rows: &[Vec<String>],
     hidden_refs: &[String],
     filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
         return Ok(parent_rows.to_vec());
@@ -1076,7 +1133,7 @@ fn visible_graph_parents_batch(
     } else {
         options.push(TOPO_ORDER_OPTION.to_owned());
     }
-    let command = git_rev_list_command(repo, &options, &parents, hidden_refs, filter)?;
+    let command = git_rev_list_command(repo, &options, &parents, hidden_refs, filter, environment)?;
     let mut shown = HashSet::new();
     scan_walk_records(command, &mut || Ok(()), |oid, _, _| {
         shown.insert(oid);
@@ -1100,6 +1157,7 @@ fn render_batched_log_bodies(
     repo: &Repository,
     commits: &[String],
     oneline: bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
     if commits.is_empty() {
         return Ok(Vec::new());
@@ -1108,7 +1166,8 @@ fn render_batched_log_bodies(
     if oneline {
         options.push("--oneline".to_owned());
     }
-    let command = git_log_command(repo, &options, commits, &[], &LogFilter::default())?;
+    let command =
+        git_log_command(repo, &options, commits, &[], &LogFilter::default(), environment)?;
     let mut stream = GitLogStream::spawn(command)?;
     let bodies = read_batched_log_bodies(&mut stream, commits, oneline);
     match bodies {
@@ -1521,6 +1580,7 @@ where
         starts,
         walk.hidden,
         walk.filter,
+        walk.environment,
     )?;
     let mut records = Vec::new();
     scan_walk_records(command, checkpoint, |oid, time, parents| {
@@ -2024,6 +2084,7 @@ where
         &state.queue,
         walk.hidden,
         &since_filter(walk.filter),
+        walk.environment,
     )?;
     scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
     scan.resume(walk.repo, checkpoint)
@@ -2072,6 +2133,7 @@ where
         tips,
         &phase_negatives(walk.hidden, lower),
         &since_filter(walk.filter),
+        walk.environment,
     )?;
     let mut records = Vec::new();
     let mut reached = boundary.is_none();
@@ -2093,6 +2155,7 @@ fn redundant_commits(
     repo: &Repository,
     candidates: &[Oid],
     context: &[String],
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<HashSet<Oid>, Error> {
     if candidates.is_empty() || candidates.len() + context.len() < 2 {
         return Ok(HashSet::new());
@@ -2108,6 +2171,7 @@ fn redundant_commits(
         &positive,
         context,
         &LogFilter::default(),
+        environment,
     )?;
     let candidate_set = candidates.iter().copied().collect::<HashSet<_>>();
     let mut independent = HashSet::new();
@@ -2143,7 +2207,7 @@ fn check_phase_overlap(
         .filter(|(_, parents)| !parents.iter().any(|parent| members.contains(parent)))
         .map(|(oid, _)| *oid)
         .collect::<Vec<_>>();
-    if redundant_commits(walk.repo, &bottom, &context)?.is_empty() {
+    if redundant_commits(walk.repo, &bottom, &context, walk.environment)?.is_empty() {
         Ok(())
     } else {
         Err(unresumable(walk.snapshot_id, PHASE_OVERLAP))
@@ -2178,7 +2242,12 @@ fn next_topo_stack(
         }
     }
     let probe = candidates.iter().chain(&roots).copied().collect::<Vec<_>>();
-    let redundant = redundant_commits(walk.repo, &probe, &phase_negatives(walk.hidden, lower))?;
+    let redundant = redundant_commits(
+        walk.repo,
+        &probe,
+        &phase_negatives(walk.hidden, lower),
+        walk.environment,
+    )?;
     let lower_commits = lower
         .iter()
         .map(|oid| crate::validation::validated_oid(oid))
@@ -2459,6 +2528,7 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
+        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -2466,7 +2536,7 @@ impl GraphPageStore {
     {
         if request.cursor.is_some() {
             checkpoint()?;
-            return self.page(repo_path, request);
+            return self.page(repo_path, request, environment);
         }
         let session = GraphPageSession::capture_for_page_pinned(
             repo_path,
@@ -2474,6 +2544,7 @@ impl GraphPageStore {
             request.limit,
             request.seed_filter.as_ref(),
             request.pinned_sha.as_deref(),
+            environment,
             checkpoint,
         )?;
         self.insert(session, request.limit)
@@ -2483,6 +2554,7 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
+        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -2490,7 +2562,7 @@ impl GraphPageStore {
     {
         self.validate_limit(request.limit)?;
         if self.portable {
-            return self.portable_graph_page(repo_path, request, checkpoint);
+            return self.portable_graph_page(repo_path, request, environment, checkpoint);
         }
         checkpoint()?;
         let now = Instant::now();
@@ -2620,6 +2692,7 @@ impl GraphPageStore {
             hidden: &[],
             filter: &LogFilter::default(),
             graph: true,
+            environment,
         };
         let remaining = self.limits.max_nodes - position.index;
         let limit = request.limit.min(remaining as u32);
@@ -2683,6 +2756,7 @@ impl GraphPageStore {
         Ok(page)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
     pub fn streamed_log_page<F>(
         &self,
         repo_path: &str,
@@ -2690,6 +2764,7 @@ impl GraphPageStore {
         positive_refs: &[String],
         filter: &LogFilter,
         graph: bool,
+        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -2745,7 +2820,8 @@ impl GraphPageStore {
         let tips =
             snapshot.tips().iter().map(|tip| tip.target_oid().to_owned()).collect::<Vec<_>>();
         let starts = if positive_refs.is_empty() { tips.as_slice() } else { positive_refs };
-        let walk = LogWalk { repo: &repo, snapshot_id: &id, starts, hidden, filter, graph };
+        let walk =
+            LogWalk { repo: &repo, snapshot_id: &id, starts, hidden, filter, graph, environment };
         let StreamedPageBody {
             nodes,
             layout,
@@ -2864,6 +2940,7 @@ impl GraphPageStore {
                         &phase_negatives(walk.hidden, lower),
                         walk.filter,
                         count - oids.len(),
+                        walk.environment,
                         checkpoint,
                     )?;
                     phase_rows.extend(std::iter::repeat_n(touched.len(), found.len()));
@@ -2883,6 +2960,7 @@ impl GraphPageStore {
                 walk.graph,
                 position.index,
                 count,
+                walk.environment,
             )?,
         };
         if position.index > 0 && oids.is_empty() {
@@ -3014,8 +3092,13 @@ impl GraphPageStore {
                     .map_err(|error| git_err(PAGE_OPERATION, error))?;
                 parent_rows.push(next_commit.parent_ids().map(|oid| oid.to_string()).collect());
             }
-            let mut visible_parents =
-                visible_graph_parents_batch(walk.repo, &parent_rows, walk.hidden, walk.filter)?;
+            let mut visible_parents = visible_graph_parents_batch(
+                walk.repo,
+                &parent_rows,
+                walk.hidden,
+                walk.filter,
+                walk.environment,
+            )?;
             let next_graph_parents = if has_more {
                 Some(
                     visible_parents
@@ -3133,8 +3216,17 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, &[], false, false, &LogFilter::default())
+        self.page_with_mode(
+            repo_path,
+            request,
+            &[],
+            false,
+            false,
+            &LogFilter::default(),
+            environment,
+        )
     }
 
     pub fn log_page(
@@ -3144,10 +3236,12 @@ impl GraphPageStore {
         positive_refs: &[String],
         log_filter: &LogFilter,
         graph: bool,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, positive_refs, true, graph, log_filter)
+        self.page_with_mode(repo_path, request, positive_refs, true, graph, log_filter, environment)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
     fn page_with_mode(
         &mut self,
         repo_path: &str,
@@ -3156,6 +3250,7 @@ impl GraphPageStore {
         log_exclusions: bool,
         log_graph: bool,
         log_filter: &LogFilter,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
         self.validate_limit(request.limit)?;
         let cursor = request
@@ -3194,6 +3289,7 @@ impl GraphPageStore {
                     request.limit,
                     request.seed_filter.as_ref(),
                     LogPageSelection { positive_refs, filter: log_filter, graph: log_graph },
+                    environment,
                     || Ok(()),
                 )?
             } else {
@@ -3203,6 +3299,7 @@ impl GraphPageStore {
                     request.limit,
                     request.seed_filter.as_ref(),
                     request.pinned_sha.as_deref(),
+                    environment,
                     || Ok(()),
                 )?
             };

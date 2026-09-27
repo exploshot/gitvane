@@ -69,7 +69,11 @@ impl Fixture {
             &self.topic.to_string(),
         )?;
         assert!(!plan.steps.is_empty());
-        git_engine::execute_rebase_plan(self.path(), plan)
+        git_engine::execute_rebase_plan(
+            self.path(),
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
     }
 }
 

@@ -62,7 +62,9 @@ fn deep_linear_history_worker() {
         dry_run: true,
         add_to_gitignore: false,
     };
-    let report = purge_history(directory.path(), &request).unwrap();
+    let report =
+        purge_history(directory.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .unwrap();
     assert_eq!(report.commits_scanned, DEEP_LINEAR_HISTORY);
     assert_eq!(report.commits_rewritten, 0);
 }
@@ -89,7 +91,8 @@ fn root_secret_is_removed_and_undo_restores_the_original_ref() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.commits_scanned >= 2);
     assert!(report.commits_rewritten >= 1);
     assert_eq!(report.commits_dropped, 1);
@@ -97,7 +100,8 @@ fn root_secret_is_removed_and_undo_restores_the_original_ref() {
     assert_eq!(tree, "readme");
     let backup = &report.refs_updated[0].backup_ref;
     assert_eq!(git(path, &["rev-parse", backup]), old_head);
-    undo_history_purge(path, &report.purge_id).unwrap();
+    undo_history_purge(path, &report.purge_id, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
     assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
 }
 
@@ -120,21 +124,28 @@ fn dry_run_and_cancel_leave_refs_unchanged_and_literal_redaction_removes_secret(
         dry_run: true,
         add_to_gitignore: false,
     };
-    let preview = purge_history(path, &request).unwrap();
+    let preview =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(preview.commits_scanned, 1);
     assert_eq!(preview.blobs_redacted, 1);
     assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
     request.dry_run = false;
-    let cancelled = purge_history_with_checkpoint(path, &request, &|done, total| {
-        if done == total {
-            Err(Error::HistoryPurgeRefused { reason: "cancelled".to_owned() })
-        } else {
-            Ok(())
-        }
-    });
+    let cancelled = purge_history_with_checkpoint(
+        path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|done, total| {
+            if done == total {
+                Err(Error::HistoryPurgeRefused { reason: "cancelled".to_owned() })
+            } else {
+                Ok(())
+            }
+        },
+    );
     assert!(cancelled.is_err());
     assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.blobs_redacted, 1);
     assert_eq!(git(path, &["show", "HEAD:kept.txt"]), "token=***REMOVED***");
 }
@@ -161,7 +172,8 @@ fn saved_manifest_omits_literal_and_regex_secret_patterns() {
         add_to_gitignore: false,
     };
 
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     let manifest_path = path.join(".git/gitvane/purges").join(format!("{}.json", report.purge_id));
     let manifest: shared_types::history_purge::PurgeManifest =
         serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();
@@ -192,13 +204,19 @@ fn untouched_branch_keeps_oid_and_undo_refuses_a_moved_ref() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(git(path, &["rev-parse", "refs/heads/safe"]), safe_oid);
     assert_eq!(report.refs_updated.len(), 1);
     fs::write(path.join("later.txt"), b"later").unwrap();
     git(path, &["add", "later.txt"]);
     git(path, &["commit", "-qm", "later"]);
-    let error = undo_history_purge(path, &report.purge_id).unwrap_err();
+    let error = undo_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::HistoryPurgeRefMoved { .. }));
     assert_eq!(git(path, &["rev-parse", "refs/heads/safe"]), safe_oid);
 }
@@ -223,7 +241,8 @@ fn regex_and_glob_remove_matching_content_across_directories() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.blobs_removed, 1);
     assert_eq!(report.blobs_redacted, 1);
     assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "nested/kept.txt");
@@ -254,7 +273,8 @@ fn non_utf8_path_is_removed_without_lossy_conversion() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.blobs_removed, 1);
     assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
 }
@@ -288,7 +308,8 @@ fn rewritten_trees_match_stock_filter_branch_for_linear_history() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.commits_rewritten > 0);
     git(
         &oracle,
@@ -332,12 +353,21 @@ fn dirty_worktree_is_refused_and_finalize_prunes_the_old_blob() {
         add_to_gitignore: false,
     };
     fs::write(path.join("safe"), b"dirty").unwrap();
-    assert!(matches!(purge_history(path, &request), Err(Error::HistoryPurgeRefused { .. })));
+    assert!(matches!(
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::HistoryPurgeRefused { .. })
+    ));
     fs::write(path.join("safe"), b"safe").unwrap();
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.blobs_removed, 1);
     assert!(path.join(".env").exists());
-    finalize_history_purge(path, &report.purge_id).unwrap();
+    finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let output =
         Command::new("git").arg("-C").arg(path).args(["cat-file", "-e", &blob]).output().unwrap();
     assert!(!output.status.success());
@@ -368,7 +398,10 @@ fn shallow_clone_is_refused() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    assert!(matches!(purge_history(&shallow, &request), Err(Error::HistoryPurgeRefused { .. })));
+    assert!(matches!(
+        purge_history(&shallow, &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::HistoryPurgeRefused { .. })
+    ));
 }
 
 #[test]
@@ -398,9 +431,13 @@ fn linked_worktree_operation_is_refused_then_its_index_follows_rewritten_head() 
         dry_run: false,
         add_to_gitignore: false,
     };
-    assert!(matches!(purge_history(&path, &request), Err(Error::HistoryPurgeRefused { .. })));
+    assert!(matches!(
+        purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::HistoryPurgeRefused { .. })
+    ));
     fs::remove_dir(linked_git_dir.join("rebase-merge")).unwrap();
-    let report = purge_history(&path, &request).unwrap();
+    let report =
+        purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.refs_updated.len(), 3);
     assert_eq!(git(&linked, &["ls-files"]), "safe");
     assert!(linked.join(".env").exists());
@@ -447,7 +484,8 @@ fn annotated_and_lightweight_tags_follow_the_rewritten_commit() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.refs_updated.len(), 3);
     assert_eq!(report.signatures_dropped, 1);
     assert_eq!(git(path, &["rev-parse", "refs/tags/light"]), git(path, &["rev-parse", "HEAD"]));
@@ -485,7 +523,8 @@ fn notes_follow_rewritten_commit_ids() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.refs_updated.iter().any(|change| change.ref_name == "refs/notes/commits"));
     assert_ne!(git(path, &["rev-parse", "HEAD"]), old);
     assert!(git(path, &["notes", "show", "HEAD"]).contains("review note"));
@@ -525,7 +564,8 @@ fn side_branch_secret_is_dropped_without_flattening_the_merge() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.commits_dropped >= 1);
     let parents = git(path, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     let parts: Vec<_> = parents.split_whitespace().collect();
@@ -556,7 +596,8 @@ fn glob_removes_original_and_renamed_secret_paths() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.commits_dropped >= 1);
     assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
 }
@@ -582,7 +623,8 @@ fn stash_untracked_parent_is_rewritten() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report.refs_updated.iter().any(|change| change.ref_name == "refs/stash"));
     assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "refs/stash^3"]), "");
 }
@@ -624,11 +666,16 @@ fn hundred_thousand_commits_visit_shared_tree_and_blob_once() {
     };
     let trees = Cell::new(0);
     let blobs = Cell::new(0);
-    let report = purge_history_with_visit_observer(path, &request, &|kind, _| match kind {
-        git2::ObjectType::Tree => trees.set(trees.get() + 1),
-        git2::ObjectType::Blob => blobs.set(blobs.get() + 1),
-        _ => {}
-    })
+    let report = purge_history_with_visit_observer(
+        path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|kind, _| match kind {
+            git2::ObjectType::Tree => trees.set(trees.get() + 1),
+            git2::ObjectType::Blob => blobs.set(blobs.get() + 1),
+            _ => {}
+        },
+    )
     .unwrap();
     assert_eq!(report.commits_scanned, HISTORY_COMMITS + 1);
     assert_eq!(trees.get(), 1);
@@ -665,7 +712,8 @@ fn signed_commit_header_is_removed_and_counted() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.signatures_dropped, 1);
     assert!(!git(path, &["cat-file", "commit", "HEAD"]).contains("gpgsig"));
 }
@@ -690,7 +738,8 @@ fn remote_ref_report_includes_literal_redaction_only_history() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.remotes_containing.len(), 1);
     let remote = &report.remotes_containing[0];
     assert_eq!(remote.remote, "origin");
@@ -729,7 +778,8 @@ fn remote_ref_report_excludes_symbolic_remote_head_from_push_targets() {
         dry_run: true,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.remotes_containing.len(), 1);
     let remote = &report.remotes_containing[0];
     assert_eq!(remote.ref_name, "refs/remotes/origin/main");
@@ -766,7 +816,8 @@ fn remote_ref_report_rejects_malformed_remote_name() {
         dry_run: true,
         add_to_gitignore: false,
     };
-    let error = purge_history(path, &request).unwrap_err();
+    let error = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap_err();
     assert!(
         matches!(error, Error::HistoryPurgeMalformedRemoteRef { ref_name } if ref_name == "refs/remotes/bad")
     );
@@ -795,7 +846,8 @@ fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(&path, &request).unwrap();
+    let report =
+        purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(report
         .refs_updated
         .iter()
@@ -804,7 +856,8 @@ fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
     assert_ne!(git(&linked, &["rev-parse", "HEAD"]), old);
     assert_eq!(git(&linked, &["ls-files"]), "safe");
     assert!(linked.join(".env").exists());
-    undo_history_purge(&path, &report.purge_id).unwrap();
+    undo_history_purge(&path, &report.purge_id, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
     assert_eq!(git(&linked, &["rev-parse", "HEAD"]), old);
 }
 
@@ -832,7 +885,8 @@ fn bracket_pathspec_matches_classes_and_negated_classes() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.blobs_removed, 3);
     assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "safe");
 }
@@ -867,7 +921,8 @@ fn explicit_ref_does_not_rewrite_an_unrelated_detached_worktree() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(&path, &request).unwrap();
+    let report =
+        purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(report.refs_updated.len(), 1);
     assert_eq!(report.refs_updated[0].ref_name, selected);
     assert_eq!(git(&linked, &["rev-parse", "HEAD"]), detached);
@@ -897,8 +952,14 @@ fn finalize_preserves_earlier_unaffected_stash_entries() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
-    finalize_history_purge(path, &report.purge_id).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let entries = git(path, &["stash", "list", "--format=%H"]);
     assert!(entries.lines().any(|entry| entry == older));
     assert_eq!(git(path, &["show", "stash@{1}:safe"]), "older stash");
@@ -940,8 +1001,14 @@ fn finalize_removes_every_repeated_rewritten_stash_entry() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
-    finalize_history_purge(path, &report.purge_id).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(!git(path, &["stash", "list", "--format=%H"]).lines().any(|entry| entry == old_stash));
     let output = Command::new("git")
         .arg("-C")
@@ -973,8 +1040,14 @@ fn finalize_refuses_when_an_excluded_remote_ref_keeps_the_purged_blob() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
-    let error = finalize_history_purge(path, &report.purge_id).unwrap_err();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    let error = finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(
         matches!(error, Error::HistoryPurgeRefused { reason } if reason.contains("refs/remotes/origin/main"))
     );
@@ -1007,13 +1080,19 @@ fn finalize_expires_an_excluded_remote_refs_old_reflog_entry() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     let new_commit = git(path, &["rev-parse", "HEAD"]);
     git(path, &["update-ref", "refs/remotes/origin/main", &new_commit, &old_commit]);
     assert!(git(path, &["reflog", "show", "--format=%H", "refs/remotes/origin/main"])
         .lines()
         .any(|entry| entry == old_commit));
-    finalize_history_purge(path, &report.purge_id).unwrap();
+    finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let output = Command::new("git")
         .arg("-C")
         .arg(path)
@@ -1043,9 +1122,15 @@ fn finalize_refuses_a_tag_that_points_to_a_purged_blob() {
         dry_run: false,
         add_to_gitignore: false,
     };
-    let report = purge_history(path, &request).unwrap();
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     git(path, &["tag", "-a", "old-blob", "-m", "old blob", &blob]);
-    let error = finalize_history_purge(path, &report.purge_id).unwrap_err();
+    let error = finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(
         matches!(error, Error::HistoryPurgeRefused { reason } if reason.contains("refs/tags/old-blob"))
     );
@@ -1071,7 +1156,7 @@ fn appended_ignore_rule_preserves_a_trailing_space_in_the_filename() {
         dry_run: false,
         add_to_gitignore: true,
     };
-    purge_history(path, &request).unwrap();
+    purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \n");
     let ignored = Command::new("git")
         .arg("-C")
@@ -1101,7 +1186,7 @@ fn appended_ignore_rule_preserves_two_trailing_spaces_in_the_filename() {
         dry_run: false,
         add_to_gitignore: true,
     };
-    purge_history(path, &request).unwrap();
+    purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \\ \n");
     let ignored = Command::new("git")
         .arg("-C")
@@ -1131,7 +1216,7 @@ fn appended_ignore_rule_starts_on_a_new_line() {
         dry_run: false,
         add_to_gitignore: true,
     };
-    purge_history(path, &request).unwrap();
+    purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"other\n/.env\n");
     let ignored = Command::new("git")
         .arg("-C")

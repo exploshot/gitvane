@@ -77,7 +77,14 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
     for path in ["!sample.rs", "#sample.rs"] {
         let (directory, repo) =
             scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"), true);
-        let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+        let outcome = start_merge(
+            directory.path().to_str().unwrap(),
+            BRANCH,
+            false,
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
         assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
         assert_eq!(outcome.structurally_resolved_paths, vec![path.to_owned()], "{path}");
         assert!(!refreshed_index(&repo).has_conflicts(), "{path}");
@@ -88,7 +95,14 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
 #[test]
 fn independent_functions_resolve_only_when_enabled() {
     let (enabled_dir, enabled) = scenario("rs_adjacent_functions", true);
-    let outcome = start_merge(enabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    let outcome = start_merge(
+        enabled_dir.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Paused));
     assert!(!refreshed_index(&enabled).has_conflicts());
     let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -101,7 +115,14 @@ fn independent_functions_resolve_only_when_enabled() {
     assert_eq!(enabled.state(), RepositoryState::Merge);
 
     let (disabled_dir, disabled) = scenario("rs_adjacent_functions", false);
-    let outcome = start_merge(disabled_dir.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    let outcome = start_merge(
+        disabled_dir.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&disabled).has_conflicts());
     let (stock_dir, stock) = scenario("rs_adjacent_functions", false);
@@ -140,7 +161,14 @@ fn same_entity_edit_remains_conflicted() {
         "const VALUE: i32 = 3;\n",
         true,
     );
-    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert_eq!(get_merge_conflicts(directory.path().to_str().unwrap()).unwrap().len(), 1);
     assert!(refreshed_index(&repo).has_conflicts());
@@ -160,7 +188,14 @@ fn oversized_file_remains_conflicted() {
     };
     let (directory, repo) =
         scenario_contents(&source("base"), &source("ours"), &source("theirs"), true);
-    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&repo).has_conflicts());
 }
@@ -177,7 +212,14 @@ fn unparsable_file_remains_conflicted() {
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
     let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
     repo.commit(Some("HEAD"), &signature, &signature, "broken", &tree, &[&parent]).unwrap();
-    let outcome = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None).unwrap();
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&repo).has_conflicts());
 }

@@ -95,7 +95,12 @@ fn captured_reads_refuse_replaced_main_git_directory() {
             Err(Error::Validation { .. })
         ));
         assert!(matches!(
-            GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())),
+            GraphPageSession::capture(
+                fixture.path(),
+                GraphPageLimits::default(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(())
+            ),
             Err(Error::Validation { .. })
         ));
         Ok(())

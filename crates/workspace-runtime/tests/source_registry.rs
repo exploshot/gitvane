@@ -128,6 +128,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::BuildRebase { upstream_oid: upstream, head_oid: head.clone() },
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -142,6 +143,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::ParseRebase { plan },
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -177,6 +179,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::RebaseRecoveries {},
             None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -247,6 +250,7 @@ async fn conflict_registry_reads_and_resolves_real_merge_conflict() {
         path.clone(),
         ReadOperation::MergeConflicts {},
         None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

@@ -45,7 +45,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 249)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': 'a6b79796dbf9eb3b060462eda184dbd8f6d9bd862197bed933fdc8a156f05fb6',
+    'git-engine': '9ab5cf854e3aaf111ab59c0b755900caca6febcf07539f7559ae955daac56638',
     'store': '87a31388a3e000a0a91836e36e791f9283bc72987a9c46d5201d39553f704078',
     'ngg': '8a547a9aa53b6af9c496586786a9e5ef938a74f9d9b1d5a1db978f272540694e',
     'providers': 'eedd76875f42a7aaa1ff0055678bf9bc0dae719e3ed4dd2be0efb000fd5b839d',

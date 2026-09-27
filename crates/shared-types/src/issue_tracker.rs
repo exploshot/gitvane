@@ -70,11 +70,14 @@ pub struct TrackerIssuePreview {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum TrackerUnavailableReason {
     ConnectionUnavailable,
     Network,
-    RateLimited { retry_after_seconds: u64 },
+    RateLimited {
+        #[serde(rename = "retryAfterSeconds")]
+        retry_after_seconds: u64,
+    },
     InvalidResponse,
 }
 
@@ -106,12 +109,15 @@ pub enum TrackerIssueOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum TrackerIssueListFailure {
     SignInRequired,
     PermissionDenied,
     Network,
-    RateLimited { retry_after_seconds: u64 },
+    RateLimited {
+        #[serde(rename = "retryAfterSeconds")]
+        retry_after_seconds: u64,
+    },
     InvalidResponse,
     ConnectionUnavailable,
 }

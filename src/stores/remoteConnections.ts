@@ -150,7 +150,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (pending !== undefined) return pending
       const generation = ++this.windowRegistrationGeneration
       const closing = windowClosures.get(this)
-      const attempt = (async (): Promise<boolean> => {
+      let attempt: Promise<boolean> | undefined = undefined
+      attempt = (async (): Promise<boolean> => {
         try {
           if (closing !== undefined) await closing
           if (generation !== this.windowRegistrationGeneration) return false

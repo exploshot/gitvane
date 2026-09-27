@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use git2::{Commit, ErrorCode, Oid, Repository, Sort};
+use git2::{Commit, Oid, Repository, Sort};
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;

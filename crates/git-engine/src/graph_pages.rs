@@ -5,6 +5,8 @@ use std::collections::{
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1629,7 +1631,7 @@ fn first_shared_graph_parents(
         let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
         mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
     }
-    let mut shared_descendants = HashSet::new();
+    let mut shared_descendants = HashSet::<Oid>::new();
     let mut shared_entries = Vec::new();
     for (index, oid) in record_order.iter().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
@@ -1956,6 +1958,7 @@ fn render_batched_log_bodies(
     repo: &Repository,
     commits: &[String],
     oneline: bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
     if commits.is_empty() {
         return Ok(Vec::new());
@@ -2171,6 +2174,59 @@ impl GitLogStream {
             return Err(invalid("rendered log exceeds the remote response budget"));
         }
         Ok(read > 0)
+    }
+
+    fn read_line_before(&mut self, buffer: &mut Vec<u8>, deadline: Instant) -> Result<bool, Error> {
+        #[cfg(unix)]
+        {
+            buffer.clear();
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(invalid("filtered graph parent exceeds the page time budget"));
+                }
+                if self.reader.buffer().is_empty() {
+                    let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+                    let mut descriptor = libc::pollfd {
+                        fd: self.reader.get_ref().as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+                    if ready == 0 {
+                        return Err(invalid("filtered graph parent exceeds the page time budget"));
+                    }
+                    if ready < 0 {
+                        let error = std::io::Error::last_os_error();
+                        if error.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        return Err(git_log_failure(error));
+                    }
+                }
+                let chunk = self.reader.fill_buf().map_err(git_log_failure)?;
+                if chunk.is_empty() {
+                    return Ok(!buffer.is_empty());
+                }
+                let length = chunk
+                    .iter()
+                    .position(|byte| *byte == LINE_TERMINATOR)
+                    .map_or(chunk.len(), |index| index + 1);
+                buffer.extend_from_slice(&chunk[..length]);
+                self.reader.consume(length);
+                if buffer.len() > MAX_RENDERED_LOG_BYTES {
+                    return Err(invalid("rendered log exceeds the remote response budget"));
+                }
+                if buffer.last() == Some(&LINE_TERMINATOR) {
+                    return Ok(true);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = deadline;
+            self.read_line(buffer)
+        }
     }
 
     fn stop(&mut self) -> Result<(), Error> {

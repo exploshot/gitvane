@@ -590,6 +590,7 @@ describe('GcReviewConstellation', () => {
     plan.stacks = plan.files.map((file) => reviewStack({
       id: `stack-${file.id}`,
       title: file.path,
+      explanation: file.path,
       fileIds: [file.id],
     }))
     plan.fileTree = plan.stacks.map((stack) => ({ stackId: stack.id, tree: { branches: [] } }))

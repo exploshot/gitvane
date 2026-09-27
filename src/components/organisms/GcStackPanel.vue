@@ -14,7 +14,7 @@ import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPr
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { UI_LOCALE } from '@/constants/locale'
-import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, stackRootLabel, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
+import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackRootLabel, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -68,7 +68,7 @@ watch(() => stack.value?.id ?? null, async (stackId) => {
   await stacks.loadJoinNavigation(props.repoPath, stack.value)
 }, { immediate: true })
 
-const orderedNodes = computed(() => stack.value === null ? [] : orderStackNodes(stack.value))
+const orderedNodes = computed(() => stack.value === null ? [] : orderStackTreeNodes(stack.value))
 const nextSteps = computed(() => stack.value === null || state.value.preview === null
   ? { pushBranches: [], retargetBranches: [] }
   : computeStackNextSteps(stack.value, state.value.preview))

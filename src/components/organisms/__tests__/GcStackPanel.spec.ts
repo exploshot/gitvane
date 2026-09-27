@@ -1604,6 +1604,12 @@ describe('GcStackPanel', () => {
     mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
 
     const { wrapper } = await importPreviewPanel(preview)
+    const imported = preview.stacks.map((stack) => ({
+      ...stack,
+      provenance: { kind: 'imported' as const, record: stackImportOutcomeFixture(preview).record },
+    }))
+    expect(imported.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(imported))
 
     const options = wrapper.findAll('[data-stack-import-membership-option]')
     expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
@@ -1719,6 +1725,23 @@ describe('stack QA regressions', () => {
     expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual(
       ['main', 't/a', 't/b1', 't/a'].map(STACK_COPY.parentBranches),
     )
+  })
+
+  it('NGG-907 keeps a diamond join and its descendants under the primary parent', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(stack.nodes.length)
+    expect(rows.map((row) => row.props('branchName'))).toEqual([
+      'feature/a', 'feature/b', 'feature/join', 'feature/d', 'feature/c',
+    ])
+    expect(rows.map((row) => row.attributes('data-stack-depth'))).toEqual(['0', '1', '2', '3', '1'])
+    expect(rows.map((row) => row.get('[data-stack-parent]').text())).toEqual([
+      'main', 'feature/a', 'feature/b, feature/c', 'feature/join', 'feature/a',
+    ].map(STACK_COPY.parentBranches))
   })
 
   it('NGG-908 distinguishes stacks on the same trunk by root branch', async () => {

@@ -952,9 +952,11 @@ export const useStacksStore = defineStore('stacks', {
         state.handoffTool = tool
         state.unverifiedImportHintCount = result.data.verificationIssues.length
         state.verificationIssues = result.data.verificationIssues
+        state.pendingImports = []
         this.advanceImportOffer(repoPath)
         await this.load(repoPath)
         await this.afterMutation(repoPath)
+        await this.detectImportable(repoPath)
         return true
       } catch (reason: unknown) {
         state.importError = toIpcError(reason, STACK_COPY.ipcFailed)

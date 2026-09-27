@@ -167,6 +167,7 @@ function mutatingCalls(): number {
 beforeEach(() => {
   setActivePinia(createPinia())
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.previewStackImport.mockResolvedValue(ok(null))
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
@@ -894,20 +895,60 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
   })
 
-  it('advances to the next tool after confirmation while preserving the handoff notice', async () => {
-    const first = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
-    const second = graphiteImportPreviewFixture()
+  it('NGG-914 refreshes overlapping membership choices before offering the next import', async () => {
+    const first = graphiteImportPreviewFixture({
+      snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }), membershipChoices: [],
+    })
+    const second = graphiteImportPreviewFixture({
+      stacks: [linearStackFixture({ id: 'overlapping-graphite-stack' })], membershipChoices: [],
+    })
+    const sharedBranch = first.stacks[0].nodes[0].branchName
+    expect(second.stacks[0].nodes.map((node) => node.branchName)).toContain(sharedBranch)
+    const refreshed = {
+      ...second,
+      membershipChoices: [{
+        branchName: sharedBranch, existingStackId: first.stacks[0].id,
+        importedStackId: second.stacks[0].id, keep: 'imported' as const,
+      }],
+    }
+    const importedStacks: Stack[] = []
+    mockCommands.listStacksForRepository.mockImplementation(async () => ok([...importedStacks]))
     mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
-      ok(tool === 'ghStack' ? first : tool === GRAPHITE_TOOL ? second : null),
+      ok(tool === 'ghStack' ? first : tool === GRAPHITE_TOOL
+        ? importedStacks.length > 0 ? refreshed : second : null),
     )
-    mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(first)))
-    mockCommands.listStacksForRepository.mockResolvedValue(ok(first.stacks))
+    mockCommands.confirmStackImport.mockImplementation(async (
+      _path: string, tool: ForeignStackTool, preview: StackImportPreview,
+      choices: StackImportPreview['membershipChoices'],
+    ) => {
+      if (tool === GRAPHITE_TOOL) {
+        expect(importedStacks.length).toBeGreaterThan(0)
+        if (JSON.stringify(choices) !== JSON.stringify(refreshed.membershipChoices)) {
+          return { status: 'error', error: {
+            code: 'stack', message: 'missing overlap choice',
+            refusal: { kind: 'stack', reason: 'foreignMembershipChoiceUnanswered' },
+          } }
+        }
+        expect(preview.membershipChoices).toEqual(refreshed.membershipChoices)
+      }
+      const outcome = stackImportOutcomeFixture(preview)
+      importedStacks.push(...preview.stacks.map((stack) => ({
+        ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
+      })))
+      return ok(outcome)
+    })
     const store = useStacksStore()
     await store.detectImportable(repoPath)
     expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
-    expect(await store.confirmImport(repoPath, first, 'ghStack', first.membershipChoices)).toBe(true)
+    expect(await store.confirmImport(repoPath, first, 'ghStack', [])).toBe(true)
     expect(store.stateFor(repoPath).showHandoffNotice).toBe(true)
-    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
+    const next = store.stateFor(repoPath).importDetection
+    expect(next).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: refreshed })
+    if (next.kind !== 'importable') throw new Error('missing refreshed import offer')
+    expect(next.preview.membershipChoices).toHaveLength(1)
+    expect(await store.confirmImport(repoPath, next.preview, next.tool, next.preview.membershipChoices)).toBe(true)
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(2)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
   })
 
   it('imports a detected foreign stack with no mutating call before confirm, then one confirmStackImport carrying the submitted selection', async () => {

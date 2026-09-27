@@ -308,6 +308,10 @@ export function orderStackNodes(stack: Stack): StackNode[] {
   return order
 }
 
+export function orderStackTreeNodes(stack: Stack): StackNode[] {
+  return orderStackNodes({ ...stack, edges: stack.edges.filter((edge) => edge.primary) })
+}
+
 export function stackRootLabel(stack: Stack): string {
   return stack.edges.filter((edge) => edge.primary && edge.parentBranch === stack.trunkBranch)
     .map((edge) => edge.childBranch).join(', ')

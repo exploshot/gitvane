@@ -167,7 +167,8 @@ fn list_on_a_fresh_repository_is_empty() {
 fn local_stack_discovery_is_available_through_the_cli() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    let trunk = fixture.repo.head().unwrap().shorthand().unwrap();
+    let head = fixture.repo.head().unwrap();
+    let trunk = head.shorthand().unwrap();
     let (exit, reply) = json_data(
         data_dir.path(),
         &fixture.path,
@@ -183,7 +184,8 @@ fn local_stack_discovery_is_available_through_the_cli() {
 fn provider_stack_discovery_is_available_through_the_cli() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    let trunk = fixture.repo.head().unwrap().shorthand().unwrap();
+    let head = fixture.repo.head().unwrap();
+    let trunk = head.shorthand().unwrap();
     let (exit, reply) = json_data(
         data_dir.path(),
         &fixture.path,

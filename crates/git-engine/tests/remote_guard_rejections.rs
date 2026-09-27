@@ -1,5 +1,5 @@
 use crate::ref_prefixes;
-use crate::remote_guard::remote_guard::{bounded_push_rejections, sanitized_rejected_ref_name};
+use crate::remote_guard::guard::{bounded_push_rejections, sanitized_rejected_ref_name};
 use shared_errors::PushRejection;
 
 const MAX_REJECTED_REF_NAME_LENGTH: usize = 256;

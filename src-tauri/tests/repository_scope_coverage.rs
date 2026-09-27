@@ -396,7 +396,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 67] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -456,6 +456,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree_metadata"),
     // see NGG-243
     ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::admit_worktree"),
+    // see NGG-854
+    ("../crates/workspace-runtime/src/worker_control.rs", "directory"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
     // see NGG-561

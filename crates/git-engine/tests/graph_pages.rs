@@ -143,7 +143,7 @@ fn random_graph_text_matches_stock_git() {
                 parents.extend([commits[index - 1], commits[index / 2], commits[0]]);
             } else if !commits.is_empty() {
                 parents.push(commits[(next_graph_random(&mut state) as usize) % commits.len()]);
-                if next_graph_random(&mut state) % RANDOM_GRAPH_EXTRA_PARENT_MODULUS == 0 {
+                if next_graph_random(&mut state).is_multiple_of(RANDOM_GRAPH_EXTRA_PARENT_MODULUS) {
                     let candidate =
                         commits[(next_graph_random(&mut state) as usize) % commits.len()];
                     if !parents.contains(&candidate) {

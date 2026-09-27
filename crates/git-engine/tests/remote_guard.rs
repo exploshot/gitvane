@@ -1,13 +1,13 @@
 use crate::credentials;
 use crate::ref_prefixes;
 #[path = "../src/remote_guard.rs"]
-pub mod remote_guard;
+pub mod guard;
 
 use credentials::{
     AllowedCredentialKinds, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
 };
 use git2::{CertificateCheckStatus, CredentialType, ErrorClass, ErrorCode};
-use remote_guard::{
+use guard::{
     allowed_credential_kinds, certificate_pin, classify_remote_error, credential_request,
     into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, scrubbed_detail,
     url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,

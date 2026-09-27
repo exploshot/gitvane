@@ -247,8 +247,8 @@ fn discussion() -> Value {
 fn submission() -> ReviewSubmission {
     ReviewSubmission {
         number: NUMBER,
-        base_oid: Some(BASE.into()),
         expected_head: HEAD.into(),
+        expected_base: Some(BASE.into()),
         verdict: ReviewVerdict::Commented,
         body: "overall review".into(),
         comments: vec![DraftComment {
@@ -311,8 +311,8 @@ async fn gitlab_second_discussion_failure_reports_partial_submission() {
     assert!(matches!(
         result,
         Err(Error::ReviewPartiallySubmitted { source })
-            if matches!(*source, Error::Dispatch { source, .. }
-                if matches!(*source, Error::ProviderResponse { status_code: 400, .. }))
+            if matches!(&*source, Error::Dispatch { source, .. }
+                if matches!(**source, Error::ProviderResponse { status_code: 400, .. }))
     ));
     let requests = server.captured();
     assert_eq!(requests.len(), 6);

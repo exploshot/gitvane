@@ -45,6 +45,7 @@ const PUSH: &str = "push";
 const LS_REMOTE: &str = "ls-remote";
 const REMOTE: &str = "remote";
 const GET_URL: &str = "get-url";
+const GET_URL_FLAG: &str = "--get-url";
 const ALL_URLS_FLAG: &str = "--all";
 const PUSH_URLS_FLAG: &str = "--push";
 const SSH_CONFIG_QUERY: &str = "-G";
@@ -220,8 +221,8 @@ pub(super) fn effective_fetch_url(
                 && detail == NO_SUCH_REMOTE =>
         {
             let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
-            command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
-            let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;
+            command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(remote_name);
+            let output = run_url_lookup(&mut command, LS_REMOTE)?;
             parse_urls(output.stdout)?
         }
         Err(error) => return Err(error),
@@ -253,11 +254,19 @@ fn configured_urls(
         command.arg(PUSH_URLS_FLAG);
     }
     command.arg(ARGUMENT_END).arg(remote_name);
-    let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
+    let output = run_url_lookup(&mut command, REMOTE)?;
     if push && output.stdout.iter().all(|byte| *byte == b'\n') {
         return configured_urls(repo_path, remote_name, false, environment);
     }
     parse_urls(output.stdout)
+}
+
+fn run_url_lookup(command: &mut Command, operation: &'static str) -> Result<Output, Error> {
+    let output = command.stdin(Stdio::null()).output().map_err(|_| transport_failed())?;
+    if !output.status.success() {
+        return Err(classify_failure(operation, &output.stderr));
+    }
+    Ok(output)
 }
 
 fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {

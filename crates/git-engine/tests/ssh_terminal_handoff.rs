@@ -518,11 +518,9 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
     if let Some(input) = input {
         if stage == DRIVE_LATE_SESSION {
             wait_for_file(&root.join(DRIVE_LATE_READ));
-        }
-        terminal.write_all(input).unwrap();
-        if stage == DRIVE_LATE_SESSION {
             wait_for_file(&root.join(DRIVE_LATE_STOPPED));
         }
+        terminal.write_all(input).unwrap();
     }
     let mut output = Vec::new();
     let deadline = Instant::now() + TIMEOUT;

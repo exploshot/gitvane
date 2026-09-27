@@ -187,7 +187,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
         connections[upstream].push((pair_index, local, false));
     }
 
-    let reachability = collect_reachability(repo, &tips, word_count)?;
+    let reachability = collect_reachability(repo, &tips, word_count, &connections)?;
     let mut signatures = HashMap::new();
     for state in reachability.into_values() {
         let entry = signatures.entry(state.mask).or_insert((0_usize, None));
@@ -264,11 +264,13 @@ fn collect_reachability(
     repo: &Repository,
     tips: &[Oid],
     word_count: usize,
+    connections: &[Vec<(usize, usize, bool)>],
 ) -> Result<HashMap<Oid, Reachability>, Error> {
     let word_bits = u64::BITS as usize;
     let mut states = HashMap::new();
     let mut ready = VecDeque::new();
     let mut queued = HashSet::new();
+    let mut ancestry = HashMap::new();
     for (index, tip) in tips.iter().enumerate() {
         let state = states.entry(*tip).or_insert_with(|| Reachability {
             mask: vec![0_u64; word_count],
@@ -288,6 +290,53 @@ fn collect_reachability(
             operation: "branches_reachability",
             detail: format!("missing ready commit {oid}"),
         })?;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (word_index, &bits) in state.mask.clone().iter().enumerate() {
+                let mut remaining = bits;
+                while remaining != 0 {
+                    let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    for &(_, opposite, _) in &connections[tip_index] {
+                        let opposite_word = opposite / word_bits;
+                        let opposite_bit = 1_u64 << (opposite % word_bits);
+                        if state.mask[opposite_word] & opposite_bit != 0 {
+                            continue;
+                        }
+                        let ancestor = if let Some(&result) = ancestry.get(&(opposite, oid)) {
+                            result
+                        } else {
+                            let result = repo
+                                .graph_descendant_of(tips[opposite], oid)
+                                .map_err(|err| git_err("branches_ancestor", err))?;
+                            ancestry.insert((opposite, oid), result);
+                            result
+                        };
+                        if ancestor {
+                            state.mask[opposite_word] |= opposite_bit;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        let active = state.mask.iter().enumerate().any(|(word_index, &bits)| {
+            let mut remaining = bits;
+            while remaining != 0 {
+                let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                if connections[tip_index].iter().any(|&(_, opposite, _)| {
+                    state.mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) == 0
+                }) {
+                    return true;
+                }
+            }
+            false
+        });
+        if !active {
+            continue;
+        }
         if !state.loaded {
             match repo.find_commit(oid) {
                 Ok(commit) => state.parents = commit.parent_ids().collect(),

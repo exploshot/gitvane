@@ -550,6 +550,19 @@ fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
 }
 
 #[test]
+fn shared_reachability_is_pruned_before_loading_commit() {
+    let source = include_str!("../src/branches.rs");
+    let traversal =
+        source.split_once("fn collect_reachability(").expect("reachability traversal must exist").1;
+    let ancestor_check =
+        traversal.find("graph_descendant_of").expect("the opposite tip must prove shared ancestry");
+    let shared_guard = traversal.find("if !active {").expect("shared commits must be pruned");
+    let commit_load = traversal.find("repo.find_commit(oid)").expect("active commits must be read");
+    assert!(ancestor_check < shared_guard);
+    assert!(shared_guard < commit_load);
+}
+
+#[test]
 fn batch_counts_distinct_tips_across_mask_words() {
     let fixture = Fixture::new();
     let base = fixture.commit("base", &[]);

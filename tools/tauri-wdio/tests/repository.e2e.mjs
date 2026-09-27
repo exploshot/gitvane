@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { appendFile, readFile, realpath, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { access, appendFile, readFile, realpath, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
@@ -37,6 +37,14 @@ const BRANCH_MENU = '.repository-switch-menu'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
 const DROPPED_STEP = 'Removed from resulting history'
+const CONFLICT_PANEL = 'section[aria-label="Resolve conflicts"]'
+const MERGED_TEXT = '[data-merged-editor] [data-merged-text]'
+const CONFLICT_STATES = ['data-conflict-idle', 'data-conflict-loading', 'data-conflict-error', 'data-conflict-empty', 'data-conflict-unselected']
+const RECOVERY_ROW = '[data-rebase-recovery]'
+const ABORTED_PHASE = 'aborted'
+const SEQUENCER_ROOT = 'ngg-rebase-sequencers'
+const NATIVE_REBASE_DIRECTORIES = ['rebase-merge', 'rebase-apply']
+const CLOSE_RECOVERY = 'button=Prepare another rebase'
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -129,6 +137,75 @@ async function waitForDisplayedWithin(element, regionSelector) {
   } catch (error) {
     throw new Error(`${error.message}; ${regionSelector}: ${await describeRegion(regionSelector)}`)
   }
+}
+async function describeConflictPanel() {
+  return browser.execute((panelQuery, textQuery, states) => {
+    const panel = document.querySelector(panelQuery)
+    if (panel === null) return `${panelQuery} absent`
+    const box = panel.getBoundingClientRect()
+    const text = document.querySelector(textQuery)
+    const textBox = text === null ? 'absent' : `${text.getBoundingClientRect().width}x${text.getBoundingClientRect().height}`
+    const present = states.filter((state) => panel.querySelector(`[${state}]`) !== null)
+    return `busy=${panel.getAttribute('aria-busy')} states=[${present.join(',')}] panel=${box.width}x${box.height} mergedText=${textBox} text=${panel.innerText.replace(/\s+/g, ' ').trim()}`
+  }, CONFLICT_PANEL, MERGED_TEXT, CONFLICT_STATES)
+}
+async function waitForMergedEditor() {
+  try {
+    await browser.$(MERGED_TEXT).waitForDisplayed()
+  } catch (error) {
+    throw new Error(`${error.message}; conflict panel: ${await describeConflictPanel()}; ${REBASE_PANEL}: ${await describeRegion(REBASE_PANEL)}`)
+  }
+}
+async function exists(path) {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+async function gitPath(name) {
+  return resolve(repo, (await git('rev-parse', '--git-path', name)).trim())
+}
+async function abortNativeOperations() {
+  for (const directory of NATIVE_REBASE_DIRECTORIES) {
+    if (await exists(await gitPath(directory))) await git('rebase', '--abort')
+  }
+  const merge = await exec('git', ['-C', repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD']).then(() => true, () => false)
+  if (merge) await git('merge', '--abort')
+}
+async function recoveryRow(path) {
+  for (const row of await browser.$$(RECOVERY_ROW)) {
+    if ((await row.$('p.font-mono').getText()).trim() === path) return row
+  }
+  throw new Error(`retained rebase ${path} is no longer listed`)
+}
+async function abortableRecoveryPaths() {
+  const paths = []
+  for (const row of await browser.$$(RECOVERY_ROW)) {
+    if (await row.getAttribute('data-rebase-recovery') !== ABORTED_PHASE) paths.push((await row.$('p.font-mono').getText()).trim())
+  }
+  return paths
+}
+async function abortRetainedRebases() {
+  if (!(await exists(await gitPath(SEQUENCER_ROOT)))) return
+  const surface = await browser.$('[data-repository-surface="rebase"]')
+  if (!(await surface.isExisting())) return
+  await surface.click()
+  await browser.$('[data-rebase-recoveries-refresh]').waitForEnabled()
+  for (const path of await abortableRecoveryPaths()) {
+    const inspect = await (await recoveryRow(path)).$('button=Inspect retained rebase')
+    await inspect.waitForEnabled()
+    await inspect.click()
+    const abort = await browser.$('[data-rebase-abort]')
+    if (!(await abort.isExisting())) continue
+    await abort.waitForEnabled()
+    await abort.click()
+    await browser.$('[data-rebase-abort-confirm]').click()
+    await browser.waitUntil(async () => await (await recoveryRow(path)).getAttribute('data-rebase-recovery') === ABORTED_PHASE)
+  }
+  const close = await browser.$(CLOSE_RECOVERY)
+  if (await close.isExisting()) await close.click()
 }
 async function branchMenuAlertText() {
   const alerts = await browser.$$(BRANCH_ALERTS)
@@ -325,6 +402,8 @@ describe('real binary repository workflow', () => {
 
   beforeEach(async () => {
     await closeOverlays()
+    await abortNativeOperations()
+    await abortRetainedRebases()
     await returnToGraphSurface()
   })
 
@@ -514,7 +593,7 @@ describe('real binary repository workflow', () => {
     await waitForDisplayedWithin(recovery, REBASE_PANEL)
     const sequencer = (await recovery.$('p.font-mono').getText()).trim()
     await recovery.$('button=Inspect retained rebase').click()
-    await browser.$('[data-merged-editor] [data-merged-text]').waitForDisplayed()
+    await waitForMergedEditor()
     assert.ok((await git('-C', sequencer, 'ls-files', '-u')).includes('rebase.txt'))
     await resolveBuffer(RESOLVED_REBASE)
     assert.equal((await git('-C', sequencer, 'ls-files', '-u')).trim(), '')

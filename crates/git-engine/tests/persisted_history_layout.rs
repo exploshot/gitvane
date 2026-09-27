@@ -7,7 +7,7 @@ use shared_types::{CommitNode, Signature};
 const INDEX_CHUNK: usize = 8;
 const SMALL_FANOUT: usize = 512;
 const LARGE_FANOUT: usize = 8192;
-const MAX_FANOUT_TIME_SCALE: u32 = 96;
+const MAX_FANOUT_TIME_SCALE: u32 = 48;
 const FANOUT_MEASUREMENT_REPETITIONS: usize = 7;
 
 fn node(sha: usize, parents: &[usize]) -> CommitNode {

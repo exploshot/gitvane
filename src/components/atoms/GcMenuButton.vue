@@ -51,6 +51,7 @@ function triggerMoved(): boolean {
   if (anchor === null || !anchor.isConnected || anchorRect === null) return true
   const current = anchor.getBoundingClientRect()
   return current.top !== anchorRect.top || current.left !== anchorRect.left
+    || current.right !== anchorRect.right || current.bottom !== anchorRect.bottom
 }
 
 function onScroll(event: Event): void {

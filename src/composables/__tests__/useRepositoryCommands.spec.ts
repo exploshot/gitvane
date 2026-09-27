@@ -201,6 +201,15 @@ it('passes explicit pull policy, surfaces typed divergence and keeps exact refer
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
+it('clears the previous pull outcome when reopening pull', async () => {
+  const { actions } = setup()
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult() })
+  await actions.pull('fastForwardOnly')
+  expect(actions.pullOutcome.value?.previousOid).toBe(sha)
+  actions.clearFeedback()
+  expect(actions.pullOutcome.value).toBeNull()
+})
+
 it('reuses the pull query key with an increasing sequence', async () => {
   const { actions } = setup()
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult() })

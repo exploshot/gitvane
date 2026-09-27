@@ -340,12 +340,18 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
   })
 
-  it('shows a backend refusal after a concurrent refresh advances worktree generation', async () => {
+  it('shows a backend refusal while repository refresh is blocked by a pending mutation', async () => {
     const store = await readyStore()
+    store.loadState = 'ready'
     const pending = deferred<Result<WorktreeState, IpcError>>()
     commands.addWorktree.mockReturnValueOnce(pending.promise)
     const mutation = store.addWorktree('linked', '../outside', 'feature')
-    store.worktreeGeneration += 1
+    expect(store.worktreeMutationPending).toBe(true)
+    const generation = store.worktreeGeneration
+    const listCalls = commands.listWorktrees.mock.calls.length
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.worktreeGeneration).toBe(generation)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(listCalls)
     const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
     pending.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)

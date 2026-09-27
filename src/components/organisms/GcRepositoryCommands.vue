@@ -38,7 +38,7 @@ async function openBranch(start: string): Promise<void> {
   panel.value?.querySelector<HTMLInputElement>('input')?.focus()
 }
 async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent): Promise<void> {
-  if (kind === 'commit' && props.inlineCommit) { active.value = null; emit('focusCommit'); return }
+  if (kind === 'commit' && props.inlineCommit) { actions.clearFeedback(); active.value = null; emit('focusCommit'); return }
   if (active.value === kind) { close(); return }
   actions.clearFeedback()
   trigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null

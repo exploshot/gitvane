@@ -49,7 +49,7 @@ export function useRepositoryCommands() {
   })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
-  function clearFeedback(): void { error.value = null; notice.value = null }
+  function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
 
   async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false

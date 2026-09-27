@@ -57,7 +57,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
     assert_eq!(created.worktree.path, expected.to_str().unwrap());
     assert!(expected.join(".git").is_file());
     let repo = git2::Repository::open(&path).unwrap();
-    assert!(repo.index().unwrap().len() >= 1);
+    assert!(!repo.index().unwrap().is_empty());
     let status = git_engine::get_repository_status(path.to_str().unwrap()).unwrap();
     assert!(status.entries.is_empty());
 
@@ -197,7 +197,7 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
     assert!(matches!(rejected, Err(Error::Worktree { .. })));
     assert!(!nested_path.exists());
     let status = git_engine::get_repository_status(linked_path.to_str().unwrap()).unwrap();
-    assert!(git2::Repository::open(&linked_path).unwrap().index().unwrap().len() >= 1);
+    assert!(!git2::Repository::open(&linked_path).unwrap().index().unwrap().is_empty());
     assert!(status.entries.is_empty());
 }
 

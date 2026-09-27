@@ -206,6 +206,11 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
+.PHONY: test-package
+test-package: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) package-tests --source=. --package-name='$(PACKAGE)' --test-target='$(TEST_TARGET)' --filter='$(FILTER)'
+
 .PHONY: test-desktop-leases test-review-integration
 test-desktop-leases: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

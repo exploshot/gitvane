@@ -3,6 +3,7 @@ use rustix::process::kill_process_group;
 use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
 use shared_errors::Error;
+use std::process::Child;
 
 pub(super) const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 #[cfg(target_os = "linux")]
@@ -16,6 +17,7 @@ const PROC_EXIT_CODE_INDEX: usize = 49;
 #[derive(Clone, Copy)]
 pub(super) enum ChildResume {
     Always,
+    ObservedStop(i32),
     AfterTerminalAccessStop,
 }
 
@@ -70,7 +72,11 @@ pub(super) fn handoff_process_group(
     resume: ChildResume,
     set_foreground: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if matches!(resume, ChildResume::Always) {
+    if matches!(resume, ChildResume::ObservedStop(libc::SIGTTIN | libc::SIGTTOU)) {
+        set_foreground()?;
+        return continue_group(pid);
+    }
+    if matches!(resume, ChildResume::Always | ChildResume::ObservedStop(_)) {
         let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
         let terminal_stop = matches!(
@@ -244,4 +250,23 @@ pub(super) fn resume_terminal_stops(group: Pid, stopped: TerminalStops) -> Resul
 
 fn transport_failed() -> Error {
     Error::RemoteTransport { reason: SSH_TRANSPORT_FAILED }
+}
+
+pub(super) fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
+    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut info,
+            libc::WSTOPPED | libc::WNOHANG,
+        )
+    };
+    if result == -1 {
+        return Err(transport_failed());
+    }
+    if info.si_signo == 0 {
+        return Ok(None);
+    }
+    Ok(Some(unsafe { info.si_status() }))
 }

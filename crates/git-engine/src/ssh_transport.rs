@@ -34,8 +34,8 @@ use shared_types::{
 mod terminal_resume;
 
 use terminal_resume::{
-    handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop, ChildResume,
-    SSH_TRANSPORT_FAILED,
+    child_stopped, handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
+    ChildResume, SSH_TRANSPORT_FAILED,
 };
 
 const GIT: &str = "git";
@@ -1282,10 +1282,15 @@ impl TerminalForeground {
         set_terminal_group(&self.terminal, self.original_group)
     }
 
-    fn suspend_child(&self, child: &Child) -> Result<(), Error> {
+    fn suspend_child(&self, child: &Child, signal: i32) -> Result<(), Error> {
         suspend_until_foreground(&self.terminal)?;
         let group = i32::try_from(child.id()).map_err(|_| transport_failed())?;
-        handoff_process_group(child_pid(child)?, ChildResume::Always, || {
+        let resume = if signal == libc::SIGTTIN || signal == libc::SIGTTOU {
+            ChildResume::ObservedStop(signal)
+        } else {
+            ChildResume::Always
+        };
+        handoff_process_group(child_pid(child)?, resume, || {
             set_terminal_group(&self.terminal, group)
         })
     }
@@ -1293,9 +1298,7 @@ impl TerminalForeground {
 
 fn suspend_until_foreground(terminal: &File) -> Result<(), Error> {
     loop {
-        if unsafe { libc::kill(0, libc::SIGTSTP) } == -1 {
-            return Err(transport_failed());
-        }
+        suspend_process_group()?;
         let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
         if group == -1 {
             return Err(transport_failed());
@@ -1304,6 +1307,31 @@ fn suspend_until_foreground(terminal: &File) -> Result<(), Error> {
             return Ok(());
         }
     }
+}
+
+fn suspend_process_group() -> Result<(), Error> {
+    let mut blocked = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+    let mut previous = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+    if unsafe { libc::sigemptyset(&mut blocked) } == -1
+        || unsafe { libc::sigaddset(&mut blocked, libc::SIGTSTP) } == -1
+        || unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous) } != 0
+    {
+        return Err(transport_failed());
+    }
+    let suspended = (|| {
+        if unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGTSTP) } != 0
+            || unsafe { libc::kill(0, libc::SIGTSTP) } == -1
+            || unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &blocked, std::ptr::null_mut()) }
+                != 0
+        {
+            return Err(transport_failed());
+        }
+        Ok(())
+    })();
+    if unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) } != 0 {
+        return Err(transport_failed());
+    }
+    suspended
 }
 
 fn suspend_background_job() -> Result<(), Error> {
@@ -1327,25 +1355,6 @@ fn set_terminal_group(terminal: &File, group: libc::pid_t) -> Result<(), Error> 
         return Err(transport_failed());
     }
     Ok(())
-}
-
-fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
-    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            child.id() as libc::id_t,
-            &mut info,
-            libc::WSTOPPED | libc::WNOHANG,
-        )
-    };
-    if result == -1 {
-        return Err(transport_failed());
-    }
-    if info.si_signo == 0 {
-        return Ok(None);
-    }
-    Ok(Some(unsafe { info.si_status() }))
 }
 
 fn terminate(child: &mut Child) -> Result<(), Error> {
@@ -1395,13 +1404,14 @@ fn drive(
                     last_progress = Instant::now();
                     continue;
                 }
-                foreground.suspend_child(child)?;
+                foreground.suspend_child(child, signal)?;
                 last_progress = Instant::now();
                 continue;
             }
             if interactive {
                 suspend_background_job()?;
-                *foreground = TerminalForeground::new(child, ChildResume::Always, None)?;
+                *foreground =
+                    TerminalForeground::new(child, ChildResume::ObservedStop(signal), None)?;
                 if foreground.is_some() {
                     last_progress = Instant::now();
                     continue;

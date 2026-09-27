@@ -5,7 +5,7 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
-import { diamondStackFixture, graphiteImportPreviewFixture, stackNodePreview, stackPreviewFixture } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn() }))
@@ -53,6 +53,29 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('stack panel review regressions', () => {
+  it('renders a linear Graphite import preview in one straight lane', async () => {
+    const { state, wrapper } = setup()
+    const base = linearStackFixture()
+    const stack = linearStackFixture({
+      id: 'linear-graphite-import',
+      nodes: ['t/a', 't/b', 't/c'].map((branchName) => ({ ...base.nodes[0]!, branchName })),
+      edges: [['t/a', 'main'], ['t/b', 't/a'], ['t/c', 't/b']]
+        .map(([childBranch, parentBranch]) => ({ ...base.edges[0]!, childBranch, parentBranch })),
+    })
+    state.importDetection = {
+      kind: 'importable', tool: 'graphite',
+      preview: graphiteImportPreviewFixture({ stacks: [stack], unimportable: [] }),
+    }
+    await flushPromises()
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
+    const dots = review.findAll('circle')
+    expect(stack.nodes.length).toBeGreaterThan(1)
+    expect(dots).toHaveLength(stack.nodes.length + 1)
+    expect(new Set(dots.map((dot) => dot.attributes('cx'))).size).toBe(1)
+  })
+
   it('keeps the real teleported import review visible after opening it', async () => {
     const { state, wrapper } = setup()
     state.importDetection = { kind: 'importable', tool: 'graphite', preview: graphiteImportPreviewFixture() }

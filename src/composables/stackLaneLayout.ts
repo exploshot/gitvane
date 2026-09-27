@@ -148,7 +148,9 @@ export function computeStackLaneLayout(
     if (parent === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
     const visibleChildren = (children.get(branchName) ?? [])
       .map((child) => rowByBranch.get(child)).filter((row): row is StackLaneRow => row !== undefined)
-    const continuation = visibleChildren.find((child) => child.branchName === nativeChildByBranch[branchName])
+    const nativeChild = nativeChildByBranch[branchName]
+    const continuation = nativeChild === undefined ? visibleChildren[0]
+      : visibleChildren.find((child) => child.branchName === nativeChild)
     reserve(parent.lane, continuation?.row ?? parent.row, parent.row)
     visibleChildren.forEach((child) => {
       child.lane = child === continuation ? parent.lane

@@ -74,7 +74,13 @@ describe('computeStackLaneLayout', () => {
     })
     expect(stack.edges.map((edge) => edge.childBranch)).toEqual(['a', 'b', 'c'])
     expect(stack.nodes.map((node) => node.providerBinding?.changeRequestNumber)).toEqual([1, 30, 20])
+    const canonical = computeStackLaneLayout(stack)
+    const canonicalLanes = Object.fromEntries(canonical.rows.map((row) => [row.branchName, row.lane]))
+    expect(canonicalLanes.b).toBe(canonicalLanes.a)
+    expect(canonicalLanes.c).not.toBe(canonicalLanes.a)
     const layout = computeStackLaneLayout(stack, new Set(), [], { a: 'c' })
+    expect(layout.rows.map(({ branchName, step }) => [branchName, step]))
+      .toEqual(canonical.rows.map(({ branchName, step }) => [branchName, step]))
     const parent = layout.rows.find((row) => row.branchName === 'a')!
     expect(parent).toBeDefined()
     expect(layout.edges.find((edge) => edge.childBranch === 'c'))
@@ -95,13 +101,20 @@ describe('computeStackLaneLayout', () => {
     expect(lanes.d).toBe(lanes.b)
   })
 
-  it('does not invent a continuation when the projection is absent, empty or names an unavailable child', () => {
-    const stack = { ...fork, nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'b' }] }
-    for (const projection of [undefined, {}, { a: 'missing' }]) {
+  it('continues the canonical first child when the projection is absent or empty', () => {
+    const stack = { ...fork, nodes: [...fork.nodes].reverse(), nativeChainOverrides: [{ forkBranch: 'a', nativeChildBranch: 'c' }] }
+    for (const projection of [undefined, {}]) {
       const layout = computeStackLaneLayout(stack, new Set(), [], projection)
-      expect(layout.edges).toHaveLength(stack.edges.length)
-      for (const edge of layout.edges) expect(edge.childLane).not.toBe(edge.parentLane)
+      expect(layout.rows.map(({ branchName, lane }) => [branchName, lane]))
+        .toEqual([['d', 0], ['b', 0], ['c', 1], ['a', 0], ['e', 1], ['main', 0]])
     }
+  })
+
+  it('does not substitute a canonical child for an unavailable projected continuation', () => {
+    const layout = computeStackLaneLayout(fork, new Set(), [], { a: 'missing' })
+    const children = layout.edges.filter((edge) => edge.parentBranch === 'a')
+    expect(children).toHaveLength(2)
+    for (const edge of children) expect(edge.childLane).not.toBe(edge.parentLane)
   })
 
   it('does not continue a secondary or unrelated child named by a rejected override', () => {

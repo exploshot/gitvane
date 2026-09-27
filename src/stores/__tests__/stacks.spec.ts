@@ -37,6 +37,7 @@ import type {
   Stack,
   StackImportPreview,
   StackNodePreviewVerdict,
+  StackPreview,
   StackSubmissionPreview,
   StackSubmissionReceipt,
 } from '@/types/generated/bindings'
@@ -708,7 +709,23 @@ describe('useStacksStore', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stackOne, stackTwo]))
     mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
       ok(parentTipOid === secondNodeASha ? mergedDetectionFixture() : { kind: 'notMerged' }))
-    const preview = diamondPreviewAllVerdicts()
+    const preview: StackPreview = {
+      stackId: stackTwo.id,
+      operationKind: 'restack',
+      rootBranch: null,
+      nodes: stackTwo.nodes.map((node) => ({ branchName: node.branchName, verdict: 'unchanged', mergeBaseCollapse: null })),
+      affectedRefs: stackTwo.nodes.map((node) => ({
+        refName: `refs/heads/${node.branchName}`, currentOid: node.tipOid, proposedOid: node.tipOid,
+      })),
+      beforeEdges: [
+        { childBranch: 'alt/a', parentBranch: 'main', primary: true, childOid: secondNodeASha },
+        { childBranch: 'alt/b', parentBranch: 'alt/a', primary: true, childOid: secondNodeBSha },
+      ],
+      afterEdges: [
+        { childBranch: 'alt/a', parentBranch: 'main', primary: true, childOid: secondNodeASha },
+        { childBranch: 'alt/b', parentBranch: 'alt/a', primary: true, childOid: secondNodeBSha },
+      ],
+    }
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     const store = useStacksStore()
 

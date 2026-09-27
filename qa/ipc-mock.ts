@@ -112,6 +112,7 @@ import type {
   StackOperation,
   StackPreview,
   StackProviderProjection,
+  StackReconciliation,
   StackSubmissionPreview,
   StackSubmissionReceipt,
   StashEntry,
@@ -292,7 +293,7 @@ function stackImportPreview(): StackImportPreview {
   return {
     snapshot: STACK_IMPORT_SNAPSHOT,
     stacks: [importedStackFixture()],
-    unimportable: [{ branchName: 'wip/qa-unimportable', reason: 'forkMissing' }],
+    unimportable: [{ branchName: 'wip/qa-unimportable', parentBranch: MAIN_BRANCH, reason: 'forkMissing' }],
     membershipChoices: [{
       branchName: STACK_BRANCH, existingStackId: STACK_ID,
       importedStackId: IMPORTED_STACK_ID, keep: 'imported',
@@ -618,6 +619,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_latest_local_check_run: (): LocalCheckRun | null => null,
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
   get_stack: stackFixture,
+  reconcile_stack: (): StackReconciliation[] => [
+    { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
+  ],
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
   preview_stack_import: (): StackImportPreview | null => stackImportPreview(),

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
@@ -67,6 +68,8 @@ import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOpe
 
 const mockCommands = vi.hoisted(() => ({
   getStackProviderProjection: vi.fn(),
+  getStackOperation: vi.fn(),
+  reconcileStack: vi.fn(),
   listStacksForRepository: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
@@ -260,6 +263,12 @@ beforeEach(() => {
     stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
     changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
   }))
+  mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
+    ok(stackOperationFixture({ id: operationId })),
+  )
+  mockCommands.reconcileStack.mockImplementation(async (_repoPath: string, stack: Stack) =>
+    ok(stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } }))),
+  )
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
@@ -587,6 +596,8 @@ describe('GcStackPanel', () => {
 
   it('renders every verdict and a before/after oid column for the diamond, mutating nothing until the single apply confirmation', async () => {
     const stack = diamondStackFixture()
+    stack.nodes.push(stackNode('feature/side', NODE_B_SHA))
+    stack.edges.push(stackEdge('feature/side', 'main', TRUNK_SHA))
     const preview = diamondPreviewAllVerdicts()
     const declaredVerdicts = Object.keys(STACK_NODE_VERDICT_LABELS)
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -769,9 +780,14 @@ describe('GcStackPanel', () => {
     expect(preview.afterEdges.length).toBeGreaterThan(1)
     expect(wrapper.find('[data-stack-preview-graphs]').exists()).toBe(true)
 
+    const stackBranches = new Set(stack.nodes.map((node) => node.branchName))
+    const scopedNodes = preview.nodes.filter((node) => stackBranches.has(node.branchName))
+    const excludedNodes = preview.nodes.filter((node) => !stackBranches.has(node.branchName))
+    expect(scopedNodes).toHaveLength(stack.nodes.length)
+    expect(excludedNodes.map((node) => node.branchName)).toEqual(['feature/side'])
     const graphedBranches = new Set([
       ...preview.afterEdges.flatMap((edge) => [edge.childBranch, edge.parentBranch]),
-      ...preview.nodes.map((node) => node.branchName),
+      ...scopedNodes.map((node) => node.branchName),
     ])
     expect(graphedBranches.size).toBeGreaterThan(1)
 
@@ -780,9 +796,12 @@ describe('GcStackPanel', () => {
       const sideEdges = side === 'before' ? preview.beforeEdges : preview.afterEdges
       expect(drawn.findAll('[data-stack-graph-node]')).toHaveLength(graphedBranches.size)
       expect(drawn.findAll('[data-stack-graph-edge-child]')).toHaveLength(sideEdges.length)
-      preview.nodes.forEach((node) => {
+      scopedNodes.forEach((node) => {
         expect(drawn.get(`[data-stack-graph-node="${node.branchName}"]`).attributes('data-stack-graph-verdict'))
           .toBe(node.verdict)
+      })
+      excludedNodes.forEach((node) => {
+        expect(drawn.find(`[data-stack-graph-node="${node.branchName}"]`).exists()).toBe(false)
       })
     })
 
@@ -1264,16 +1283,26 @@ describe('GcStackPanel', () => {
       releaseRestore = () => { resolve(ok(restore)) }
     }))
 
+    let releasePreview = (): void => {}
+    mockCommands.previewStackRestack.mockReturnValueOnce(new Promise((resolve) => {
+      releasePreview = () => { resolve(ok(diamondPreviewAllVerdicts())) }
+    }))
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
 
     await wrapper.get('[data-stack-undo]').trigger('click')
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
+    expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
+    releasePreview()
+    await flushPromises()
 
     expect(wrapper.get('[data-stack-build-preview]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(2)
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
 
     releaseRestore()
@@ -1354,7 +1383,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-ui="stacks.restack-preview"]').exists()).toBe(true)
   })
 
-  it('reviews the banner stack, not the selected one, and renders the preview against it', async () => {
+  it('shows the merge banner only after selecting its stack and renders its preview against it', async () => {
     const stackOne = diamondStackFixture()
     const altParentSha = 'd'.repeat(40)
     const altChildSha = 'e'.repeat(40)
@@ -1365,7 +1394,21 @@ describe('GcStackPanel', () => {
     })
     const tips = liveTips([stackOne, stackTwo])
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stackOne, stackTwo]))
-    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    const preview = stackPreviewFixture(stackTwo.id, [
+      stackNodePreview('alt/a', 'unchanged'), stackNodePreview('alt/b', 'clean'),
+    ])
+    preview.affectedRefs = stackTwo.nodes.map((node) => ({
+      refName: `refs/heads/${node.branchName}`, currentOid: node.tipOid,
+      proposedOid: node.branchName === 'alt/b' ? RESTACKED_B_SHA : node.tipOid,
+    }))
+    preview.beforeEdges = stackTwo.edges.map((edge) => ({
+      childBranch: edge.childBranch, parentBranch: edge.parentBranch, primary: edge.primary,
+      childOid: edge.childBranch === 'alt/a' ? altParentSha : altChildSha,
+    }))
+    preview.afterEdges = preview.beforeEdges.map((edge) => ({
+      ...edge, childOid: edge.childBranch === 'alt/b' ? RESTACKED_B_SHA : edge.childOid,
+    }))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
       ok(parentTipOid === altParentSha ? mergedDetectionFixture() : { kind: 'notMerged' }))
 
@@ -1375,7 +1418,12 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).selectedStackId).toBe(stackOne.id)
     expect(store.stateFor(repoPath).upstreamMergeBanner?.stackId).toBe(stackTwo.id)
     const beforeRows = wrapper.findAll('[data-stack-node]').map((row) => row.attributes('data-stack-node'))
-    expect(beforeRows.length).toBeGreaterThan(stackTwo.nodes.length)
+    expect(new Set(beforeRows)).toEqual(new Set(stackOne.nodes.map((node) => node.branchName)))
+    expect(wrapper.find('[data-stack-review-upstream-merge]').exists()).toBe(false)
+    expect(mockCommands.previewStackRestack).not.toHaveBeenCalled()
+    await wrapper.get(`[data-stack-id="${stackTwo.id}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="stacks.upstream-merge-banner"]').text()).toContain('alt/b')
 
     await wrapper.get('[data-stack-review-upstream-merge]').trigger('click')
     await flushPromises()
@@ -1741,8 +1789,9 @@ describe('stack QA regressions', () => {
     await flushPromises()
     const rows = wrapper.findAll('[data-stack-skipped]')
     expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(3)
     expect(rows.map((row) => row.attributes('data-stack-skipped')))
-      .toEqual(['feature/b', 'feature/join', 'feature/d'])
+      .toEqual(['feature/d', 'feature/join', 'feature/b'])
     expect(wrapper.get('[data-stack-operation-state="completed"]').text())
       .toContain('feature/b and 2 descendants')
     expect(wrapper.get('[data-stack-operation-state="completed"]').classes()).not.toContain('bg-passed')
@@ -2036,7 +2085,10 @@ describe('stack QA regressions', () => {
     expect(context.text()).toContain(pause.blockedDescendants[0])
     expect(wrapper.find('gc-conflict-resolution-panel-stub').exists()).toBe(false)
     await wrapper.get('[data-stack-open-resolver]').trigger('click')
-    expect(wrapper.get('gc-conflict-resolution-panel-stub').attributes('repo-path')).toBe(pause.worktreePath)
+    expect(wrapper.getComponent(GcConflictResolutionPanel).props('repoPath')).toBe(pause.worktreePath)
+    expect(wrapper.get('[data-stack-open-resolver]').attributes('aria-expanded')).toBe('true')
+    await wrapper.get('[data-stack-open-resolver]').trigger('click')
+    expect(wrapper.findComponent(GcConflictResolutionPanel).exists()).toBe(false)
   })
 
   it('NGG-933 switches preview modes without showing competing apply actions', async () => {

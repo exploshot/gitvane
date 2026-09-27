@@ -47,6 +47,7 @@ describe('stack graph provider projection', () => {
     expect(graph.props('nativeChildByBranch')).toEqual(choices)
     const edge = graph.get('[data-stack-edge-child="feature/c"][data-stack-edge-parent="feature/a"]')
     const path = edge.attributes('d')
+    if (path === undefined) throw new Error('Missing stack projection edge path')
     const coordinates = path.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
     expect(coordinates).toHaveLength(7)
     expect(coordinates[0]).toBe(coordinates[3])

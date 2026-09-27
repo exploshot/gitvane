@@ -216,7 +216,7 @@ describe('stack panel review regressions', () => {
     if (state.operation?.state.kind !== 'paused') throw new Error('Missing paused operation')
     state.operation.state.pauses = [stackPause('feature/b')]
     await flushPromises()
-    expect(wrapper.get('[data-stack-operation-state="paused"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-operation-state="paused"]').exists()).toBe(true)
     expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
     expect(continueNode).not.toHaveBeenCalled()
   })

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { JobId, StashEntry, StashListing } from '@/types/generated/bindings'
+import type { JobId, Stack, StashEntry, StashListing } from '@/types/generated/bindings'
 
 import { registeredCommandNames } from '@/tests/support/rustSource'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
@@ -71,6 +71,16 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {
+    const stack = await internals.invoke('get_stack') as Stack
+    expect(stack.nodes).toHaveLength(1)
+    await expect(internals.invoke('reconcile_stack', { repoPath: '/qa/gitvane', stack })).resolves.toEqual(
+      stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } })),
+    )
+    control.fail('reconcile_stack')
+    await expect(internals.invoke('reconcile_stack', { repoPath: '/qa/gitvane', stack })).rejects.toMatchObject({ code: 'ipc' })
+  })
+
   it('opens the selected QA repository and returns a valid change token', async () => {
     const selected = await internals.invoke('open_repository')
     expect(selected).toEqual({ kind: 'local', path: '/qa/gitvane' })

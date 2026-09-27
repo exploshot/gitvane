@@ -235,7 +235,6 @@ describe('foreign stack import offer priority', () => {
     const state = useStacksStore().repoState(REPO_PATH)
     const preview = partiallyRetainedImportPreviewFixture()
     expect(preview.stacks).toHaveLength(2)
-    preview.stacks[0] = diamondStackFixture({ id: preview.stacks[0]!.id })
     const retained = preview.stacks[0]!
     expect(retained.nodes).toHaveLength(3)
     expect(preview.stacks[1]!.nodes).toHaveLength(1)
@@ -255,7 +254,7 @@ describe('foreign stack import offer priority', () => {
     await flushPromises()
     expect(wrapper.get('[data-stack-import-stack-count]').text()).toBe(STACK_COPY.importPreviewStacks(2))
     expect(wrapper.findAll('[data-stack-import-retained]').map((badge) => badge.attributes('data-stack-import-retained')))
-      .toEqual(['feature/b', 'feature/c'])
+      .toEqual(['feature/c', 'feature/b'])
     expect(wrapper.find('[data-stack-import-retained="feature/a"]').exists()).toBe(false)
 
     state.stacks = preview.stacks
@@ -304,19 +303,31 @@ describe('foreign stack import offer priority', () => {
     const state = useStacksStore().repoState(REPO_PATH)
     const preview = graphiteImportPreviewFixture({ stacks: [diamondStackFixture()] })
     expect(preview.stacks).toHaveLength(1)
+    const unowned = [...preview.unimportable]
+    expect(unowned).toHaveLength(2)
+    const excludedChild = {
+      branchName: 'feature/excluded-child', parentBranch: 'feature/a', reason: 'branchMissing' as const,
+    }
+    preview.unimportable.push(excludedChild)
     state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
 
     expect(wrapper.get('[data-stack-import-mini]').findAllComponents(GcStackLaneGraph)).toHaveLength(1)
     expect(wrapper.getComponent(GcStackLaneGraph).props('stack')).toEqual(preview.stacks[0])
+    expect(wrapper.getComponent(GcStackLaneGraph).props('unimportableItems')).toEqual([excludedChild])
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
     expect(wrapper.find('[data-stack-import-mini]').exists()).toBe(false)
     expect(wrapper.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
     expect(wrapper.getComponent(GcStackLaneGraph).props('unimportableItems')).toEqual(
-      preview.unimportable,
+      [excludedChild],
     )
     expect(wrapper.findAll('[data-stack-import-node]')).toHaveLength(preview.stacks[0]!.nodes.length)
-    expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(preview.unimportable.length)
+    expect(wrapper.get('[data-stack-import-unowned]').findAll('[data-stack-import-unimportable]')
+      .map((item) => item.attributes('data-stack-import-unimportable')))
+      .toEqual(unowned.map((item) => item.branchName))
+    expect(wrapper.get(`[data-stack-edge-child="${excludedChild.branchName}"]`)
+      .attributes('data-stack-edge-parent')).toBe(excludedChild.parentBranch)
   })
 
   it('NGG-933 submits the selected existing or imported membership through the store', async () => {

@@ -119,12 +119,12 @@ function nodeOutcome(branchName: string): StackNodeOutcome['kind'] | null {
   if (showRestackPreview.value && nodeVerdict(branchName) !== null) return null
   if (pauses.value.some((pause) => pause.branchName === branchName && pause.reason === 'conflict')) return 'conflicted'
   const merged = state.value.upstreamMergeBanner
-  if (merged?.stackId === stack.value?.id && merged.edge.childBranch === branchName && merged.detection.kind === 'merged') return 'parentMerged'
+  if (merged !== null && merged.stackId === stack.value?.id && merged.edge.childBranch === branchName && merged.detection.kind === 'merged') return 'parentMerged'
   const reconciled = stack.value === null ? null : state.value.reconciliationByStack[stack.value.id]?.find((entry) => entry.branchName === branchName)?.outcome.kind
   return reconciled ?? (nodeJoin(branchName)?.gateOpen === false ? 'joinBlocked' : null)
 }
 
-const nodeColors = computed(() => Object.fromEntries(orderedNodes.value.flatMap((node) => {
+const nodeColors = computed(() => Object.fromEntries(orderedNodes.value.flatMap<[string, string]>((node) => {
   const outcome = nodeOutcome(node.branchName)
   if (outcome !== null) return [[node.branchName, STACK_OUTCOME_COLORS[outcome]]]
   const verdict = showRestackPreview.value ? nodeVerdict(node.branchName) : null

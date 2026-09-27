@@ -83,7 +83,7 @@ const NO_TAGS_FLAG: &str = "--no-tags";
 const EMPTY_REFMAP_FLAG: &str = "--refmap=";
 const NO_FETCH_HEAD_FLAG: &str = "--no-write-fetch-head";
 const IDENTITY_NONE: &str = "none";
-const REPOSITORY_ENVIRONMENT: [&str; 16] = [
+const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_IMPLICIT_WORK_TREE",
@@ -93,8 +93,6 @@ const REPOSITORY_ENVIRONMENT: [&str; 16] = [
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
     "GIT_PREFIX",
     "GIT_GRAFT_FILE",
     "GIT_NO_REPLACE_OBJECTS",
@@ -595,8 +593,9 @@ impl HookGate {
         &self,
         repo: &Repository,
         command: &mut Command,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<Option<PushWarning>, Error> {
-        let (user_hook, warning) = user_pre_push_hook(repo)?;
+        let (user_hook, warning) = user_pre_push_hook(repo, environment)?;
         let mut hooks_path = OsString::from(HOOKS_PATH_CONFIG);
         hooks_path.push(CONFIG_ASSIGNMENT);
         hooks_path.push(self.directory.path().as_os_str());
@@ -722,14 +721,13 @@ fn repository_directory(repo: &Repository) -> Result<&Path, Error> {
     repo.workdir().ok_or_else(transport_failed)
 }
 
-fn user_pre_push_hook(repo: &Repository) -> Result<(Option<PathBuf>, Option<PushWarning>), Error> {
-    let config = repo.config().map_err(|_| hook_gate_failed())?;
-    let hooks = match config.get_path(HOOKS_PATH_CONFIG) {
-        Ok(path) => path,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => {
-            repo.commondir().join(DEFAULT_HOOKS_DIRECTORY)
-        }
-        Err(_) => return Err(hook_gate_failed()),
+fn user_pre_push_hook(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(Option<PathBuf>, Option<PushWarning>), Error> {
+    let hooks = match crate::git_environment::configured_hooks_path(repo, environment)? {
+        Some(path) => path,
+        None => repo.commondir().join(DEFAULT_HOOKS_DIRECTORY),
     };
     let hooks = if hooks.is_absolute() { hooks } else { repository_directory(repo)?.join(hooks) };
     let hook = hooks.join(PRE_PUSH_HOOK);
@@ -858,7 +856,7 @@ pub(super) fn push(
     }
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command)?;
+    let warning = gate.configure(repo, &mut command, environment)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     if push_target.force && push_target.expected_oid.is_none() {
         command.arg(FORCE_FLAG);
@@ -937,7 +935,7 @@ pub(super) fn delete(
         .ok_or_else(|| Error::GitRefNotFound { operation: PUSH, git_ref: branch_ref.to_owned() })?;
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command)?;
+    let warning = gate.configure(repo, &mut command, environment)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{deleted_oid}"));
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));

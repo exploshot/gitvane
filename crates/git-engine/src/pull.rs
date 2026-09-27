@@ -7,6 +7,7 @@ use shared_types::{
 
 use crate::{
     credentials::CredentialSource,
+    git_environment::configured_pull_value,
     merge::{abort_merge, fast_forward_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_rebase, run_native_rebase_autostash},
     rebase::execute_pull_fast_forward,
@@ -31,27 +32,43 @@ enum PullFastForward {
     Never,
 }
 
-fn configured_pull_ff(repo: &Repository) -> Result<PullFastForward, Error> {
-    let config = repo.config().map_err(|error| git_err(PULL, error))?;
-    match config.get_string(PULL_FF_CONFIG) {
-        Ok(value) if value == FF_ONLY => Ok(PullFastForward::Only),
-        Ok(_) => {
-            let enabled = config.get_bool(PULL_FF_CONFIG).map_err(|error| git_err(PULL, error))?;
+fn configured_pull_bool(
+    repo: &Repository,
+    key: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Option<bool>, Error> {
+    match configured_pull_value(repo, key, environment)? {
+        Some(value) => {
+            git2::Config::parse_bool(value).map(Some).map_err(|error| git_err(PULL, error))
+        }
+        None => Ok(None),
+    }
+}
+
+fn configured_pull_ff(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<PullFastForward, Error> {
+    match configured_pull_value(repo, PULL_FF_CONFIG, environment)? {
+        Some(value) if value == FF_ONLY => Ok(PullFastForward::Only),
+        Some(value) => {
+            let enabled = git2::Config::parse_bool(value).map_err(|error| git_err(PULL, error))?;
             if enabled {
                 Ok(PullFastForward::Default)
             } else {
                 Ok(PullFastForward::Never)
             }
         }
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(PullFastForward::Default),
-        Err(error) => Err(git_err(PULL, error)),
+        None => Ok(PullFastForward::Default),
     }
 }
 
-pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Error> {
+pub fn configured_pull_policy(
+    repo_path: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Option<PullPolicy>, Error> {
     let repo = open_repository(repo_path)?;
-    let config = repo.config().map_err(|error| git_err(PULL, error))?;
-    let ff = configured_pull_ff(&repo)?;
+    let ff = configured_pull_ff(&repo, environment)?;
     if ff == PullFastForward::Only {
         return Ok(Some(PullPolicy::FastForwardOnly));
     }
@@ -59,21 +76,17 @@ pub fn configured_pull_policy(repo_path: &str) -> Result<Option<PullPolicy>, Err
     if head.is_branch() {
         let branch = head.shorthand().map_err(|_| validation(INVALID_UTF8))?;
         let key = format!("branch.{branch}{BRANCH_REBASE_CONFIG_SUFFIX}");
-        match config.get_bool(&key) {
-            Ok(true) => return Ok(Some(PullPolicy::Rebase)),
-            Ok(false) => return Ok(Some(PullPolicy::Merge)),
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(PULL, error)),
+        match configured_pull_bool(&repo, &key, environment)? {
+            Some(true) => return Ok(Some(PullPolicy::Rebase)),
+            Some(false) => return Ok(Some(PullPolicy::Merge)),
+            None => {}
         }
     }
-    match config.get_bool(PULL_REBASE_CONFIG) {
-        Ok(true) => Ok(Some(PullPolicy::Rebase)),
-        Ok(false) => Ok(Some(PullPolicy::Merge)),
-        Err(error) if error.code() == ErrorCode::NotFound && ff == PullFastForward::Never => {
-            Ok(Some(PullPolicy::Merge))
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err(PULL, error)),
+    match configured_pull_bool(&repo, PULL_REBASE_CONFIG, environment)? {
+        Some(true) => Ok(Some(PullPolicy::Rebase)),
+        Some(false) => Ok(Some(PullPolicy::Merge)),
+        None if ff == PullFastForward::Never => Ok(Some(PullPolicy::Merge)),
+        None => Ok(None),
     }
 }
 
@@ -216,8 +229,8 @@ fn pull_branch_with_conflict_policy(
     {
         return Ok(outcome);
     }
-    let no_ff =
-        request.policy == PullPolicy::Merge && configured_pull_ff(&repo)? == PullFastForward::Never;
+    let no_ff = request.policy == PullPolicy::Merge
+        && configured_pull_ff(&repo, environment)? == PullFastForward::Never;
     if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? && !no_ff
     {
         if cancelled() {

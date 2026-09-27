@@ -40,6 +40,7 @@ const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
 const REMOTE_BRANCH_OID_LENGTH: usize = 40;
 const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
+const INVALID_EFFECTIVE_REMOTE_URL: &str = "effective remote URL is invalid";
 const PUSH_EXPECTED_OID_MISMATCH: &str = "expected remote oid changed";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
 const DELETE_TRACKING_MAPPING_REFUSED: &str =
@@ -636,9 +637,15 @@ fn fetch_remote_inner(
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
     let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
     let prune = request.prune || configured_fetch_prune(&repo, &remote_name)?;
-    if ssh_transport::is_ssh(fetch_url(&remote)?)? {
-        let effective_url =
-            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?;
+    let configured_url = fetch_url(&remote)?.to_owned();
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller
+        || ssh_transport::is_ssh(&configured_url)?
+    {
+        ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
+    } else {
+        configured_url.clone()
+    };
+    if ssh_transport::is_ssh(&effective_url)? {
         let mut effective_request = request.clone();
         effective_request.prune = prune;
         return ssh_transport::fetch(
@@ -648,6 +655,11 @@ fn fetch_remote_inner(
             &effective_request,
             ssh_transport::FetchControl { tag_policy, cancelled, checkpoint, source },
         );
+    }
+    if effective_url != configured_url {
+        remote = repo
+            .remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
     let updates: Cell<Vec<RefUpdate>> = Cell::new(Vec::new());
@@ -1004,9 +1016,15 @@ fn push_named_branch_with_checkpoint(
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
-    if ssh_transport::is_ssh(push_url(&remote)?)? {
-        let effective_url =
-            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?;
+    let configured_url = push_url(&remote)?.to_owned();
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller
+        || ssh_transport::is_ssh(&configured_url)?
+    {
+        ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
+    } else {
+        configured_url.clone()
+    };
+    if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::push(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
@@ -1021,6 +1039,11 @@ fn push_named_branch_with_checkpoint(
             checkpoint,
             source,
         );
+    }
+    if effective_url != configured_url {
+        remote = repo
+            .remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &destination_ref, &session)?;
@@ -1069,6 +1092,7 @@ fn push_named_branch_with_checkpoint(
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,
+        environment,
         &remote_name,
         &session.url,
         Some(&source_ref),
@@ -1204,9 +1228,15 @@ pub fn delete_remote_branch_with_checkpoint(
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
-    if ssh_transport::is_ssh(push_url(&remote)?)? {
-        let effective_url =
-            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?;
+    let configured_url = push_url(&remote)?.to_owned();
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller
+        || ssh_transport::is_ssh(&configured_url)?
+    {
+        ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
+    } else {
+        configured_url.clone()
+    };
+    if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::delete(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
@@ -1216,6 +1246,11 @@ pub fn delete_remote_branch_with_checkpoint(
             checkpoint,
             source,
         );
+    }
+    if effective_url != configured_url {
+        remote = repo
+            .remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
@@ -1238,6 +1273,7 @@ pub fn delete_remote_branch_with_checkpoint(
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,
+        environment,
         &remote_name,
         &session.url,
         None,

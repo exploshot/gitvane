@@ -91,13 +91,21 @@ fn branch_rebase_setting_overrides_pull_rebase_setting() {
     config.set_bool("pull.rebase", true).unwrap();
     config.set_bool("branch.main.rebase", false).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Merge)
     );
     config.set_bool("pull.rebase", false).unwrap();
     config.set_bool("branch.main.rebase", true).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Rebase)
     );
 }
@@ -108,7 +116,11 @@ fn pull_rebase_false_selects_merge_even_without_a_global_pull_policy() {
     let mut config = fixture.local.config().unwrap();
     config.set_bool("pull.rebase", false).unwrap();
     assert_eq!(
-        git_engine::configured_pull_policy(path(&fixture)).unwrap(),
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .unwrap(),
         Some(PullPolicy::Merge)
     );
 }
@@ -191,7 +203,12 @@ fn configured_merge_policy_merges_diverged_branches_like_git() {
     let advanced = fixture.advance_remote();
     let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     let outcome = pull(&fixture, policy);
     assert_eq!(outcome.status, PullStatus::Merged);
     let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
@@ -391,7 +408,12 @@ fn pull_ff_false_creates_a_merge_commit_for_a_fast_forwardable_upstream_like_git
     let target = fixture.advance_remote();
     let stock_output = Command::new("git").arg("-C").arg(&stock_path).arg("pull").output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(policy, PullPolicy::Merge);
     let outcome = pull(&fixture, policy);
     assert_eq!(outcome.status, PullStatus::Merged);
@@ -556,7 +578,12 @@ fn configured_rebase_preserves_unrelated_uncommitted_edit() {
     write_file(fixture.local.workdir().unwrap(), LOCAL_FILE, EDITED_CONTENT);
     let target = fixture.advance_remote();
 
-    let policy = git_engine::configured_pull_policy(path(&fixture)).unwrap().unwrap();
+    let policy = git_engine::configured_pull_policy(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(policy, PullPolicy::Rebase);
     let outcome = pull(&fixture, policy);
 

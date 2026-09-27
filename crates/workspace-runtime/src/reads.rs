@@ -613,7 +613,8 @@ fn dispatch_read(
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path).map(ReadResult::ConfiguredPullPolicy)
+            git_engine::configured_pull_policy(path, environment)
+                .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)

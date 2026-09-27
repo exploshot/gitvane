@@ -1900,6 +1900,134 @@ fn fetch_authorizes_the_first_rewritten_remote_url() {
 }
 
 #[test]
+fn caller_hooks_path_runs_pre_push_hook_before_ssh_upload() {
+    if isolated_ssh_test("ssh_transport::caller_hooks_path_runs_pre_push_hook_before_ssh_upload") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-caller-hooks-path");
+    local_transport(&fixture);
+    let hooks = temp.path().join("caller-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let marker = temp.path().join("caller-hook-ran");
+    script(
+        &hooks.join("pre-push"),
+        &format!("#!/bin/sh\nprintf ran > '{}'\nexit 1\n", marker.display()),
+    );
+    std::env::set_var("GIT_CONFIG_COUNT", "1");
+    std::env::set_var("GIT_CONFIG_KEY_0", "core.hooksPath");
+    std::env::set_var("GIT_CONFIG_VALUE_0", &hooks);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(marker.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn caller_hooks_path_runs_pre_push_hook_before_local_upload() {
+    if isolated_ssh_test("ssh_transport::caller_hooks_path_runs_pre_push_hook_before_local_upload")
+    {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("local-caller-hooks-path");
+    let hooks = temp.path().join("caller-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let marker = temp.path().join("local-hook-ran");
+    script(
+        &hooks.join("pre-push"),
+        &format!("#!/bin/sh\nprintf ran > '{}'\nexit 1\n", marker.display()),
+    );
+    std::env::set_var("GIT_CONFIG_COUNT", "1");
+    std::env::set_var("GIT_CONFIG_KEY_0", "core.hooksPath");
+    std::env::set_var("GIT_CONFIG_VALUE_0", &hooks);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(marker.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
+    if isolated_ssh_test("ssh_transport::caller_remote_url_selects_ssh_for_fetch_push_and_delete") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-caller-remote-url");
+    std::env::set_var("GIT_CONFIG_COUNT", "1");
+    std::env::set_var("GIT_CONFIG_KEY_0", "url.git@example.test:repository.git.insteadOf");
+    let original_url = fixture.local.find_remote("origin").unwrap().url().unwrap().to_owned();
+    std::env::set_var("GIT_CONFIG_VALUE_0", original_url);
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(fixture_path(&fixture))
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(String::from_utf8(stock.stdout).unwrap().trim_end(), REMOTE_URL);
+    let fetch = fetch_remote(
+        fixture_path(&fixture),
+        &request(),
+        &RefusingCredential,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(fetch, Err(Error::MissingCredential { .. })));
+    advance_local(&fixture);
+    let push = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &RefusingCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(push, Err(Error::MissingCredential { .. })));
+    let delete = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string()),
+        },
+        &RefusingCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(delete, Err(Error::MissingCredential { .. })));
+}
+
+#[test]
 fn push_authorizes_the_push_instead_of_url() {
     if isolated_ssh_test("ssh_transport::push_authorizes_the_push_instead_of_url") {
         return;

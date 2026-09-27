@@ -11,6 +11,74 @@ use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
 
+const CALLER_PULL_CASE: &str = "GITVANE_CALLER_PULL_CASE";
+
+#[tokio::test]
+async fn configured_pull_policy_honours_caller_config() {
+    if std::env::var_os(CALLER_PULL_CASE).is_none() {
+        for (case, key, value) in [("rebase", "pull.rebase", "false"), ("ff", "pull.ff", "only")] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "configured_pull_policy_honours_caller_config", "--nocapture"])
+                .env(CALLER_PULL_CASE, case)
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", key)
+                .env("GIT_CONFIG_VALUE_0", value)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+        }
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.config().unwrap().set_bool("pull.rebase", true).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let result = execute_read(
+        scope,
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::ConfiguredPullPolicy {},
+        None,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .await
+    .unwrap();
+    let expected = match std::env::var(CALLER_PULL_CASE).unwrap().as_str() {
+        "rebase" => shared_types::PullPolicy::Merge,
+        "ff" => shared_types::PullPolicy::FastForwardOnly,
+        case => panic!("unexpected case: {case}"),
+    };
+    assert!(matches!(result, ReadResult::ConfiguredPullPolicy(Some(policy)) if policy == expected));
+    let key = std::env::var("GIT_CONFIG_KEY_0").unwrap();
+    let stock = std::process::Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["config", "--get", &key])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(
+        String::from_utf8(stock.stdout).unwrap().trim_end(),
+        std::env::var("GIT_CONFIG_VALUE_0").unwrap()
+    );
+}
+
 #[tokio::test]
 async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let root = tempfile::tempdir().unwrap();

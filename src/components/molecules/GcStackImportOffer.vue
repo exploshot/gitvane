@@ -65,6 +65,10 @@ async function confirm(): Promise<void> {
   if (imported) showPreview.value = false
 }
 
+async function retryDetection(): Promise<void> {
+  if (props.repoPath !== null) await stacks.detectImportable(props.repoPath)
+}
+
 function dismiss(): void {
   if (props.repoPath !== null) stacks.dismissImportOffer(props.repoPath)
 }
@@ -182,5 +186,11 @@ function dismissHandoff(): void {
       </ul>
     </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importHandoffDismiss }}</GcButton>
+  </div>
+  <div v-if="state?.importDetectionError" role="alert" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+    <p class="min-w-0 flex-1 text-gc-12 text-red">
+      {{ STACK_COPY.importDetectionFailed }} {{ stackRefusalMessage(state.importDetectionError) }}
+    </p>
+    <GcButton data-stack-retry-import-detection :disabled="state.importBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
   </div>
 </template>

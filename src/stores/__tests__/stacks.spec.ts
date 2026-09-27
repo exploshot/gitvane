@@ -951,6 +951,57 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
   })
 
+  it.each(['rejected', 'error', 'malformed'] as const)(
+    'NGG-914 preserves a committed import when detection returns %s and retries only detection',
+    async (failureKind) => {
+      const first = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ tool: 'ghStack' }) })
+      const second = graphiteImportPreviewFixture()
+      const outcome = stackImportOutcomeFixture(first)
+      const imported = first.stacks.map((stack) => ({
+        ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
+      }))
+      expect(imported.length).toBeGreaterThan(0)
+      mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: ForeignStackTool) =>
+        ok(tool === 'ghStack' ? first : tool === GRAPHITE_TOOL ? second : null),
+      )
+      mockCommands.confirmStackImport.mockResolvedValue(ok(outcome))
+      mockCommands.listStacksForRepository.mockResolvedValue(ok(imported))
+      const store = useStacksStore()
+      await store.detectImportable(repoPath)
+      expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: 'ghStack', preview: first })
+      expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
+      const failure = { code: 'ipc', message: 'foreign detection unavailable' }
+      if (failureKind === 'rejected') mockCommands.previewStackImport.mockRejectedValueOnce(failure)
+      else if (failureKind === 'error') mockCommands.previewStackImport.mockResolvedValueOnce({ status: 'error', error: failure })
+      else mockCommands.previewStackImport.mockResolvedValueOnce(ok({ invalid: true }))
+
+      expect(await store.confirmImport(repoPath, first, 'ghStack', first.membershipChoices)).toBe(true)
+
+      const state = store.stateFor(repoPath)
+      expect(state.stacks).toEqual(imported)
+      expect(state.showHandoffNotice).toBe(true)
+      expect(state.handoffTool).toBe('ghStack')
+      expect(state.verificationIssues).toEqual(outcome.verificationIssues)
+      expect(state.importBusy).toBe(false)
+      expect(state.importError).toBeNull()
+      expect(state.importDetectionError).toEqual(failureKind === 'malformed'
+        ? { code: 'ipc', message: STACK_COPY.ipcFailed } : failure)
+      expect(state.importDetection).toEqual({ kind: 'none' })
+      expect(state.pendingImports).toHaveLength(0)
+      expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+      expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(4)
+
+      await store.detectImportable(repoPath)
+
+      expect(state.importDetectionError).toBeNull()
+      expect(state.importError).toBeNull()
+      expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
+      expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(7)
+      expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+      expect(mutatingCalls()).toBe(1)
+    },
+  )
+
   it('imports a detected foreign stack with no mutating call before confirm, then one confirmStackImport carrying the submitted selection', async () => {
     const preview: StackImportPreview = graphiteImportPreviewFixture()
     expect(preview.stacks.length).toBeGreaterThan(1)

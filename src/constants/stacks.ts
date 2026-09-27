@@ -446,6 +446,8 @@ export const STACK_COPY = {
   importConfirm: 'Import',
   importing: 'Importing…',
   importFailed: 'Import failed.',
+  importDetectionFailed: 'Could not check for additional stacks.',
+  importDetectionRetry: 'Check again',
   importHandoff: (tool: string) => `Now managed by GitVane; ${tool} metadata was left unchanged; further ${tool} changes are not picked up.`,
   reimportOffer: 'The foreign stack changed. Review the updated import preview.',
 

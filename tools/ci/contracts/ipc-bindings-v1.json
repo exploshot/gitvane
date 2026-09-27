@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "e1ccfde3c5ba5b4a57952d1677e456494a95bd8b",
+  "baselineCommit": "6f5c816ea88685732f3b7fe3fde50f9350d5fd9c",
   "commandCount": 232,
   "commands": [
     "list_issue_tracker_connections",
